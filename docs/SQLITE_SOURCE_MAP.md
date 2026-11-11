@@ -72,12 +72,17 @@ use resolver descriptors; direct payloads retain child origins. Regression:
 
 `select.c:8100–8140` materializes; `8292ff sqlite3WhereBegin` and
 `wherecode.c:2627–2688` own residual filtering, distinct from ON.
-`vdbe.ts:compileCteDerivedSources` enrolls an explicitly MATERIALIZED singleton
-physical/aggregate child in `compileResolvedTableProducer`: linked transient
-identity -> callable Once fill -> `compileInnerTableSelect` retained cursor,
-Gosub/WHERE positioning, residual predicates, expression projection and destination.
-This replaces the manual fallback consumer on that slice, not on window/set or
-repeated-source branches. Those still reject outer WHERE after resolution.
+`vdbe.ts:compileCteDerivedSources` enrolls explicitly MATERIALIZED noncompound
+source-free SELECT/VALUES and single physical/aggregate children in
+`compileResolvedTableProducer`: linked transient identity -> callable Once fill ->
+`compileInnerTableSelect` retained cursor, shared WHERE/expression/delivery owners.
+`select.c:8080–8140` maps CteUse sharing to a shared fill plus OpenDup per occurrence;
+`wherecode.c:1538,2781` / `where.c:7677ff` supply LEFT match/null completion;
+`expr.c:364,424ff` supplies affinity/collation through linked descriptors;
+`selectInnerLoop/pushOntoSorter/generateSortTail` maps to shared delivery's collection
+and final ORDER/OFFSET/LIMIT phases. Manual predicate/join/sort-limit admission is
+bypassed for this enrolled slice, not removed from remaining window/set fallbacks.
+[Boundaries, source-owner/removal map and native-first cases](research/retained-constant-composition.md).
 `select.c:5315` CTE/correlation guards map to `disableUnusedRetainedResults`;
 actual retained CTE identity prevents NULLing unused child expressions.
 The singleton physical-derived coroutine in `compileDerivedProducer` also invokes

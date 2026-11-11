@@ -38,7 +38,7 @@ for(const encoding of ['utf8','utf16le','utf16be'])test(`materialized fallback W
   // ON is not a post-join WHERE; repeated readers keep their independent state.
   const join='WITH c AS MATERIALIZED (SELECT count(*) AS n FROM t1) SELECT x.n FROM c x JOIN c y ON x.n=y.n';
   await control(join,[4n]);
-  assert.throws(()=>db.prepare(`${join} WHERE x.n < 0`),temporary);
+  await control(`${join} WHERE x.n < 0`,[]);
   assert.throws(()=>db.prepare('WITH c AS MATERIALIZED (SELECT count(*) AS n FROM t1) SELECT n FROM c WHERE missing < 0'),e=>e.kind==='sqlite'&&e.message==='no such column: missing');
   const rebound=db.prepare('SELECT ?1 AS n').statement;
   try{for(const v of [4n,9n]){rebound.bind(1,v);assert.equal(await rebound.step(),'row');assert.equal(rebound.column(0),v);assert.equal(await rebound.step(),'done');rebound.reset();}}finally{rebound.finalize();}

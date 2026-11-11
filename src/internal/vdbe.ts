@@ -6447,9 +6447,24 @@ function compileResolvedTableProducer(select:SelectNode,schema:SchemaGraph,datab
  const compileChild=(child:SelectNode,shared?:{builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest})=>
   child.hasGroupBy||child.hasHaving||selectHasAggregate(child)
    ?compileAggregateSelect(child,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,shared?{...shared,ops:shared.builder.ops}:undefined)
-   :compileTableSelect(child,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,shared);
+   :child.from.items.length
+    ?compileTableSelect(child,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,shared)
+    :compileScalarSelect(child,database.encoding,maxWorkUnits,maxResultBytes,privateStateLimits,schema,database,maxRows,shared?{...shared,emitRow:(first,count)=>emitSelectDestination(ops,shared.destination,first,count)}:undefined);
+ const materializations=new Map<object,{cursor:number;register:number;entry:number}>();
  for(const source of sources){
   const resolved=expanded.sources[source.index]!,cursor=builder.cursor(),width=tables.get(source.index)!.columns.length;
+  const cte=select.from.cteDerived?.find(candidate=>candidate.index===source.index);
+  const prior=cte?materializations.get(cte.use):undefined;
+  if(prior){
+   // select.c tag-select-0486: invoke the shared fill before OpenDup. Each
+   // SrcItem keeps an independently positioned reader of the same storage.
+   const register=builder.register(),skip=ops.length;
+   ops.push({code:'Goto',p2:0});const entry=ops.length;
+   ops.push({code:'Gosub',p1:prior.register,p2:prior.entry},{code:'OpenDup',p1:cursor,p2:prior.cursor},{code:'Return',p1:register});
+   (ops[skip] as {p2:number}).p2=ops.length;
+   readers.set(resolved,cursor);sourceProducers.set(resolved,{materialize:{register,entry}});
+   continue;
+  }
   // Preserve all prepare-time lowering gates in an unpublished program. None
   // of this validation bytecode executes or enters the enclosing builder.
   compileChild(source.select);
@@ -6459,7 +6474,6 @@ function compileResolvedTableProducer(select:SelectNode,schema:SchemaGraph,datab
   // select.c tag-select-0482: single FROM term can yield directly. The
   // child sorter, if needed, remains a blocking owner before its first Yield.
   const item=select.from.items[source.index]!;
-  const cte=select.from.cteDerived?.find(candidate=>candidate.index===source.index);
   const coroutine=fromClauseTermCanBeCoroutine({sourceCount:select.from.items.length,index:source.index,joinFromLeft:item.joinFromLeft,nextCross:!!select.from.items[source.index+1]?.joinFromLeft.cross,leftOfRightJoin:select.from.items.some(item=>item.joinFromLeft.right),updateFrom:false,coroutineOptimization:true,isCte:!!cte,cteMaterialized:cte?.materialization==='materialized',cteUseCount:cte?.use.nUse??1,cteNotMaterialized:cte?.materialization==='not-materialized',earlierSubquery:precedingFromCoroutineBarrier(select,source.index,schema),selfJoinView:false});
   if(coroutine){
    const register=builder.register(),first=builder.range(width),skip=ops.length;
@@ -6478,6 +6492,7 @@ function compileResolvedTableProducer(select:SelectNode,schema:SchemaGraph,datab
    compileChild(child,{builder,parameters,destination:{kind:'ephemeral',cursor}});
    (ops[once] as {p2:number}).p2=ops.length;ops.push({code:'Return',p1:register});(ops[skip] as {p2:number}).p2=ops.length;
    sourceProducers.set(resolved,{materialize:{register,entry}});
+   if(cte)materializations.set(cte.use,{cursor,register,entry});
   }
  }
  const whereAccounting=compileInnerTableSelect(select,expanded,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,ops,parameters,destination,cursorFor:source=>readers.get(source)!,retainedCursors:new Set(sources.map(source=>readers.get(expanded.sources[source.index]!)!)),sourceProducers,...(owner?.projectedRow?{projectedRow:owner.projectedRow}:{})});
@@ -7085,12 +7100,13 @@ function compileRepeatedImmutableView(select:SelectNode,schema:SchemaGraph,datab
 // A MATERIALIZED CteUse pair keeps its declaration identity in `owners`;
 // sqlite3Select codes multiSelect arms into each SRT_EphemTab before the join.
 function compileCteDerivedSources(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,parent?:{builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest}):Program|{columns:Program['columns']}|undefined {
- // select.c tag-select-0488 then WhereBegin/selectInnerLoop: a retained
- // singleton feeds the existing linked source/WHERE/destination owner.
+ // select.c tag-select-0488 then WhereBegin/selectInnerLoop: represented
+ // noncompound MATERIALIZED producers feed the linked source/WHERE/delivery
+ // owner, including source-free SELECT/VALUES and repeated CteUse readers.
  const retained=select.from.cteDerived;
- if(retained?.length===1&&select.from.items.length===1&&retained[0]!.materialization==='materialized'&&
+ if(retained?.length&&retained.length===select.from.items.length&&retained.every(source=>source.materialization==='materialized')&&
     !select.hasCompound&&!select.hasDistinct&&!select.hasGroupBy&&!select.hasHaving&&!selectHasAggregate(select)&&!selectHasWindow(select)&&
-    !retained[0]!.select.hasCompound&&!selectHasWindow(retained[0]!.select)&&retained[0]!.select.from.items.length===1&&!retained[0]!.select.from.derived&&!retained[0]!.select.from.cteDerived?.length)
+    retained.every(source=>!source.select.hasCompound&&!selectHasWindow(source.select)&&source.select.from.items.length<=1&&!source.select.from.derived&&!source.select.from.cteDerived?.length))
   return compileResolvedTableProducer(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,parent);
  const derived=select.from.derivedSources?.length===2&&select.from.derivedSources.length===select.from.items.length?select.from.derivedSources:undefined;
  const sources=derived?derived.map(source=>({...source,alias:source.alias??'(subquery)',use:source,materialization:'materialized' as const})):select.from.cteDerived;

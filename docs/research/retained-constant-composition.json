@@ -1,0 +1,472 @@
+[
+  {
+    "id": "a1-left",
+    "sql": "WITH c AS MATERIALIZED (SELECT 1 AS n), d AS MATERIALIZED (SELECT 2 AS n) SELECT c.n FROM c LEFT JOIN d ON c.n=d.n",
+    "metadata": [
+      [
+        "n",
+        null,
+        null,
+        null,
+        null
+      ]
+    ],
+    "rows": [
+      [
+        [
+          "integer",
+          "1"
+        ]
+      ]
+    ]
+  },
+  {
+    "id": "a1-on-collation",
+    "sql": "WITH c AS MATERIALIZED (SELECT 'a' COLLATE NOCASE AS n), d AS MATERIALIZED (SELECT 'A' AS n) SELECT c.n FROM c JOIN d ON c.n=d.n",
+    "metadata": [
+      [
+        "n",
+        null,
+        null,
+        null,
+        null
+      ]
+    ],
+    "rows": [
+      [
+        [
+          "text",
+          "a"
+        ]
+      ]
+    ]
+  },
+  {
+    "id": "a1-where-collation",
+    "sql": "WITH c AS MATERIALIZED (SELECT 'a' COLLATE NOCASE AS n) SELECT n FROM c WHERE n='A'",
+    "metadata": [
+      [
+        "n",
+        null,
+        null,
+        null,
+        null
+      ]
+    ],
+    "rows": [
+      [
+        [
+          "text",
+          "a"
+        ]
+      ]
+    ]
+  },
+  {
+    "id": "cte-order-limit",
+    "sql": "WITH c(n) AS MATERIALIZED (VALUES(3),(1),(2)) SELECT n FROM c ORDER BY n LIMIT 1",
+    "metadata": [
+      [
+        "n",
+        null,
+        null,
+        null,
+        null
+      ]
+    ],
+    "rows": [
+      [
+        [
+          "integer",
+          "1"
+        ]
+      ]
+    ]
+  },
+  {
+    "id": "cte-order-offset",
+    "sql": "WITH c(n) AS MATERIALIZED (VALUES(3),(1),(2)) SELECT n FROM c ORDER BY n LIMIT 1 OFFSET 1",
+    "metadata": [
+      [
+        "n",
+        null,
+        null,
+        null,
+        null
+      ]
+    ],
+    "rows": [
+      [
+        [
+          "integer",
+          "2"
+        ]
+      ]
+    ]
+  },
+  {
+    "id": "cte-order-control",
+    "sql": "WITH c(n) AS MATERIALIZED (VALUES(3),(1),(2)) SELECT n FROM c ORDER BY n",
+    "metadata": [
+      [
+        "n",
+        null,
+        null,
+        null,
+        null
+      ]
+    ],
+    "rows": [
+      [
+        [
+          "integer",
+          "1"
+        ]
+      ],
+      [
+        [
+          "integer",
+          "2"
+        ]
+      ],
+      [
+        [
+          "integer",
+          "3"
+        ]
+      ]
+    ]
+  },
+  {
+    "id": "cte-order-collation",
+    "sql": "WITH c(n) AS MATERIALIZED (VALUES('B'),('a')) SELECT n FROM c ORDER BY n COLLATE NOCASE",
+    "metadata": [
+      [
+        "n",
+        null,
+        null,
+        null,
+        null
+      ]
+    ],
+    "rows": [
+      [
+        [
+          "text",
+          "a"
+        ]
+      ],
+      [
+        [
+          "text",
+          "B"
+        ]
+      ]
+    ]
+  },
+  {
+    "id": "cte-where-affinity",
+    "sql": "WITH c AS MATERIALIZED (SELECT CAST(1 AS TEXT) AS n) SELECT n FROM c WHERE n=1",
+    "metadata": [
+      [
+        "n",
+        null,
+        null,
+        null,
+        null
+      ]
+    ],
+    "rows": [
+      [
+        [
+          "text",
+          "1"
+        ]
+      ]
+    ]
+  },
+  {
+    "id": "left-empty",
+    "sql": "WITH c(n) AS MATERIALIZED (VALUES(1)), d(n) AS MATERIALIZED (SELECT 2 WHERE 0) SELECT c.n,d.n FROM c LEFT JOIN d ON c.n=d.n",
+    "metadata": [
+      [
+        "n",
+        null,
+        null,
+        null,
+        null
+      ],
+      [
+        "n",
+        null,
+        null,
+        null,
+        null
+      ]
+    ],
+    "rows": [
+      [
+        [
+          "integer",
+          "1"
+        ],
+        [
+          "null",
+          null
+        ]
+      ]
+    ]
+  },
+  {
+    "id": "left-multiple",
+    "sql": "WITH c(n) AS MATERIALIZED (VALUES(1),(2)),d(n) AS MATERIALIZED (VALUES(1),(1)) SELECT c.n,d.n FROM c LEFT JOIN d ON c.n=d.n ORDER BY c.n",
+    "metadata": [
+      [
+        "n",
+        null,
+        null,
+        null,
+        null
+      ],
+      [
+        "n",
+        null,
+        null,
+        null,
+        null
+      ]
+    ],
+    "rows": [
+      [
+        [
+          "integer",
+          "1"
+        ],
+        [
+          "integer",
+          "1"
+        ]
+      ],
+      [
+        [
+          "integer",
+          "1"
+        ],
+        [
+          "integer",
+          "1"
+        ]
+      ],
+      [
+        [
+          "integer",
+          "2"
+        ],
+        [
+          "null",
+          null
+        ]
+      ]
+    ]
+  },
+  {
+    "id": "left-where",
+    "sql": "WITH c(n) AS MATERIALIZED (VALUES(1),(2)),d(n) AS MATERIALIZED (VALUES(1)) SELECT c.n FROM c LEFT JOIN d ON c.n=d.n WHERE d.n IS NULL",
+    "metadata": [
+      [
+        "n",
+        null,
+        null,
+        null,
+        null
+      ]
+    ],
+    "rows": [
+      [
+        [
+          "integer",
+          "2"
+        ]
+      ]
+    ]
+  },
+  {
+    "id": "rtrim",
+    "sql": "WITH c AS MATERIALIZED (SELECT 'a ' COLLATE RTRIM AS n) SELECT n FROM c WHERE n='a'",
+    "metadata": [
+      [
+        "n",
+        null,
+        null,
+        null,
+        null
+      ]
+    ],
+    "rows": [
+      [
+        [
+          "text",
+          "a "
+        ]
+      ]
+    ]
+  },
+  {
+    "id": "repeated",
+    "sql": "WITH c(n) AS MATERIALIZED (VALUES(3),(1),(2)) SELECT x.n,y.n FROM c x JOIN c y ON x.n=y.n ORDER BY x.n DESC LIMIT 2 OFFSET 1",
+    "metadata": [
+      [
+        "n",
+        null,
+        null,
+        null,
+        null
+      ],
+      [
+        "n",
+        null,
+        null,
+        null,
+        null
+      ]
+    ],
+    "rows": [
+      [
+        [
+          "integer",
+          "2"
+        ],
+        [
+          "integer",
+          "2"
+        ]
+      ],
+      [
+        [
+          "integer",
+          "1"
+        ],
+        [
+          "integer",
+          "1"
+        ]
+      ]
+    ]
+  },
+  {
+    "id": "ties",
+    "sql": "WITH c(n) AS MATERIALIZED (VALUES(3),(1),(1),(2)) SELECT n FROM c ORDER BY n DESC LIMIT 3",
+    "metadata": [
+      [
+        "n",
+        null,
+        null,
+        null,
+        null
+      ]
+    ],
+    "rows": [
+      [
+        [
+          "integer",
+          "3"
+        ]
+      ],
+      [
+        [
+          "integer",
+          "2"
+        ]
+      ],
+      [
+        [
+          "integer",
+          "1"
+        ]
+      ]
+    ]
+  },
+  {
+    "id": "negative",
+    "sql": "WITH c(n) AS MATERIALIZED (VALUES(3),(1),(2)) SELECT n FROM c ORDER BY n LIMIT -1 OFFSET 1",
+    "metadata": [
+      [
+        "n",
+        null,
+        null,
+        null,
+        null
+      ]
+    ],
+    "rows": [
+      [
+        [
+          "integer",
+          "2"
+        ]
+      ],
+      [
+        [
+          "integer",
+          "3"
+        ]
+      ]
+    ]
+  },
+  {
+    "id": "zero",
+    "sql": "WITH c AS MATERIALIZED (SELECT json_extract('bad','$') AS n) SELECT n FROM c ORDER BY n LIMIT 0",
+    "metadata": [
+      [
+        "n",
+        null,
+        null,
+        null,
+        null
+      ]
+    ],
+    "rows": []
+  },
+  {
+    "id": "on-false",
+    "sql": "WITH c(n) AS MATERIALIZED (VALUES(1),(2)),d(n) AS MATERIALIZED (VALUES(1)) SELECT c.n,d.n FROM c LEFT JOIN d ON 0 ORDER BY c.n",
+    "metadata": [
+      [
+        "n",
+        null,
+        null,
+        null,
+        null
+      ],
+      [
+        "n",
+        null,
+        null,
+        null,
+        null
+      ]
+    ],
+    "rows": [
+      [
+        [
+          "integer",
+          "1"
+        ],
+        [
+          "null",
+          null
+        ]
+      ],
+      [
+        [
+          "integer",
+          "2"
+        ],
+        [
+          "null",
+          null
+        ]
+      ]
+    ]
+  }
+]

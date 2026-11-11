@@ -361,11 +361,13 @@ destructors, or object-keyed rows.
 
 ## Current SQL admission
 
-An explicitly MATERIALIZED singleton physical/aggregate CTE supports the existing
-linked WHERE/expression-projection/destination consumer. Window/set and repeated
-fallback consumers still reject outer WHERE with `temporary` unsupported after
-name resolution, rather than omitting it. General retained-source composition is
-not yet complete. [Boundary and controls](research/cf01-containment.md).
+Explicitly MATERIALIZED noncompound source-free SELECT/VALUES and single
+physical/aggregate CTE producers support linked WHERE/expression consumers,
+including LEFT completion and final ORDER/OFFSET/LIMIT. Repeated aliases share
+materialization with independent reader positions. Window/set fallback consumers
+still reject outer WHERE with `temporary` unsupported after name resolution,
+rather than omitting it. General retained-source composition is not yet complete.
+[Boundaries and source-based controls](research/retained-constant-composition.md).
 
 Admission follows parsed/resolved graph branches and is atomic at prepare unless a
 registered runtime boundary is explicitly stated. Feature names alone do not

@@ -1,5 +1,29 @@
 # SQLite-to-TypeScript translation guide
 
+## Current release and engineering direction
+
+[SPEC](SPEC.md#adopted-jsqlite-10-release-boundary) governs owner-adopted JSQLite
+**1.0**. The [release ledger/support matrix](RELEASE-1.0.md) separates implementation
+from proposed release treatment and enumerates finite submitted corrections and
+R1–R7 evidence. Historical beta/package milestones are revision-bound evidence,
+not a direction to stay prerelease or a release pass.
+
+All outstanding applicable submitted issues, including algorithm and semantic/
+caller ownership alignment, require correction before 1.0. Sample answers, C names
+or guards alone do not close them. Bounded adaptations need concrete TS/browser/
+read-only rationale, upstream comparison and source-based tests; missing machinery
+alone is not a rationale. Unknown unrelated debt does not create a perfection gate.
+The source map remains an upstream→TS/test navigator, not a run ledger.
+
+Support rows describe source kind, destination, clauses and restrictions, not SQL
+whitelists. Experimental paths cannot publish known wrong results: reject the
+implicated semantic/input class before affected output while repair proceeds.
+Ordinary CTE reporting is mandatory core. Lifecycle, typing, encodings/legal pages,
+ownership and control/error order remain binding. G23 and pending A1/A6 evidence
+do not approve the separate author window candidate or complete SELECT migration.
+Compound materialization work/error-order concerns remain tracked, not waived as
+architecture debt.
+
 SELECT LIMIT/OFFSET expression roles come from the exact generated `limit_opt`
 production (`parse.y:967-973`), not punctuation in expression descendants. Only
 `LIMIT expr COMMA expr` reverses the two direct expression roles. Nested function
@@ -1579,13 +1603,14 @@ limits remain distinct. See the category1/2 evidence in
 and `compound-values-unsupported.test.mjs` / `cte-admission.test.mjs`.
 
 `CtePrepareContext` records With/Cte use, scope and materialization decisions;
-its explicitly MATERIALIZED singleton physical/aggregate producer consumer now
-uses the existing linked retained-source WHERE/destination owner (including
-expression projection). Window/set and repeated-source fallback consumers still
-reject outer WHERE atomically after linked resolution; their manual ON/copy loops
-are not residual WHERE implementations. This is a bounded migration, not general
-retained composition compatibility. Once remains inside callable fill; repeated
-OpenDup readers remain on their existing branch.
+its explicitly MATERIALIZED noncompound source-free SELECT/VALUES and single
+physical/aggregate producer consumers use the linked retained-source WHERE and
+shared delivery owner, including LEFT completion, inherited comparison semantics,
+expression projection and final ORDER/OFFSET/LIMIT. Repeated CteUse instances share
+one Once fill and use independent OpenDup readers. Window/set fallback consumers
+still reject outer WHERE atomically after linked resolution; their manual ON/copy
+loops remain outside this migration. This is bounded enrollment, not general
+retained composition compatibility. [Source-owner map and native-first cases](research/retained-constant-composition.md).
 [Boundary and evidence](research/cf01-containment.md).
 Recursive ownership is not guessed from a table-name string. Ordinary WITH admits
 represented flatten/coroutine/materialized/repeated-source routes. Recursive
