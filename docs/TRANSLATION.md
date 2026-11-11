@@ -155,7 +155,19 @@ Native/public controls:
 remaining bounded evidence: [[card:card-t-c]] status. Window result CASE trees
 also bind their base, WHEN, THEN and ELSE children through the linked carrier:
 `window.c:selectWindowRewriteExprCb` rewrites terminals while retaining CASE
-control flow (`expr.c:TK_CASE`). No stale physical cursor reads survive inside
+control flow (`expr.c:TK_CASE`). Window registration now owns each exact generated
+call reduction, not its containing result/order expression; output lowering replaces
+that terminal with its result register and retains surrounding operators/scalar calls.
+Readiness/admission examines every owned call even when nested in an expression.
+`resolve.c:1324` disallows nested windows in aggregate/window arguments, not ordinary
+scalar arguments. Aggregate classification inspects only the generated call's
+argument-list structure, without executable lowering before window dispatch.
+FILTER extraction and linked aggregate binding follow only that call's direct
+`filter_over` child (`parse.y:2083–2097`), never a descendant scalar argument.
+Finite regression: `test/conformance/window-call-identity.test.mjs` and its compact
+public-C native observations cover lag/default wrappers, filtered sums, NULL/REAL,
+lazy CASE, reset and genuine scalar-FILTER rejection in all three encodings;
+G24 comparison and candidate evidence are in [[card:card-o-b-a]] status. No stale physical cursor reads survive inside
 those trees. Paired `select-review32-boundaries{,-native}` controls cover mixed
 NULL/REAL/TEXT/BLOB payload ordering and repeated/empty scalar/EXISTS/IN readers.
 Grouped JSON `sum(atom)` returns type label `text` and REAL0.0 for nonnumeric text;

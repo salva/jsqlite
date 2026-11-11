@@ -1751,12 +1751,15 @@ export function compileWindowSelectLowering(
   const outputSubquery=database?resolvedScalarSubqueryEmitter(resolved,builder,parameters,{database,maxRows:Number.MAX_SAFE_INTEGER,maxWorkUnits,maxResultBytes,privateStateLimits},outputBinding):undefined;
   const compileOutputExpression=(expression:Expression):number=>{builder.registers=Math.max(builder.registers,registers);const result=compileExpressionTree(expression,ops,()=>builder.register(),parameters,outputSubquery);registers=builder.registers;return result;};
   const outputEntry=(expression:ExprNode)=>{
-    const win=outputLayer?.windows.find(item=>item.window.owner===expression);
+    const win=outputLayer?.windows.find(item=>item.window.owner.reduction===expression.reduction);
     if(win)return Object.freeze({kind:'window' as const,win});
     const lifted=outputLayer?.lifted.find(item=>item.expression.reduction===expression.reduction);
     if(lifted)return Object.freeze({kind:'column' as const,bufferColumn:lifted.bufferColumn});
     if(!expression.reduction)return null;
-    try{return Object.freeze({kind:'expression' as const,expression:bindResolvedExpression(expressionFromReduction(expression.reduction),resolvedExpressionCarrier(resolved,expression.reduction as Reduction),source=>source.cursorId,true,outputBinding)});}
+    const terminals=new Map<LemonValue<SqlToken>,number>();
+    for(const win of outputLayer?.windows??[])if(win.window.owner.reduction)terminals.set(win.window.owner.reduction,win.regResult);
+    for(const item of outputLayer?.lifted??[])if(item.expression.reduction)terminals.set(item.expression.reduction,setup.at(-1)!.regNew+item.bufferColumn);
+    try{return Object.freeze({kind:'expression' as const,expression:bindResolvedExpression(expressionWithTerminals(expression.reduction,terminals),resolvedExpressionCarrier(resolved,expression.reduction as Reduction),source=>source.cursorId,true,outputBinding)});}
     catch(error){if(error instanceof JSQLiteError&&error.kind==='unsupported')return null;throw error;}
   };
   const outputEntries=outputLayer?resolved.result.map(result=>outputEntry(result.expression)):[];
@@ -1765,7 +1768,7 @@ export function compileWindowSelectLowering(
     const entry=resultIndex!==null&&resultIndex!==undefined?outputEntries[resultIndex]:outputEntry(term.expr);
     return entry?Object.freeze({...entry,term}):null;
   }):[];
-  const outputWindows=outputEntries.map(entry=>entry?.kind==="window"?entry.win:null);
+  const outputWindows=[...(outputLayer?.windows??[])];
   const boundedRowsOffset=(win:NonNullable<typeof outputWindows[number]>):number|null=>{const frame=win.window.frame;if(frame.type!=="rows"||frame.start.kind!=="preceding"||frame.end.kind!=="current"||frame.exclusion!==null||!frame.start.expr?.reduction)return null;return windowConstantInteger(expressionFromReduction(frame.start.expr.reduction));};
   const runtimeBoundedRows=(win:NonNullable<typeof outputWindows[number]>):boolean=>{const frame=win.window.frame;return frame.type==="rows"&&((frame.start.kind==="preceding"&&!!frame.start.expr?.reduction&&frame.end.kind==="current")||(frame.start.kind==="current"&&frame.end.kind==="current"))&&frame.exclusion===null;};
   const precedingPreceding=(win:NonNullable<typeof outputWindows[number]>):boolean=>{const f=win.window.frame;return f.type==="rows"&&f.start.kind==="preceding"&&f.end.kind==="preceding"&&!!f.start.expr?.reduction&&!!f.end.expr?.reduction&&(f.exclusion===null||f.exclusion==="no-others");};
@@ -1800,7 +1803,7 @@ export function compileWindowSelectLowering(
   const pendingRowsOutput=(win:NonNullable<typeof outputWindows[number]>):boolean=>compileLayers.some(layer=>layer.windows.includes(win)&&pendingEndRowsLayer(layer));
   const executableOutput=(win:NonNullable<typeof outputWindows[number]>):boolean=>directOffsetOutput(win)||compileLayers.some(layer=>layer.windows.includes(win)&&pendingCurrentPeerLayer(layer))||compileLayers.some(layer=>layer.windows.includes(win)&&scannedRowsLayer(layer))||(!!aggregateDefinition(win.window.functionName)&&((win.window.frame.type==="rows"&&win.window.frame.start.kind==="unbounded"&&win.window.frame.end.kind==="current"&&(win.window.frame.exclusion===null||win.window.frame.exclusion==="no-others"))||cumulativeExcludeCurrent(win)||boundedExcludeCurrent(win)||boundedPeerExclusion(win)||runtimeBoundedRows(win)||pendingRowsOutput(win)||precedingPreceding(win)||precedingFollowingOutput(win)||followingUnboundedOutput(win)||currentUnboundedOutput(win)||precedingUnboundedOutput(win)||wholePartitionOutput(win)||wholePartitionExcludeGroupOutput(win)||singlePeerGroupsOutput(win)||orderedCurrentGroupsOutput(win)||rangeCurrentPeerExclusionOutput(win)||rangeOffsetExcludeCurrentOutput(win)||groupsCumulativeExcludeCurrentOutput(win)||groupsOnePrecedingExcludeGroupOutput(win)||orderedCumulativePeerGroupsOutput(win)||(orderedCumulativePriorGroupsOutput(win)||orderedUnboundedEndPeerOutput(win))||cumulativePeerExclusion(win)||orderedSuffixGroupsOutput(win)||orderedFollowingGroupsOutput(win)||noOrderFollowingGroupsOutput(win)||orderedRangePrecedingCurrentOutput(win)||orderedAdjacentGroupsOutput(win)||currentFollowing(win)||followingFollowing(win)||reversedFollowing(win)));
   const outerOrderRepresented=outerOrderEntries.length===rewrite.outer.orderBy.length&&outerOrderEntries.every(entry=>entry!==null);
-  const emitsRows=outputEntries.length===resolved.result.length&&outputEntries.length>0&&outerOrderRepresented&&outputEntries.every(entry=>entry!==null&&(entry.kind!=="window"||executableOutput(entry.win)));
+  const emitsRows=outputEntries.length===resolved.result.length&&outputEntries.length>0&&outerOrderRepresented&&outputWindows.every(executableOutput)&&outputEntries.every(entry=>entry!==null&&(entry.kind!=="window"||executableOutput(entry.win)));
   builder.registers=Math.max(builder.registers,registers);
   const outputStart=emitsRows?builder.range(outputEntries.length):0;
   // Import the live application/rewrite sorter frontier before allocating the
@@ -2063,6 +2066,7 @@ function infixFunctionChild(signature:string,index:number):number {
  return signature.startsWith('expr ::= expr likeop ')&&index<2?1-index:index;
 }
 function bindResolvedExpression(value:Expression,carrier:ResolvedExpressionCarrier,cursorFor:(source:ResolvedSource)=>number,preserveScalarLeaves=false,binding?:ResolvedExpressionBinding,generatedBusy=new Map<ResolvedSource,Set<number>>()):Expression {
+      if(value.kind==='register')return value;
       // An alias carrier owns the substituted result reduction, not the ID.
       if(carrier.sourceReduction!==carrier.reduction)value=expressionFromReduction(carrier.reduction as Reduction);
       else if(value.kind==='column'&&!carrier.column&&carrier.reduction.signature!=='expr ::= ID')value=expressionFromReduction(carrier.reduction as Reduction);
@@ -2118,7 +2122,7 @@ function bindResolvedExpression(value:Expression,carrier:ResolvedExpressionCarri
       if(value.kind==='aggregate'&&binding?.policy==='ordinary-aggregate'){
         const sortlist=directReduction(carrier.reduction,'sortlist ::=');
         const ordered=sortlist?sortListItems(sortlist):[];
-        const filterNode=findReduction(carrier.reduction,'filter_clause ::= FILTER');
+        const filterNode=functionFilterNode(carrier.reduction);
         const filterExpr=filterNode?.children.find((part):part is Reduction=>part.kind==='reduction'&&part.signature.startsWith('expr ::='));
         const owned=(node:Reduction):ResolvedExpressionCarrier=>{
           const search=(current:ResolvedExpressionCarrier):ResolvedExpressionCarrier|undefined=>current.reduction===node||current.sourceReduction===node?current:current.children.map(search).find(Boolean);
@@ -2163,13 +2167,21 @@ function castParts(n:Reduction):{operand:Reduction;affinity:MemAffinity}{
  if(!operand||!type)throw new JSQLiteError('internal','CAST production lost operand or type');
  return{operand,affinity:castTypeAffinity(type.semantic)};
 }
-function findReduction(n:LemonValue<SqlToken>,prefix:string):Reduction|undefined{if(n.kind!=='reduction')return undefined;if(n.signature.startsWith(prefix))return n;for(const child of n.children){const found=findReduction(child,prefix);if(found)return found}return undefined}
+function functionFilterNode(n:LemonValue<SqlToken>):Reduction|undefined{
+ const filterOver=directReduction(n,'filter_over ::=');return filterOver?directReduction(filterOver,'filter_clause ::= FILTER'):undefined;
+}
 function listExpressions(n:LemonValue<SqlToken>,prefix:string):Reduction[] {if(n.kind!=='reduction')return[];const prior=directReduction(n,prefix),own=n.children.find((child):child is Reduction=>child.kind==='reduction'&&(child.signature.startsWith('expr ::=')||child.signature.startsWith('term ::=')));return[...(prior?listExpressions(prior,prefix):[]),...(own?[own]:[])]}
 function sortListItems(n:LemonValue<SqlToken>):Reduction[]{if(n.kind!=='reduction'||!n.signature.startsWith('sortlist ::='))return[];const prior=directReduction(n,'sortlist ::=');return[...(prior?sortListItems(prior):[]),n]}
-function aggregateParts(n:LemonValue<SqlToken>):{args:Expression[];distinct:boolean;filter:Expression|null;orderBy:AggregateOrderTerm[]}{
- const exprlist=directReduction(n,'exprlist ::=');const args=exprlist?listExpressions(exprlist,'nexprlist ::=').map(expressionFromReduction):[];
+// Classification reads pExpr->x.pList without executable argument lowering,
+// before window rewriting supplies exact-call result registers (resolve.c).
+function functionArgumentNodes(n:LemonValue<SqlToken>):Reduction[]{
+ const exprlist=directReduction(n,'exprlist ::=');return exprlist?listExpressions(exprlist,'nexprlist ::='):[];
+}
+function aggregateParts(n:LemonValue<SqlToken>,lower:(n:LemonValue<SqlToken>)=>Expression=expressionFromReduction):{args:Expression[];distinct:boolean;filter:Expression|null;orderBy:AggregateOrderTerm[]}{
+ const args=functionArgumentNodes(n).map(lower);
  const distinct=directReduction(n,'distinct ::=')?.signature.includes('DISTINCT')??false;
- const filterNode=findReduction(n,'filter_clause ::= FILTER'),filterExpr=filterNode?.children.find((child):child is Reduction=>child.kind==='reduction'&&child.signature.startsWith('expr ::='));
+ // parse.y attaches filter_over to this call, not an enclosing scalar.
+ const filterNode=functionFilterNode(n),filterExpr=filterNode?directReduction(filterNode,'expr ::='):undefined;
  const sortlist=directReduction(n,'sortlist ::=');const orderBy=sortlist?sortListItems(sortlist).map(item=>{const expr=item.children.find((child):child is Reduction=>child.kind==='reduction'&&(child.signature.startsWith('expr ::=')||child.signature.startsWith('term ::=')));if(!expr)throw new JSQLiteError('internal','generated aggregate ORDER BY item has no expression');const order=directReduction(item,'sortorder ::='),nulls=directReduction(item,'nulls ::='),descending=exprLeaves(order!).some(token=>token.text.toUpperCase()==='DESC'),words=exprLeaves(nulls!).map(token=>token.text.toUpperCase()).join(' '),first=words.includes('NULLS FIRST'),last=words.includes('NULLS LAST');return{expression:expressionFromReduction(expr),descending,nullsLarge:last?!descending:first?descending:false}}):[];
  return{args,distinct,filter:filterExpr?expressionFromReduction(filterExpr):null,orderBy};
 }
@@ -2177,7 +2189,17 @@ function decodeString(s:string){return s.slice(1,-1).replaceAll("''", "'")}
 /** btree table INTEGER PRIMARY KEY columns are aliases for the rowid and have no record payload field. */
 // JSON module rowid is independent of declared columns; only ordinary Tables have iPKey.
 function isIntegerPrimaryKeyAlias(table:ResolvedSource['table'],columnIndex:number):boolean{return table.kind==='table'&&integerPrimaryKeyColumn(table)===table.columns[columnIndex]}
-function expressionFromReduction(n:LemonValue<SqlToken>):Expression{
+function expressionFromReduction(n:LemonValue<SqlToken>):Expression{return expressionWithTerminals(n);}
+/** window.c:selectWindowRewriteExprCb replaces exact owned terminals before
+ * expr.c lowering. Keep surrounding CASE/operators/scalar calls on the shared
+ * expression compiler; no result-expression identity substitution. */
+function expressionWithTerminals(n:LemonValue<SqlToken>,terminals?:ReadonlyMap<LemonValue<SqlToken>,number>):Expression{
+ const lower=(n:LemonValue<SqlToken>):Expression=>{
+ const terminal=terminals?.get(n);if(terminal!==undefined)return {kind:'register',index:terminal};
+ return expressionFromReductionImpl(n);
+ };
+ const expressionFromReduction=lower;
+ function expressionFromReductionImpl(n:LemonValue<SqlToken>):Expression{
  if(n.kind!=="reduction"||!(n.signature.startsWith("expr ::=")||n.signature.startsWith("term ::=")))throw new JSQLiteError("unsupported","expression reduction is not implemented",{unsupportedClassification:"temporary"});
  const t=exprLeaves(n), all=descendantExprs(n), sig=n.signature;
  if(sig==="expr ::= ID|INDEXED|JOIN_KW"){const keyword=sqliteAsciiFold(t[0]!.text);if(['current_date','current_time','current_timestamp'].includes(keyword))return{kind:"call",name:keyword,args:[]};}
@@ -2240,7 +2262,7 @@ function expressionFromReduction(n:LemonValue<SqlToken>):Expression{
  if((sig.startsWith("expr ::= ID")||sig.startsWith("expr ::= nm"))&&!sig.includes(" LP"))return{kind:"column",index:-1,name:t.map(x=>x.text).join(""),identifierTokens:t};
  // resolve.c function lookup selects unary min/max aggregate definitions by arity;
  // two-or-more arguments must continue through the scalar function registry.
- if(sig.startsWith("expr ::= ID|INDEXED|JOIN_KW LP")){const name=sqliteAsciiFold(t[0]!.text),parts=aggregateParts(n),args=sig.includes(" LP STAR RP")?[]:parts.args;const aggregate=aggregateDefinition(name);if(aggregate&&((name!=="min"&&name!=="max")||args.length===1)){const arities=aggregate.arities;if(!arities.includes(args.length))throw new JSQLiteError("sqlite",`wrong number of arguments to function ${name}()`,{code:1});if(parts.distinct&&args.length!==1)throw new JSQLiteError("sqlite","DISTINCT aggregates must have exactly one argument",{code:1});return{kind:"aggregate",name,args,collation:args[0]?collation(args[0]):"binary",distinct:parts.distinct,filter:parts.filter,orderBy:parts.orderBy};}const definition=resolveBuiltinFunction(name,args.length);if(parts.filter)throw new JSQLiteError("sqlite","FILTER may not be used with non-aggregate function",{code:1});return{kind:"call",name:definition.name,args}}
+ if(sig.startsWith("expr ::= ID|INDEXED|JOIN_KW LP")){const name=sqliteAsciiFold(t[0]!.text),parts=aggregateParts(n,expressionFromReduction),args=sig.includes(" LP STAR RP")?[]:parts.args;const aggregate=aggregateDefinition(name);if(aggregate&&((name!=="min"&&name!=="max")||args.length===1)){const arities=aggregate.arities;if(!arities.includes(args.length))throw new JSQLiteError("sqlite",`wrong number of arguments to function ${name}()`,{code:1});if(parts.distinct&&args.length!==1)throw new JSQLiteError("sqlite","DISTINCT aggregates must have exactly one argument",{code:1});return{kind:"aggregate",name,args,collation:args[0]?collation(args[0]):"binary",distinct:parts.distinct,filter:parts.filter,orderBy:parts.orderBy};}const definition=resolveBuiltinFunction(name,args.length);if(parts.filter)throw new JSQLiteError("sqlite","FILTER may not be used with non-aggregate function",{code:1});return{kind:"call",name:definition.name,args}}
  if(sig.startsWith("expr ::= CASE")){
   // parse.y1569-1596 owns X, Y and Z separately; nested ELSE is not Z.
   const operandNode=directReduction(n,'case_operand ::='),elseNode=directReduction(n,'case_else ::='),list=directReduction(n,'case_exprlist ::=');
@@ -2257,6 +2279,8 @@ function expressionFromReduction(n:LemonValue<SqlToken>):Expression{
  throw new JSQLiteError("unsupported","SELECT expression is not implemented",{unsupportedClassification:"temporary"})
 }
 
+ return lower(n);
+}
 export function rejectUnimplementedAggregateSelect(select:SelectNode):void{
  const visit=(node:LemonValue<SqlToken>):boolean=>{
   if(node.kind!=="reduction")return false;
@@ -2264,7 +2288,7 @@ export function rejectUnimplementedAggregateSelect(select:SelectNode):void{
    const token=exprLeaves(node)[0];
    if(token){// Count the call argument list only: FILTER/ORDER/OVER are separate
    // semantic children, not additional min/max arguments (resolve.c).
-   const name=sqliteAsciiFold(token.text),count=aggregateParts(node).args.length;if(aggregateDefinition(name)!==undefined&&(!['min','max'].includes(name)||count===1))return true;}
+   const name=sqliteAsciiFold(token.text),count=functionArgumentNodes(node).length;if(aggregateDefinition(name)!==undefined&&(!['min','max'].includes(name)||count===1))return true;}
   }
   return node.children.some(visit);
  };
@@ -2291,7 +2315,7 @@ export function selectHasAggregate(select:SelectNode):boolean {
    const token=exprLeaves(node)[0];
    if(token){// Count the call argument list only: FILTER/ORDER/OVER are separate
    // semantic children, not additional min/max arguments (resolve.c).
-   const name=sqliteAsciiFold(token.text),count=aggregateParts(node).args.length;if(aggregateDefinition(name)!==undefined&&((name!=="min"&&name!=="max")||count===1))return true;}
+   const name=sqliteAsciiFold(token.text),count=functionArgumentNodes(node).length;if(aggregateDefinition(name)!==undefined&&((name!=="min"&&name!=="max")||count===1))return true;}
   }
   return node.children.some(visit);
  };

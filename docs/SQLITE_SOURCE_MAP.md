@@ -1029,6 +1029,18 @@ error reporting and subtype suppression for `->>`. Existing `jsonLookup` /
 VDBE Function dispatcher, which enforces output size. Tests:
 `json-arrow-path.test.mjs`; [typed pinned oracle and boundaries](research/card-r-b-arrow.md).
 
+Exact `window.c:selectWindowRewriteExprCb` call ownership maps
+`resolve.ts:collectResolvedWindows` call reductions to `window-rewrite.ts` arguments
+and `vdbe.ts:expressionWithTerminals` result-register leaves. Surrounding CASE,
+arithmetic and scalar calls keep shared expression lowering; all calls participate
+in readiness and executable-frame admission. `resolve.c:TK_FUNCTION` classification
+maps to structural `functionArgumentNodes`, not argument code generation;
+`parse.y:filter_over` / `Window.pFilter` map to call-local `functionFilterNode`
+in lowering and linked aggregate binding. Regression: `window-call-identity.test.mjs`
+and `window-call-identity-native.json` (CASE/laziness, modulo, two calls, lag/default
+wrappers, sum/FILTER, NULL/INTEGER/REAL and scalar-FILTER negatives; all fixture
+encodings and reset).
+Revision-bound native comparison and delivery: [[card:card-o-b-a]] status.
 Physical/JSON Window inputs now enter the shared Window rewrite before scalar
 module projection, retaining positioned sourceRow payload and independent rowid.
 Finite typed/full-metadata and lifecycle author evidence, source comparison and

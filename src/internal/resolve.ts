@@ -415,7 +415,7 @@ function resolveAgainstSources(expression:ExprNode,sources:readonly ResolvedSour
    if(over&&firstWindowName({kind:'tokens',tokens:[],reduction:over}))throw new NameResolutionError(`misuse of window function ${firstWindowName({kind:'tokens',tokens:[],reduction:over})}()`);
    if(over)resolveAgainstSources({kind:'tokens',tokens:[],reduction:over},sources,[],false,false,rejectWindowFunctions,selectWindowNames,windowDefinitions,context,resolveNested);
    const argumentsNode=node.children.find(child=>child.kind==='reduction'&&child.signature.startsWith('exprlist ::='));
-   if(argumentsNode&&firstWindowName({kind:'tokens',tokens:[],reduction:argumentsNode}))throw new NameResolutionError(`misuse of window function ${firstWindowName({kind:'tokens',tokens:[],reduction:argumentsNode})}()`);
+   if(argumentsNode&&(over||((!scalarDefinition||exactMinMaxAggregate)&&hasAggregate({kind:'tokens',tokens:[],reduction:node})))&&firstWindowName({kind:'tokens',tokens:[],reduction:argumentsNode}))throw new NameResolutionError(`misuse of window function ${firstWindowName({kind:'tokens',tokens:[],reduction:argumentsNode})}()`);
    if(filter&&firstWindowName({kind:'tokens',tokens:[],reduction:filter}))throw new NameResolutionError(`misuse of window function ${firstWindowName({kind:'tokens',tokens:[],reduction:filter})}()`);
    if(filter)walk(filter);
    if(filter&&!over){const nested=firstAggregateName({kind:'tokens',tokens:[],reduction:filter});if(nested)throw new NameResolutionError(`misuse of aggregate function ${nested}()`);}
@@ -519,7 +519,7 @@ function collectResolvedWindows(select:SelectNode,definitions:readonly ResolvedW
     }
     frame=frameForBuiltin(functionName,frame!);
     if(frame.type==='range'&&(frame.start.expr||frame.end.expr)&&orderBy.length!==1)throw new NameResolutionError('RANGE with offset PRECEDING/FOLLOWING requires one ORDER BY expression');
-    found.push({functionName,argumentCount,owner,filter:filterReduction?Object.freeze({kind:'tokens',tokens:Object.freeze(nodeTokens(filterReduction)),reduction:filterReduction}):null,definitionName,partitionBy,orderBy,orderTerms,frame});
+    found.push({functionName,argumentCount,owner:Object.freeze({kind:'tokens' as const,tokens:Object.freeze(nodeTokens(node)),reduction:node}),filter:filterReduction?Object.freeze({kind:'tokens',tokens:Object.freeze(nodeTokens(filterReduction)),reduction:filterReduction}):null,definitionName,partitionBy,orderBy,orderTerms,frame});
    }
   }
   node.children.forEach(child=>scan(owner,child));

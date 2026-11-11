@@ -98,7 +98,7 @@ function liftExpressions(owners:readonly ExprNode[],select:ResolvedSelect,main:R
   if(nested){const selected=node.children.find(child=>child.kind==="reduction"&&child.signature.startsWith("select ::="));const semantic=selected?.kind==="reduction"?selected.semantic as SelectNode|undefined:undefined;if(semantic){for(const item of [...semantic.result,...semantic.orderBy.map(term=>term.expr),...(semantic.where?[semantic.where]:[])])if(item.reduction)walk(item.reduction,depth+1,item);}return;}
   const name=functionName(node);
   const isWindow=node.children.some(child=>child.kind==="reduction"&&child.signature.startsWith("filter_over ::=")&&child.children.some(part=>part.kind==="reduction"&&part.signature.startsWith("over_clause ::=")));
-  if(isWindow){if(!select.windows.some(window=>window.owner===owner&&window.compatibleGroup===main.compatibleGroup))append(node,"window",depth,false,null);return;}
+  if(isWindow){if(!select.windows.some(window=>window.owner.reduction===node&&window.compatibleGroup===main.compatibleGroup))append(node,"window",depth,false,null);return;}
   if(name&&aggregateNames.has(name)){
    if(depth===0)append(node,"aggregate",depth,false,0);
    else {
