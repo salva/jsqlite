@@ -95,6 +95,8 @@ def setup_limit_selected(files):
 def prerequisite_commands(files, library, work_root):
     """Fixture producers run in dependency order, outside the source tree."""
     commands = []
+    if 'test/conformance/window-call-identity.test.mjs' in files:
+        commands.append(['python3', 'test/conformance/window-call-identity-native.py', str(library)])
     if setup_limit_selected(files):
         commands.append(['python3', 'tools/test/setup-limit-paired.py', str(pathlib.Path.cwd()),
                          str(library), shutil.which('node') or 'node', str(work_root/'setup-limit-paired')])

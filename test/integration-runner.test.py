@@ -2,6 +2,28 @@ import importlib.util, os, pathlib, sys, unittest, signal
 spec=importlib.util.spec_from_file_location('runner','tools/test/integration.py')
 runner=importlib.util.module_from_spec(spec);spec.loader.exec_module(runner)
 class Runner(unittest.TestCase):
+ def test_window_original_native_enrollment_and_failure(self):
+  import tempfile,json
+  from unittest.mock import patch
+  consumer='test/conformance/window-call-identity.test.mjs'
+  library=pathlib.Path('/selected/pinned-library.so')
+  expected=['python3','test/conformance/window-call-identity-native.py',str(library)]
+  self.assertEqual(runner.prerequisite_commands([consumer,consumer],library,pathlib.Path('/purpose')),[expected])
+  self.assertEqual(runner.prerequisite_commands([],library,pathlib.Path('/purpose')),[])
+  with tempfile.TemporaryDirectory(dir=os.environ['SAIVAGE_CARD_WORK_ROOT']) as tmp:
+   root=pathlib.Path(tmp)
+   failure={'classification':'fail','exit':7,'seconds':0,'timeout_scope':None}
+   with patch.object(sys,'argv',['integration.py','--oracle-library',str(library),consumer]), patch.dict(os.environ,{'SAIVAGE_CARD_WORK_ROOT':tmp}), patch.object(runner,'component',return_value=failure) as component, patch.object(runner,'run_batches') as batches:
+    self.assertEqual(runner.main(),1)
+   self.assertEqual(component.call_count,1)
+   self.assertEqual(component.call_args.args[0],expected)
+   self.assertEqual(component.call_args.args[2],180)
+   batches.assert_not_called()
+   report=json.loads((root/'integration-run/manifest.json').read_text())
+   self.assertEqual(report['prerequisites'],[failure])
+   self.assertEqual(report['not_run'],[consumer])
+   self.assertEqual(report['results'],[])
+
  def test_setup_limit_original_pair_cli_controls(self):
   import subprocess,tempfile,json,shutil,copy
   library=os.environ.get('INTEGRATION_TEST_ORACLE')
@@ -498,7 +520,11 @@ class Runner(unittest.TestCase):
             'test/parser/limit-production.test.mjs'}
   self.assertEqual(set(files)&setup_a8,setup_a8)
   current_files=files
-  files=[file for file in files if file not in beta8|beta9|cf06|setup_a8]
+  g24={'test/conformance/retained-constant-composition.test.mjs'}
+  self.assertEqual(set(files)&g24,g24)
+  g25={'test/conformance/window-call-identity.test.mjs'}
+  self.assertEqual(set(files)&g25,g25)
+  files=[file for file in files if file not in beta8|beta9|cf06|setup_a8|g24|g25]
   self.assertEqual(len(files),556)
   prefix_era=[file for file in files if file not in beta7]
   self.assertEqual(len(prefix_era),537)
@@ -521,8 +547,8 @@ class Runner(unittest.TestCase):
   for key in selected:
    self.assertEqual(plan.count(runner.select_fixture_command(key,library,root)),1,key)
   expected=sorted({str(p) for pattern in ('test/conformance/*.test.mjs','test/conformance/run-*-ts.mjs','test/storage/*.test.mjs','test/parser/*.test.mjs') for p in pathlib.Path('.').glob(pattern)})
-  self.assertEqual(sorted(current_files),sorted(files+list(beta8|beta9|cf06|setup_a8)))
-  self.assertEqual(files,[file for file in expected if file not in beta8|beta9|cf06|setup_a8])
+  self.assertEqual(sorted(current_files),sorted(files+list(beta8|beta9|cf06|setup_a8|g24|g25)))
+  self.assertEqual(files,[file for file in expected if file not in beta8|beta9|cf06|setup_a8|g24|g25])
 
  def test_inventory_rejects_equal_cardinality_substitution(self):
   from unittest.mock import patch
