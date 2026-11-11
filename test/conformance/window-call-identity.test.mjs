@@ -43,7 +43,7 @@ test('exact Window call terminals preserve surrounding expressions and argument 
       if(cycle)statement.reset();const actual=[];
       while(await statement.step()==='row')actual.push(Array.from({length:statement.columnCount},(_,i)=>{
        const type=statement.columnType(i),value=statement.column(i);
-       return {type,value:type==='integer'||type==='real'?String(value):value};
+       return {type,value:type==='integer'||type==='real'?String(value):type==='blob'?Array.from(value,b=>b.toString(16).padStart(2,'0')).join(''):value};
       }));
       assert.deepEqual(actual,rows,`${encoding}: ${sql}`);
      }

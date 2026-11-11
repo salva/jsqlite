@@ -19,10 +19,20 @@ Support rows describe source kind, destination, clauses and restrictions, not SQ
 whitelists. Experimental paths cannot publish known wrong results: reject the
 implicated semantic/input class before affected output while repair proceeds.
 Ordinary CTE reporting is mandatory core. Lifecycle, typing, encodings/legal pages,
-ownership and control/error order remain binding. G23 and pending A1/A6 evidence
-do not approve the separate author window candidate or complete SELECT migration.
+ownership and control/error order remain binding. Current integrated G26 includes
+bounded A1/A6 and independently reviewed A7 repairs, not complete SELECT migration
+or retroactive approval of the separate earlier author window output.
 Compound materialization work/error-order concerns remain tracked, not waived as
 architecture debt.
+
+The owner-adopted [frozen SQLF correctness packet](research/sqlf-intake.md) is
+mandatory pre-1.0 bounded triage/reduction and confirmed-defect repair work.
+Its complete ID→disposition/owner/evidence map preserves historical363eaa findings
+without asserting current defects or shared root causes. Reconcile existing fixes
+on authenticated current source against the qualified pin; retain explicit
+false-positive/profile/nondeterminism/resource/exclusion rationale. Discovery bag
+matches are not order/full-metadata or release evidence. Do not restart search or
+require whole-corpus research before bounded semantic-owner repairs.
 
 SELECT LIMIT/OFFSET expression roles come from the exact generated `limit_opt`
 production (`parse.y:967-973`), not punctuation in expression descendants. Only
@@ -166,8 +176,13 @@ FILTER extraction and linked aggregate binding follow only that call's direct
 `filter_over` child (`parse.y:2083–2097`), never a descendant scalar argument.
 Finite regression: `test/conformance/window-call-identity.test.mjs` and its compact
 public-C native observations cover lag/default wrappers, filtered sums, NULL/REAL,
-lazy CASE, reset and genuine scalar-FILTER rejection in all three encodings;
-G24 comparison and candidate evidence are in [[card:card-o-b-a]] status. No stale physical cursor reads survive inside
+lazy CASE and genuine scalar-FILTER rejection. Both native and public paths execute
+the finite corpus three times with two resets on each of the three encoding fixtures;
+TEXT includes non-ASCII/empty values and BLOB expectations retain exact bytes,
+including zero bytes and empty payloads, in enclosing CASE and lag/default controls.
+This is finite typed-result/reset evidence, not exhaustive Window or accessor parity.
+Current coverage delivery: [[card:card-w]] status; earlier G24 comparison and
+candidate evidence are in [[card:card-o-b-a]] status. No stale physical cursor reads survive inside
 those trees. Paired `select-review32-boundaries{,-native}` controls cover mixed
 NULL/REAL/TEXT/BLOB payload ordering and repeated/empty scalar/EXISTS/IN readers.
 Grouped JSON `sum(atom)` returns type label `text` and REAL0.0 for nonnumeric text;

@@ -16,6 +16,16 @@ records this documentation candidate's checks and integration boundary. Historic
 the objective is JSQLite **1.0**, not indefinite beta. Policy approval is not
 candidate qualification.
 
+The owner also adopted the frozen SQL correctness packet as mandatory pre-1.0
+work: [SQLF intake and complete disposition map](research/sqlf-intake.md).
+Bounded current-candidate triage/reduction must account for all358 automatic
+symptom groups and the initial/manual witnesses; these are not358 proven bugs.
+Confirmed in-scope discrepancies/regressions require correction and faithful
+regressions before1.0. False-positive, profile, nondeterminism, resource and
+genuine-exclusion dispositions need explicit evidence. This adds neither a
+campaign restart nor a corpus-wide research prerequisite before useful repairs,
+and preserves all existing submitted-issue and R1–R7 obligations.
+
 Mandatory useful core comprises catalog browsing, application reporting **with
 ordinary CTEs**, and inspection/interchange, each with small and larger bounded
 workloads. All encodings, legal page sizes, API/control guarantees and the broad

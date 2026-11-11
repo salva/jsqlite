@@ -1038,9 +1038,12 @@ maps to structural `functionArgumentNodes`, not argument code generation;
 `parse.y:filter_over` / `Window.pFilter` map to call-local `functionFilterNode`
 in lowering and linked aggregate binding. Regression: `window-call-identity.test.mjs`
 and `window-call-identity-native.json` (CASE/laziness, modulo, two calls, lag/default
-wrappers, sum/FILTER, NULL/INTEGER/REAL and scalar-FILTER negatives; all fixture
-encodings and reset).
-Revision-bound native comparison and delivery: [[card:card-o-b-a]] status.
+wrappers, sum/FILTER, NULL/INTEGER/REAL, non-ASCII/empty TEXT and exact empty/zero-byte
+BLOBs, plus scalar-FILTER negatives). `window-call-identity-native.py` validates
+three executions/two resets per query on every encoding fixture through the pinned
+public C API; the public consumer asserts the same typed rows and five-field metadata.
+Finite coverage extension: [[card:card-w]] status; revision-bound original native
+comparison and delivery: [[card:card-o-b-a]] status.
 Physical/JSON Window inputs now enter the shared Window rewrite before scalar
 module projection, retaining positioned sourceRow payload and independent rowid.
 Finite typed/full-metadata and lifecycle author evidence, source comparison and

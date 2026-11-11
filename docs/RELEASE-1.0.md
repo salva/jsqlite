@@ -41,10 +41,12 @@ Primary finding inputs (revision-bound, not current failure assertions):
 
 | Identity / evidence | Current value and applicability |
 |---|---|
-| Accepted bounded baseline | G23 `38aa53d7ea8aabdd22b1e5550ac3e3ca1a5867bb`, tree `2fbb3e2f11564e60126f3a714324ba451319483a`; [G23](record:///status.md?card=card-g&v=23), root [status51](record:///status.md?card=project&v=51). Not 1.0 acceptance. |
+| Current integrated intake base | G26 `c2ac11587741ea12afb234f4f3bb14e65b45e3ca`, tree `a339e825fc31aa2762a023dd80fe2476c8dc0ae0`; [G26](record:///status.md?card=card-g&v=26). 5516-member manifest SHA256 `5303e51af1e60bbbd7a446490e478bdc787c4e7ea1aa1916f352053ffde67062`. Authenticated intake base, not final qualification. The current integration additionally adopts O15/c45-approved W301 coverage and U5 SQLF documentation; exact combined identity is in [[card:card-g]] status. |
+| Historical accepted baseline | G23 `38aa53d7ea8aabdd22b1e5550ac3e3ca1a5867bb`, tree `2fbb3e2f11564e60126f3a714324ba451319483a`; [G23](record:///status.md?card=card-g&v=23), root [status51](record:///status.md?card=project&v=51). Not 1.0 acceptance. |
 | Complete source manifest | 5508 members, SHA256 `41241208c4ce31b43c54856827ab769dfd782edf5a1d0109fbd059863a3e05db`; `work:///cards/card-g/t69-integration/source-manifest.json`. |
 | Historical G23 tarball | SHA256 `51f87443ef339a6157e72064ef902790813a477036c6c45b56c18e6f45b94c06`, 627801 bytes, 120 members/59 modules; attributed root/W/V evidence, not newly built here or final 1.0 bytes. |
-| Pending A1/A6 repair | T70/Review51 finite eight-path candidate `9feddb2248e9207f40c211f959240fe7c343c9a4`, tree `9860dc835b563b9f2a5375bb81a733f4d31e374e`. Review51 approval is bounded; **pending G integration and combined validation**, not current G23 behavior. Patch SHA256 `6b65caa7f8a7d2977f7f2278cc32b283817d580e0bbb36201071ce927edeca85`; full 5511-member postmanifest `0fb6a91c03102726c16b9fe69d64fd64311f4b10a5902b8289c7ed72bab33bc2`. Local archive enrollment does not preserve G23 Git ancestry. See [T70](record:///status.md?card=card-t&v=70). |
+| Incorporated A1/A6 repair; historical author identity | G24 incorporated Review51's finite repair; combined final release gates remain open. Original T70/Review51 candidate `9feddb2248e9207f40c211f959240fe7c343c9a4`, tree `9860dc835b563b9f2a5375bb81a733f4d31e374e`; patch SHA256 `6b65caa7f8a7d2977f7f2278cc32b283817d580e0bbb36201071ce927edeca85`, 5511-member postmanifest `0fb6a91c03102726c16b9fe69d64fd64311f4b10a5902b8289c7ed72bab33bc2`. Original archive enrollment did not preserve G23 Git ancestry. [T70](record:///status.md?card=card-t&v=70). |
+| Incorporated independent O A7 repair | G25 `d1109ac0f6e3281ec521f7a5bc9be3bf8a0744e8`, tree `461cc0d4352cee07191818ec43224c1353d91318`, equals accepted O tree. G26 adds reviewed two-path native-prerequisite enrollment, not runtime delta. [G26](record:///status.md?card=card-g&v=26) retains exact finite evidence and gaps; not A2/A11 or SQLF closure. |
 | Separate window author effects | `/work/jsqlite2/g23-window-repair`, d234–236 author evidence only; no adoption/integration/independent approval. Do not stack it with the A1/A6 or documentation patches. Root resolves ownership through T/O. |
 | Pinned oracle/source | SQLite 3.53.4, API3053004/archive3530400; SourceID `2026-07-24 19:02:57 bf7c7f30031888f4e796e429ab3978879485813aaca6f641c7b33e4e09459bcc`; [manifest](../reference/sqlite/manifest.json). Archive SHA256 `d18fa15aec74d8c17e1463f861095adc01b5ad190256acb4f91d22f0368d232b`. W reused native library SHA256 `0d9bd04d435fc9eb0e382e0365e8a1cd944c704d835de681ed9bd18b802c0223`; not a new build/authentication here. Record actual options/profile with final expectations. |
 | Final 1.0 source/tree, lock/toolchain | **NOT FROZEN**. G freezes combined source; W/V record lock digest, Node/TypeScript/browser/OS/tool versions and build options. |
@@ -62,11 +64,11 @@ unknown and require honest admission boundaries, not a blanket compatibility cla
 | Source → consumer/destination | Clauses/functions and boundary | Implementation/evidence now | Proposed 1.0 treatment / necessary evidence |
 |---|---|---|---|
 | Immutable physical rowid tables/indexes → ordinary SELECT/result/sorter | Parameters, filters, deterministic ORDER/LIMIT, joins/LEFT, grouping/HAVING, correlated EXISTS within represented shared owners | Available bounded routes; [API](api.md)/source map, not universal cross-product | Stable mandatory core after catalog/report native, metadata, lifecycle, indexed/scan and budget cases pass; A8/A9/A15/A16/A18–20 applicability still tracked below. |
-| Ordinary report CTEs / retained producers → ordinary WHERE/join/sort/final delivery | MATERIALIZED fence/Once/OpenDup; independent readers, affinity/collation, ON vs WHERE, ORDER before final LIMIT | Available bounded producers; A1/A6 candidate shared consumer enrollment, not integrated | Stable **required report slice** after repair/combined tests. Cannot remove ordinary report CTEs to pass; other unsupported shapes remain explicit, not known wrong outputs. |
+| Ordinary report CTEs / retained producers → ordinary WHERE/join/sort/final delivery | MATERIALIZED fence/Once/OpenDup; independent readers, affinity/collation, ON vs WHERE, ORDER before final LIMIT | Available bounded producers; A1/A6 shared consumer enrollment incorporated via G24, final qualification open | Stable **required report slice** after repair/combined tests. Cannot remove ordinary report CTEs to pass; other unsupported shapes remain explicit, not known wrong outputs. |
 | `sqlite_schema`/`sqlite_master`, supported metadata modules → inspection/report SELECT | Five catalog columns, physical rowid/NULL SQL, declared hidden fields; bounded module mixtures | Available bounded catalog/module consumers | Stable inspection slice after actual workload; not host graph-registration APIs, trigger execution, or general virtual-table support. |
 | WITHOUT ROWID / generated / STRICT → inspection and represented physical consumers | Composite PK layout, generated ownership and metadata/type rules; overflow TEXT/BLOB | Available bounded routes, broader joins/plans not universal | Stable mandatory inspection cases; unsupported advanced layouts explicit; all encodings/legal page boundaries retained. |
 | Compound arms → Result/Mem/Exists/derived destinations | ALL vs ordered/set merge, leftmost metadata and arm-local production; expanded widths and key identity | Available bounded paths, CF03/A9/A10 and caller migration outstanding | Stable only frozen required combinations after corrections; advanced rows experimental or temporary unsupported with tested structural gates. |
-| Window producers → direct/retained/nested consumers | Exact call identity, key identity/frame schedules, aggregate-before-window ordering | Available bounded direct routes; A2/A7/A11 and ownership concerns open; separate author candidate unapproved | Advanced experimental/temporary unsupported until corrected and qualified; promoted analytics need finite native/resource workload. No experimental known-wrong-result exception. |
+| Window producers → direct/retained/nested consumers | Exact call identity, key identity/frame schedules, aggregate-before-window ordering | Available bounded routes; A7 incorporated via G25; A2/A11 and broader ownership concerns open; earlier separate author output remains unadopted | Advanced experimental/temporary unsupported until corrected and qualified; promoted analytics need finite native/resource workload. No experimental known-wrong-result exception. |
 | Recursive CTE Queue/Current → setup/step/outer destinations | History/priority, body vs outer limits, ordinary SELECT setup/step enrollment | Bounded A4 setup accepted; CF04 STEP/outer integration remains | Advanced experimental/temporary unsupported boundaries pending required submitted correction; keep genuine queue algorithm, not generic materialization replacement. |
 | JSON/module/derived/aggregate sources → enclosing expression/AggInfo consumers | Lexical identity, source-position enrollment, retained expression locations | Available bounded combinations; CF05/06 migration/caller evidence incomplete | Freeze only source-backed rows. Other combinations remain explicit; source-based owner corrections before submitted-issue closure. |
 | HTTP URL → immutable database / API statement lifecycle | Identity/gzip, decoded caps, early teardown, pre-abort/deadline, BUSY/reset/finalize, private/work/row caps | Available controls, A12–15/A21 candidate applicability unclosed | Stable mandatory acquisition/control contract after R3/R4; labels cannot waive cleanup or error-before-publication. |
@@ -87,13 +89,13 @@ because a newer commit exists.
 
 | ID | Submitted concern / current disposition | Existing owner route; remaining evidence |
 |---|---|---|
-| A1 | CTE joins/affinity/collation: G23 reproduced; bounded Review51 repair pending integration | T/N (+J), G/W: integrate exact candidate; native witnesses/nearby LEFT/ON/WHERE/affinity/metadata/reset and combined seams. |
+| A1 | CTE joins/affinity/collation: G23 reproduced; bounded Review51 repair incorporated via G24 | T/N (+J), G/W: preserve finite native witnesses/LEFT/ON/WHERE/affinity/metadata/reset evidence in G26; final combined/release and SQLF applicability remain open. |
 | A2 | Nested scalar/EXISTS/IN windows: admission/owner inconsistency | O/T: reconcile both paths; source-owned correction and phase/type controls, not invariant leakage. Separate author candidate not approval. |
 | A3 | Competing function/aggregate classifiers: proven disagreement, **no bad-output witness** | T/P/O: reconcile semantic ownership with controls; no invented functional failure or mandatory unrelated global rewrite. |
 | A4 | Recursive setup GROUP/HAVING: bounded G23 accepted fix, not STEP closure | N/T: preserve positive/false HAVING/Queue native controls; carry applicability into combined candidate. |
 | A5 | Map/decline-after-builder-mutation risk and misleading error; **no proven polluted successful bytecode** | T and affected owners: source/caller map and decline/publication controls at touched paths. Actual concerns require correction, not speculative bug claim. |
-| A6 | Retained ORDER/LIMIT before sort: G23 reproduced, Review51 repair pending integration | T/N (+J), G/W: separate A6 witnesses despite shared A1 implementation; sort directions/ties/negative/zero bounds and early-error controls. |
-| A7 | Window call identity replaced by enclosing expression: wrong types/values still reproduced on A1/A6 candidate | O/T: exact-call owner and consumers; independent review of any legitimate combined repair. d author effects not accepted. |
+| A6 | Retained ORDER/LIMIT before sort: G23 reproduced; Review51 repair incorporated via G24 | T/N (+J), G/W: retain separate A6 witnesses despite shared A1 implementation; sort/tie/negative/zero/early-error controls and final combined applicability. |
+| A7 | Window enclosing-expression call replacement: independently reviewed O repair incorporated via G25, exact call/FILTER ownership retained | O/T: G26 enrolls the original native14 UTF8/single-execution/INTEGER-REAL-NULL producer; original public tests cover all encodings/reset. O15/c45-approved W301 extends native/public coverage to18 queries ×3 encodings ×3 executions, TEXT/BLOB and six native prepare negatives; preserve A2/A11/combined qualification gaps. Earlier T-d author output was not independently accepted by this incorporation. |
 | A8 | Nested comma LIMIT role: bounded G23 accepted production fix | E/T: exact Lemon production, both forms/nested commas/zero-laziness; native metadata/finalize parity still not established by root51 evidence. |
 | A9 | Pre-expansion width, **two sites**: named CTE and unordered UNION ALL | N and J/T: reconcile each separately on candidate, star/named width and error controls; one correction does not close both. |
 | A10 | Qualified compound ORDER identity, older363eaa snapshot | J/T: current reproduction/source disposition plus named-vs-positional controls, typed order/LIMIT. |
@@ -115,6 +117,34 @@ because a newer commit exists.
 | CF05 | Partial lexical preparation/retained expression consumption, **not blanket missing deep correlation** | T/N/J: NameContext/With identity and enclosing consumers, shared producer enrollment; preserve existing working deep references; expression-owned WITH and retained boundaries need exact disposition. |
 | CF06 | AggInfo module-position/count source enrollment | T/R/M: source-position/input/group contract through actual JSON/metadata/derived consumers; existing bounded fixes not generic completion. |
 | ALG/OWN | Submitted simplification/semantic-owner/algorithm concerns in translation-first and quality reports; compound materialization rationale | T and original semantic owners, root coordinates S/J/N/O as affected: reconcile submitted sections against current source/callers; retire superseded shape dispatch/walkers/manual relocation where replacement lands. Missing machinery is not platform necessity. Keep genuine upstream dispatch/queue/merge and legitimate representation adaptations; no metric quota/global rewrite. Record per-concern repair, duplicate, or candidate-bound legitimate-adaptation rationale. |
+
+## Frozen SQL correctness packet (mandatory pre-1.0)
+
+Owner adoption adds the frozen stopped SQLancer packet without replacing any
+A1–A21, CF01–06, algorithm/ownership or R1–R7 obligation. The
+[SQLF intake](research/sqlf-intake.md) binds exact inputs, practical first bounded
+semantic-owner groups and the complete [361-row disposition map](research/sqlf-dispositions.tsv):
+all358 automatic groups plus INITIAL-001/manual hex/vector witnesses. All are
+OPEN for current-candidate adjudication, not358 proven independent defects.
+
+Existing semantic owners triage/reduce against authenticated current integrated
+source, relevant accepted fixes and a qualified pinned3.53.4 oracle. Confirmed
+in-scope discrepancies/regressions require source-owned corrections and faithful
+regressions before1.0. Already-fixed/duplicate, false-positive, build/profile,
+nondeterministic, resource-limit and genuine-exclusion dispositions need explicit
+candidate-bound evidence and rationale. Preserve original IDs/inputs when splitting
+or merging causes; shared error text alone proves neither duplicate nor root cause.
+
+Historical snapshot363eaa is not G26. Discovery compares typed bags and column
+names, not order/full metadata; process failures may include adapter cleanup or
+unhandled errors. The stopped88-batch receipt has an incomplete final report,
+not successful final coverage. No campaign restart, implementation/probes by this
+docs delivery, new blanket research gate or compatibility credit is authorized.
+R1 tracks every ID's disposition; R2 requires independent typed/native/error/
+metadata/encoding regressions for confirmed corrections; R4/R7 retain actual
+resource, adapter and incomplete-run accounting. First useful bounded slices may
+proceed before whole-register research is complete. Details and provenance remain
+in the intake, not duplicated as a run diary here.
 
 ## Submitted algorithm/ownership subregister
 

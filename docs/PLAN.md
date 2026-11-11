@@ -43,7 +43,12 @@ and the [release ledger/support matrix](RELEASE-1.0.md). Do not restart accepted
 bounded work or turn historical beta sequencing into another terminal gate.
 
 1. Existing semantic owners reconcile/correct the finite submitted A1–A21,
-   CF01–CF06 and algorithm/ownership inventory. Preserve qualifications, failures
+   CF01–CF06, algorithm/ownership inventory and owner-adopted
+   [frozen SQLF packet](research/sqlf-intake.md). Triage/reduce SQLF candidates
+   in bounded semantic-owner slices against current integrated source and the
+   qualified pinned oracle; fix confirmed applicable defects before1.0 and
+   retain explicit non-defect dispositions. No campaign restart or all-corpus
+   research prerequisite. Preserve qualifications, failures
    and candidate identities. Guards are interim, not closure of applicable issues.
    Independently reviewed finite repairs integrate through G.
 2. Freeze structural support rows, small/larger catalog/report/inspection cases,
@@ -54,9 +59,10 @@ bounded work or turn historical beta sequencing into another terminal gate.
    acceptance and root readiness identify exact scope/residuals; publication remains
    separately controlled. Broad read-only translation continues after 1.0.
 
-G23 is accepted bounded integration, **not** a 1.0 pass. The A1/A6 Review51 candidate
-awaits integration; the separate author window candidate is not adopted. Exact
-identities and outstanding obligations are in the ledger.
+G26 is accepted bounded integration, **not** a 1.0 pass. G24 A1/A6 and independently
+reviewed G25 A7 are incorporated; this does not adopt the earlier separate author
+window output or close the SQLF packet. Exact identities, current applicability
+gaps and outstanding obligations are in the ledger and linked intake evidence.
 
 ## Continuing functional prioritization
 

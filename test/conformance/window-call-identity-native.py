@@ -16,6 +16,9 @@ signatures = {
     'open_v2': ([C.c_char_p, C.POINTER(P), C.c_int, C.c_char_p], C.c_int),
     'prepare_v2': ([P, C.c_char_p, C.c_int, C.POINTER(P), P], C.c_int),
     'step': ([P], C.c_int), 'finalize': ([P], C.c_int), 'close': ([P], C.c_int),
+    'reset': ([P], C.c_int),
+    'column_text': ([P, C.c_int], P), 'column_blob': ([P, C.c_int], P),
+    'column_bytes': ([P, C.c_int], C.c_int),
     'column_count': ([P], C.c_int), 'column_type': ([P, C.c_int], C.c_int),
     'column_int64': ([P, C.c_int], C.c_longlong),
     'column_double': ([P, C.c_int], C.c_double),
@@ -29,7 +32,9 @@ for name, (args, result) in signatures.items():
 assert lib.sqlite3_sourceid().decode() == json.loads((root / 'reference/sqlite/manifest.json').read_text())['sqliteSourceId']
 generation = json.loads((root / 'test/fixtures/CURRENT.json').read_text())['generationId']
 db = P()
-assert lib.sqlite3_open_v2(str(root / f'test/fixtures/generations/{generation}/generated/subquery-utf8.db').encode(), C.byref(db), 1, None) == 0
+encoding = sys.argv[2] if len(sys.argv) > 2 else 'utf8'
+assert encoding in ('utf8', 'utf16le', 'utf16be')
+assert lib.sqlite3_open_v2(str(root / f'test/fixtures/generations/{generation}/generated/subquery-{encoding}.db').encode(), C.byref(db), 1, None) == 0
 out = []
 try:
     for case in json.loads(golden.read_text()):
@@ -43,24 +48,34 @@ try:
                     value = getattr(lib, 'sqlite3_column_' + suffix)(stmt, i)
                     item[key] = value.decode() if value else None
                 metadata.append(item)
-            rows = []
-            while True:
-                rc = lib.sqlite3_step(stmt)
-                if rc == 101:
-                    break
-                assert rc == 100
-                row = []
-                for i in range(lib.sqlite3_column_count(stmt)):
-                    kind = lib.sqlite3_column_type(stmt, i)
-                    if kind == 1:
-                        value = {'type': 'integer', 'value': str(lib.sqlite3_column_int64(stmt, i))}
-                    elif kind == 2:
-                        value = {'type': 'real', 'value': format(lib.sqlite3_column_double(stmt, i), '.17g')}
-                    else:
-                        assert kind == 5, 'This finite corpus has INTEGER/REAL/NULL outputs only'
-                        value = {'type': 'null', 'value': None}
-                    row.append(value)
-                rows.append(row)
+            for cycle in range(3):
+                if cycle:
+                    assert lib.sqlite3_reset(stmt) == 0
+                rows = []
+                while True:
+                    rc = lib.sqlite3_step(stmt)
+                    if rc == 101:
+                        break
+                    assert rc == 100
+                    row = []
+                    for i in range(lib.sqlite3_column_count(stmt)):
+                        kind = lib.sqlite3_column_type(stmt, i)
+                        if kind == 1:
+                            value = {'type': 'integer', 'value': str(lib.sqlite3_column_int64(stmt, i))}
+                        elif kind == 2:
+                            value = {'type': 'real', 'value': format(lib.sqlite3_column_double(stmt, i), '.17g')}
+                        elif kind in (3, 4):
+                            pointer = (lib.sqlite3_column_text if kind == 3 else lib.sqlite3_column_blob)(stmt, i)
+                            size = lib.sqlite3_column_bytes(stmt, i)
+                            data = C.string_at(pointer, size) if size else b''
+                            value = {'type': 'text' if kind == 3 else 'blob',
+                                     'value': data.decode('utf-8') if kind == 3 else data.hex()}
+                        else:
+                            assert kind == 5
+                            value = {'type': 'null', 'value': None}
+                        row.append(value)
+                    rows.append(row)
+                assert rows == case['rows'], f'{encoding} cycle {cycle}: {case["sql"]}'
             out.append({'sql': case['sql'], 'metadata': metadata, 'rows': rows})
         finally:
             if stmt:
@@ -76,4 +91,11 @@ try:
 finally:
     assert lib.sqlite3_close(db) == 0
 assert out == json.loads(golden.read_text()), 'Native observations changed'
-print(f'Pinned SourceID; {len(out)} exact golden queries and 2 atomic negative controls matched')
+print(f'Pinned SourceID; {encoding}: {len(out)} exact golden queries x 3 executions and 2 atomic negative controls matched')
+
+# The existing enrolled command validates every native fixture, bounded by the
+# runner's prerequisite watchdog; no native runtime is shipped to consumers.
+if len(sys.argv) == 2:
+    import subprocess
+    for other in ('utf16le', 'utf16be'):
+        subprocess.run([sys.executable, '-I', '-B', __file__, sys.argv[1], other], check=True, timeout=50)
