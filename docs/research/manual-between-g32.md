@@ -1,5 +1,19 @@
 # MANUAL-VECTOR / SQLF-0002: G32 NOT BETWEEN research
 
+## Accepted bounded classification
+
+**Supported**, as assessed in `record:///status.md?card=card-i-a&v=26`:
+the original MANUAL-VECTOR witness is an in-scope G32 rejection, with a
+source-owned BETWEEN saved-left lowering correction required. This report
+retains that classification; it does not promote it to policy, implementation
+approval, SQLF closure, or parent/project acceptance.
+
+Assessment authenticated the own clone's exact HEAD/tree and empty tracked/index
+diffs and inspected compact outcomes (process `proc-8870631a5366`, exit0).
+Purpose-owned untracked runners/fixtures remain, so this is not exhaustive
+environment authentication. Reporting reuses the accepted runtime captures;
+no new native build or public rerun is claimed here.
+
 ## Result and provenance
 
 **Confirmed in-scope rejection on exact G32**, not disposed of by the old vector
