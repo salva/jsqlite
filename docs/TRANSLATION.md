@@ -116,7 +116,16 @@ tail and proceeds to the next batch; any failure, timeout, unrun file or input
 drift makes the invocation fail. These are runner limits, not acceptable SQL
 latency or permission to weaken resource/abort assertions. Historical 30-second
 and 60-second failures retain their original status. Controls: `test/integration-runner.test.py`;
-current integration evidence: [[card:card-w]]. Selected-IN, retained-group and
+current integration evidence: [[card:card-w]]. Default discovery includes nested
+row-vector tests as well as top-level conformance/storage/parser/schema tests.
+Selecting a vector consumer regenerates its native corpus and fixtures in a
+fresh invocation-owned capture root, compares typed outcomes and fixture hashes
+to the retained corpus, and inventories mandatory generated outputs. The native
+receipt retains both current and historical packed-error library provenance;
+only that library hash is excluded from semantic equality, not query or fixture
+hashes. Missing mandatory output prevents consumers; deletion or mutation after
+preparation fails integrity checking. Controls: `test/integration-vector-enrollment.test.py`.
+Selected-IN, retained-group and
 retained-derived consumers have exact producer/environment ownership in the
 runner's fixture table. The runner authenticates the pinned native version and
 SourceID before these producers create outputs, prepares each selected producer

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Development-only bounded integration runner. A watchdog is failure, not credit."""
-import argparse, hashlib, json, os, pathlib, signal, subprocess, time, shutil
+import argparse, hashlib, json, os, pathlib, signal, subprocess, time, shutil, sys
 
 EXPRESSION_PAIRS = ('select-collate-scalar-width', 'function-descriptor-resolution',
                     'function-registration-boundaries')
@@ -95,6 +95,9 @@ def setup_limit_selected(files):
 def prerequisite_commands(files, library, work_root):
     """Fixture producers run in dependency order, outside the source tree."""
     commands = []
+    if vector_selected(files):
+        commands.append(['python3', 'tools/test/row-vector-native.py',
+                         str(library), str(work_root/'row-vector-native')])
     if 'test/schema/index-term-semantics.test.mjs' in files:
         commands.append(['python3', '-c',
             "import os,runpy,sys; os.environ['INDEX_ORACLE']=sys.argv[1]; "
@@ -319,6 +322,10 @@ def require_source_root():
         raise SystemExit('integration requires its own Git source root (no ancestor discovery)')
 
 
+def vector_selected(files):
+    return any(f.startswith('test/conformance/row-vector/') for f in files)
+
+
 def generated_inventory(files, work_root, require_captures=False):
     """Re-scan owned fixture roots, never unrelated work logs/tooling.
 
@@ -374,6 +381,17 @@ def generated_inventory(files, work_root, require_captures=False):
                     if f'column-default{mode}.test.mjs' in names]
     paths = {path for directory in directories
              for path in (work_root/directory).rglob('*') if path.is_file()}
+    if vector_selected(files):
+        # Exact mandatory outputs, not an optional directory glob. Final absence
+        # remains observable drift; initial absence prevents consumer execution.
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('vector_native', 'tools/test/row-vector-native.py')
+        vector = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(vector)
+        for name in vector.OUTPUTS:
+            path = work_root/'row-vector-native'/name
+            if require_captures or path.is_file():
+                paths.add(path)
     for consumer, capture in (
         ('signed-hex', 'signed-hex-native.json'),
         ('linked-values', 'linked-values-native.json'),
@@ -403,7 +421,8 @@ def generated_inventory(files, work_root, require_captures=False):
 
 def discover_files(root):
     return sorted({str(f.relative_to(root)) for pattern in (
-        'test/conformance/*.test.mjs', 'test/conformance/run-*-ts.mjs',
+        'test/conformance/*.test.mjs', 'test/conformance/row-vector/*.test.mjs',
+        'test/conformance/run-*-ts.mjs',
         'test/storage/*.test.mjs', 'test/parser/*.test.mjs',
         'test/schema/*.test.mjs') for f in root.glob(pattern)})
 
@@ -574,7 +593,14 @@ def main():
             report['prerequisites'].append(result); save()
             if result['classification'] != 'completed':
                 report['not_run'] = files; save(); return 1
-        report['generated_inputs'] = generated_inventory(files, work_root, require_captures=True)
+        try:
+            report['generated_inputs'] = generated_inventory(files, work_root, require_captures=True)
+        except FileNotFoundError as error:
+            print(str(error), file=sys.stderr)
+            report['missing_generated_input'] = str(error.filename)
+            report['not_run'] = files
+            save()
+            return 1
         save()
     # Emit once sequentially before concurrent demo units launch a browser.
     # Direct units use the same owner; installed-demo roots are never rebuilt.
