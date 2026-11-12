@@ -95,6 +95,16 @@ def setup_limit_selected(files):
 def prerequisite_commands(files, library, work_root):
     """Fixture producers run in dependency order, outside the source tree."""
     commands = []
+    if 'test/conformance/linked-values.test.mjs' in files:
+        commands.append(['python3', '-c',
+            "import json,pathlib,subprocess,sys; "
+            "r=subprocess.run([sys.executable,'-I','-B','test/conformance/capture-linked-values.py',sys.argv[1]],capture_output=True); "
+            "sys.stderr.buffer.write(r.stderr); r.check_returncode(); "
+            "pathlib.Path(sys.argv[2]).write_bytes(r.stdout); "
+            "assert json.loads(r.stdout)==json.loads(pathlib.Path('docs/research/linked-values-native.json').read_text()),'linked VALUES native golden mismatch'",
+            str(library), str(work_root/'linked-values-native.json')])
+    if 'test/conformance/window-ownership.test.mjs' in files:
+        commands.append(['python3', 'test/conformance/window-ownership-native.py', str(library)])
     if 'test/conformance/window-call-identity.test.mjs' in files:
         commands.append(['python3', 'test/conformance/window-call-identity-native.py', str(library)])
     if setup_limit_selected(files):
@@ -347,6 +357,7 @@ def generated_inventory(files, work_root, require_captures=False):
     paths = {path for directory in directories
              for path in (work_root/directory).rglob('*') if path.is_file()}
     for consumer, capture in (
+        ('linked-values', 'linked-values-native.json'),
         ('joined-order-boundary', 'joined-order-boundary-native.json'),
         ('beta6-aggregate-subquery-destination', 'beta6-destination-native.json'),
         ('metadata-index-production', 'metadata-index-native.json'),

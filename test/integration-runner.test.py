@@ -524,7 +524,10 @@ class Runner(unittest.TestCase):
   self.assertEqual(set(files)&g24,g24)
   g25={'test/conformance/window-call-identity.test.mjs'}
   self.assertEqual(set(files)&g25,g25)
-  files=[file for file in files if file not in beta8|beta9|cf06|setup_a8|g24|g25]
+  g28={'test/conformance/linked-values.test.mjs',
+       'test/conformance/window-ownership.test.mjs'}
+  self.assertEqual(set(files)&g28,g28)
+  files=[file for file in files if file not in beta8|beta9|cf06|setup_a8|g24|g25|g28]
   self.assertEqual(len(files),556)
   prefix_era=[file for file in files if file not in beta7]
   self.assertEqual(len(prefix_era),537)
@@ -547,8 +550,8 @@ class Runner(unittest.TestCase):
   for key in selected:
    self.assertEqual(plan.count(runner.select_fixture_command(key,library,root)),1,key)
   expected=sorted({str(p) for pattern in ('test/conformance/*.test.mjs','test/conformance/run-*-ts.mjs','test/storage/*.test.mjs','test/parser/*.test.mjs') for p in pathlib.Path('.').glob(pattern)})
-  self.assertEqual(sorted(current_files),sorted(files+list(beta8|beta9|cf06|setup_a8|g24|g25)))
-  self.assertEqual(files,[file for file in expected if file not in beta8|beta9|cf06|setup_a8|g24|g25])
+  self.assertEqual(sorted(current_files),sorted(files+list(beta8|beta9|cf06|setup_a8|g24|g25|g28)))
+  self.assertEqual(files,[file for file in expected if file not in beta8|beta9|cf06|setup_a8|g24|g25|g28])
 
  def test_inventory_rejects_equal_cardinality_substitution(self):
   from unittest.mock import patch
