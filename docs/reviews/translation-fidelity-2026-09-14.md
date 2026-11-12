@@ -1,3 +1,11 @@
+G30 WhereLevel baseline reconciliation is independently accepted for the finite
+`codeInteger` negFlag emission delta ([immediate-owner review8](record:///review.md?card=card-s-b&v=8));
+[source-derived migration and sensitivity](../research/where-level-g30.md)
+retain complete program equality. The separate schema-init annotation/NEEDCOLL
+correction is accepted in [E Review35](record:///review.md?card=card-e&v=35).
+Neither finite acceptance greens original W311 full581 RED578/3 or closes
+SQLF-0003/0010, broader audit findings or whole-goal acceptance.
+
 The nested WITH VALUES witnesses are now author-green: the scalar caller enters
 the existing retained VALUES coroutine producer instead of scanning a transient
 Table as a persistent Btree. The consumer normalizes scalar LIMIT via expr.c's

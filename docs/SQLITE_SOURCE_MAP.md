@@ -16,6 +16,21 @@
   `resolve.c:sqlite3ResolveSelfReference`, generated `parse.y` expression productions
   → `resolve.ts:resolvedIndexExpressionCarrier` (parenthesis elision separate from
   root/immediate-COLLATE-child StringToId) → `schema.ts` explicit index terms.
+  `expr.c:sqlite3ExprAddCollateToken` → resolver/lowering annotation retention;
+  `sqlite3ExprCollSeq/sqlite3BinaryCompareCollSeq` → vdbe.ts collation,
+  binaryCollation and functionArgumentCollation acquire selected comparators.
+  `select.c:updateAccumulator` NEEDCOLL branch → aggregate construction and
+  ordinary/derived AggStep lowering reuse functionArgumentCollation's registry
+  flag gate; `index-collation-context.test.mjs` covers count/sum/avg positives,
+  min/max negatives and independent DISTINCT/ORDER consumers in all encodings.
+  Projection is not comparator consumption. ORDER alias/ordinal substitution
+  retains result COLLATE wrappers, including overridden annotations.
+  `callback.c:sqlite3LocateCollSeq` init.busy → `schema.ts` structural layout vs
+  physical KeyInfo; `where-plan.ts:btreeLoops` keeps unavailable forced-index
+  rejection separate. Tests: original `row-width-unsupported-collation` and
+  `row-width-wr-unknown-collation`, plus `index-collation-context.test.mjs`
+  (all encodings, metadata/typed reads/reset, cancellation/cache/close and query
+  availability). [Regression evidence](research/index-null-repair.md).
   Tests: `test/schema/index-term-semantics.test.mjs`, pinned native generator
   `test/schema/capture-index-terms.py`. [Scope/evidence](research/index-null-repair.md).
 
@@ -143,7 +158,10 @@ ready later filters; `where.c:sqlite3WhereEnd`7534–7554 resolves/replaces RIGH
 continuation before Return. Reverse normal unwind and forward RIGHT drain stay
 distinct. Full ops/targets/register allocation witnesses including strict prefix
 retry and two-filter borrowed/restored targets:
-`test/conformance/where-level-representation.test.mjs`. Evidence and remaining
+`test/conformance/where-level-representation.test.mjs`. The G30 `codeInteger`
+negFlag delta and traversal-reference relabeling are exhaustively derived in
+[WhereLevel reconciliation](research/where-level-g30.md); full equality and
+register/target/reference sensitivity remain required. Evidence and remaining
 acceptance gates: [[card:card-s-b-a-a-b-a-a-a]] status.
 
 ### Descriptor-owned resolver lookup

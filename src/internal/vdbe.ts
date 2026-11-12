@@ -2265,11 +2265,11 @@ function expressionWithTerminals(n:LemonValue<SqlToken>,terminals?:ReadonlyMap<L
   if(op&&["+","-","*","/","%","&","|","<<",">>","||","->","->>","=","==","!=","<>","<",">","<=",">=","IS","IS NOT","AND","OR"].includes(op))return (op==="->"||op==="->>")?{kind:"call",name:op==="->"?"json_arrow":"json_arrow_sql",args:[expressionFromReduction(all[0]!),expressionFromReduction(all[1]!)]}:{kind:"binary",op,left:expressionFromReduction(all[0]!),right:expressionFromReduction(all[1]!)}
  }
  if(sig.startsWith("expr ::= CAST")){const cast=castParts(n);return{kind:"cast",value:expressionFromReduction(cast.operand),affinity:cast.affinity}}
- if(sig==="expr ::= expr COLLATE ID|STRING"){const name=sqliteAsciiFold(t.at(-1)!.text);if(name!=="binary"&&name!=="nocase"&&name!=="rtrim")throw new JSQLiteError("sqlite",`no such collation sequence: ${t.at(-1)!.text}`,{code:1});return{kind:"collate",value:expressionFromReduction(all[0]!),collation:name};}
+ if(sig==="expr ::= expr COLLATE ID|STRING"){const name=sqliteAsciiFold(sqlName(t.at(-1)!.text));return{kind:"collate",value:expressionFromReduction(all[0]!),collation:name as BuiltinCollation};}
  if((sig.startsWith("expr ::= ID")||sig.startsWith("expr ::= nm"))&&!sig.includes(" LP"))return{kind:"column",index:-1,name:t.map(x=>x.text).join(""),identifierTokens:t};
  // resolve.c function lookup selects unary min/max aggregate definitions by arity;
  // two-or-more arguments must continue through the scalar function registry.
- if(sig.startsWith("expr ::= ID|INDEXED|JOIN_KW LP")){const name=sqliteAsciiFold(t[0]!.text),parts=aggregateParts(n,expressionFromReduction),args=sig.includes(" LP STAR RP")?[]:parts.args;const aggregate=aggregateDefinition(name);if(aggregate&&((name!=="min"&&name!=="max")||args.length===1)){const arities=aggregate.arities;if(!arities.includes(args.length))throw new JSQLiteError("sqlite",`wrong number of arguments to function ${name}()`,{code:1});if(parts.distinct&&args.length!==1)throw new JSQLiteError("sqlite","DISTINCT aggregates must have exactly one argument",{code:1});return{kind:"aggregate",name,args,collation:args[0]?collation(args[0]):"binary",distinct:parts.distinct,filter:parts.filter,orderBy:parts.orderBy};}const definition=resolveBuiltinFunction(name,args.length);if(parts.filter)throw new JSQLiteError("sqlite","FILTER may not be used with non-aggregate function",{code:1});return{kind:"call",name:definition.name,args}}
+ if(sig.startsWith("expr ::= ID|INDEXED|JOIN_KW LP")){const name=sqliteAsciiFold(t[0]!.text),parts=aggregateParts(n,expressionFromReduction),args=sig.includes(" LP STAR RP")?[]:parts.args;const aggregate=aggregateDefinition(name);if(aggregate&&((name!=="min"&&name!=="max")||args.length===1)){const arities=aggregate.arities;if(!arities.includes(args.length))throw new JSQLiteError("sqlite",`wrong number of arguments to function ${name}()`,{code:1});if(parts.distinct&&args.length!==1)throw new JSQLiteError("sqlite","DISTINCT aggregates must have exactly one argument",{code:1});return{kind:"aggregate",name,args,collation:functionArgumentCollation(name,args),distinct:parts.distinct,filter:parts.filter,orderBy:parts.orderBy};}const definition=resolveBuiltinFunction(name,args.length);if(parts.filter)throw new JSQLiteError("sqlite","FILTER may not be used with non-aggregate function",{code:1});return{kind:"call",name:definition.name,args}}
  if(sig.startsWith("expr ::= CASE")){
   // parse.y1569-1596 owns X, Y and Z separately; nested ELSE is not Z.
   const operandNode=directReduction(n,'case_operand ::='),elseNode=directReduction(n,'case_else ::='),list=directReduction(n,'case_exprlist ::=');
@@ -2574,7 +2574,7 @@ function compileExpressionTree(expression:Expression,ops:Op[],allocate:()=>numbe
     if((expression.op==="AND"||expression.op==="OR")&&(predicateContext||literalDecides)) { const r=allocate(),guard=ops.length;ops.push({code:"ShortCircuit",kind:expression.op.toLowerCase() as "and"|"or",p1:left,p2:r,jump:0});const right=emit(expression.right);ops.push({code:"Boolean",kind:expression.op.toLowerCase() as "and"|"or",p1:left,p2:right,p3:r});(ops[guard] as {jump:number}).jump=ops.length;return r; }
     // expr.c:codeCompare/binaryCompareP5 combines both operand affinities;
     // TEXT = INTEGER must compare numerically, not stringify the integer.
-    const right=emit(expression.right),r=allocate(),affinity=comparisonAffinity(expressionAffinity(expression.left),expressionAffinity(expression.right));ops.push({code:"Binary",op:expression.op,p1:left,p2:right,p3:r,collation:binaryCollation(expression.left,expression.right),affinity});return r;
+    const right=emit(expression.right),r=allocate(),affinity=comparisonAffinity(expressionAffinity(expression.left),expressionAffinity(expression.right));ops.push({code:"Binary",op:expression.op,p1:left,p2:right,p3:r,collation:["=","==","!=","<>","<",">","<=",">=","IS","IS NOT"].includes(expression.op)?binaryCollation(expression.left,expression.right):"binary",affinity});return r;
   }
   if(expression.kind==="call") {
     if(expression.name==="coalesce"||expression.name==="ifnull") {
@@ -8009,7 +8009,11 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
   for (const item of expanded.result) {
     const expression=item.expression;
     if(item.resolution==='coalesce')throw new JSQLiteError("unsupported","FULL JOIN merged-column execution is not implemented",{unsupportedClassification:"temporary"});
-    if(item.columnIndex!==null){if(item.columnIndex<0)projected.push({rowid:true,name:item.name});else projected.push({column:item.columnIndex,name:item.name,realAffinity:columnDeclaredAffinity(table.columns[item.columnIndex]!.declaredType??"")==="real"});}
+    let resultNode=expression.reduction;
+    while(resultNode?.kind==='reduction'&&['expr ::= LP expr RP','expr ::= term'].includes(resultNode.signature))resultNode=descendantExprs(resultNode)[0];
+    // A direct-column binding is not permission to discard its COLLATE wrapper:
+    // ORDER alias/ordinal substitution must retain the original result Expr.
+    if(item.columnIndex!==null&&!(resultNode?.kind==='reduction'&&resultNode.signature==='expr ::= expr COLLATE ID|STRING')){if(item.columnIndex<0)projected.push({rowid:true,name:item.name});else projected.push({column:item.columnIndex,name:item.name,realAffinity:columnDeclaredAffinity(table.columns[item.columnIndex]!.declaredType??"")==="real"});}
     else { try { const column = resolve(expression.tokens); projected.push({ column, name: expression.alias ?? table.columns[column]!.name, realAffinity: column>=0&&columnDeclaredAffinity(table.columns[column]!.declaredType??"")==="real" }); }
     catch(error){if(!expression.reduction)throw error;projected.push({expression:resolveExpression(expression),name:expressionName(expression)});} }
   }
@@ -8755,7 +8759,7 @@ function compileZeroSourceDerivedCount(select:SelectNode,schema:SchemaGraph,data
       // reorder it, but key expressions must still be bound/evaluated.
       for(const term of entry.tree.orderBy)compileExpressionTree(term.expression,ops,allocate,parameters);
       const args=entry.tree.args.map(arg=>compileExpressionTree(arg,ops,allocate,parameters));
-      ops.push({code:'AggStep',name:entry.tree.name,args,p2:entry.register,collation:entry.tree.args[0]?collation(entry.tree.args[0]):'binary'});
+      ops.push({code:'AggStep',name:entry.tree.name,args,p2:entry.register,collation:functionArgumentCollation(entry.tree.name,entry.tree.args)});
       if(filterSkip>=0)(ops[filterSkip] as {p2:number}).p2=ops.length;
     }
     for(const entry of innerAccs)ops.push({code:'AggFinal',name:entry.tree.name,p1:entry.register});
@@ -8821,7 +8825,7 @@ function compileZeroSourceDerivedCount(select:SelectNode,schema:SchemaGraph,data
     // the sorter can only replay this row; still resolve/code each key.
     if(entry.tree.kind==="aggregate")for(const term of entry.tree.orderBy)compileExpressionTree(bind(term.expression),ops,allocate,parameters);
     const args=entry.args.map(arg=>compileExpressionTree(bind(arg),ops,allocate,parameters));
-    ops.push({code:"AggStep",name:entry.tree.kind==="aggregate"?entry.tree.name:"count",args,p2:entry.acc,collation:entry.args[0]?collation(entry.args[0]):"binary"});
+    ops.push({code:"AggStep",name:entry.tree.kind==="aggregate"?entry.tree.name:"count",args,p2:entry.acc,collation:functionArgumentCollation(entry.tree.kind==="aggregate"?entry.tree.name:"count",entry.args)});
     if(filterSkip>=0)(ops[filterSkip] as {p2:number}).p2=ops.length;
   }
   const done=ops.length;
@@ -9310,7 +9314,7 @@ const outputStart=selectProgramBuilder.range(select.result.length);
    const orderBy=sortlist?sortListItems(sortlist).map(item=>{const node=item.children.find((part):part is Reduction=>part.kind==='reduction'&&(part.signature.startsWith('expr ::=')||part.signature.startsWith('term ::=')));if(!node)throw new JSQLiteError('internal','aggregate order identity lost');return resolvedExpressionCarrier(aggregatePlan,node);}):[];
    const phase:ResolvedAggregatePhaseCarrier=Object.freeze({expression:carrier,arguments:Object.freeze(e.args.map((_,index)=>child(index))),orderBy:Object.freeze(orderBy),accumulator:Object.freeze({phase:'accumulator' as const,register}),output:Object.freeze({phase:'finalized-output' as const,register})});
    const args=e.args,ordered=e.orderBy;
-   entries.push({name:e.name,args,collation:args[0]?collation(args[0]):e.collation,register,distinct:e.distinct,filter:e.filter,orderBy:ordered,phase});
+   entries.push({name:e.name,args,collation:functionArgumentCollation(e.name,args),register,distinct:e.distinct,filter:e.filter,orderBy:ordered,phase});
    return{kind:'register',index:phase.output.register};
   }
   if(e.kind==='unary'||e.kind==='cast'||e.kind==='collate')e.value=lowerResult(e.value,child(0));
@@ -9549,7 +9553,7 @@ const expressionCollation=(x:Expression):BuiltinCollation|undefined=>{
  if(x.kind==='cast'||x.kind==='unary'&&x.op==='+')return expressionCollation(x.value);
  return explicitCollation(x);
 };
-const collation=(x:Expression):BuiltinCollation=>expressionCollation(x)??"binary";
+const collation=(x:Expression):BuiltinCollation=>requireCollation(expressionCollation(x)??"binary");
 // expr.c sqlite3BinaryCompareCollSeq: explicit left, then explicit right, then derived left/right.
 const explicitCollation=(x:Expression):BuiltinCollation|undefined=>{
  if(x.kind==="collate")return x.collation;
@@ -9559,13 +9563,18 @@ const explicitCollation=(x:Expression):BuiltinCollation|undefined=>{
  if(x.kind==="case")return (x.operand?explicitCollation(x.operand):undefined)??x.pairs.flatMap(([when,then])=>[when,then]).map(explicitCollation).find((value):value is BuiltinCollation=>value!==undefined)??(x.otherwise?explicitCollation(x.otherwise):undefined);
  return undefined;
 };
-const binaryCollation=(left:Expression,right:Expression):BuiltinCollation=>explicitCollation(left)??explicitCollation(right)??expressionCollation(left)??expressionCollation(right)??"binary";
-// expr.c TK_FUNCTION NEEDCOLL: first non-null argument collation wins,
-// even when a later argument carries explicit COLLATE. Function result
-// collation is a different contract (sqlite3ExprCollSeq).
+function requireCollation(name:string):BuiltinCollation{
+ if(name!=='binary'&&name!=='nocase'&&name!=='rtrim')throw new JSQLiteError('sqlite',`no such collation sequence: ${name}`,{code:1,extendedCode:257});
+ return name;
+}
+const binaryCollation=(left:Expression,right:Expression):BuiltinCollation=>requireCollation(explicitCollation(left)??explicitCollation(right)??expressionCollation(left)??expressionCollation(right)??"binary");
+// expr.c TK_FUNCTION and select.c:updateAccumulator acquire only for
+// SQLITE_FUNC_NEEDCOLL (the registry's need-collation flag). The first
+// non-null argument collation wins, even over a later explicit COLLATE.
+// Function result collation is a different contract (sqlite3ExprCollSeq).
 function functionArgumentCollation(name:string,args:readonly Expression[]):BuiltinCollation{
  if(!builtinFunction(name)?.flags.includes('need-collation'))return 'binary';
- for(const arg of args){const named=expressionCollation(arg);if(named!==undefined)return named;}
+ for(const arg of args){const named=expressionCollation(arg);if(named!==undefined)return requireCollation(named);}
  return 'binary';
 }
 function valueBytes(value:Mem):number{return value.initialStorageClass==="text"?value.textBytes().byteLength:value.initialStorageClass==="blob"?value.blobValue().byteLength:0;}

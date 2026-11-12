@@ -7,8 +7,9 @@ import {btreeFromStorage} from '../../src/internal/btree.ts';
 import {loadSchemaGraph} from '../../src/internal/schema.ts';
 import {compileTableSelect,programControlTargets} from '../../src/internal/vdbe.ts';
 
-// Baseline is captured BEFORE representation changes. Full ops preserve all
-// targets/operands, not just opcode names; registers includes allocation holes.
+// Full ops preserve every operand, target, shared reference and allocation hole.
+// G30 codeInteger/negFlag migration is source-derived by migrate-where-level-g30.py;
+// see docs/research/where-level-g30.md. Capture is never acceptance by itself.
 const cases=[
  ['reordered-inner','SELECT x.id,y.id FROM m x JOIN m y ON x.a=y.a WHERE y.id=1'],
  ['left-barrier','SELECT x.id,y.id FROM m x LEFT JOIN m y ON y.id=x.id AND y.b>2'],
@@ -57,6 +58,16 @@ test('WhereLevel representation preserves full emitted ops, targets and allocati
   const file=process.env.WHERE_LEVEL_BASELINE??new URL('./cases/where-level-emission.json',import.meta.url);
   if(process.env.CAPTURE_WHERE_LEVEL==='1'){
    assert.ok(!fs.existsSync(file),'never overwrite a baseline');fs.writeFileSync(file,text);
-  }else assert.equal(text,fs.readFileSync(file,'utf8'));
+  }else {
+   const baseline=fs.readFileSync(file,'utf8');
+   assert.equal(text,baseline);
+   // Exercise the SAME full-equality boundary: each fault must be rejected.
+   const fault=change=>{const value=JSON.parse(text);change(value);assert.throws(()=>assert.equal(JSON.stringify(value),baseline),assert.AssertionError);};
+   fault(v=>v[2].ops.find(op=>op.code==='Gosub').p2++);
+   fault(v=>v[2].registers++);
+   fault(v=>v[2].ops.find(op=>op.code==='Binary').p3++);
+   fault(v=>v[8].ops.find(op=>op.code==='OpenIndex'&&op.physical.$ref).physical.$ref++);
+   fault(v=>v[8].ops.find(op=>op.code==='Filter').p2++);
+  }
  }finally{storage.close()}
 });

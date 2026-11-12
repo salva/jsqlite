@@ -2,6 +2,10 @@
 
 ## Integer literal semantic production
 
+Full WhereLevel emission witnesses track source-faithful literal changes as well
+as loop ownership: [G30 reconciliation](research/where-level-g30.md) derives the
+negFlag/address/allocation delta without weakening equality or shared references.
+
 `integer-literal.ts` owns util.c `sqlite3DecOrHexToI64` status and expr.c
 `codeInteger` negFlag branches for compiler INTEGER/unary production and legacy
 lowering. Legal hex carries signed64 bit identity, unlike decimal overflow;
@@ -30,6 +34,19 @@ parenthesis wrappers are representation-only, whereas nested COLLATE is retained
 Historical quoted column spellings therefore bind at that exact boundary, not
 through arbitrary nested COLLATE expressions.
 Unknown column errors remain corruption rather than dropped index declarations.
+Stored-schema and query resolution retain collation annotations without acquiring
+a comparator (`expr.c:sqlite3ExprAddCollateToken`). Projection alone may therefore
+carry an unavailable name. Actual comparison, ordering, DISTINCT/GROUP keys and
+NEEDCOLL functions acquire the selected comparator (`sqlite3ExprCollSeq` /
+`sqlite3BinaryCompareCollSeq`); ignored or overridden annotations do not.
+Aggregate construction and ordinary/derived accumulator lowering share the
+function registry's `need-collation` gate (`select.c:updateAccumulator`): count,
+sum and avg do not acquire their argument's comparator; min/max do. DISTINCT,
+GROUP and aggregate ORDER keys remain independent comparator consumers.
+Unavailable indexes retain structural layout but no executable physical KeyInfo
+(`callback.c:sqlite3LocateCollSeq`, init.busy). Ordinary table reads may ignore
+them; forced unavailable-index use still fails at planning. No collation
+registration/runtime comparator support is added.
 Existing expression-index selection and execution remain separate consumers.
 [Bounded source/oracle controls and evidence](research/index-null-repair.md).
 

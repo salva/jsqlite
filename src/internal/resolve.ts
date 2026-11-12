@@ -307,7 +307,7 @@ function resultMetadataIsColumn(expression:ExprNode):boolean{
  while(node?.kind==='reduction'&&node.signature==='expr ::= LP expr RP')node=node.children.find(child=>child.kind==='reduction'&&child.signature.startsWith('expr ::='));
  return !(node?.kind==='reduction'&&node.signature.startsWith('expr ::= expr COLLATE '));
 }
-function result(expression:ExprNode,resolved:ResolvedColumnRef|null,name:string,mergedSources:readonly ResolvedColumnRef[]|null=null):ResolvedResult{let resultDescriptor=mergedSources?mergedDescriptor(name,mergedSources):descriptor(name,resolved);if(!resultMetadataIsColumn(expression))resultDescriptor=Object.freeze({...resultDescriptor,declaredType:null,database:null,table:null,origin:null});if(resolved){const collateAt=expression.tokens.map(token=>token.text.toUpperCase()).lastIndexOf('COLLATE');if(collateAt>=0&&expression.tokens[collateAt+1]){const explicit=identifier(expression.tokens[collateAt+1]!.text),supported=['binary','nocase','rtrim'].find(name=>sqliteIdentifierEqual(name,explicit));if(!supported)throw new NameResolutionError(`no such collation sequence: ${explicit}`,257);resultDescriptor=Object.freeze({...resultDescriptor,collation:supported});}}return Object.freeze({name,expression,source:mergedSources?null:resolved?.source??null,columnIndex:mergedSources?null:resolved?.columnIndex??null,mergedSources:mergedSources?Object.freeze([...mergedSources]):null,resolution:mergedSources?'coalesce':resolved?'direct':'expression',descriptor:resultDescriptor});}
+function result(expression:ExprNode,resolved:ResolvedColumnRef|null,name:string,mergedSources:readonly ResolvedColumnRef[]|null=null):ResolvedResult{let resultDescriptor=mergedSources?mergedDescriptor(name,mergedSources):descriptor(name,resolved);if(!resultMetadataIsColumn(expression))resultDescriptor=Object.freeze({...resultDescriptor,declaredType:null,database:null,table:null,origin:null});if(resolved){const collateAt=expression.tokens.map(token=>token.text.toUpperCase()).lastIndexOf('COLLATE');if(collateAt>=0&&expression.tokens[collateAt+1]){const explicit=identifier(expression.tokens[collateAt+1]!.text);resultDescriptor=Object.freeze({...resultDescriptor,collation:sqliteAsciiFold(explicit)});}}return Object.freeze({name,expression,source:mergedSources?null:resolved?.source??null,columnIndex:mergedSources?null:resolved?.columnIndex??null,mergedSources:mergedSources?Object.freeze([...mergedSources]):null,resolution:mergedSources?'coalesce':resolved?'direct':'expression',descriptor:resultDescriptor});}
 // window.c selectWindowRewriteExprCb changes the producer projection, not
 // just pEList's spellings. Retain lexical bindings but rebuild each generated
 // result carrier from its expression identity (including lifted correlations).
@@ -441,7 +441,8 @@ function resolveAgainstSources(expression:ExprNode,sources:readonly ResolvedSour
    if(filter&&token&&count!==null){const name=sqliteAsciiFold(identifier(token.text)),aggregate=['avg','count','group_concat','string_agg','sum','total','json_group_array','jsonb_group_array','json_group_object','jsonb_group_object','median','percentile','percentile_cont','percentile_disc'].includes(name)||(['min','max'].includes(name)&&count===1);if(over&&!aggregate)throw new NameResolutionError('FILTER clause may only be used with aggregate window functions');if(!over&&!aggregate)throw new NameResolutionError(`FILTER may not be used with non-aggregate ${identifier(token.text)}()`);}
    return;
   }
-  if(node.signature.startsWith('expr ::= expr COLLATE ')){node.children.forEach(child=>walk(child));const collationToken=tokens(node).at(-1);if(collationToken){const name=identifier(collationToken.text);if(!['binary','nocase','rtrim'].some(candidate=>sqliteIdentifierEqual(candidate,name)))throw new NameResolutionError(`no such collation sequence: ${name}`,257);}return;}
+  // expr.c AddCollateToken annotates; comparator consumers validate availability.
+  if(node.signature.startsWith('expr ::= expr COLLATE ')){node.children.forEach(child=>walk(child));return;}
   if(node.signature.startsWith('expr ::= nm DOT nm DOT nm')){lookupName({kind:'tokens',tokens:tokens(node)},{sources,pNext:context.pNext,columnUses:context.columnUses,nRef:0},context,node);return;}
   if(node.signature.startsWith('expr ::= nm DOT nm')){lookupName({kind:'tokens',tokens:tokens(node)},{sources,pNext:context.pNext,columnUses:context.columnUses,nRef:0},context,node);return;}
   if(node.signature.startsWith('expr ::= ID')||node.signature.startsWith('expr ::= INDEXED')||node.signature.startsWith('expr ::= JOIN_KW')){const tokens=node.children.flatMap(child=>child.kind==='terminal'&&child.value?[child.value]:[]);if(tokens.length){try{const match=lookupName({kind:'tokens',tokens},{sources,pNext:context.pNext,columnUses:context.columnUses,nRef:0},context,node);
@@ -1082,6 +1083,9 @@ export function resolvedIndexExpressionCarrier(source:ResolvedSource,expression:
  const reduction=root.signature.startsWith('expr ::= expr COLLATE ')
   ? {...root,children:root.children.map(child=>child.kind==='reduction'&&child.signature.startsWith('expr ::=')?stringToId(child):child)}
   : stringToId(root);
+ // Stored-index SELF TABLE resolution annotates COLLATE without acquiring a
+ // comparator, as do query annotations. Index/ordering/comparison consumers
+ // own availability (expr.c AddCollateToken/ExprCollSeq, build.c CreateIndex).
  const context:NameContext={sources:[source],pNext:null,columnUses:[],nRef:0};
  resolveAgainstSources({...expression,reduction},[source],[],false,true,true,[],[],context);
  let carrier=resolvedExpressionCarrier({columnUses:context.columnUses},reduction);
