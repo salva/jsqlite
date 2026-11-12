@@ -314,7 +314,7 @@ test('comparison default does not mask right implicit collation or inherit throu
 test('scalar NEEDCOLL producer and constant consumer share first available argument contract',()=>{
  const source=fs.readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');
  assert.match(source,/flags.includes\('need-collation'\)/);
- assert.match(source,/for\(const arg of args\)\{const named=expressionCollation\(arg\);if\(named!==undefined\)return named/);
+ assert.match(source,/for\(const arg of args\)\{const named=expressionCollation\(arg\);if\(named!==undefined\)return requireCollation\(named\)/);
  assert.match(source,/functionArgumentCollation\(expression.name,expression.args\)/);
  assert.match(source,/functionArgumentCollation\(e.name,e.args\)/);
 });

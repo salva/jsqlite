@@ -54,6 +54,19 @@ for(const variant of capture.variants)test(`${variant.encoding}: init collation 
   }finally{s.finalize();}}
   for(const sql of ['SELECT DISTINCT a COLLATE custom FROM q','SELECT a FROM q GROUP BY a COLLATE custom',"SELECT min(a COLLATE custom,'Z') FROM q",'SELECT a COLLATE custom FROM q ORDER BY 1',"SELECT a FROM q WHERE a COLLATE custom IN ('A')"])
    assert.throws(()=>db.prepare(sql),e=>e.code===1&&e.message==='no such collation sequence: custom');
+  // ORDER KeyInfo is acquired even when the rowid access path needs no sorter;
+  // automatic-index construction must fail through the same public boundary.
+  for(let attempt=0;attempt<2;attempt++)for(const sql of [
+   'SELECT rowid FROM q ORDER BY rowid COLLATE custom',
+   'SELECT l.a FROM q AS l JOIN q AS r ON l.a COLLATE custom=r.a',
+  ])assert.throws(()=>db.prepare(sql),e=>e.kind==='sqlite'&&e.code===1&&e.extendedCode===257&&e.message==='no such collation sequence: custom',sql);
+  for(const sql of ['SELECT rowid FROM q ORDER BY rowid COLLATE custom COLLATE binary','SELECT rowid AS id FROM q ORDER BY id']){
+   const s=db.prepare(sql).statement;
+   try{for(let run=0;run<2;run++){
+    assert.equal(s.columnCount,1);assert.deepEqual(s.columnMetadata(0),{name:sql.includes(' AS id')?'id':'rowid',declaredType:'INTEGER',database:'main',table:'q',origin:'rowid'});
+    assert.equal(await s.step(),'row');assert.equal(s.columnType(0),'integer');assert.equal(s.column(0),1n);assert.equal(await s.step(),'done');await s.reset();
+   }}finally{s.finalize();}
+  }
   assert.throws(()=>db.prepare('SELECT missing COLLATE custom FROM q'),/no such column: missing/);
   // select.c:updateAccumulator gates acquisition on NEEDCOLL, not argument syntax.
   for(const sql of [

@@ -20,6 +20,7 @@ import {resolvedColumnCarrier,resolvedGeneratedExpressionCarrier,resolvedExpress
 // follows expr.c sqlite3ExprCode* and vdbe.c's opcode loop rather than evaluating
 // the parsed ExprNode directly from Statement.step().
 import type { ColumnMetadata, OperationOptions, SqliteStorageClass, SqliteValue, Statement, StepResult } from "../index.ts";
+import {requireCollation} from './collation.ts';
 import { JSQLiteError } from "../index.ts";
 import { SelectProgramBuilder, reachesOwningReturn, emitSelectDestination, type SelectDest } from "./select-program.ts";
 import {castTypeAffinity, columnDeclaredAffinity} from './type-affinity.ts';
@@ -8031,7 +8032,7 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
     delete item.column;
   }
   const orderTerms:{expression:Expression;resultIndex?:number;descending:boolean;nullsLarge:boolean}[]=[];
-  if(orderAt>=0&&!rowidOrderConsumed&&!indexOrderConsumed){
+  if(orderAt>=0){
     for(let termNumber=0;termNumber<select.orderBy.length;termNumber++){
       const term=select.orderBy[termNumber]!,leaf=term.expr.tokens;
       const parsedOrderExpression=expressionFromReduction(term.expr.reduction!);
@@ -8069,7 +8070,10 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
         expression=substitute(parsedOrderExpression);
       }else expression=resolveExpression(term.expr);
       const nullsLarge=term.nulls==="last"?!term.descending:term.nulls==="first"?term.descending:false;
-      orderTerms.push({expression,...(resultIndex>=0?{resultIndex}:{}),descending:term.descending,nullsLarge});
+      // select.c builds ORDER KeyInfo before WHERE can remove the sorter.
+      // Even a rowid scan which satisfies ORDER must acquire its comparator.
+      collation(expression);
+      if(!rowidOrderConsumed&&!indexOrderConsumed)orderTerms.push({expression,...(resultIndex>=0?{resultIndex}:{}),descending:term.descending,nullsLarge});
     }
   }
   const hasLimit=select.limit!==null;
@@ -9563,10 +9567,6 @@ const explicitCollation=(x:Expression):BuiltinCollation|undefined=>{
  if(x.kind==="case")return (x.operand?explicitCollation(x.operand):undefined)??x.pairs.flatMap(([when,then])=>[when,then]).map(explicitCollation).find((value):value is BuiltinCollation=>value!==undefined)??(x.otherwise?explicitCollation(x.otherwise):undefined);
  return undefined;
 };
-function requireCollation(name:string):BuiltinCollation{
- if(name!=='binary'&&name!=='nocase'&&name!=='rtrim')throw new JSQLiteError('sqlite',`no such collation sequence: ${name}`,{code:1,extendedCode:257});
- return name;
-}
 const binaryCollation=(left:Expression,right:Expression):BuiltinCollation=>requireCollation(explicitCollation(left)??explicitCollation(right)??expressionCollation(left)??expressionCollation(right)??"binary");
 // expr.c TK_FUNCTION and select.c:updateAccumulator acquire only for
 // SQLITE_FUNC_NEEDCOLL (the registry's need-collation flag). The first

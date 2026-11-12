@@ -530,7 +530,9 @@ class Runner(unittest.TestCase):
   g30={'test/schema/index-term-semantics.test.mjs',
        'test/conformance/signed-hex.test.mjs'}
   self.assertEqual(set(files)&g30,g30)
-  files=[file for file in files if file not in beta8|beta9|cf06|setup_a8|g24|g25|g28|g30]
+  g31={'test/conformance/index-collation-context.test.mjs'}
+  self.assertEqual(set(files)&g31,g31)
+  files=[file for file in files if file not in beta8|beta9|cf06|setup_a8|g24|g25|g28|g30|g31]
   self.assertEqual(len(files),556)
   prefix_era=[file for file in files if file not in beta7]
   self.assertEqual(len(prefix_era),537)
@@ -553,8 +555,8 @@ class Runner(unittest.TestCase):
   for key in selected:
    self.assertEqual(plan.count(runner.select_fixture_command(key,library,root)),1,key)
   expected=sorted({str(p) for pattern in ('test/conformance/*.test.mjs','test/conformance/run-*-ts.mjs','test/storage/*.test.mjs','test/parser/*.test.mjs') for p in pathlib.Path('.').glob(pattern)})
-  self.assertEqual(sorted(current_files),sorted(files+list(beta8|beta9|cf06|setup_a8|g24|g25|g28|g30)))
-  self.assertEqual(files,[file for file in expected if file not in beta8|beta9|cf06|setup_a8|g24|g25|g28|g30])
+  self.assertEqual(sorted(current_files),sorted(files+list(beta8|beta9|cf06|setup_a8|g24|g25|g28|g30|g31)))
+  self.assertEqual(files,[file for file in expected if file not in beta8|beta9|cf06|setup_a8|g24|g25|g28|g30|g31])
 
  def test_sqlf_repair_enrollment(self):
   import tempfile
@@ -588,7 +590,7 @@ class Runner(unittest.TestCase):
                   'aggregate-context-opcodes','recursive-cte-resolution',
                   'materialized-cte-linked-consumer','singleton-retained-demand',
                   'compound-aggregate-destinations','cte-expression-compound','aggregate-module-position',
-                  'recursive-cte-setup'):
+                  'recursive-cte-setup','index-collation-context'):
    original=f'test/conformance/{removed}.test.mjs'
    self.assertIn(original,files)
    substituted=sorted([file for file in files if file!=original]+
@@ -596,6 +598,15 @@ class Runner(unittest.TestCase):
    with self.subTest(removed=removed), patch.object(runner,'discover_files',return_value=substituted):
     with self.assertRaises(AssertionError):
      self.test_enrolled_fixture_union()
+
+ def test_inventory_rejects_g31_removal(self):
+  from unittest.mock import patch
+  files=runner.discover_files(pathlib.Path.cwd())
+  original='test/conformance/index-collation-context.test.mjs'
+  self.assertIn(original,files)
+  with patch.object(runner,'discover_files',return_value=[file for file in files if file!=original]):
+   with self.assertRaises(AssertionError):
+    self.test_enrolled_fixture_union()
 
  def test_joined_order_recapture_and_compare(self):
   import subprocess,tempfile,json

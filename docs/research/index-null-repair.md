@@ -140,3 +140,43 @@ Fresh fixtures/receipt are retained in card-e-h/sqlf-initial001/fixtures-collate
 original packet and reviewer counterexample DBs are untouched. These finite results
 are not full expression-index or SQLite compatibility approval. SQLF-0003 has
 not been independently reduced to this cause; SQLF-0010 is separate.
+
+## G31 selected-consumer follow-up
+
+On base07ee60bd (tree8ea6a0ee), W313 and E status79 reproduce missing
+rowid ORDER errors and automatic-index raw KeyInfo errors. Pinned select.c
+1598–1620/8218–8228 builds ORDER KeyInfo with ExprNNCollSeq before WHERE
+sorter elimination; where.c1131–1143 acquires ExprCompareCollSeq while adding
+an automatic-index driving key. The TS repair preserves that ownership:
+resolve ORDER expressions and acquire even when sorting is consumed, then omit
+only sorter emission; check selected automatic keys before KeyInfo construction.
+The shared callback-style acquisition moved to collation.ts, without annotation
+validation or changed comparator registry. Resolver observers now assert retained
+annotations/child resolution; public tests retain actual consumer errors. The
+NEEDCOLL observer checks checked first-selected-argument acquisition, not an
+unchecked return. Existing SQL/fixture reproducers are unchanged.
+
+Author verification: proc-4fb50cd7351b75/75 across original ORDER/source
+reproducers, resolver/derived-owner observers, context and original schema/WR
+collation regressions; explicit owned TypeScript compiler and diff-check0.
+Context adds all-encoding rowid/autoindex prepare errors twice, then override/
+ordinary rowid metadata, typed INTEGER, ROW/DONE/reset and finalize/reuse.
+Fresh pinned native proc-55d8bf9708b5 asserts manifest SourceID, read-only
+original fixtures, both errors and both positive typed rows twice/reset,
+finalize/close0 in all encodings. Native does not assert five metadata fields;
+public context does. proc-3d1d072a1ec1 adds6 row-width autoindex/WR cases
+and typecheck0; its nonexistent where-order-terms path added no cases.
+proc-2555b08d511a automatic-build observation1/1. Partial command captures
+are retained in card-e-h process evidence; current status supplies exact delivery
+identity. Initial67/69 exposed two further stale projection/compound resolver
+expectations; corrected semantic assertions, not product bypasses. No full-suite,
+package/browser acceptance implied by these author checks. The finite consumer
+correction is independently accepted in [E Review36](record:///review.md?card=card-e&v=36);
+the separate single-path harness correction is accepted in
+[Q31](record:///status.md?card=card-q&v=31). Combined local integration evidence
+is retained in [G status](record:///status.md?card=card-g), not independent
+reapproval. Original W313582 RED575/4/3 remains true on its input; subsequent
+unchanged correlated-IN author passes under the same100s bound establish
+variability, not a cause or retrospective pass. Final combined/full qualification
+remains with W/V. INITIAL-001 and MANUAL-HEX closures remain bounded and distinct
+from SQLF-0003 and grouped SQLF-0001; all359 mandatory OPEN dispositions remain.

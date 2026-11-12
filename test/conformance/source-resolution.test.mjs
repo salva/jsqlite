@@ -44,7 +44,11 @@ test('public single-source prepare consumes SourceList/name resolution for alias
  assert.throws(()=>db.prepare('SELECT missing COLLATE absent FROM left_meta'),e=>e.kind==='sqlite'&&e.message==='no such column: missing');
  assert.throws(()=>db.prepare('SELECT left_meta.a FROM left_meta JOIN right_meta WHERE missing COLLATE absent'),e=>e.kind==='sqlite'&&e.message==='no such column: missing');
  assert.throws(()=>db.prepare('SELECT left_meta.a FROM left_meta JOIN right_meta ON missing COLLATE absent=right_meta.b'),e=>e.kind==='sqlite'&&e.message==='no such column: missing');
- assert.throws(()=>db.prepare('SELECT a COLLATE missing FROM left_meta'),e=>e.kind==='sqlite'&&e.message==='no such collation sequence: missing');
+ // Annotation alone does not acquire a comparator; retain public rows and
+ // metadata coverage here, with actual ORDER/join negatives above and below.
+ s=db.prepare('SELECT a COLLATE missing FROM left_meta').statement;
+ assert.equal(await s.step(),'row');assert.equal(s.column(0),7n);
+ assert.equal(await s.step(),'done');await s.reset();assert.equal(await s.step(),'row');assert.equal(s.column(0),7n);s.finalize();s=null;
  // select.c:columnTypeImpl switches on the result Expr, not the COLLATE child.
  s=db.prepare('SELECT (a COLLATE nocase) AS collated FROM left_meta').statement;assert.deepEqual(s.columnMetadata(0),{name:'collated',declaredType:null,database:null,table:null,origin:null});assert.equal(await s.step(),'row');assert.equal(s.column(0),7n);s.finalize();s=null;
  s=db.prepare('SELECT (a) AS renamed FROM left_meta').statement;assert.deepEqual(s.columnMetadata(0),{name:'renamed',declaredType:'INTEGER',database:'main',table:'left_meta',origin:'a'});assert.equal(await s.step(),'row');assert.equal(s.column(0),7n);s.finalize();s=null;

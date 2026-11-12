@@ -43,6 +43,10 @@ Aggregate construction and ordinary/derived accumulator lowering share the
 function registry's `need-collation` gate (`select.c:updateAccumulator`): count,
 sum and avg do not acquire their argument's comparator; min/max do. DISTINCT,
 GROUP and aggregate ORDER keys remain independent comparator consumers.
+ORDER expressions acquire their comparator before an access path can discard
+sorting (including rowid order). Automatic-index driving keys acquire at
+construction before KeyInfo publication. Both use the same checked acquisition
+primitive as expression/function lowering; neither validates unused annotations.
 Unavailable indexes retain structural layout but no executable physical KeyInfo
 (`callback.c:sqlite3LocateCollSeq`, init.busy). Ordinary table reads may ignore
 them; forced unavailable-index use still fails at planning. No collation

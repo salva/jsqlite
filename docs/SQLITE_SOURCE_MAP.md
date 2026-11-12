@@ -25,6 +25,13 @@
   min/max negatives and independent DISTINCT/ORDER consumers in all encodings.
   Projection is not comparator consumption. ORDER alias/ordinal substitution
   retains result COLLATE wrappers, including overridden annotations.
+  `select.c:sqlite3Select` initial ORDER KeyInfo / `sqlite3KeyInfoFromExprList`
+  → single-table ORDER resolution acquires before rowid/index sorter elision;
+  `where.c:constructAutomaticIndex` ExprCompareCollSeq →
+  `where-plan.ts:automaticIndexDescriptor` checked driving-key acquisition.
+  `collation.ts:requireCollation` owns their shared callback.c missing-comparator
+  error. Original ORDER/source-resolution reproducers and context all-encoding
+  rowid/autoindex errors, binary override and reuse cover these boundaries.
   `callback.c:sqlite3LocateCollSeq` init.busy → `schema.ts` structural layout vs
   physical KeyInfo; `where-plan.ts:btreeLoops` keeps unavailable forced-index
   rejection separate. Tests: original `row-width-unsupported-collation` and

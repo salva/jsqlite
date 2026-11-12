@@ -1,3 +1,4 @@
+import {requireCollation} from './collation.ts';
 import {metadataWhereLoops,type MetadataWhereLoop} from './where-metadata-loops.ts';
 import {jsonWhereLoops,type JsonWhereLoop} from './where-json-loops.ts';
 import type {ReprepareContext} from './reprepare.ts';
@@ -192,7 +193,7 @@ export function automaticIndexDescriptor(candidate:AutomaticIndexCandidate,claus
   const left=term.left!,column=left.column!;
   if(seen.has(column)||(left.columnIndex>=63&&highColumn))continue;
   if(term.effectiveCollation===null)return null;
-  keys.push(freeze({column,columnIndex:left.columnIndex,term,affinity:column.affinity,collation:term.effectiveCollation}));
+  keys.push(freeze({column,columnIndex:left.columnIndex,term,affinity:column.affinity,collation:requireCollation(term.effectiveCollation)}));
   seen.add(column);if(left.columnIndex>=63)highColumn=true;prereq|=term.prereqRight;
  }
  if(!keys.length)return null;

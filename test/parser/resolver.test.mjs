@@ -67,7 +67,7 @@ test('lookupName applies aliases, qualification, ambiguity, no-such-column, and 
  assert.throws(()=>resolve('SELECT missing COLLATE absent FROM a'),e=>e instanceof NameResolutionError&&e.message==='no such column: missing');
  assert.throws(()=>resolve('SELECT a.x FROM a JOIN b WHERE missing COLLATE absent'),e=>e instanceof NameResolutionError&&e.message==='no such column: missing');
  assert.throws(()=>resolve('SELECT a.x FROM a JOIN b ON missing COLLATE absent=b.x'),e=>e instanceof NameResolutionError&&e.message==='no such column: missing');
- assert.throws(()=>resolve('SELECT a.x COLLATE missing FROM a'),e=>e instanceof NameResolutionError&&e.message==='no such collation sequence: missing');
+ assert.equal(resolve('SELECT a.x COLLATE missing FROM a').result[0].descriptor.collation,'missing');
  assert.equal(resolve('SELECT (a.x COLLATE nocase) FROM a').result[0].source.table.name,'a');
  assert.equal(resolve('SELECT (a.x) FROM a').result[0].source.table.name,'a');
  assert.equal(resolve('SELECT ((main.a.x)) FROM a').result[0].source.table.name,'a');
@@ -413,7 +413,7 @@ test('lookupName applies aliases, qualification, ambiguity, no-such-column, and 
  assert.doesNotThrow(()=>resolve('SELECT a.x COLLATE nocase FROM a UNION ALL SELECT a.x FROM a ORDER BY x COLLATE rtrim'));
  assert.doesNotThrow(()=>resolve('SELECT (a.x+1) COLLATE nocase FROM a UNION ALL SELECT a.x FROM a ORDER BY (x+1) COLLATE rtrim'));
  assert.throws(()=>resolve('SELECT (a.x COLLATE nocase)+1 FROM a UNION ALL SELECT a.x FROM a ORDER BY (x COLLATE rtrim)+1'),e=>e instanceof NameResolutionError&&e.message==='1st ORDER BY term does not match any column in the result set');
- assert.throws(()=>resolve('SELECT a.x COLLATE nosuch FROM a UNION ALL SELECT a.x FROM a ORDER BY x'),e=>e instanceof NameResolutionError&&e.message==='no such collation sequence: nosuch');
+ assert.doesNotThrow(()=>resolve('SELECT a.x COLLATE nosuch FROM a UNION ALL SELECT a.x FROM a ORDER BY x')); // ORDER compiler acquires the comparator, not NameContext.
  assert.doesNotThrow(()=>resolve("SELECT 1+(a.x NOT LIKE 'a') FROM a UNION ALL SELECT a.x FROM a ORDER BY 1+NOT (x LIKE 'a')"));
  assert.doesNotThrow(()=>resolve("SELECT 2*(a.x NOT GLOB 'a') FROM a UNION ALL SELECT a.x FROM a ORDER BY 2*NOT (x GLOB 'a')"));
  assert.doesNotThrow(()=>resolve("SELECT (a.x NOT LIKE 'a') FROM a UNION ALL SELECT a.x FROM a ORDER BY NOT (x LIKE 'a')"));
@@ -496,7 +496,9 @@ test('NATURAL and USING synthesize merged visibility and validate both sides',()
  assert.deepEqual(natural.result.map(x=>x.name),['x','same','y']);
  assert.equal(resolve('SELECT x FROM a JOIN b USING(x)').result[0].source.table.name,'a');
  assert.equal(resolve('SELECT x FROM a RIGHT JOIN b USING(x)').result[0].source.table.name,'b');
- assert.throws(()=>resolve('SELECT a.x FROM a JOIN b ON a.x COLLATE missing=b.x'),e=>e instanceof NameResolutionError&&e.message==='no such collation sequence: missing');
+ // Resolver retains the annotation and resolves both children; comparator
+ // acquisition belongs to prepare's selected consumer (source-resolution.test).
+ assert.equal(resolve('SELECT a.x FROM a JOIN b ON a.x COLLATE missing=b.x').sources.length,2);
  assert.doesNotThrow(()=>resolve('SELECT a.x FROM a JOIN b ON a.x COLLATE nocase=b.x'));
  assert.doesNotThrow(()=>resolve('SELECT a.x FROM a JOIN b ON main.a.x=b.x'));
  assert.throws(()=>resolve('SELECT a.x FROM a JOIN b ON temp.a.x=b.x'),e=>e instanceof NameResolutionError&&e.message==='no such column: temp.a.x');
