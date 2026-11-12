@@ -1,5 +1,24 @@
 # SQLite source map
 
+- `util.c:sqlite3DecOrHexToI64` / `expr.c:codeInteger` →
+  `integer-literal.ts` lexical signed64/status and negFlag; `vdbe.ts`
+  generated INTEGER/unary and legacy token lowering. `vdbemem.c:valueFromExpr`
+  consumes shared status separately in DEFAULT/probe extraction.
+  `parse.y` INTEGER/GetInt32/EP_IntValue + `expr.c:sqlite3ExprCompare` and
+  `sqlite3ExprIsInteger` → `resolve.ts:expressionStructurallyEqual` and
+  `vdbe.ts:expressionIntegerOrdinal` → `resolveCompoundMergeOrder`
+  (pre-lowering EP_IntValue admission, caller-only outer COLLATE stripping,
+  recursive unary recognition retaining inner COLLATE, then structural fallback; never runtime signed32 membership).
+  Tests: `signed-hex.test.mjs`, native capture `capture-signed-hex.py`;
+  [source/caller comparison and finite evidence](research/signed-hex.md).
+
+- `build.c:sqlite3CreateIndex/sqlite3StringToId`,
+  `resolve.c:sqlite3ResolveSelfReference`, generated `parse.y` expression productions
+  → `resolve.ts:resolvedIndexExpressionCarrier` (parenthesis elision separate from
+  root/immediate-COLLATE-child StringToId) → `schema.ts` explicit index terms.
+  Tests: `test/schema/index-term-semantics.test.mjs`, pinned native generator
+  `test/schema/capture-index-terms.py`. [Scope/evidence](research/index-null-repair.md).
+
 - `resolve.c:resolveSelectStep` result `NameContext.pNext`, `select.c:multiSelectValues`
   and `columnType` TK_SELECT branch → `resolve.ts` per-row `valuesRowPlans` and
   enclosing rightmost-result descriptor; `vdbe.ts:compileScalarSelect` consumes

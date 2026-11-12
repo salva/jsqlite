@@ -127,7 +127,8 @@ export function expressionStructurallyEqual(left:ExprNode,right:ExprNode,sources
    const x=value.value,y=other.value;
    if(x.kind==='variable'||y.kind==='variable')return x.kind==='variable'&&y.kind==='variable'&&x.text!=='?'&&x.text===y.text;
    if(x.kind==='integer'&&y.kind==='integer'){
-    const xv=BigInt(x.text.replaceAll('_','')),yv=BigInt(y.text.replaceAll('_','')),max=9223372036854775807n;
+    // parse.y INTEGER uses GetInt32/EP_IntValue, not signed64 runtime equality.
+    const xv=BigInt(x.text.replaceAll('_','')),yv=BigInt(y.text.replaceAll('_','')),max=2147483647n;
     return xv<=max&&yv<=max?xv===yv:x.text===y.text;
    }
    if(['true','false'].includes(sqliteAsciiFold(x.text))||['true','false'].includes(sqliteAsciiFold(y.text)))return x.kind===y.kind&&x.text===y.text;
@@ -1054,6 +1055,39 @@ export function resolvedColumnCarrier(source:ResolvedSource,columnIndex:number):
 }
 /** resolve.c sqlite3ResolveSelfReference: transient SELF TABLE context.
  * Keep the caller's source identity (including alias) for physical binding. */
+export function resolvedIndexExpressionCarrier(source:ResolvedSource,expression:ExprNode):ResolvedExpressionCarrier {
+ // parse.y elides parentheses, but retains every COLLATE node. build.c
+ // StringToId converts only a root STRING or an immediate COLLATE's STRING.
+ const unparenthesize=(node:ExprReduction):ExprReduction=>{
+  while(node.signature==='expr ::= LP expr RP'){
+   const child=node.children.find((part):part is ExprReduction=>part.kind==='reduction'&&part.signature.startsWith('expr ::='));
+   if(!child)throw new NameResolutionError('parenthesized index expression lost identity');
+   node=child;
+  }
+  return node;
+ };
+ const stringToId=(node:ExprReduction):ExprReduction=>{
+  node=unparenthesize(node);
+  if(node.signature==='expr ::= term'){
+   const term=node.children[0];
+   if(term?.kind==='reduction'&&term.signature==='term ::= STRING'){
+    const token=term.children[0];
+    if(token?.kind==='terminal')return {...node,signature:'expr ::= ID|INDEXED|JOIN_KW',children:[{...token,value:{...token.value,kind:'id',text:'"'+token.value.text.slice(1,-1).replaceAll("''", "'").replaceAll('"','""')+'"'}}]};
+   }
+  }
+  return node;
+ };
+ if(expression.reduction?.kind!=='reduction')throw new NameResolutionError('index expression lost reduction');
+ const root=unparenthesize(expression.reduction);
+ const reduction=root.signature.startsWith('expr ::= expr COLLATE ')
+  ? {...root,children:root.children.map(child=>child.kind==='reduction'&&child.signature.startsWith('expr ::=')?stringToId(child):child)}
+  : stringToId(root);
+ const context:NameContext={sources:[source],pNext:null,columnUses:[],nRef:0};
+ resolveAgainstSources({...expression,reduction},[source],[],false,true,true,[],[],context);
+ let carrier=resolvedExpressionCarrier({columnUses:context.columnUses},reduction);
+ while(carrier.reduction.signature.startsWith('expr ::= expr COLLATE ')&&carrier.children[0])carrier=carrier.children[0];
+ return carrier;
+}
 export function resolvedGeneratedExpressionCarrier(source:ResolvedSource,columnIndex:number):ResolvedExpressionCarrier {
  const expression=source.table.columns[columnIndex]?.generatedExpr;
  if(!expression?.reduction||expression.reduction.kind!=='reduction')throw new NameResolutionError('generated column lost reduction');

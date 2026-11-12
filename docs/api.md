@@ -1,5 +1,11 @@
 # Public API contract
 
+SQL INTEGER hex literals use SQLite signed64 bit identity (for example,
+`0xffffffff9b0a1fae` is INTEGER -1693835346). Oversized hex and unary negation
+of minimum signed64 hex fail preparation with SQLite errors; decimal overflow
+and decimal-text CAST retain their distinct conversion semantics. Bind values
+are storage values, not SQL-token hex spellings. [Bounded native/source evidence](research/signed-hex.md).
+
 Represented scalar/EXISTS/IN expression children containing multirow VALUES retain
 enclosing resolved column bindings per row. Preparation validates later rows even
 when scalar/EXISTS stops before evaluating them; EXISTS does not evaluate its

@@ -357,6 +357,6 @@ SQLF-0355	ROWS	OPEN-current-adjudication	row-difference-candidate	db9981558b649d
 SQLF-0356	ROWS	OPEN-current-adjudication	row-difference-candidate	01cad6e2d0b704470997967b659afa52cf348002989cc0c21952cc15b573b6a6	reports/campaign-1090-1794424212350349771/results.jsonl#query=8;encoding=UTF-8	68db7a935fc16c2faf6fee3c7c2e1dbd2db3d8da53e44d01170b5e584523fc0a
 SQLF-0357	ROWS	OPEN-current-adjudication	row-difference-candidate	c9fa5f195d34249cc85b91dfb90a921b558cda021172731236a4fefe2c7cad2f	reports/campaign-1090-1794424212350349771/results.jsonl#query=12;encoding=UTF-8	998e3496c5893dbd51b62a8e764f3476f99d96bdaec0520765b4e567384d6f67
 SQLF-0358	ROWS	OPEN-current-adjudication	row-difference-candidate	8e6e5eb571cd3cf996c84627a240c64c322ae2052669786b1a6612959e1381e9	reports/campaign-1090-1794424212350349771/results.jsonl#query=15;encoding=UTF-8	c7cfc279505a5797abd3058a60ab679ab30c0d8022a31a19a1fd5123a1a76c99
-INITIAL-001	SCHEMA	OPEN-current-adjudication	manual-all-encoding	-	reports/minimal-index-null/results.json	-
-MANUAL-HEX	HEX	OPEN-current-adjudication	manual-witness	SQLF-0001	HANDOFF.md#first-priorities	-
+INITIAL-001	SCHEMA	INDEPENDENT-ACCEPTED-E34-bounded-see-index-null-repair.md	manual-all-encoding	-	reports/minimal-index-null/results.json	-
+MANUAL-HEX	HEX	INDEPENDENT-ACCEPTED-T55-F9-bounded	manual-witness	SQLF-0001	HANDOFF.md#first-priorities;docs/research/signed-hex.md	-
 MANUAL-VECTOR	VECTOR	OPEN-current-adjudication	manual-witness	SQLF-0002	HANDOFF.md#first-priorities	-

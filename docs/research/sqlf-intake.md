@@ -1,5 +1,11 @@
 # Frozen SQL correctness packet: bounded pre-1.0 intake
 
+MANUAL-HEX and INITIAL-001 have bounded independently accepted G29 repairs:
+[signed-hex evidence](signed-hex.md) and [index evidence](index-null-repair.md).
+Original wrong type/value and separate grouped SQLF-0001 and SQLF-0003 inputs
+remain preserved and OPEN for their own full-fixture replay. Combined release
+qualification remains open; finite reduction acceptance does not close those rows.
+
 ## Authority and identities
 
 Owner adoption conveyed by root directs mandatory bounded triage/reduction of

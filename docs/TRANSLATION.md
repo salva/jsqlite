@@ -1,5 +1,38 @@
 # SQLite-to-TypeScript translation guide
 
+## Integer literal semantic production
+
+`integer-literal.ts` owns util.c `sqlite3DecOrHexToI64` status and expr.c
+`codeInteger` negFlag branches for compiler INTEGER/unary production and legacy
+lowering. Legal hex carries signed64 bit identity, unlike decimal overflow;
+unary minimum-hex/oversized hex are prepare errors. DEFAULT/probe extraction
+shares lexical status but retains vdbemem.c `valueFromExpr` affinity ownership.
+Resolver/compound ORDER structural identity uses parse.y EP_IntValue signed32
+admission and token identity above it, not runtime int64 equivalence. Compound
+ORDER ordinal recognition follows expr.c `sqlite3ExprIsInteger`: admit the
+nonnegative EP_IntValue token before recursively applying unary plus/minus;
+parentheses are transparent. Only the ORDER caller strips outer COLLATE;
+COLLATE inside a unary operand stops integer recognition and uses structural
+matching instead. Thus `-(1 COLLATE binary)` is not an ordinal, whereas
+`(-1) COLLATE binary` remains an ordinal-range error. Thus `-2147483648` is token/expression-matched,
+not an ordinal, while `-2147483647` is an out-of-range ordinal. Decimal
+text CAST, Mem, IN and KeyInfo ownership are unchanged. Source/caller mapping,
+finite native matrix and limitations: [signed-hex evidence](research/signed-hex.md).
+
+## Index declaration self-reference
+
+Explicit stored index terms are classified from generated expressions through
+linked SELF TABLE resolution, following `build.c:sqlite3CreateIndex`:
+StringToId, ResolveSelfReference, skip COLLATE, then column vs retained expression.
+NULL is not an identifier; boolean names bind columns before literal fallback.
+Only a root STRING or an immediate COLLATE operand STRING becomes an identifier;
+parenthesis wrappers are representation-only, whereas nested COLLATE is retained.
+Historical quoted column spellings therefore bind at that exact boundary, not
+through arbitrary nested COLLATE expressions.
+Unknown column errors remain corruption rather than dropped index declarations.
+Existing expression-index selection and execution remain separate consumers.
+[Bounded source/oracle controls and evidence](research/index-null-repair.md).
+
 ## Current release and engineering direction
 
 [SPEC](SPEC.md#adopted-jsqlite-10-release-boundary) governs owner-adopted JSQLite

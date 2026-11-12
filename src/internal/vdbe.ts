@@ -1,3 +1,4 @@
+import {codeIntegerValue,decOrHexToI64} from './integer-literal.ts';
 import {spliceResolvedFirstSource} from './select-substitute.ts';
 import {metadataColumnDeclaredType,metadataSource,metadataHiddenColumns,METADATA_MODULE_COLUMNS,type MetadataValue} from './pragma.ts';
 import {chooseJsonTableIndex,jsonTableConstraints,planJsonTableConstraints} from './json-table-plan.ts';
@@ -2204,7 +2205,7 @@ function expressionWithTerminals(n:LemonValue<SqlToken>,terminals?:ReadonlyMap<L
  if(n.kind!=="reduction"||!(n.signature.startsWith("expr ::=")||n.signature.startsWith("term ::=")))throw new JSQLiteError("unsupported","expression reduction is not implemented",{unsupportedClassification:"temporary"});
  const t=exprLeaves(n), all=descendantExprs(n), sig=n.signature;
  if(sig==="expr ::= ID|INDEXED|JOIN_KW"){const keyword=sqliteAsciiFold(t[0]!.text);if(['current_date','current_time','current_timestamp'].includes(keyword))return{kind:"call",name:keyword,args:[]};}
- if(sig.startsWith("term ::=")||sig==="expr ::= term"||sig==="expr ::= VARIABLE"){const x=t[0]!;const keyword=sqliteAsciiFold(x.text);if(['current_date','current_time','current_timestamp'].includes(keyword))return{kind:"call",name:keyword,args:[]};if(x.kind==="integer"){const v=BigInt(x.text);return{kind:"literal",value:v<(1n<<63n)?v:Number(x.text)}}if(x.kind==="float")return{kind:"literal",value:Number(x.text)};if(x.kind==="string")return{kind:"literal",value:decodeString(x.text)};if(x.kind==="blob")return{kind:"literal",value:Uint8Array.from(x.text.slice(2,-1).match(/../g)?.map(y=>parseInt(y,16))??[])};if(x.text.toUpperCase()==="NULL")return{kind:"literal",value:null}}
+ if(sig.startsWith("term ::=")||sig==="expr ::= term"||sig==="expr ::= VARIABLE"){const x=t[0]!;const keyword=sqliteAsciiFold(x.text);if(['current_date','current_time','current_timestamp'].includes(keyword))return{kind:"call",name:keyword,args:[]};if(x.kind==="integer")return{kind:"literal",value:codeIntegerValue(x.text)};if(x.kind==="float")return{kind:"literal",value:Number(x.text)};if(x.kind==="string")return{kind:"literal",value:decodeString(x.text)};if(x.kind==="blob")return{kind:"literal",value:Uint8Array.from(x.text.slice(2,-1).match(/../g)?.map(y=>parseInt(y,16))??[])};if(x.text.toUpperCase()==="NULL")return{kind:"literal",value:null}}
  if(sig==="expr ::= VARIABLE")return{kind:"variable",spelling:t[0]!.text,startByte:t[0]!.startByte};
  if(sig==="expr ::= LP nexprlist COMMA expr RP")return {kind:"vector",fields:all.map(expressionFromReduction)};
  if(sig==="expr ::= LP expr RP")return expressionFromReduction(all[0]!);
@@ -2236,8 +2237,13 @@ function expressionWithTerminals(n:LemonValue<SqlToken>,terminals?:ReadonlyMap<L
   return{kind:"in-list",left:expressionFromReduction(all[0]!),values:list?listExpressions(list,"nexprlist ::=").map(expressionFromReduction):[],negated:inOp?.signature==="in_op ::= NOT IN"};
  }
  if(sig==="expr ::= PLUS|MINUS expr"||sig==="expr ::= BITNOT expr"||sig==="expr ::= NOT expr"){
-  // expr.c admits 2^63 only as the operand of unary minus.
-  if(t[0]!.text==="-"&&all[0]?.kind==="reduction"){const leaf=exprLeaves(all[0]);if(leaf.length===1&&leaf[0]!.kind==="integer"&&leaf[0]!.text==="9223372036854775808")return{kind:"literal",value:-(1n<<63n)}}
+  // expr.c TK_UMINUS discards parentheses/unary plus before codeInteger.
+  if(t[0]!.text==='-'){
+   let operand=all[0]!;
+   while(operand.kind==='reduction'&&(operand.signature==='expr ::= LP expr RP'||operand.signature==='expr ::= term'||(operand.signature==='expr ::= PLUS|MINUS expr'&&exprLeaves(operand)[0]?.text==='+')))operand=descendantExprs(operand)[0]!;
+   const leaf=exprLeaves(operand);
+   if(leaf.length===1&&leaf[0]!.kind==='integer')return{kind:'literal',value:codeIntegerValue(leaf[0]!.text,true)};
+  }
   return{kind:"unary",op:t[0]!.text.toUpperCase(),value:expressionFromReduction(all[0]!)};
  }
  if(sig.startsWith("expr ::= expr likeop expr")){
@@ -2621,10 +2627,12 @@ function compileExpression(expression: SelectNode["result"][number], ops: Op[], 
   if (!literal || at + 1 !== tokens.length) throw new JSQLiteError("unsupported", "SELECT expression is not implemented", { unsupportedClassification: "temporary" });
   let register = allocate();
   if (literal.kind === "integer") {
-    let value: bigint;
-    try { value = BigInt(literal.text); } catch { throw new JSQLiteError("sqlite", "integer literal is out of range", { code: 1 }); }
-    if (value < -(1n << 63n) || value > (1n << 63n) - 1n) throw new JSQLiteError("sqlite", "integer literal is out of range", { code: 1 });
-    ops.push({ code: "Integer", p1: value, p2: register });
+    // Same codeInteger/negFlag owner as generated expression production.
+    while(unary.at(-1)==='+')unary.pop();
+    const negative=unary.at(-1)==='-';if(negative)unary.pop();
+    const value=codeIntegerValue(literal.text,negative);
+    if(typeof value==='bigint')ops.push({code:'Integer',p1:value,p2:register});
+    else ops.push({code:'Real',p1:value,p2:register});
   } else if (literal.kind === "variable") {
     if (unary.length) throw new JSQLiteError("unsupported", "unary parameter expression is not implemented", { unsupportedClassification: "temporary" });
     const spelling = literal.text;
@@ -5820,6 +5828,25 @@ function retainSelectParameters(select:SelectNode,parameters:ParameterBuilder,ad
 // resolve.c resolveCompoundOrderBy: visit arms left-to-right, trying each
 // arm's aliases and then resolved expression identity before the next arm.
 // Keep generated result identity; no token-text ORDER matching.
+// expr.c:sqlite3ExprIsInteger(p, ..., NULL). Recognition precedes lowering:
+// parse.y sets EP_IntValue only for a nonnegative GetInt32-admitted token.
+function expressionIntegerOrdinal(node:LemonValue<SqlToken>):bigint|undefined{
+ if(node.kind!=='reduction')return undefined;
+ const sig=node.signature;
+ if(sig==='expr ::= LP expr RP'||sig==='expr ::= term')return expressionIntegerOrdinal(descendantExprs(node)[0]!);
+ if(sig==='expr ::= PLUS|MINUS expr'){
+  const operand=expressionIntegerOrdinal(descendantExprs(node)[0]!);
+  return operand===undefined?undefined:exprLeaves(node)[0]!.text==='-'?-operand:operand;
+ }
+ if(sig.startsWith('term ::=')){
+  const tokens=exprLeaves(node);
+  if(tokens.length===1&&tokens[0]!.kind==='integer'){
+   const value=BigInt(tokens[0]!.text);
+   if(value<=2147483647n)return value;
+  }
+ }
+ return undefined;
+}
 function resolveCompoundMergeOrder(select:SelectNode,collations:readonly BuiltinCollation[]){
  const width=select.arms[0]!.result.length;
  return select.orderBy.map((term,index)=>{
@@ -5827,9 +5854,14 @@ function resolveCompoundMergeOrder(select:SelectNode,collations:readonly Builtin
   while(identity.kind==='collate')identity=identity.value;
   const ordinal=`${index+1}${index===0?'st':index===1?'nd':index===2?'rd':'th'}`;
   let resultIndex=-1;
-  if(identity.kind==='literal'&&typeof identity.value==='bigint'){
-   if(identity.value<1n||identity.value>BigInt(width))throw new JSQLiteError('sqlite',`${ordinal} ORDER BY term out of range - should be between 1 and ${width}`,{code:1});
-   resultIndex=Number(identity.value-1n);
+  // resolve.c strips outer COLLATE before ExprIsInteger; recursive unary
+  // operands retain their COLLATE node, which ExprIsInteger does not admit.
+  let ordinalExpr=term.expr.reduction!;
+  while(ordinalExpr.kind==='reduction'&&['expr ::= LP expr RP','expr ::= term','expr ::= expr COLLATE ID|STRING'].includes(ordinalExpr.signature))ordinalExpr=descendantExprs(ordinalExpr)[0]!;
+  const integer=expressionIntegerOrdinal(ordinalExpr);
+  if(integer!==undefined){
+   if(integer<1n||integer>BigInt(width))throw new JSQLiteError('sqlite',`${ordinal} ORDER BY term out of range - should be between 1 and ${width}`,{code:1});
+   resultIndex=Number(integer-1n);
   }else for(const arm of select.arms){
    if(identity.kind==='column'&&!identity.name.includes('.'))resultIndex=arm.result.findIndex(result=>!!result.alias&&sqliteIdentifierEqual(result.alias,sqlName(identity.name)));
    if(resultIndex<0){
@@ -5841,7 +5873,7 @@ function resolveCompoundMergeOrder(select:SelectNode,collations:readonly Builtin
      case 'case':return (value.operand===null||owned(value.operand))&&value.pairs.every(([a,b])=>owned(a)&&owned(b))&&(value.otherwise===null||owned(value.otherwise));
      default:return true;
     }};
-    if(owned(identity))resultIndex=arm.result.findIndex(result=>!!result.reduction&&compoundOrderExpressionEqual(identity,expressionFromReduction(result.reduction)));
+    if(owned(identity))resultIndex=arm.result.findIndex(result=>!!result.reduction&&expressionStructurallyEqual(term.expr,result,arm.from.items));
    }
    if(resultIndex>=0)break;
   }
@@ -9972,9 +10004,10 @@ function defaultValue(reduction:LemonValue<SqlToken>,affinity:MemAffinity,encodi
   const spelling=(negative?'-':'')+token.text;
   let integer:bigint|undefined;
   if(token.kind==='integer'){
-   const parsed=BigInt(token.text);
-   if(/^0x/i.test(token.text))integer=BigInt.asIntN(64,parsed);
-   else if(parsed<(1n<<63n))integer=negative?-parsed:parsed;
+   // vdbemem.c:valueFromExpr uses conversion status, not codeInteger's
+   // code-generation diagnostics. Decimal overflow keeps its text affinity path.
+   const parsed=decOrHexToI64(token.text);
+   if(parsed.rc===0)integer=negative?BigInt.asIntN(64,-parsed.value):parsed.value;
   }
   value=memFromPublic(integer??(token.kind==='float'&&affinity==='blob'?Number(spelling):spelling),'utf-8');
   try{value.applyAffinity(affinity==='blob'&&token.kind==='integer'?'numeric':affinity,'utf-8');value.changeEncoding(encoding);return value;}catch(error){value.release();throw error;}

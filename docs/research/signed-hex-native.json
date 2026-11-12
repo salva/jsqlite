@@ -1,0 +1,1355 @@
+[
+  {
+    "sql": "SELECT typeof(0xffffffff9b0a1fae) AS t,0xffffffff9b0a1fae AS v",
+    "metadata": [
+      {
+        "name": "t",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      },
+      {
+        "name": "v",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "text",
+          "integer"
+        ],
+        [
+          "integer",
+          "-1693835346"
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT typeof(0x7fffffffffffffff) AS t,0x7fffffffffffffff AS v",
+    "metadata": [
+      {
+        "name": "t",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      },
+      {
+        "name": "v",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "text",
+          "integer"
+        ],
+        [
+          "integer",
+          "9223372036854775807"
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT typeof(0x8000000000000000) AS t,0x8000000000000000 AS v",
+    "metadata": [
+      {
+        "name": "t",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      },
+      {
+        "name": "v",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "text",
+          "integer"
+        ],
+        [
+          "integer",
+          "-9223372036854775808"
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT typeof(0xffffffffffffffff) AS t,0xffffffffffffffff AS v",
+    "metadata": [
+      {
+        "name": "t",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      },
+      {
+        "name": "v",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "text",
+          "integer"
+        ],
+        [
+          "integer",
+          "-1"
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT typeof(0XFFFFFFFF9B0A1FAE) AS t,0XFFFFFFFF9B0A1FAE AS v",
+    "metadata": [
+      {
+        "name": "t",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      },
+      {
+        "name": "v",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "text",
+          "integer"
+        ],
+        [
+          "integer",
+          "-1693835346"
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT typeof(0x00000000000000000ffffffffffffffff) AS t,0x00000000000000000ffffffffffffffff AS v",
+    "metadata": [
+      {
+        "name": "t",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      },
+      {
+        "name": "v",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "text",
+          "integer"
+        ],
+        [
+          "integer",
+          "-1"
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT typeof(0x10000000000000000) AS t,0x10000000000000000 AS v",
+    "error": "hex literal too big: 0x10000000000000000"
+  },
+  {
+    "sql": "SELECT typeof(-0x8000000000000000) AS t,-0x8000000000000000 AS v",
+    "error": "hex literal too big: -0x8000000000000000"
+  },
+  {
+    "sql": "SELECT typeof(-(0x8000000000000000)) AS t,-(0x8000000000000000) AS v",
+    "error": "hex literal too big: -0x8000000000000000"
+  },
+  {
+    "sql": "SELECT typeof(-0xffffffffffffffff) AS t,-0xffffffffffffffff AS v",
+    "metadata": [
+      {
+        "name": "t",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      },
+      {
+        "name": "v",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "text",
+          "integer"
+        ],
+        [
+          "integer",
+          "1"
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT typeof(+0xffffffffffffffff) AS t,+0xffffffffffffffff AS v",
+    "metadata": [
+      {
+        "name": "t",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      },
+      {
+        "name": "v",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "text",
+          "integer"
+        ],
+        [
+          "integer",
+          "-1"
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT typeof(-0x7fffffffffffffff) AS t,-0x7fffffffffffffff AS v",
+    "metadata": [
+      {
+        "name": "t",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      },
+      {
+        "name": "v",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "text",
+          "integer"
+        ],
+        [
+          "integer",
+          "-9223372036854775807"
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT typeof(0x00000000000000000) AS t,0x00000000000000000 AS v",
+    "metadata": [
+      {
+        "name": "t",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      },
+      {
+        "name": "v",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "text",
+          "integer"
+        ],
+        [
+          "integer",
+          "0"
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT typeof(9223372036854775808) AS t,9223372036854775808 AS v",
+    "metadata": [
+      {
+        "name": "t",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      },
+      {
+        "name": "v",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "text",
+          "real"
+        ],
+        [
+          "real",
+          9.223372036854776e+18
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT typeof(-9223372036854775808) AS t,-9223372036854775808 AS v",
+    "metadata": [
+      {
+        "name": "t",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      },
+      {
+        "name": "v",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "text",
+          "integer"
+        ],
+        [
+          "integer",
+          "-9223372036854775808"
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT typeof(-09223372036854775808) AS t,-09223372036854775808 AS v",
+    "metadata": [
+      {
+        "name": "t",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      },
+      {
+        "name": "v",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "text",
+          "integer"
+        ],
+        [
+          "integer",
+          "-9223372036854775808"
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT typeof(-(-9223372036854775808)) AS t,-(-9223372036854775808) AS v",
+    "metadata": [
+      {
+        "name": "t",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      },
+      {
+        "name": "v",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "text",
+          "real"
+        ],
+        [
+          "real",
+          9.223372036854776e+18
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT typeof(CAST('0xffffffff9b0a1fae' AS INTEGER)) AS t,CAST('0xffffffff9b0a1fae' AS INTEGER) AS v",
+    "metadata": [
+      {
+        "name": "t",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      },
+      {
+        "name": "v",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "text",
+          "integer"
+        ],
+        [
+          "integer",
+          "0"
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT typeof(CAST('9223372036854775808' AS INTEGER)) AS t,CAST('9223372036854775808' AS INTEGER) AS v",
+    "metadata": [
+      {
+        "name": "t",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      },
+      {
+        "name": "v",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "text",
+          "integer"
+        ],
+        [
+          "integer",
+          "9223372036854775807"
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT typeof(CAST('-9223372036854775809' AS INTEGER)) AS t,CAST('-9223372036854775809' AS INTEGER) AS v",
+    "metadata": [
+      {
+        "name": "t",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      },
+      {
+        "name": "v",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "text",
+          "integer"
+        ],
+        [
+          "integer",
+          "-9223372036854775808"
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT 0xffffffff9b0a1fae IN (-1693835346), 0xffffffffffffffff=-1, 0x8000000000000000 < 0",
+    "metadata": [
+      {
+        "name": "0xffffffff9b0a1fae IN (-1693835346)",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      },
+      {
+        "name": "0xffffffffffffffff=-1",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      },
+      {
+        "name": "0x8000000000000000 < 0",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "integer",
+          "1"
+        ],
+        [
+          "integer",
+          "1"
+        ],
+        [
+          "integer",
+          "1"
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT 1 AS v UNION ALL SELECT 0xffffffffffffffff ORDER BY v",
+    "metadata": [
+      {
+        "name": "v",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "integer",
+          "-1"
+        ]
+      ],
+      [
+        [
+          "integer",
+          "1"
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT 0xffffffff9b0a1fae + 0.0 AS v",
+    "metadata": [
+      {
+        "name": "v",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "real",
+          -1693835346.0
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT CASE WHEN 0 THEN -0x8000000000000000 ELSE 1 END",
+    "error": "hex literal too big: -0x8000000000000000"
+  },
+  {
+    "sql": "SELECT -0x8000000000000000,missing",
+    "error": "no such column: missing"
+  },
+  {
+    "sql": "SELECT missing,-0x8000000000000000",
+    "error": "no such column: missing"
+  },
+  {
+    "sql": "SELECT typeof(-(+0xffffffffffffffff)), -(+0xffffffffffffffff)",
+    "metadata": [
+      {
+        "name": "typeof(-(+0xffffffffffffffff))",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      },
+      {
+        "name": "-(+0xffffffffffffffff)",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "text",
+          "integer"
+        ],
+        [
+          "integer",
+          "1"
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT typeof(-0x00008000000000000000), -0x00008000000000000000",
+    "error": "hex literal too big: -0x00008000000000000000"
+  },
+  {
+    "sql": "SELECT typeof(0x1000000000000000),0x1000000000000000",
+    "metadata": [
+      {
+        "name": "typeof(0x1000000000000000)",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      },
+      {
+        "name": "0x1000000000000000",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "text",
+          "integer"
+        ],
+        [
+          "integer",
+          "1152921504606846976"
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT 2147483648 UNION SELECT 2 ORDER BY 0x80000000",
+    "error": "1st ORDER BY term does not match any column in the result set"
+  },
+  {
+    "sql": "SELECT 0x80000000 UNION SELECT 2 ORDER BY 0x80000000",
+    "metadata": [
+      {
+        "name": "0x80000000",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "integer",
+          "2"
+        ]
+      ],
+      [
+        [
+          "integer",
+          "2147483648"
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT -2147483648 UNION SELECT 2 ORDER BY -2147483648",
+    "metadata": [
+      {
+        "name": "-2147483648",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "integer",
+          "-2147483648"
+        ]
+      ],
+      [
+        [
+          "integer",
+          "2"
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT -2147483647 UNION SELECT 2 ORDER BY -2147483647",
+    "error": "1st ORDER BY term out of range - should be between 1 and 1"
+  },
+  {
+    "sql": "SELECT -2147483649 UNION SELECT 2 ORDER BY -2147483649",
+    "metadata": [
+      {
+        "name": "-2147483649",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "integer",
+          "-2147483649"
+        ]
+      ],
+      [
+        [
+          "integer",
+          "2"
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT +(-2147483648) UNION SELECT 2 ORDER BY +(-2147483648)",
+    "metadata": [
+      {
+        "name": "+(-2147483648)",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "integer",
+          "-2147483648"
+        ]
+      ],
+      [
+        [
+          "integer",
+          "2"
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT -(+2147483648) UNION SELECT 2 ORDER BY -(+2147483648)",
+    "metadata": [
+      {
+        "name": "-(+2147483648)",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "integer",
+          "-2147483648"
+        ]
+      ],
+      [
+        [
+          "integer",
+          "2"
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT -(-2147483648) UNION SELECT 2 ORDER BY -(-2147483648)",
+    "metadata": [
+      {
+        "name": "-(-2147483648)",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "integer",
+          "2"
+        ]
+      ],
+      [
+        [
+          "integer",
+          "2147483648"
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT -0x80000000 UNION SELECT 2 ORDER BY -0x80000000",
+    "metadata": [
+      {
+        "name": "-0x80000000",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "integer",
+          "-2147483648"
+        ]
+      ],
+      [
+        [
+          "integer",
+          "2"
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT -(+0x80000000) UNION SELECT 2 ORDER BY -(+0x80000000)",
+    "metadata": [
+      {
+        "name": "-(+0x80000000)",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "integer",
+          "-2147483648"
+        ]
+      ],
+      [
+        [
+          "integer",
+          "2"
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT -0x7fffffff UNION SELECT 2 ORDER BY -0x7fffffff",
+    "error": "1st ORDER BY term out of range - should be between 1 and 1"
+  },
+  {
+    "sql": "SELECT -0x80000001 UNION SELECT 2 ORDER BY -0x80000001",
+    "metadata": [
+      {
+        "name": "-0x80000001",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "integer",
+          "-2147483649"
+        ]
+      ],
+      [
+        [
+          "integer",
+          "2"
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT 1 UNION SELECT 2 ORDER BY 1",
+    "metadata": [
+      {
+        "name": "1",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "integer",
+          "1"
+        ]
+      ],
+      [
+        [
+          "integer",
+          "2"
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT -1 UNION SELECT 2 ORDER BY -1",
+    "error": "1st ORDER BY term out of range - should be between 1 and 1"
+  },
+  {
+    "sql": "SELECT +1 UNION SELECT 2 ORDER BY +1",
+    "metadata": [
+      {
+        "name": "+1",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "integer",
+          "1"
+        ]
+      ],
+      [
+        [
+          "integer",
+          "2"
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT -(-1) UNION SELECT 2 ORDER BY -(-1)",
+    "metadata": [
+      {
+        "name": "-(-1)",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "integer",
+          "1"
+        ]
+      ],
+      [
+        [
+          "integer",
+          "2"
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT (-2147483648) COLLATE binary UNION SELECT 2 ORDER BY (-2147483648) COLLATE binary",
+    "metadata": [
+      {
+        "name": "(-2147483648) COLLATE binary",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "integer",
+          "-2147483648"
+        ]
+      ],
+      [
+        [
+          "integer",
+          "2"
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT 1 COLLATE binary UNION SELECT 2 ORDER BY 1 COLLATE binary",
+    "metadata": [
+      {
+        "name": "1 COLLATE binary",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "integer",
+          "1"
+        ]
+      ],
+      [
+        [
+          "integer",
+          "2"
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT -(1 COLLATE binary) UNION SELECT 2 ORDER BY -(1 COLLATE binary)",
+    "metadata": [
+      {
+        "name": "-(1 COLLATE binary)",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "integer",
+          "-1"
+        ]
+      ],
+      [
+        [
+          "integer",
+          "2"
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT +(1 COLLATE binary) UNION SELECT 2 ORDER BY +(1 COLLATE binary)",
+    "metadata": [
+      {
+        "name": "+(1 COLLATE binary)",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "integer",
+          "1"
+        ]
+      ],
+      [
+        [
+          "integer",
+          "2"
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT -((1 COLLATE binary)) UNION SELECT 2 ORDER BY -((1 COLLATE binary))",
+    "metadata": [
+      {
+        "name": "-((1 COLLATE binary))",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "integer",
+          "-1"
+        ]
+      ],
+      [
+        [
+          "integer",
+          "2"
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT -(-(1 COLLATE binary)) UNION SELECT 2 ORDER BY -(-(1 COLLATE binary))",
+    "metadata": [
+      {
+        "name": "-(-(1 COLLATE binary))",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "integer",
+          "1"
+        ]
+      ],
+      [
+        [
+          "integer",
+          "2"
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT +(+(1 COLLATE binary)) UNION SELECT 2 ORDER BY +(+(1 COLLATE binary))",
+    "metadata": [
+      {
+        "name": "+(+(1 COLLATE binary))",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "integer",
+          "1"
+        ]
+      ],
+      [
+        [
+          "integer",
+          "2"
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT -(1 COLLATE binary) COLLATE binary UNION SELECT 2 ORDER BY -(1 COLLATE binary) COLLATE binary",
+    "metadata": [
+      {
+        "name": "-(1 COLLATE binary) COLLATE binary",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "integer",
+          "-1"
+        ]
+      ],
+      [
+        [
+          "integer",
+          "2"
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT (-(1 COLLATE binary)) COLLATE binary UNION SELECT 2 ORDER BY (-(1 COLLATE binary)) COLLATE binary",
+    "metadata": [
+      {
+        "name": "(-(1 COLLATE binary)) COLLATE binary",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "integer",
+          "-1"
+        ]
+      ],
+      [
+        [
+          "integer",
+          "2"
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT (-1) COLLATE binary UNION SELECT 2 ORDER BY (-1) COLLATE binary",
+    "error": "1st ORDER BY term out of range - should be between 1 and 1"
+  },
+  {
+    "sql": "SELECT ((-1) COLLATE binary) UNION SELECT 2 ORDER BY ((-1) COLLATE binary)",
+    "error": "1st ORDER BY term out of range - should be between 1 and 1"
+  },
+  {
+    "sql": "SELECT ((1 COLLATE binary)) UNION SELECT 2 ORDER BY ((1 COLLATE binary))",
+    "metadata": [
+      {
+        "name": "((1 COLLATE binary))",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "integer",
+          "1"
+        ]
+      ],
+      [
+        [
+          "integer",
+          "2"
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT -(1 COLLATE binary COLLATE binary) UNION SELECT 2 ORDER BY -(1 COLLATE binary COLLATE binary)",
+    "metadata": [
+      {
+        "name": "-(1 COLLATE binary COLLATE binary)",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "integer",
+          "-1"
+        ]
+      ],
+      [
+        [
+          "integer",
+          "2"
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT -(-(1)) UNION SELECT 2 ORDER BY -(-(1))",
+    "metadata": [
+      {
+        "name": "-(-(1))",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "integer",
+          "1"
+        ]
+      ],
+      [
+        [
+          "integer",
+          "2"
+        ]
+      ]
+    ]
+  }
+]

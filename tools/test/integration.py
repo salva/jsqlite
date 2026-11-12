@@ -95,6 +95,20 @@ def setup_limit_selected(files):
 def prerequisite_commands(files, library, work_root):
     """Fixture producers run in dependency order, outside the source tree."""
     commands = []
+    if 'test/schema/index-term-semantics.test.mjs' in files:
+        commands.append(['python3', '-c',
+            "import os,runpy,sys; os.environ['INDEX_ORACLE']=sys.argv[1]; "
+            "os.environ['INDEX_FIXTURES']=sys.argv[2]; "
+            "runpy.run_path('test/schema/capture-index-terms.py',run_name='__main__')",
+            str(library), str(work_root/'index-terms-native')])
+    if 'test/conformance/signed-hex.test.mjs' in files:
+        commands.append(['python3', '-c',
+            "import json,pathlib,subprocess,sys; "
+            "r=subprocess.run([sys.executable,'-I','-B','test/conformance/capture-signed-hex.py',sys.argv[1]],capture_output=True); "
+            "sys.stderr.buffer.write(r.stderr); r.check_returncode(); "
+            "pathlib.Path(sys.argv[2]).write_bytes(r.stdout); "
+            "assert json.loads(r.stdout)==json.loads(pathlib.Path('docs/research/signed-hex-native.json').read_text()),'signed hex native golden mismatch'",
+            str(library), str(work_root/'signed-hex-native.json')])
     if 'test/conformance/linked-values.test.mjs' in files:
         commands.append(['python3', '-c',
             "import json,pathlib,subprocess,sys; "
@@ -349,6 +363,10 @@ def generated_inventory(files, work_root, require_captures=False):
                 path.read_bytes()
     if expression_pairs_selected(files):
         directories.append('expression-boundaries')
+    if 'test/schema/index-term-semantics.test.mjs' in files:
+        directories.append('index-terms-native')
+        if require_captures:
+            (work_root/'index-terms-native/native.json').read_bytes()
     directories += [SELECT_FIXTURES[key][0] for key in selected_fixture_keys(files)]
     directories += [directory for directory, (consumer, _) in PREFIX_FIXTURES.items()
                     if prefix_selected(directory, consumer, files)]
@@ -357,6 +375,7 @@ def generated_inventory(files, work_root, require_captures=False):
     paths = {path for directory in directories
              for path in (work_root/directory).rglob('*') if path.is_file()}
     for consumer, capture in (
+        ('signed-hex', 'signed-hex-native.json'),
         ('linked-values', 'linked-values-native.json'),
         ('joined-order-boundary', 'joined-order-boundary-native.json'),
         ('beta6-aggregate-subquery-destination', 'beta6-destination-native.json'),
@@ -534,6 +553,9 @@ def main():
     if 'test/schema/wr-declaration-identity.test.mjs' in files:
         env['WR_ORACLE'] = str(library)
         env['WR_FIXTURES'] = str(work_root/'wr-declaration-native')
+    env.pop('INDEX_FIXTURES', None)
+    if 'test/schema/index-term-semantics.test.mjs' in files:
+        env['INDEX_FIXTURES'] = str(work_root/'index-terms-native')
     env.pop('INDEX_PLANNER_TYPED_NATIVE', None)
     if 'test/conformance/run-index-planner-ts.mjs' in files:
         env['INDEX_PLANNER_TYPED_NATIVE'] = str(work_root/'index-planner-typed-native.json')
@@ -546,7 +568,7 @@ def main():
         # WR producer deliberately refuses to overwrite old fixtures.
         if any(pathlib.Path(f).name.startswith('skipscan-') for f in files):
             env['SKIPSCAN_NATIVE_ROOT'] = str(work_root/'skipscan-native')
-        report['fixture_environment'] = {k:env[k] for k in ('SAIVAGE_CARD_WORK_ROOT','SKIPSCAN_NATIVE_ROOT','CHINOOK_DB','JSQLITE_CHINOOK','MULTI_OUTPUT_FIXTURES','WIDE_COMPOUND_FIXTURES','COVERED_DEFERRED_DIR','WR_ORACLE','WR_FIXTURES','INDEX_PLANNER_TYPED_NATIVE', *SELECT_FIXTURES) if k in env}
+        report['fixture_environment'] = {k:env[k] for k in ('SAIVAGE_CARD_WORK_ROOT','SKIPSCAN_NATIVE_ROOT','CHINOOK_DB','JSQLITE_CHINOOK','MULTI_OUTPUT_FIXTURES','WIDE_COMPOUND_FIXTURES','COVERED_DEFERRED_DIR','WR_ORACLE','WR_FIXTURES','INDEX_FIXTURES','INDEX_PLANNER_TYPED_NATIVE', *SELECT_FIXTURES) if k in env}
         for i, command in enumerate(commands):
             result = component(command, work/f'prerequisite-{i}.log', 180, env)
             report['prerequisites'].append(result); save()

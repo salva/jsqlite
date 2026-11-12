@@ -131,8 +131,11 @@ Owner adoption adds the frozen stopped SQLancer packet without replacing any
 A1–A21, CF01–06, algorithm/ownership or R1–R7 obligation. The
 [SQLF intake](research/sqlf-intake.md) binds exact inputs, practical first bounded
 semantic-owner groups and the complete [361-row disposition map](research/sqlf-dispositions.tsv):
-all358 automatic groups plus INITIAL-001/manual hex/vector witnesses. All are
-OPEN for current-candidate adjudication, not358 proven independent defects.
+all358 automatic groups plus INITIAL-001/manual hex/vector witnesses. The
+MANUAL-HEX and INITIAL-001 reductions have bounded independently accepted G29
+repairs ([hex](research/signed-hex.md), [index](research/index-null-repair.md)).
+Other entries, including SQLF-0001's full grouped input and SQLF-0003,
+remain OPEN for current-candidate adjudication, not358 proven independent defects.
 
 Existing semantic owners triage/reduce against authenticated current integrated
 source, relevant accepted fixes and a qualified pinned3.53.4 oracle. Confirmed

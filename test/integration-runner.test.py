@@ -527,7 +527,10 @@ class Runner(unittest.TestCase):
   g28={'test/conformance/linked-values.test.mjs',
        'test/conformance/window-ownership.test.mjs'}
   self.assertEqual(set(files)&g28,g28)
-  files=[file for file in files if file not in beta8|beta9|cf06|setup_a8|g24|g25|g28]
+  g30={'test/schema/index-term-semantics.test.mjs',
+       'test/conformance/signed-hex.test.mjs'}
+  self.assertEqual(set(files)&g30,g30)
+  files=[file for file in files if file not in beta8|beta9|cf06|setup_a8|g24|g25|g28|g30]
   self.assertEqual(len(files),556)
   prefix_era=[file for file in files if file not in beta7]
   self.assertEqual(len(prefix_era),537)
@@ -550,8 +553,33 @@ class Runner(unittest.TestCase):
   for key in selected:
    self.assertEqual(plan.count(runner.select_fixture_command(key,library,root)),1,key)
   expected=sorted({str(p) for pattern in ('test/conformance/*.test.mjs','test/conformance/run-*-ts.mjs','test/storage/*.test.mjs','test/parser/*.test.mjs') for p in pathlib.Path('.').glob(pattern)})
-  self.assertEqual(sorted(current_files),sorted(files+list(beta8|beta9|cf06|setup_a8|g24|g25|g28)))
-  self.assertEqual(files,[file for file in expected if file not in beta8|beta9|cf06|setup_a8|g24|g25|g28])
+  self.assertEqual(sorted(current_files),sorted(files+list(beta8|beta9|cf06|setup_a8|g24|g25|g28|g30)))
+  self.assertEqual(files,[file for file in expected if file not in beta8|beta9|cf06|setup_a8|g24|g25|g28|g30])
+
+ def test_sqlf_repair_enrollment(self):
+  import tempfile
+  files=['test/schema/index-term-semantics.test.mjs','test/conformance/signed-hex.test.mjs']
+  with tempfile.TemporaryDirectory(dir=os.environ['SAIVAGE_CARD_WORK_ROOT']) as tmp:
+   root=pathlib.Path(tmp);library=root/'oracle.so'
+   plan=runner.prerequisite_commands(files+files,library,root)
+   self.assertEqual(len(plan),2)
+   self.assertIn('capture-index-terms.py',plan[0][2])
+   self.assertIn('capture-signed-hex.py',plan[1][2])
+   self.assertEqual(plan[0][-2:], [str(library),str(root/'index-terms-native')])
+   self.assertEqual(plan[1][-2:], [str(library),str(root/'signed-hex-native.json')])
+   self.assertEqual(runner.generated_inventory(files,root),{})
+   with self.assertRaises(FileNotFoundError):runner.generated_inventory(files,root,require_captures=True)
+   (root/'index-terms-native').mkdir()
+   (root/'index-terms-native/native.json').write_text('{}')
+   (root/'index-terms-native/control.db').write_bytes(b'database')
+   (root/'signed-hex-native.json').write_text('[]')
+   original=runner.generated_inventory(files,root,require_captures=True)
+   self.assertEqual(set(original),{'index-terms-native/native.json','index-terms-native/control.db','signed-hex-native.json'})
+   (root/'index-terms-native/control.db').write_bytes(b'changed')
+   changed=runner.generated_inventory(files,root)
+   self.assertNotEqual(original,changed)
+   (root/'signed-hex-native.json').unlink()
+   self.assertNotEqual(changed,runner.generated_inventory(files,root))
 
  def test_inventory_rejects_equal_cardinality_substitution(self):
   from unittest.mock import patch

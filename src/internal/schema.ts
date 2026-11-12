@@ -1,5 +1,5 @@
 import { ownStat4Record } from './stat4-record.ts';
-import { resolvedGeneratedExpressionCarrier, NameResolutionError, type ResolvedSource } from "./resolve.ts";
+import { resolvedGeneratedExpressionCarrier, resolvedIndexExpressionCarrier, NameResolutionError, type ResolvedSource } from "./resolve.ts";
 import { btreeFromConnection, BtreeCursorStateError, BtreeFormatError } from "./btree.ts";
 import { decodeRecord, RecordFormatError, type DatabaseEncoding, type RawRecordValue } from "./record.ts";
 import { parseSql, SqlParseError, type ExprNode, type SchemaDdlNode, type SchemaTriggerStep, type SchemaTriggerUpsert, type SelectNode } from "./parse.ts";
@@ -997,9 +997,12 @@ export function loadSchemaGraph(connection: StorageOwnerCarrier, context: Schema
       if (ddl.tableName === null || !sqliteIdentifierEqual(ddl.tableName, item.tableName)) malformed(`index ${item.name} has mismatched table name`);
       const terms = Object.freeze(ddl.indexTerms.map(term => {
         const tokens = term.expr.tokens;
-        const simple = tokens.length === 1 && (tokens[0]!.kind === "id" || tokens[0]!.kind === "keyword") ? identifier(tokens[0]) : null;
-        const column = simple === null ? null : table.columns.find(candidate => sqliteIdentifierEqual(candidate.name, simple)) ?? null;
-        if (simple !== null && !column) malformed(`index refers to unknown column ${simple}`);
+        const self:ResolvedSource={table,cursorId:-1,tableName:table.name,databaseName:null,arguments:null,alias:null,indexedBy:null,notIndexed:false,on:null,using:null,leftOfRightJoin:false,joinFromLeft:{inner:true,cross:false,natural:false,left:false,right:false,outer:false,error:false}};
+        let column:ColumnNode|null=null;
+        try{
+          const resolved=resolvedIndexExpressionCarrier(self,term.expr);
+          if(resolved.column)column=table.columns[resolved.column.columnIndex]??null;
+        }catch(error){if(error instanceof NameResolutionError)throw new SchemaFormatError(`malformed database schema (${item.name}) - ${error.message}`,{cause:error});throw error;}
         return Object.freeze({ column, expression: column ? null : term.expr, expressionSql: column ? null : tokens.map(token => token.text).join(" "), descending: term.descending, collation: term.collation, nulls: term.nulls });
       }));
       const index = { kind: "index", name: item.name, tableName: item.tableName, rootPage: item.rootPage, sql: item.sql, table, terms, unique: ddl.indexUnique, onError:ddl.indexUnique?"abort":"none",origin: "create", partialWhere:ddl.indexWhere, physical:null } as unknown as IndexNode;
