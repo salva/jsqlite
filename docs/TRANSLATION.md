@@ -1299,7 +1299,21 @@ as vector fields do: either numeric column affinity selects NUMERIC; two
 nonnumeric affiliated operands select no conversion; a sole affinity wins.
 This preserves original projected storage values and applies conversion only
 to comparison temporaries. [Cross-affinity repair evidence](research/scalar-comparison-affinity.md).
-This is not full specialized comparison/TRUTH/BETWEEN branch-lowering credit. Native typed error/reset and
+This is not full specialized comparison/TRUTH/BETWEEN branch-lowering credit.
+BETWEEN now saves the complete left vector/SELECT carrier once before shared
+GE/LE and synthetic AND lowering, retaining per-field affinity/explicit COLLATE
+and eager left-field production. Searched CASE WHEN (and inline iif conditions)
+uses the false-or-NULL predicate contract, as do WHERE, ON, HAVING and
+aggregate FILTER rejection consumers. Branch leaves carry their actual true/false
+polarity and NULL policy; the scalar-table residual delegates to the same shared
+boolean owner instead of a separate AND/OR emitter. The ambiguous legacy boolean
+predicate mode is removed. NOT flips polarity, AND/OR propagate
+NULL branching, while simple CASE operands, THEN/ELSE, comparison operands and
+function arguments are value consumers, even within a predicate. Projected
+BETWEEN remains eager in its upper comparison; standalone rows remain misuse
+errors. See
+[row-value BETWEEN source comparison and bounded evidence](research/row-between-repair.md).
+Native typed error/reset and
 unchanged FULL gate receipts are in [[card:card-k-e]] status; bounded independent acceptance is attributed to parent
 [[card:card-s]] status51 (G84/K-f35), not general expression-lowering closure.
 RIGHT/FULL has per-barrier unmatched-row tracking/drain, using rowid

@@ -1,3 +1,22 @@
+G32 MANUAL-VECTOR / SQLF-0002 has a bounded author repair: BETWEEN retains the
+saved-left vector/SELECT width, field affinity and CollSeq through shared GE/LE
+and synthetic AND, instead of scalar-emitting a row into the standalone misuse
+guard. Independent status49 then exposed searched CASE inheriting value context:
+false-lower/overflow-upper returned overflow instead of INTEGER7. The follow-up
+candidate explicitly carries CASE predicate polarity/NULL policy through boolean
+owners, with value boundaries for operands/branches/arguments. Independent
+status50 resolved CASE6/6 but reproduced WHERE/NULL rejection reaching overflow.
+The caller follow-up removes ambiguous boolean predicate mode, passes actual
+polarity/NULL policy at branch leaves and unifies scalar-table residual boolean
+lowering. Native-first WHERE/ON/HAVING/FILTER and value-boundary evidence is in
+[caller repair evidence](../research/where-predicate-repair.md). This does not close
+SQLF-0002 or establish full specialized branch lowering. See
+[repair source comparison/evidence](../research/row-between-repair.md). The full
+G32-relative candidate is independently approved for bounded integration in
+[I Review8](record:///review.md?card=card-i&v=8), with original execution evidence
+in [I-c status52](record:///status.md?card=card-i-c&v=52). This supersedes pending
+review wording, not the historical failures or the open grouped SQLF disposition.
+
 G30 WhereLevel baseline reconciliation is independently accepted for the finite
 `codeInteger` negFlag emission delta ([immediate-owner review8](record:///review.md?card=card-s-b&v=8));
 [source-derived migration and sensitivity](../research/where-level-g30.md)

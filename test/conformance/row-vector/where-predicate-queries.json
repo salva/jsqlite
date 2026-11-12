@@ -1,0 +1,23 @@
+[
+ ["where-null-and","SELECT 7 WHERE NULL AND abs(-9223372036854775808)"],
+ ["where-null-between","SELECT 7 WHERE (NULL,1) BETWEEN (1,0) AND (abs(-9223372036854775808),0)"],
+ ["where-not-null-required","SELECT 7 WHERE NOT (NULL AND abs(-9223372036854775808))"],
+ ["where-or-null-required","SELECT 7 WHERE NULL OR abs(-9223372036854775808)"],
+ ["where-not-or-null-skip","SELECT 7 WHERE NOT (NULL OR abs(-9223372036854775808))"],
+ ["where-nested-or-required","SELECT 7 WHERE (NULL AND abs(-9223372036854775808)) OR 1"],
+ ["where-value-argument-required","SELECT 7 WHERE coalesce(NULL AND abs(-9223372036854775808),0)"],
+ ["where-lhs-required","SELECT 7 WHERE (NULL,abs(-9223372036854775808)) BETWEEN (1,0) AND (2,0)"],
+ ["where-not-between-required","SELECT 7 WHERE (NULL,1) NOT BETWEEN (1,0) AND (abs(-9223372036854775808),0)"],
+ ["projected-null-required","SELECT NULL AND abs(-9223372036854775808)"],
+ ["scalar-child-where","SELECT (SELECT 7 WHERE NULL AND abs(-9223372036854775808))"],
+ ["exists-child-where","SELECT EXISTS(SELECT 7 WHERE NULL AND abs(-9223372036854775808))"],
+ ["in-child-where","SELECT 1 IN (SELECT 7 WHERE NULL AND abs(-9223372036854775808))"],
+ ["union-arm-where","SELECT 7 WHERE NULL AND abs(-9223372036854775808) UNION ALL SELECT 8"],
+ ["join-on-between","SELECT 7 FROM pairs a LEFT JOIN pairs b ON (NULL,1) BETWEEN (1,0) AND (abs(-9223372036854775808),0) LIMIT 1"],
+ ["join-on-not-required","SELECT 7 FROM pairs a LEFT JOIN pairs b ON NOT ((NULL,1) BETWEEN (1,0) AND (abs(-9223372036854775808),0)) LIMIT 1"],
+ ["table-where-null","SELECT 7 FROM pairs WHERE NULL AND abs(-9223372036854775808)"],
+ ["having-null","SELECT count(*) FROM pairs HAVING NULL AND abs(-9223372036854775808)"],
+ ["filter-null","SELECT count(*) FILTER (WHERE NULL AND abs(-9223372036854775808)) FROM pairs"],
+ ["case-value-null-required","SELECT 7 WHERE CASE WHEN 1 THEN NULL AND abs(-9223372036854775808) ELSE 0 END"],
+ ["case-condition-null-skip","SELECT 7 WHERE CASE WHEN NULL AND abs(-9223372036854775808) THEN 0 ELSE 1 END"]
+]

@@ -453,7 +453,8 @@ function resolveAgainstSources(expression:ExprNode,sources:readonly ResolvedSour
   // expr.c codeVectorCompare consumes all fields of a SELECT operand;
   // scalar callers retain expected1 and EXISTS ignores its unused EList.
   const vectorComparison=/^expr ::= expr (?:EQ|NE|LT|LE|GT|GE|IS|IS NOT|LT\|GT\|GE\|LE|EQ\|NE) expr$/.test(node.signature);
-  for(const child of node.children)walk(child,node.signature==='expr ::= LP expr RP'?consumerWidth:vectorComparison?null:1);
+  const vectorBetween=node.signature==='expr ::= expr between_op expr AND expr';
+  for(const child of node.children)walk(child,node.signature==='expr ::= LP expr RP'?consumerWidth:vectorComparison||vectorBetween?null:1);
  };
  if(expression.reduction)walk(expression.reduction);
 }

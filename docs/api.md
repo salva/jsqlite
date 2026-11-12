@@ -1,5 +1,11 @@
 # Public API contract
 
+Represented row-value `BETWEEN`/`NOT BETWEEN` uses ordinary field comparison
+semantics (including NULL, affinity and COLLATE), saves the left once, and
+rejects incompatible widths. CASE/WHERE consume the same structured expression;
+this is not general row projection or universal vector composition admission.
+[Bounded source/native evidence](research/row-between-repair.md).
+
 SQL INTEGER hex literals use SQLite signed64 bit identity (for example,
 `0xffffffff9b0a1fae` is INTEGER -1693835346). Oversized hex and unary negation
 of minimum signed64 hex fail preparation with SQLite errors; decimal overflow

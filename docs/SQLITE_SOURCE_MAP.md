@@ -1,5 +1,19 @@
 # SQLite source map
 
+- `expr.c:exprCodeBetween/exprCodeVector/sqlite3ExprToRegister` →
+  `vdbe.ts:compileExpressionTree` saved scalar/vector registers and shared
+  vector-SELECT carrier, synthetic GE/LE/AND; `resolve.ts:resolveAgainstSources`
+  BETWEEN SELECT-width consumers. `row-vector/between.test.mjs` covers eager
+  once-production/copy lifetime, all-encoding binding and lifecycle controls;
+  [bounded native/public evidence](research/row-between-repair.md). No claim of
+  full specialized IfTrue/IfFalse parity or native temp-register reuse.
+- `expr.c:TK_CASE`5683–5743, `sqlite3ExprIfTrue/False` AND/OR/NOT and
+  `exprCodeBetween` → `vdbe.ts:compileExpressionTree` explicit CASE predicate
+  polarity/NULL contract, value-consumer boundary and ShortCircuit NULL branch.
+  `row-vector/case-predicate.test.mjs` and compact pinned native goldens cover
+  false/required/eager/NULL/NOT vector neighbors and scalar CASE value/error
+  ordering in all encodings; [evidence](research/row-between-repair.md).
+
 - `util.c:sqlite3DecOrHexToI64` / `expr.c:codeInteger` →
   `integer-literal.ts` lexical signed64/status and negFlag; `vdbe.ts`
   generated INTEGER/unary and legacy token lowering. `vdbemem.c:valueFromExpr`
@@ -1488,8 +1502,15 @@ NULL guards preserve native error order; correlated/reversed controls suppress.
 Evidence: [[card:card-k-e]] status and `right-residual.test.mjs`.
 `expr.c:sqlite3ExprIfTrue/IfFalse` (AND/OR/NOT), `exprEvalRhsFirst` → joined
 `vdbe.ts:compilePredicate`: recursive polarity/NULL policy, sole-subquery operand
-postponed, shared caller-patched failure exit. Leaves retain the expression
-compiler (not full specialized comparison/TRUTH/BETWEEN branch credit).
+postponed, shared caller-patched failure exit. Leaves delegate actual polarity
+and NULL policy to `compileExpressionTree`, including synthetic BETWEEN AND.
+Scalar/table/child/compound WHERE, ON, HAVING and FILTER rejection callers use
+false-or-NULL; value arguments remain eager and NOT switches polarity. The
+scalar-table residual now shares the boolean owner (no duplicate AND/OR emitter).
+`where-predicate.test.mjs` and its native-first compact goldens cover rejection,
+required errors, nested OR, child destinations, ON, HAVING/FILTER and CASE value
+boundaries in three encodings. [Bounded caller repair evidence](research/where-predicate-repair.md).
+This is not full specialized comparison/TRUTH/BETWEEN branch credit.
 `right-residual.test.mjs` covers nested error guards, decisive neighbors, both
 operand orders, typed rows/errors and reset across INNER/LEFT/RIGHT/FULL and
 encodings; [[card:card-k-e]] status retains pinned native and author gate evidence.
