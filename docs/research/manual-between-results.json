@@ -1,0 +1,1159 @@
+{
+  "commit": "ebdb56e7b7882de6cb4db9913e7346631eb9b1b1",
+  "tree": "f1e9f0d79a05a5ef2e42b9fd15df80d7d1586876",
+  "sourceId": "2026-07-24 19:02:57 bf7c7f30031888f4e796e429ab3978879485813aaca6f641c7b33e4e09459bcc",
+  "summary": {
+    "declared": 45,
+    "match": 9,
+    "mismatch": 36,
+    "credit": 0
+  },
+  "cases": [
+    {
+      "id": "manual",
+      "sql": "SELECT (1,2,3) NOT BETWEEN (0,0,0) AND (2,2,2)",
+      "bindings": [],
+      "native": {
+        "columns": [
+          "(1,2,3) NOT BETWEEN (0,0,0) AND (2,2,2)"
+        ],
+        "rows": [
+          [
+            {
+              "type": "integer",
+              "value": "0"
+            }
+          ]
+        ],
+        "resetCode": 0,
+        "metadata": [
+          {
+            "name": "(1,2,3) NOT BETWEEN (0,0,0) AND (2,2,2)",
+            "declaredType": null,
+            "database": null,
+            "table": null,
+            "origin": null
+          }
+        ]
+      },
+      "public": [
+        {
+          "encoding": "utf8",
+          "outcome": "mismatch-or-unimplemented",
+          "actual": null,
+          "error": {
+            "name": "JSQLiteError",
+            "kind": "sqlite",
+            "code": 1,
+            "extendedCode": 1,
+            "message": "row value misused"
+          },
+          "errorPhase": "prepare",
+          "finalizeError": null
+        },
+        {
+          "encoding": "utf16le",
+          "outcome": "mismatch-or-unimplemented",
+          "actual": null,
+          "error": {
+            "name": "JSQLiteError",
+            "kind": "sqlite",
+            "code": 1,
+            "extendedCode": 1,
+            "message": "row value misused"
+          },
+          "errorPhase": "prepare",
+          "finalizeError": null
+        },
+        {
+          "encoding": "utf16be",
+          "outcome": "mismatch-or-unimplemented",
+          "actual": null,
+          "error": {
+            "name": "JSQLiteError",
+            "kind": "sqlite",
+            "code": 1,
+            "extendedCode": 1,
+            "message": "row value misused"
+          },
+          "errorPhase": "prepare",
+          "finalizeError": null
+        }
+      ]
+    },
+    {
+      "id": "positive",
+      "sql": "SELECT (1,2,3) BETWEEN (0,0,0) AND (2,2,2)",
+      "bindings": [],
+      "native": {
+        "columns": [
+          "(1,2,3) BETWEEN (0,0,0) AND (2,2,2)"
+        ],
+        "rows": [
+          [
+            {
+              "type": "integer",
+              "value": "1"
+            }
+          ]
+        ],
+        "resetCode": 0,
+        "metadata": [
+          {
+            "name": "(1,2,3) BETWEEN (0,0,0) AND (2,2,2)",
+            "declaredType": null,
+            "database": null,
+            "table": null,
+            "origin": null
+          }
+        ]
+      },
+      "public": [
+        {
+          "encoding": "utf8",
+          "outcome": "mismatch-or-unimplemented",
+          "actual": null,
+          "error": {
+            "name": "JSQLiteError",
+            "kind": "sqlite",
+            "code": 1,
+            "extendedCode": 1,
+            "message": "row value misused"
+          },
+          "errorPhase": "prepare",
+          "finalizeError": null
+        },
+        {
+          "encoding": "utf16le",
+          "outcome": "mismatch-or-unimplemented",
+          "actual": null,
+          "error": {
+            "name": "JSQLiteError",
+            "kind": "sqlite",
+            "code": 1,
+            "extendedCode": 1,
+            "message": "row value misused"
+          },
+          "errorPhase": "prepare",
+          "finalizeError": null
+        },
+        {
+          "encoding": "utf16be",
+          "outcome": "mismatch-or-unimplemented",
+          "actual": null,
+          "error": {
+            "name": "JSQLiteError",
+            "kind": "sqlite",
+            "code": 1,
+            "extendedCode": 1,
+            "message": "row value misused"
+          },
+          "errorPhase": "prepare",
+          "finalizeError": null
+        }
+      ]
+    },
+    {
+      "id": "expanded",
+      "sql": "SELECT (1,2,3)>=(0,0,0) AND (1,2,3)<=(2,2,2)",
+      "bindings": [],
+      "native": {
+        "columns": [
+          "(1,2,3)>=(0,0,0) AND (1,2,3)<=(2,2,2)"
+        ],
+        "rows": [
+          [
+            {
+              "type": "integer",
+              "value": "1"
+            }
+          ]
+        ],
+        "resetCode": 0,
+        "metadata": [
+          {
+            "name": "(1,2,3)>=(0,0,0) AND (1,2,3)<=(2,2,2)",
+            "declaredType": null,
+            "database": null,
+            "table": null,
+            "origin": null
+          }
+        ]
+      },
+      "public": [
+        {
+          "encoding": "utf8",
+          "outcome": "match",
+          "actual": {
+            "columns": [
+              "(1,2,3)>=(0,0,0) AND (1,2,3)<=(2,2,2)"
+            ],
+            "rows": [
+              [
+                {
+                  "type": "integer",
+                  "value": "1"
+                }
+              ]
+            ],
+            "resetRows": [
+              [
+                {
+                  "type": "integer",
+                  "value": "1"
+                }
+              ]
+            ],
+            "resetCode": 0
+          },
+          "error": null,
+          "errorPhase": null,
+          "finalizeError": null
+        },
+        {
+          "encoding": "utf16le",
+          "outcome": "match",
+          "actual": {
+            "columns": [
+              "(1,2,3)>=(0,0,0) AND (1,2,3)<=(2,2,2)"
+            ],
+            "rows": [
+              [
+                {
+                  "type": "integer",
+                  "value": "1"
+                }
+              ]
+            ],
+            "resetRows": [
+              [
+                {
+                  "type": "integer",
+                  "value": "1"
+                }
+              ]
+            ],
+            "resetCode": 0
+          },
+          "error": null,
+          "errorPhase": null,
+          "finalizeError": null
+        },
+        {
+          "encoding": "utf16be",
+          "outcome": "match",
+          "actual": {
+            "columns": [
+              "(1,2,3)>=(0,0,0) AND (1,2,3)<=(2,2,2)"
+            ],
+            "rows": [
+              [
+                {
+                  "type": "integer",
+                  "value": "1"
+                }
+              ]
+            ],
+            "resetRows": [
+              [
+                {
+                  "type": "integer",
+                  "value": "1"
+                }
+              ]
+            ],
+            "resetCode": 0
+          },
+          "error": null,
+          "errorPhase": null,
+          "finalizeError": null
+        }
+      ]
+    },
+    {
+      "id": "where",
+      "sql": "SELECT 7 WHERE (1,2,3) BETWEEN (0,0,0) AND (2,2,2)",
+      "bindings": [],
+      "native": {
+        "columns": [
+          "7"
+        ],
+        "rows": [
+          [
+            {
+              "type": "integer",
+              "value": "7"
+            }
+          ]
+        ],
+        "resetCode": 0,
+        "metadata": [
+          {
+            "name": "7",
+            "declaredType": null,
+            "database": null,
+            "table": null,
+            "origin": null
+          }
+        ]
+      },
+      "public": [
+        {
+          "encoding": "utf8",
+          "outcome": "mismatch-or-unimplemented",
+          "actual": null,
+          "error": {
+            "name": "JSQLiteError",
+            "kind": "sqlite",
+            "code": 1,
+            "extendedCode": 1,
+            "message": "row value misused"
+          },
+          "errorPhase": "prepare",
+          "finalizeError": null
+        },
+        {
+          "encoding": "utf16le",
+          "outcome": "mismatch-or-unimplemented",
+          "actual": null,
+          "error": {
+            "name": "JSQLiteError",
+            "kind": "sqlite",
+            "code": 1,
+            "extendedCode": 1,
+            "message": "row value misused"
+          },
+          "errorPhase": "prepare",
+          "finalizeError": null
+        },
+        {
+          "encoding": "utf16be",
+          "outcome": "mismatch-or-unimplemented",
+          "actual": null,
+          "error": {
+            "name": "JSQLiteError",
+            "kind": "sqlite",
+            "code": 1,
+            "extendedCode": 1,
+            "message": "row value misused"
+          },
+          "errorPhase": "prepare",
+          "finalizeError": null
+        }
+      ]
+    },
+    {
+      "id": "not-where",
+      "sql": "SELECT 7 WHERE (1,2,3) NOT BETWEEN (0,0,0) AND (2,2,2)",
+      "bindings": [],
+      "native": {
+        "columns": [
+          "7"
+        ],
+        "rows": [],
+        "resetCode": 0,
+        "metadata": [
+          {
+            "name": "7",
+            "declaredType": null,
+            "database": null,
+            "table": null,
+            "origin": null
+          }
+        ]
+      },
+      "public": [
+        {
+          "encoding": "utf8",
+          "outcome": "mismatch-or-unimplemented",
+          "actual": null,
+          "error": {
+            "name": "JSQLiteError",
+            "kind": "sqlite",
+            "code": 1,
+            "extendedCode": 1,
+            "message": "row value misused"
+          },
+          "errorPhase": "prepare",
+          "finalizeError": null
+        },
+        {
+          "encoding": "utf16le",
+          "outcome": "mismatch-or-unimplemented",
+          "actual": null,
+          "error": {
+            "name": "JSQLiteError",
+            "kind": "sqlite",
+            "code": 1,
+            "extendedCode": 1,
+            "message": "row value misused"
+          },
+          "errorPhase": "prepare",
+          "finalizeError": null
+        },
+        {
+          "encoding": "utf16be",
+          "outcome": "mismatch-or-unimplemented",
+          "actual": null,
+          "error": {
+            "name": "JSQLiteError",
+            "kind": "sqlite",
+            "code": 1,
+            "extendedCode": 1,
+            "message": "row value misused"
+          },
+          "errorPhase": "prepare",
+          "finalizeError": null
+        }
+      ]
+    },
+    {
+      "id": "null",
+      "sql": "SELECT (1,NULL,3) BETWEEN (1,0,0) AND (1,9,9)",
+      "bindings": [],
+      "native": {
+        "columns": [
+          "(1,NULL,3) BETWEEN (1,0,0) AND (1,9,9)"
+        ],
+        "rows": [
+          [
+            {
+              "type": "null"
+            }
+          ]
+        ],
+        "resetCode": 0,
+        "metadata": [
+          {
+            "name": "(1,NULL,3) BETWEEN (1,0,0) AND (1,9,9)",
+            "declaredType": null,
+            "database": null,
+            "table": null,
+            "origin": null
+          }
+        ]
+      },
+      "public": [
+        {
+          "encoding": "utf8",
+          "outcome": "mismatch-or-unimplemented",
+          "actual": null,
+          "error": {
+            "name": "JSQLiteError",
+            "kind": "sqlite",
+            "code": 1,
+            "extendedCode": 1,
+            "message": "row value misused"
+          },
+          "errorPhase": "prepare",
+          "finalizeError": null
+        },
+        {
+          "encoding": "utf16le",
+          "outcome": "mismatch-or-unimplemented",
+          "actual": null,
+          "error": {
+            "name": "JSQLiteError",
+            "kind": "sqlite",
+            "code": 1,
+            "extendedCode": 1,
+            "message": "row value misused"
+          },
+          "errorPhase": "prepare",
+          "finalizeError": null
+        },
+        {
+          "encoding": "utf16be",
+          "outcome": "mismatch-or-unimplemented",
+          "actual": null,
+          "error": {
+            "name": "JSQLiteError",
+            "kind": "sqlite",
+            "code": 1,
+            "extendedCode": 1,
+            "message": "row value misused"
+          },
+          "errorPhase": "prepare",
+          "finalizeError": null
+        }
+      ]
+    },
+    {
+      "id": "null-definite",
+      "sql": "SELECT (3,NULL,3) BETWEEN (0,0,0) AND (2,2,2)",
+      "bindings": [],
+      "native": {
+        "columns": [
+          "(3,NULL,3) BETWEEN (0,0,0) AND (2,2,2)"
+        ],
+        "rows": [
+          [
+            {
+              "type": "integer",
+              "value": "0"
+            }
+          ]
+        ],
+        "resetCode": 0,
+        "metadata": [
+          {
+            "name": "(3,NULL,3) BETWEEN (0,0,0) AND (2,2,2)",
+            "declaredType": null,
+            "database": null,
+            "table": null,
+            "origin": null
+          }
+        ]
+      },
+      "public": [
+        {
+          "encoding": "utf8",
+          "outcome": "mismatch-or-unimplemented",
+          "actual": null,
+          "error": {
+            "name": "JSQLiteError",
+            "kind": "sqlite",
+            "code": 1,
+            "extendedCode": 1,
+            "message": "row value misused"
+          },
+          "errorPhase": "prepare",
+          "finalizeError": null
+        },
+        {
+          "encoding": "utf16le",
+          "outcome": "mismatch-or-unimplemented",
+          "actual": null,
+          "error": {
+            "name": "JSQLiteError",
+            "kind": "sqlite",
+            "code": 1,
+            "extendedCode": 1,
+            "message": "row value misused"
+          },
+          "errorPhase": "prepare",
+          "finalizeError": null
+        },
+        {
+          "encoding": "utf16be",
+          "outcome": "mismatch-or-unimplemented",
+          "actual": null,
+          "error": {
+            "name": "JSQLiteError",
+            "kind": "sqlite",
+            "code": 1,
+            "extendedCode": 1,
+            "message": "row value misused"
+          },
+          "errorPhase": "prepare",
+          "finalizeError": null
+        }
+      ]
+    },
+    {
+      "id": "width",
+      "sql": "SELECT (1,2,3) BETWEEN (0,0) AND (2,2,2)",
+      "bindings": [],
+      "native": {
+        "error": {
+          "phase": "prepare",
+          "code": 1,
+          "extendedCode": 1,
+          "message": "row value misused"
+        }
+      },
+      "public": [
+        {
+          "encoding": "utf8",
+          "outcome": "match",
+          "actual": null,
+          "error": {
+            "name": "JSQLiteError",
+            "kind": "sqlite",
+            "code": 1,
+            "extendedCode": 1,
+            "message": "row value misused"
+          },
+          "errorPhase": "prepare",
+          "finalizeError": null
+        },
+        {
+          "encoding": "utf16le",
+          "outcome": "match",
+          "actual": null,
+          "error": {
+            "name": "JSQLiteError",
+            "kind": "sqlite",
+            "code": 1,
+            "extendedCode": 1,
+            "message": "row value misused"
+          },
+          "errorPhase": "prepare",
+          "finalizeError": null
+        },
+        {
+          "encoding": "utf16be",
+          "outcome": "match",
+          "actual": null,
+          "error": {
+            "name": "JSQLiteError",
+            "kind": "sqlite",
+            "code": 1,
+            "extendedCode": 1,
+            "message": "row value misused"
+          },
+          "errorPhase": "prepare",
+          "finalizeError": null
+        }
+      ]
+    },
+    {
+      "id": "collation",
+      "sql": "SELECT ('b' COLLATE NOCASE,2) BETWEEN ('A',0) AND ('C',9)",
+      "bindings": [],
+      "native": {
+        "columns": [
+          "('b' COLLATE NOCASE,2) BETWEEN ('A',0) AND ('C',9)"
+        ],
+        "rows": [
+          [
+            {
+              "type": "integer",
+              "value": "1"
+            }
+          ]
+        ],
+        "resetCode": 0,
+        "metadata": [
+          {
+            "name": "('b' COLLATE NOCASE,2) BETWEEN ('A',0) AND ('C',9)",
+            "declaredType": null,
+            "database": null,
+            "table": null,
+            "origin": null
+          }
+        ]
+      },
+      "public": [
+        {
+          "encoding": "utf8",
+          "outcome": "mismatch-or-unimplemented",
+          "actual": null,
+          "error": {
+            "name": "JSQLiteError",
+            "kind": "sqlite",
+            "code": 1,
+            "extendedCode": 1,
+            "message": "row value misused"
+          },
+          "errorPhase": "prepare",
+          "finalizeError": null
+        },
+        {
+          "encoding": "utf16le",
+          "outcome": "mismatch-or-unimplemented",
+          "actual": null,
+          "error": {
+            "name": "JSQLiteError",
+            "kind": "sqlite",
+            "code": 1,
+            "extendedCode": 1,
+            "message": "row value misused"
+          },
+          "errorPhase": "prepare",
+          "finalizeError": null
+        },
+        {
+          "encoding": "utf16be",
+          "outcome": "mismatch-or-unimplemented",
+          "actual": null,
+          "error": {
+            "name": "JSQLiteError",
+            "kind": "sqlite",
+            "code": 1,
+            "extendedCode": 1,
+            "message": "row value misused"
+          },
+          "errorPhase": "prepare",
+          "finalizeError": null
+        }
+      ]
+    },
+    {
+      "id": "affinity",
+      "sql": "SELECT (a,b) BETWEEN ('1',0) AND ('3',9) FROM neighbor",
+      "bindings": [],
+      "native": {
+        "columns": [
+          "(a,b) BETWEEN ('1',0) AND ('3',9)"
+        ],
+        "rows": [
+          [
+            {
+              "type": "integer",
+              "value": "1"
+            }
+          ]
+        ],
+        "resetCode": 0,
+        "metadata": [
+          {
+            "name": "(a,b) BETWEEN ('1',0) AND ('3',9)",
+            "declaredType": null,
+            "database": null,
+            "table": null,
+            "origin": null
+          }
+        ]
+      },
+      "public": [
+        {
+          "encoding": "utf8",
+          "outcome": "mismatch-or-unimplemented",
+          "actual": null,
+          "error": {
+            "name": "JSQLiteError",
+            "kind": "sqlite",
+            "code": 1,
+            "extendedCode": 1,
+            "message": "row value misused"
+          },
+          "errorPhase": "prepare",
+          "finalizeError": null
+        },
+        {
+          "encoding": "utf16le",
+          "outcome": "mismatch-or-unimplemented",
+          "actual": null,
+          "error": {
+            "name": "JSQLiteError",
+            "kind": "sqlite",
+            "code": 1,
+            "extendedCode": 1,
+            "message": "row value misused"
+          },
+          "errorPhase": "prepare",
+          "finalizeError": null
+        },
+        {
+          "encoding": "utf16be",
+          "outcome": "mismatch-or-unimplemented",
+          "actual": null,
+          "error": {
+            "name": "JSQLiteError",
+            "kind": "sqlite",
+            "code": 1,
+            "extendedCode": 1,
+            "message": "row value misused"
+          },
+          "errorPhase": "prepare",
+          "finalizeError": null
+        }
+      ]
+    },
+    {
+      "id": "parameters",
+      "sql": "SELECT (?1,?2) BETWEEN (0,0) AND (3,3)",
+      "bindings": [
+        2,
+        2
+      ],
+      "native": {
+        "columns": [
+          "(?1,?2) BETWEEN (0,0) AND (3,3)"
+        ],
+        "rows": [
+          [
+            {
+              "type": "integer",
+              "value": "1"
+            }
+          ]
+        ],
+        "resetCode": 0,
+        "metadata": [
+          {
+            "name": "(?1,?2) BETWEEN (0,0) AND (3,3)",
+            "declaredType": null,
+            "database": null,
+            "table": null,
+            "origin": null
+          }
+        ]
+      },
+      "public": [
+        {
+          "encoding": "utf8",
+          "outcome": "mismatch-or-unimplemented",
+          "actual": null,
+          "error": {
+            "name": "JSQLiteError",
+            "kind": "sqlite",
+            "code": 1,
+            "extendedCode": 1,
+            "message": "row value misused"
+          },
+          "errorPhase": "prepare",
+          "finalizeError": null
+        },
+        {
+          "encoding": "utf16le",
+          "outcome": "mismatch-or-unimplemented",
+          "actual": null,
+          "error": {
+            "name": "JSQLiteError",
+            "kind": "sqlite",
+            "code": 1,
+            "extendedCode": 1,
+            "message": "row value misused"
+          },
+          "errorPhase": "prepare",
+          "finalizeError": null
+        },
+        {
+          "encoding": "utf16be",
+          "outcome": "mismatch-or-unimplemented",
+          "actual": null,
+          "error": {
+            "name": "JSQLiteError",
+            "kind": "sqlite",
+            "code": 1,
+            "extendedCode": 1,
+            "message": "row value misused"
+          },
+          "errorPhase": "prepare",
+          "finalizeError": null
+        }
+      ]
+    },
+    {
+      "id": "lazy-field",
+      "sql": "SELECT (0,abs(-9223372036854775808)) BETWEEN (-1,0) AND (1,0)",
+      "bindings": [],
+      "native": {
+        "columns": [
+          "(0,abs(-9223372036854775808)) BETWEEN (-1,0) AND (1,0)"
+        ],
+        "error": {
+          "phase": "step",
+          "code": 1,
+          "extendedCode": 1,
+          "message": "integer overflow"
+        },
+        "resetCode": 1,
+        "metadata": [
+          {
+            "name": "(0,abs(-9223372036854775808)) BETWEEN (-1,0) AND (1,0)",
+            "declaredType": null,
+            "database": null,
+            "table": null,
+            "origin": null
+          }
+        ]
+      },
+      "public": [
+        {
+          "encoding": "utf8",
+          "outcome": "mismatch-or-unimplemented",
+          "actual": null,
+          "error": {
+            "name": "JSQLiteError",
+            "kind": "sqlite",
+            "code": 1,
+            "extendedCode": 1,
+            "message": "row value misused"
+          },
+          "errorPhase": "prepare",
+          "finalizeError": null
+        },
+        {
+          "encoding": "utf16le",
+          "outcome": "mismatch-or-unimplemented",
+          "actual": null,
+          "error": {
+            "name": "JSQLiteError",
+            "kind": "sqlite",
+            "code": 1,
+            "extendedCode": 1,
+            "message": "row value misused"
+          },
+          "errorPhase": "prepare",
+          "finalizeError": null
+        },
+        {
+          "encoding": "utf16be",
+          "outcome": "mismatch-or-unimplemented",
+          "actual": null,
+          "error": {
+            "name": "JSQLiteError",
+            "kind": "sqlite",
+            "code": 1,
+            "extendedCode": 1,
+            "message": "row value misused"
+          },
+          "errorPhase": "prepare",
+          "finalizeError": null
+        }
+      ]
+    },
+    {
+      "id": "upper-error",
+      "sql": "SELECT (0,1) BETWEEN (1,0) AND (abs(-9223372036854775808),0)",
+      "bindings": [],
+      "native": {
+        "columns": [
+          "(0,1) BETWEEN (1,0) AND (abs(-9223372036854775808),0)"
+        ],
+        "error": {
+          "phase": "step",
+          "code": 1,
+          "extendedCode": 1,
+          "message": "integer overflow"
+        },
+        "resetCode": 1,
+        "metadata": [
+          {
+            "name": "(0,1) BETWEEN (1,0) AND (abs(-9223372036854775808),0)",
+            "declaredType": null,
+            "database": null,
+            "table": null,
+            "origin": null
+          }
+        ]
+      },
+      "public": [
+        {
+          "encoding": "utf8",
+          "outcome": "mismatch-or-unimplemented",
+          "actual": null,
+          "error": {
+            "name": "JSQLiteError",
+            "kind": "sqlite",
+            "code": 1,
+            "extendedCode": 1,
+            "message": "row value misused"
+          },
+          "errorPhase": "prepare",
+          "finalizeError": null
+        },
+        {
+          "encoding": "utf16le",
+          "outcome": "mismatch-or-unimplemented",
+          "actual": null,
+          "error": {
+            "name": "JSQLiteError",
+            "kind": "sqlite",
+            "code": 1,
+            "extendedCode": 1,
+            "message": "row value misused"
+          },
+          "errorPhase": "prepare",
+          "finalizeError": null
+        },
+        {
+          "encoding": "utf16be",
+          "outcome": "mismatch-or-unimplemented",
+          "actual": null,
+          "error": {
+            "name": "JSQLiteError",
+            "kind": "sqlite",
+            "code": 1,
+            "extendedCode": 1,
+            "message": "row value misused"
+          },
+          "errorPhase": "prepare",
+          "finalizeError": null
+        }
+      ]
+    },
+    {
+      "id": "scalar",
+      "sql": "SELECT 2 BETWEEN 1 AND 3",
+      "bindings": [],
+      "native": {
+        "columns": [
+          "2 BETWEEN 1 AND 3"
+        ],
+        "rows": [
+          [
+            {
+              "type": "integer",
+              "value": "1"
+            }
+          ]
+        ],
+        "resetCode": 0,
+        "metadata": [
+          {
+            "name": "2 BETWEEN 1 AND 3",
+            "declaredType": null,
+            "database": null,
+            "table": null,
+            "origin": null
+          }
+        ]
+      },
+      "public": [
+        {
+          "encoding": "utf8",
+          "outcome": "match",
+          "actual": {
+            "columns": [
+              "2 BETWEEN 1 AND 3"
+            ],
+            "rows": [
+              [
+                {
+                  "type": "integer",
+                  "value": "1"
+                }
+              ]
+            ],
+            "resetRows": [
+              [
+                {
+                  "type": "integer",
+                  "value": "1"
+                }
+              ]
+            ],
+            "resetCode": 0
+          },
+          "error": null,
+          "errorPhase": null,
+          "finalizeError": null
+        },
+        {
+          "encoding": "utf16le",
+          "outcome": "match",
+          "actual": {
+            "columns": [
+              "2 BETWEEN 1 AND 3"
+            ],
+            "rows": [
+              [
+                {
+                  "type": "integer",
+                  "value": "1"
+                }
+              ]
+            ],
+            "resetRows": [
+              [
+                {
+                  "type": "integer",
+                  "value": "1"
+                }
+              ]
+            ],
+            "resetCode": 0
+          },
+          "error": null,
+          "errorPhase": null,
+          "finalizeError": null
+        },
+        {
+          "encoding": "utf16be",
+          "outcome": "match",
+          "actual": {
+            "columns": [
+              "2 BETWEEN 1 AND 3"
+            ],
+            "rows": [
+              [
+                {
+                  "type": "integer",
+                  "value": "1"
+                }
+              ]
+            ],
+            "resetRows": [
+              [
+                {
+                  "type": "integer",
+                  "value": "1"
+                }
+              ]
+            ],
+            "resetCode": 0
+          },
+          "error": null,
+          "errorPhase": null,
+          "finalizeError": null
+        }
+      ]
+    },
+    {
+      "id": "classes",
+      "sql": "SELECT (1.0,x'00') BETWEEN (0.5,x'00') AND (2.0,x'ff')",
+      "bindings": [],
+      "native": {
+        "columns": [
+          "(1.0,x'00') BETWEEN (0.5,x'00') AND (2.0,x'ff')"
+        ],
+        "rows": [
+          [
+            {
+              "type": "integer",
+              "value": "1"
+            }
+          ]
+        ],
+        "resetCode": 0,
+        "metadata": [
+          {
+            "name": "(1.0,x'00') BETWEEN (0.5,x'00') AND (2.0,x'ff')",
+            "declaredType": null,
+            "database": null,
+            "table": null,
+            "origin": null
+          }
+        ]
+      },
+      "public": [
+        {
+          "encoding": "utf8",
+          "outcome": "mismatch-or-unimplemented",
+          "actual": null,
+          "error": {
+            "name": "JSQLiteError",
+            "kind": "sqlite",
+            "code": 1,
+            "extendedCode": 1,
+            "message": "row value misused"
+          },
+          "errorPhase": "prepare",
+          "finalizeError": null
+        },
+        {
+          "encoding": "utf16le",
+          "outcome": "mismatch-or-unimplemented",
+          "actual": null,
+          "error": {
+            "name": "JSQLiteError",
+            "kind": "sqlite",
+            "code": 1,
+            "extendedCode": 1,
+            "message": "row value misused"
+          },
+          "errorPhase": "prepare",
+          "finalizeError": null
+        },
+        {
+          "encoding": "utf16be",
+          "outcome": "mismatch-or-unimplemented",
+          "actual": null,
+          "error": {
+            "name": "JSQLiteError",
+            "kind": "sqlite",
+            "code": 1,
+            "extendedCode": 1,
+            "message": "row value misused"
+          },
+          "errorPhase": "prepare",
+          "finalizeError": null
+        }
+      ]
+    }
+  ]
+}
