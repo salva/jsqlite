@@ -1,5 +1,12 @@
 # JSQLite 1.0 release ledger and structural support draft
 
+Shared producer prerequisite O16/c48 F3: correlated expression-child VALUES now
+retains per-row linked NameContext identity through existing destinations, with
+scalar rightmost-EList metadata ownership. [Bounded author evidence](research/linked-values.md).
+Original reproducer and stopped tails pass in author checkout; combined-input
+independent O adjudication remains required. This does not close A2/A3/A11 family
+acceptance, A10, SQLF or whole-product release gates.
+
 **State: OPEN — documentation handoff, not release acceptance.** This is the
 finite release worklist for the owner-adopted contract, not an executable support
 change, a new audit, or a claim the existing implementation passes. Root freezes
@@ -90,8 +97,8 @@ because a newer commit exists.
 | ID | Submitted concern / current disposition | Existing owner route; remaining evidence |
 |---|---|---|
 | A1 | CTE joins/affinity/collation: G23 reproduced; bounded Review51 repair incorporated via G24 | T/N (+J), G/W: preserve finite native witnesses/LEFT/ON/WHERE/affinity/metadata/reset evidence in G26; final combined/release and SQLF applicability remain open. |
-| A2 | Nested scalar/EXISTS/IN windows: admission/owner inconsistency | O/T: reconcile both paths; source-owned correction and phase/type controls, not invariant leakage. Separate author candidate not approval. |
-| A3 | Competing function/aggregate classifiers: proven disagreement, **no bad-output witness** | T/P/O: reconcile semantic ownership with controls; no invented functional failure or mandatory unrelated global rewrite. |
+| A2 | Nested scalar/EXISTS/IN windows: bounded G27 author repair, not independent closure | O/T: local SELECT detection excludes scalar/EXISTS/IN children; shared Window Mem/Exists/Set destinations retain prepared scalar LIMIT/OFFSET. Zero/physical-source, physical-parent predicate/projection and correlated Window input controls (caller cursor/enclosing binding), dead CASE, ORDER/LIMIT controls: [author evidence](research/window-owner-reconciliation.md). Combined/independent qualification remains open. |
+| A3 | Competing function/aggregate classifiers: bounded Window reconciliation; **no bad-output witness** | O/T: rewrite now uses linked aggregateUses/depth rather than name-only classification; min(2,3) positive typed control stays correct. [Author evidence](research/window-owner-reconciliation.md); no unrelated global classifier or compound closure claimed. |
 | A4 | Recursive setup GROUP/HAVING: bounded G23 accepted fix, not STEP closure | N/T: preserve positive/false HAVING/Queue native controls; carry applicability into combined candidate. |
 | A5 | Map/decline-after-builder-mutation risk and misleading error; **no proven polluted successful bytecode** | T and affected owners: source/caller map and decline/publication controls at touched paths. Actual concerns require correction, not speculative bug claim. |
 | A6 | Retained ORDER/LIMIT before sort: G23 reproduced; Review51 repair incorporated via G24 | T/N (+J), G/W: retain separate A6 witnesses despite shared A1 implementation; sort/tie/negative/zero/early-error controls and final combined applicability. |
@@ -99,7 +106,7 @@ because a newer commit exists.
 | A8 | Nested comma LIMIT role: bounded G23 accepted production fix | E/T: exact Lemon production, both forms/nested commas/zero-laziness; native metadata/finalize parity still not established by root51 evidence. |
 | A9 | Pre-expansion width, **two sites**: named CTE and unordered UNION ALL | N and J/T: reconcile each separately on candidate, star/named width and error controls; one correction does not close both. |
 | A10 | Qualified compound ORDER identity, older363eaa snapshot | J/T: current reproduction/source disposition plus named-vs-positional controls, typed order/LIMIT. |
-| A11 | Window key identity/sort elision, older snapshot | O/T: distinct from A7/A10; candidate key/collation/window controls. |
+| A11 | Window key identity/sort elision: reproduced G27 wrong rows; bounded author repair | O/T: resolved occurrence/column/depth keys and preserved multi-layer parent ORDER; selfjoin ORDER/PARTITION, running sum/row_number and same-key controls match pinned native. [Evidence](research/window-owner-reconciliation.md); independent/combined acceptance open, A10 separate. |
 | A12 | Compressed HTTP decoded length, older network failure | D/B: actual Fetch gzip vs identity, declared/decoded bounds and typed failures. Mandatory network contract. |
 | A13 | Unread response ownership/teardown observation, not proof of permanent leak | D/B: candidate early-failure cancellation/reader ownership; error return alone insufficient. |
 | A14 | Open deadline success publication, older zero-timeout witness | D/B: prepublication deadline and cleanup/reuse controls, not real-time guarantee. |

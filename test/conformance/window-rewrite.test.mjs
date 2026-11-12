@@ -37,6 +37,11 @@ const resolve = (sql) => expandAndResolveSelect(parseSql(sql).statement, schema)
 
 // Pinned SQLite 3.53.4 window.c:sqlite3WindowRewrite is the required handoff
 // between the resolved Window graph and ordinary SELECT/coroutine lowering.
+test('Window lifting honors linked scalar min overload classification', () => {
+  const graph=vdbe.sqlite3WindowRewrite(resolve('SELECT min(2,3), row_number() OVER () FROM t1'));
+  assert.ok(graph.layers.every(layer=>layer.lifted.every(value=>value.kind!=='aggregate')));
+});
+
 test('compiler exposes the source-shaped window rewrite handoff', () => {
   assert.equal(
     typeof vdbe.sqlite3WindowRewrite,
@@ -81,8 +86,8 @@ test('rewrite shares compatible windows and nests incompatible windows in source
   assert.equal(nested.producer.kind, 'rewritten-select');
   assert.equal(nested.producer.select.compatibleGroup, shared.compatibleGroup);
   assert.equal(graph.outer.originalOrderBy, resolved.source.orderBy);
-  assert.deepEqual(graph.outer.orderBy, [], 'parent ORDER BY prefix is elided when the producer sort already supplies it');
-  assert.equal(graph.outer.orderPrefixElided, true);
+  assert.deepEqual(graph.outer.orderBy, resolved.source.orderBy, 'later distinct-window layers do not preserve the initial producer order');
+  assert.equal(graph.outer.orderPrefixElided, false);
   assert.equal(graph.outer.limit, resolved.source.limit);
   assert.equal(graph.outer.offset, resolved.source.offset);
   assert.deepEqual(graph.movedClauses, ['from', 'where', 'groupBy', 'having']);

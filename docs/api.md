@@ -1,5 +1,14 @@
 # Public API contract
 
+Represented scalar/EXISTS/IN expression children containing multirow VALUES retain
+enclosing resolved column bindings per row. Preparation validates later rows even
+when scalar/EXISTS stops before evaluating them; EXISTS does not evaluate its
+projection. Scalar values come from the first accepted row while declared type
+and origin follow SQLite's rightmost SELECT EList metadata owner. Existing IN
+affinity/NULL semantics and statement reset/finalize remain unchanged.
+[Bounded source/native evidence](research/linked-values.md); this is not arbitrary
+compound/window composition or whole-product acceptance.
+
 Ordinary table-containing unordered UNION ALL scalar/EXISTS children can compose represented aggregate arms through the shared SELECT destination owner, including empty groups/HAVING and normalized child LIMIT/OFFSET. Preparation validates later arms even if execution stops at the first accepted row. This does not imply arbitrary compound/window/recursive composition; unsupported shapes remain atomic typed temporary errors. [Bounded CF03 evidence](research/card-t-c-cf03.md).
 
 Physical/JSON Window inputs now enter the shared Window rewrite before scalar

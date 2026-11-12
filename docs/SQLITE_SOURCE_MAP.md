@@ -1,5 +1,12 @@
 # SQLite source map
 
+- `resolve.c:resolveSelectStep` result `NameContext.pNext`, `select.c:multiSelectValues`
+  and `columnType` TK_SELECT branch → `resolve.ts` per-row `valuesRowPlans` and
+  enclosing rightmost-result descriptor; `vdbe.ts:compileScalarSelect` consumes
+  linked row plans on the existing shared builder/destination. Tests:
+  `linked-values.test.mjs`, unchanged `row-vector/subquery-consumers.test.mjs`;
+  native capture `capture-linked-values.py`. [Owner comparison/evidence](research/linked-values.md).
+
 - `parse.y:967-973` LIMIT production actions → `parse.ts:selectFromReduction`
   direct expression roles, swapping only for exact `limit_opt ::= LIMIT expr COMMA expr`.
   `select.c:2517-2565` and `expr.c:3890-3985` downstream zero-guard/scalar normalization
@@ -1028,6 +1035,20 @@ error reporting and subtype suppression for `->>`. Existing `jsonLookup` /
 `pathStep` own reached traversal. Expression arrow lowering feeds the ordinary
 VDBE Function dispatcher, which enforces output size. Tests:
 `json-arrow-path.test.mjs`; [typed pinned oracle and boundaries](research/card-r-b-arrow.md).
+
+Exact `window.c:sqlite3WindowCompare` / `expr.c:sqlite3ExprCompare` column identity
+maps to resolved source/ordinal/depth comparisons in `resolve.ts` and parent
+Window ORDER-prefix decisions in `window-rewrite.ts`. `TK_AGG_FUNCTION.op2`
+lifting consumes linked `aggregateUses`. `resolve.c` local SELECT ownership and
+`expr.c:sqlite3CodeSubselect` Mem/Exists/Set map to `vdbe.ts:selectHasWindow`,
+`compileWideSubquery` and shared prepared Window output limits. Physical table
+`compileExpressionSubquery` delegates Window children to this same destination
+owner; `compileWindowSelectLowering` carries its cursorFor and expressionBinding
+through the original input producer and lifted column reads (resolve.c enclosing
+NameContext contract). Tests:
+`window-ownership.test.mjs`, `window-ownership-native.{json,py}`; bounded
+[evidence and limitations](research/window-owner-reconciliation.md). Compound
+ORDER comparison is a separate unchanged consumer, not closed by this mapping.
 
 Exact `window.c:selectWindowRewriteExprCb` call ownership maps
 `resolve.ts:collectResolvedWindows` call reductions to `window-rewrite.ts` arguments

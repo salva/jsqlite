@@ -524,7 +524,7 @@ export function compileWindowSelectLowering(
   privateStateLimits:PrivateStateLimits=DEFAULT_PRIVATE_STATE_LIMITS,
   schema?:SchemaGraph,
   recursiveProducer?:{select:SelectNode;maxRows:number},
-  owner?:{builder:SelectProgramBuilder<Op>;destination:SelectDest;parameters?:ParameterBuilder;retainedSource?:SelectNode;exitLabel?:number},
+  owner?:{builder:SelectProgramBuilder<Op>;destination:SelectDest;parameters?:ParameterBuilder;retainedSource?:SelectNode;exitLabel?:number;sharedLimit?:LimitRegisters;cursorFor?:(source:ResolvedSource)=>number;expressionBinding?:ResolvedExpressionBinding},
 ):WindowLoweringCompilation {
   // window.c:sqlite3WindowRewrite only rewrites pPrior==0. Compound arms
   // must be lowered by multiSelect individually; lowering its first-arm
@@ -816,7 +816,7 @@ export function compileWindowSelectLowering(
     builder.registers=Math.max(builder.registers,registers);
     builder.reserveCursorsThrough(Math.max(nextApplicationCursor,...sorterCursors));
     if(resolved.sources.length){
-      compileInnerTableSelect(inputSelect,resolved,database,Number.MAX_SAFE_INTEGER,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,ops,parameters,destination:{kind:'coroutine',register:sourceCoroutine,first:0},sourceRowPolicy:'modules',consumeRow:()=>ops.push({code:'Yield',p1:sourceCoroutine,p2:0}),sourceRow:(source,first,rowid)=>{if(source.table.kind==='json-module'||source.table.kind==='metadata-module')moduleRows.set(source,{first,rowid});}});
+      compileInnerTableSelect(inputSelect,resolved,database,Number.MAX_SAFE_INTEGER,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,ops,parameters,...(owner?.cursorFor?{cursorFor:owner.cursorFor}:{}),...(owner?.expressionBinding?{expressionBinding:owner.expressionBinding}:{}),destination:{kind:'coroutine',register:sourceCoroutine,first:0},sourceRowPolicy:'modules',consumeRow:()=>ops.push({code:'Yield',p1:sourceCoroutine,p2:0}),sourceRow:(source,first,rowid)=>{if(source.table.kind==='json-module'||source.table.kind==='metadata-module')moduleRows.set(source,{first,rowid});}});
     }else ops.push({code:'Yield',p1:sourceCoroutine,p2:0});
     registers=builder.registers;
     nextApplicationCursor=Math.max(nextApplicationCursor,builder.cursors);
@@ -876,7 +876,7 @@ export function compileWindowSelectLowering(
             if(module)return {kind:'register',register:ref.columnIndex<0?module.rowid:module.first+ref.columnIndex,phase:'source-row'};
             return groupedPayload!==null&&(owner?.retainedSource||recursiveProducer)
               ?{kind:'register',register:groupedPayload+ref.columnIndex,phase:'producer-row'}
-              :{kind:'cursor',cursor:ref.source.cursorId};
+              :{kind:'cursor',cursor:owner?.cursorFor?.(ref.source)??ref.source.cursorId};
           }};
           const expression=bindResolvedExpression(expressionFromReduction(valueReduction),carrier,ref=>ref.cursorId,true,location);
           builder.registers=Math.max(builder.registers,registers);
@@ -888,7 +888,8 @@ export function compileWindowSelectLowering(
       const module=moduleRows.get(binding.source);
       if(index===0&&module){ops.push({code:'Copy',p1:binding.columnIndex<0?module.rowid:module.first+binding.columnIndex,p2:target});return;}
       const column=binding.columnIndex<0||isIntegerPrimaryKeyAlias(binding.source.table,binding.columnIndex)?-1:binding.columnIndex;
-      if(column<0)ops.push({code:"Rowid",p1:binding.source.cursorId,p2:target});else ops.push({code:"Column",...columnDefault(binding.source.table.columns[column]),p1:column,p2:target,p3:binding.source.cursorId,affinity:binding.source.table.columns[column]!.affinity});
+      const cursor=owner?.cursorFor?.(binding.source)??binding.source.cursorId;
+      if(column<0)ops.push({code:"Rowid",p1:cursor,p2:target});else ops.push({code:"Column",...columnDefault(binding.source.table.columns[column]),p1:column,p2:target,p3:cursor,affinity:binding.source.table.columns[column]!.affinity});
     };
     const key=registers+1;registers+=terms.length;for(let term=0;term<terms.length;term++)emitProducerBinding(terms[term]!.binding,key+term,terms[term]!.expression,undefined,terms[term]!.sourceExpression);
     const payload=registers+1;registers+=layer.bufferExpressions.length;
@@ -1811,7 +1812,7 @@ export function compileWindowSelectLowering(
   if(emitsRows&&outerOrderEntries.length)builder.reserveCursorsThrough(Math.max(nextApplicationCursor,...sorterCursors));
   const outerSorter=emitsRows&&outerOrderEntries.length?builder.cursor():null;
   nextApplicationCursor=Math.max(nextApplicationCursor,builder.cursors);
-  const outerLimit=emitsRows&&(rewrite.outer.limit!==null||rewrite.outer.offset!==null)?computeLimitRegisters(resolved.source,ops,()=>builder.register(),parameters):undefined;
+  const outerLimit=owner?.sharedLimit??(emitsRows&&(rewrite.outer.limit!==null||rewrite.outer.offset!==null)?computeLimitRegisters(resolved.source,ops,()=>builder.register(),parameters):undefined);
   // Publish projection and consumer-limit allocations to remaining manual code.
   registers=builder.registers;
   if(outerSorter!==null)ops.push({code:"SorterOpen",p1:outerSorter,keyInfo:new KeyInfo({encoding,totalFieldCount:outerOrderEntries.length+outputEntries.length,keyFieldCount:outerOrderEntries.length,terms:outerOrderEntries.map(entry=>({collation:collation(expressionFromReduction(entry!.term.expr.reduction!)),desc:entry!.term.descending,nullsLarge:entry!.term.nulls==="last"?!entry!.term.descending:entry!.term.nulls==="first"?entry!.term.descending:false}))})});
@@ -2326,7 +2327,7 @@ export function selectHasAggregate(select:SelectNode):boolean {
 
 /** select.c's Select.pWin ownership is local to one SELECT. */
 export function selectHasWindow(select:SelectNode):boolean {
- const visit=(node:LemonValue<SqlToken>):boolean=>{if(node.kind!=="reduction")return false;if(node.signature==="expr ::= LP select RP")return false;if(node.signature.startsWith("over_clause ::= OVER"))return true;return node.children.some(visit)};
+ const visit=(node:LemonValue<SqlToken>):boolean=>{if(node.kind!=="reduction")return false;if(node.signature==="expr ::= LP select RP"||node.signature==="expr ::= EXISTS LP select RP"||node.signature==="expr ::= expr in_op LP select RP")return false;if(node.signature.startsWith("over_clause ::= OVER"))return true;return node.children.some(visit)};
  const expressions=[...select.result,...select.groupBy,...select.orderBy.map(term=>term.expr),...(select.where?[select.where]:[]),...(select.having?[select.having]:[])];return expressions.some(expression=>expression.reduction!==undefined&&visit(expression.reduction));
 }
 
@@ -3020,10 +3021,14 @@ export function compileScalarSelect(select: SelectNode, encoding: DatabaseEncodi
     // order. Compose its expression/destination body on the enclosing builder.
     const builder=owner?.builder??new SelectProgramBuilder<Op>(),ops=builder.ops;
     const parameters=owner?.parameters??{maximum:0,names:[],named:new Map()};
-    for(const row of rows){
+    for(const [rowIndex,row] of rows.entries()){
       const rowSelect={...select,result:row,hasValues:false,arms:Object.freeze([{...arm!,result:row,origin:'select' as const,valuesRows:null}])};
-      if(schema){try{expandAndResolveSelect(rowSelect,schema)}catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}}
-      compileScalarSelect(rowSelect,encoding,maxWorkUnits,maxResultBytes,privateStateLimits,schema,database,maxRows,{...owner,builder,parameters,emitRow:owner?.emitRow??((first,count)=>emitSelectDestination(ops,{kind:'output'},first,count))});
+      // resolve.c has already resolved each EList with its enclosing pNext.
+      // Preserve that row's result descriptors and nested SELECT identities;
+      // resolving this synthetic row in isolation would discard correlation.
+      const rowPlan=owner?.linkedPlan?.valuesRowPlans?.[rowIndex];
+      if(schema&&!rowPlan){try{expandAndResolveSelect(rowSelect,schema)}catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}}
+      compileScalarSelect(rowSelect,encoding,maxWorkUnits,maxResultBytes,privateStateLimits,schema,database,maxRows,{...owner,...(rowPlan?{linkedPlan:rowPlan}:{}),builder,parameters,emitRow:owner?.emitRow??((first,count)=>emitSelectDestination(ops,{kind:'output'},first,count))});
     }
     if(!owner)ops.push({code:'Halt'});
     return Object.freeze({... (database?{database,maxRows}:{}),ops:owner?ops:Object.freeze(ops),registers:builder.registers,maxWorkUnits,maxResultBytes,privateStateLimits,encoding,parameters:Object.freeze(parameters.names.map(name=>Object.freeze({name}))),columns:Object.freeze(rows[0].map((_,index)=>Object.freeze({name:`column${index+1}`,declaredType:null,database:null,table:null,origin:null})))});
@@ -3087,7 +3092,7 @@ export function compileScalarSelect(select: SelectNode, encoding: DatabaseEncodi
     const expression=incoming.resolved?{...incoming,select:incoming.resolved.source}:incoming;
     // expr.c owns scalar FIRST/LIMIT before select.c groups/sorts. Reuse the
     // shared destination owner instead of invoking AggInfo with an unbounded Mem.
-    if(expression.resolved&&expression.select.hasGroupBy&&database){
+    if(expression.resolved&&database&&(expression.select.hasGroupBy||expression.resolved.windows.length>0)){
       return compileWideSubquery(expression,expression.resolved,selectProgramBuilder,resultOps,parameters,{database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,schema},enclosingBinding,compileSubquery);
     }
     // select.c selectExpander leaves view/derived transient Tables to their
@@ -4152,6 +4157,9 @@ function compileWideSubquery(expression:SubqueryExpression,plan:ReturnType<typeo
   if(!environment.schema)throw new JSQLiteError('unsupported','compound SELECT requires schema ownership',{unsupportedClassification:'temporary'});
   const compiled=compileCteUnionAll(child,environment.schema,environment.database,environment.maxRows,environment.maxWorkUnits,environment.maxResultBytes,environment.privateStateLimits,{builder,parameters,destination:dest,linkedPlan:plan!,...(binding?{expressionBinding:binding}:{}),...(preparedLimit?{sharedLimit:preparedLimit}:{}),scalarPrepared:true});
   if(!compiled)throw new JSQLiteError('unsupported','compound SELECT destination is not represented',{unsupportedClassification:'temporary'});
+ }
+ else if(plan?.windows.length){
+  compileWindowSelectLowering(plan,environment.database.encoding,environment.database,environment.maxWorkUnits,environment.maxResultBytes,environment.privateStateLimits,environment.schema,undefined,preparedOwner);
  }
  else if(!child.from.items.length){
   const stops:number[]=[];
@@ -8253,6 +8261,9 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
   })};
   const sharedPhysicalScalar=resolvedScalarSubqueryEmitter(expanded,builder,parameters,{database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits},physicalScalarBinding,schema);
   const compileExpressionSubquery=(expression:SubqueryExpression):number=>{
+    // expr.c:sqlite3CodeSubselect dispatches SELECT to its ordinary destination;
+    // a Window result cannot be compiled by the physical child scalar loop below.
+    if(selectHasWindow(expression.select))return compileWideSubquery(expression,expression.resolved??scalarPlans.get(expression.select),builder,ops,parameters,{database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,schema},physicalScalarBinding,compileExpressionSubquery);
     if(expression.kind==='in-subquery'&&!expression.select.from.derived&&!expression.select.hasCompound&&!expression.select.hasValues&&!expression.select.hasOrderBy&&!expression.select.hasDistinct&&!expression.select.hasGroupBy&&!expression.select.hasHaving&&!selectHasAggregate(expression.select)&&!selectHasWindow(expression.select))return compileWideSubquery(expression,scalarPlans.get(expression.select),builder,ops,parameters,{database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,schema},physicalScalarBinding,compileExpressionSubquery);
     if(expression.select.hasValues||expression.kind==='in-subquery'&&!expression.select.from.items.length&&!expression.select.hasCompound&&!selectHasAggregate(expression.select)&&!selectHasWindow(expression.select)&&!expression.select.hasDistinct&&!expression.select.hasGroupBy&&!expression.select.hasHaving&&!expression.select.hasOrderBy)return compileWideSubquery(expression,scalarPlans.get(expression.select),builder,ops,parameters,{database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,schema},physicalScalarBinding,compileExpressionSubquery);
     if((expression.resolved??scalarPlans.get(expression.select))?.result.length!>1||expression.select.result.length>1||expression.kind==='in-subquery'&&expressionVectorWidth(expression.left)>1)return compileWideSubquery(expression,scalarPlans.get(expression.select),builder,ops,parameters,{database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,schema},physicalScalarBinding,compileExpressionSubquery);

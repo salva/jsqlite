@@ -1,0 +1,458 @@
+[
+  {
+    "sql": "SELECT '01' IN (VALUES(0),(p.a)) AS result FROM pairs p",
+    "metadata": [
+      {
+        "name": "result",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "integer",
+          "1"
+        ]
+      ],
+      [
+        [
+          "integer",
+          "0"
+        ]
+      ],
+      [
+        [
+          "null",
+          null
+        ]
+      ],
+      [
+        [
+          "integer",
+          "1"
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT (VALUES(p.a),(p.id)) AS result FROM pairs p",
+    "metadata": [
+      {
+        "name": "result",
+        "declaredType": "INTEGER",
+        "database": "main",
+        "table": "pairs",
+        "origin": "id"
+      }
+    ],
+    "rows": [
+      [
+        [
+          "integer",
+          "1"
+        ]
+      ],
+      [
+        [
+          "integer",
+          "2"
+        ]
+      ],
+      [
+        [
+          "null",
+          null
+        ]
+      ],
+      [
+        [
+          "integer",
+          "1"
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT (VALUES((SELECT p.a)),((SELECT p.id))) AS result FROM pairs p",
+    "metadata": [
+      {
+        "name": "result",
+        "declaredType": "INTEGER",
+        "database": "main",
+        "table": "pairs",
+        "origin": "id"
+      }
+    ],
+    "rows": [
+      [
+        [
+          "integer",
+          "1"
+        ]
+      ],
+      [
+        [
+          "integer",
+          "2"
+        ]
+      ],
+      [
+        [
+          "null",
+          null
+        ]
+      ],
+      [
+        [
+          "integer",
+          "1"
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT p.a IN (VALUES(NULL),(p.a),(p.id)) AS result FROM pairs p",
+    "metadata": [
+      {
+        "name": "result",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "integer",
+          "1"
+        ]
+      ],
+      [
+        [
+          "integer",
+          "1"
+        ]
+      ],
+      [
+        [
+          "null",
+          null
+        ]
+      ],
+      [
+        [
+          "integer",
+          "1"
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT p.a NOT IN (VALUES(NULL),(p.a)) AS result FROM pairs p",
+    "metadata": [
+      {
+        "name": "result",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "integer",
+          "0"
+        ]
+      ],
+      [
+        [
+          "integer",
+          "0"
+        ]
+      ],
+      [
+        [
+          "null",
+          null
+        ]
+      ],
+      [
+        [
+          "integer",
+          "0"
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT EXISTS(VALUES(abs(-9223372036854775808)),(p.a)) AS result FROM pairs p",
+    "metadata": [
+      {
+        "name": "result",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "integer",
+          "1"
+        ]
+      ],
+      [
+        [
+          "integer",
+          "1"
+        ]
+      ],
+      [
+        [
+          "integer",
+          "1"
+        ]
+      ],
+      [
+        [
+          "integer",
+          "1"
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT (SELECT p.a IN (VALUES((SELECT p.a)),(0))) AS result FROM pairs p",
+    "metadata": [
+      {
+        "name": "result",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "integer",
+          "1"
+        ]
+      ],
+      [
+        [
+          "integer",
+          "1"
+        ]
+      ],
+      [
+        [
+          "null",
+          null
+        ]
+      ],
+      [
+        [
+          "integer",
+          "1"
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT p.id IN (VALUES((SELECT p.id FROM pairs p WHERE p.id=2)),(p.id)) AS result FROM pairs p",
+    "metadata": [
+      {
+        "name": "result",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "integer",
+          "1"
+        ]
+      ],
+      [
+        [
+          "integer",
+          "1"
+        ]
+      ],
+      [
+        [
+          "integer",
+          "1"
+        ]
+      ],
+      [
+        [
+          "integer",
+          "1"
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT p.a IN (VALUES(0),(p.a+0.5)) AS result FROM pairs p",
+    "metadata": [
+      {
+        "name": "result",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "integer",
+          "0"
+        ]
+      ],
+      [
+        [
+          "integer",
+          "0"
+        ]
+      ],
+      [
+        [
+          "null",
+          null
+        ]
+      ],
+      [
+        [
+          "integer",
+          "0"
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT p.b IN (VALUES(x'00'),(p.b)) AS result FROM pairs p",
+    "metadata": [
+      {
+        "name": "result",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "integer",
+          "1"
+        ]
+      ],
+      [
+        [
+          "integer",
+          "1"
+        ]
+      ],
+      [
+        [
+          "null",
+          null
+        ]
+      ],
+      [
+        [
+          "integer",
+          "1"
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT CASE WHEN p.id=1 THEN (VALUES(p.a),(p.id)) ELSE NULL END AS result FROM pairs p",
+    "metadata": [
+      {
+        "name": "result",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "integer",
+          "1"
+        ]
+      ],
+      [
+        [
+          "null",
+          null
+        ]
+      ],
+      [
+        [
+          "null",
+          null
+        ]
+      ],
+      [
+        [
+          "null",
+          null
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT 1 IN (VALUES(0),(1)) AS result FROM pairs p",
+    "metadata": [
+      {
+        "name": "result",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "integer",
+          "1"
+        ]
+      ],
+      [
+        [
+          "integer",
+          "1"
+        ]
+      ],
+      [
+        [
+          "integer",
+          "1"
+        ]
+      ],
+      [
+        [
+          "integer",
+          "1"
+        ]
+      ]
+    ]
+  }
+]

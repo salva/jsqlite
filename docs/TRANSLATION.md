@@ -174,6 +174,20 @@ scalar arguments. Aggregate classification inspects only the generated call's
 argument-list structure, without executable lowering before window dispatch.
 FILTER extraction and linked aggregate binding follow only that call's direct
 `filter_over` child (`parse.y:2083–2097`), never a descendant scalar argument.
+Window key equality uses resolved source occurrence, column ordinal and lexical
+depth, including parent ORDER-prefix comparisons. Multiple distinct-window layers
+retain parent ORDER; the first producer sort cannot justify final sort elision.
+Window lifting uses linked aggregate classification/depth, not function spelling.
+Nested scalar/EXISTS/IN SELECTs own local Window dispatch and share ordinary
+Mem/Exists/Set destinations and prepared LIMIT/OFFSET with Window output.
+Physical parent predicate/projection callers also dispatch Window children through
+that destination owner. Window input and lifted columns retain the caller's cursor
+mapping and enclosing expression binding; local and correlated columns do not
+implicitly fall back to a separately numbered source cursor.
+This finite reconciliation does not close compound ORDER consumers (A10).
+Source comparison and typed native/public controls:
+[Window owner evidence](research/window-owner-reconciliation.md).
+
 Finite regression: `test/conformance/window-call-identity.test.mjs` and its compact
 public-C native observations cover lag/default wrappers, filtered sums, NULL/REAL,
 lazy CASE and genuine scalar-FILTER rejection. Both native and public paths execute
@@ -1326,7 +1340,11 @@ Negative LIMIT is unlimited and negative
 OFFSET is zero. Ordered positive LIMIT bounds retention to LIMIT+OFFSET.
 
 Structured VALUES compiles each retained row, validates every arm width, and
-preserves arm-level set semantics. Compound collation searches result expressions
+preserves arm-level set semantics. Expression-child VALUES retains each row's
+resolved EList with the enclosing NameContext and consumes it through the ordinary
+scalar/Exists/Set destination. Scalar metadata follows the rightmost SELECT EList
+independently of first-row execution. [Source mapping and bounded differential
+evidence](research/linked-values.md). Compound collation searches result expressions
 across arms using upstream ownership; no leftmost-default shortcut. Represented
 scalar/set and table/CTE/aggregate compound branches use shared destinations,
 including same-VM coroutine merge where implemented. Unordered non-ALL table

@@ -56,11 +56,11 @@ export interface ResolvedWindow {readonly functionName:string;readonly argumentC
 export interface ResolvedWindowDefinition {readonly name:string;readonly partitionBy:readonly ExprNode[];readonly orderBy:readonly ExprNode[];readonly orderTerms:readonly OrderTermNode[];readonly frame:WindowFrameNode}
 export interface ResolvedColumnUse {readonly expression:ExprReduction;readonly source:ResolvedSource;readonly columnIndex:number;readonly selectDepth:number;readonly mergedSources?:readonly ResolvedColumnRef[]|null}
 // resolve.c TK_AGG_FUNCTION.op2: lexical depth relative to this SELECT.
-export interface ResolvedSelect {readonly metadataSchema?:SchemaGraph;readonly compoundArms?:readonly ResolvedSelect[];readonly aggregateUses?:ReadonlyMap<ExprReduction,number>;readonly aliasUses?:ReadonlyMap<ExprReduction,ExprReduction>;readonly orderResultColumns:readonly (number|null)[];readonly source:SelectNode;readonly sources:readonly ResolvedSource[];readonly result:readonly ResolvedResult[];readonly correlated:boolean;readonly nested:readonly ResolvedSelect[];readonly columnUses:readonly ResolvedColumnUse[];readonly windowDefinitions:readonly ResolvedWindowDefinition[];readonly windows:readonly ResolvedWindow[];readonly multipleWindowPartitions:boolean}
+export interface ResolvedSelect {readonly valuesRowPlans?:readonly ResolvedSelect[];readonly metadataSchema?:SchemaGraph;readonly compoundArms?:readonly ResolvedSelect[];readonly aggregateUses?:ReadonlyMap<ExprReduction,number>;readonly aliasUses?:ReadonlyMap<ExprReduction,ExprReduction>;readonly orderResultColumns:readonly (number|null)[];readonly source:SelectNode;readonly sources:readonly ResolvedSource[];readonly result:readonly ResolvedResult[];readonly correlated:boolean;readonly nested:readonly ResolvedSelect[];readonly columnUses:readonly ResolvedColumnUse[];readonly windowDefinitions:readonly ResolvedWindowDefinition[];readonly windows:readonly ResolvedWindow[];readonly multipleWindowPartitions:boolean}
 /** Transient resolve.c NameContext frame; never attached to immutable schema AST. */
 interface NameContext {readonly aggregateUses?:Map<ExprReduction,number>;readonly aliasUses?:Map<ExprReduction,ExprReduction>;readonly sources:readonly ResolvedSource[];readonly pNext:NameContext|null;readonly columnUses:ResolvedColumnUse[];nRef:number}
 type ExprReduction=LemonValue<SqlToken>&{readonly kind:'reduction'};
-export function expressionStructurallyEqual(left:ExprNode,right:ExprNode,sources:SelectNode['arms'][number]['from']['items'],ignoreTopLevelCollate=true):boolean{
+export function expressionStructurallyEqual(left:ExprNode,right:ExprNode,sources:SelectNode['arms'][number]['from']['items'],ignoreTopLevelCollate=true,columnUses?:readonly ResolvedColumnUse[]):boolean{
  if(!left.reduction||!right.reduction)return false;
  const unwrap=(node:ExprReduction,collate=false):ExprReduction=>{
   let current=node,grouped=false;
@@ -88,6 +88,11 @@ export function expressionStructurallyEqual(left:ExprNode,right:ExprNode,sources
  const compare=(a0:ExprReduction,b0:ExprReduction):boolean=>{
   const a=unwrap(a0,ignoreTopLevelCollate),b=unwrap(b0,ignoreTopLevelCollate),aLeaf=leaf(a),bLeaf=leaf(b);
   if(aLeaf!==null||bLeaf!==null){
+   // expr.c:sqlite3ExprCompare compares resolved iTable/iColumn, not spelling.
+   if(columnUses){
+    const au=columnUses.find(use=>use.expression===a),bu=columnUses.find(use=>use.expression===b);
+    if(au||bu)return !!au&&!!bu&&au.source===bu.source&&au.columnIndex===bu.columnIndex&&au.selectDepth===bu.selectDepth;
+   }
    const resolvedBoolean=a.signature==='expr ::= nm DOT nm'||a.signature==='expr ::= nm DOT nm DOT nm'||b.signature==='expr ::= nm DOT nm'||b.signature==='expr ::= nm DOT nm DOT nm';
    const valid=(node:ExprReduction):boolean=>{if(node.signature==='expr ::= nm DOT nm'){const first=node.children.find((value):value is ExprReduction=>value.kind==='reduction'&&value.signature.startsWith('nm ::='));const token=first?.children.find(value=>value.kind==='terminal');return !!token&&token.kind==='terminal'&&sources.some(source=>sqliteIdentifierEqual(identifier(token.value.text),source.alias??source.tableName));}if(node.signature==='expr ::= nm DOT nm DOT nm'){const names=node.children.filter((value):value is ExprReduction=>value.kind==='reduction'&&value.signature.startsWith('nm ::='));const values=names.map(name=>name.children.find(value=>value.kind==='terminal')).filter((value):value is Extract<LemonValue<SqlToken>,{kind:'terminal'}>=>value?.kind==='terminal').map(value=>identifier(value.value.text));return sources.some(source=>sqliteIdentifierEqual(values[0]??'',source.databaseName??'main')&&sqliteIdentifierEqual(values[1]??'',source.alias??source.tableName));}return true;};
    if(!valid(a)||!valid(b))return false;
@@ -489,7 +494,7 @@ function frameForBuiltin(name:string,frame:WindowFrameNode):WindowFrameNode{
  const coerced=shape[name];if(!coerced)return frame;
  return Object.freeze({type:coerced[0],start:Object.freeze({kind:coerced[1],expr:name==='cume_dist'?Object.freeze({kind:'tokens',tokens:Object.freeze([{kind:'integer',text:'1',startByte:0,endByte:1}])} as ExprNode):null}),end:Object.freeze({kind:coerced[2],expr:null}),exclusion:null,implicit:frame.implicit});
 }
-function collectResolvedWindows(select:SelectNode,definitions:readonly ResolvedWindowDefinition[]):{windows:readonly ResolvedWindow[];multiple:boolean}{
+function collectResolvedWindows(select:SelectNode,definitions:readonly ResolvedWindowDefinition[],columnUses:readonly ResolvedColumnUse[]):{windows:readonly ResolvedWindow[];multiple:boolean}{
  const found:Omit<ResolvedWindow,'compatibleGroup'>[]=[];
  const reductions=(node:ExprReduction,prefix:string):ExprReduction|undefined=>{if(node.signature.startsWith(prefix))return node;for(const child of node.children)if(child.kind==='reduction'){const value=reductions(child,prefix);if(value)return value;}};
  const nodeTokens=(node:LemonValue<SqlToken>):SqlToken[]=>node.kind==='terminal'?(node.value?[node.value]:[]):node.children.flatMap(nodeTokens);
@@ -525,7 +530,7 @@ function collectResolvedWindows(select:SelectNode,definitions:readonly ResolvedW
   node.children.forEach(child=>scan(owner,child));
  };
  for(const owner of [...select.result,...select.orderBy.map(term=>term.expr),...(select.having?[select.having]:[])])if(owner.reduction)scan(owner,owner.reduction);
- const equalList=(a:readonly ExprNode[],b:readonly ExprNode[])=>a.length===b.length&&a.every((value,index)=>expressionStructurallyEqual(value,b[index]!,select.from.items,false));
+ const equalList=(a:readonly ExprNode[],b:readonly ExprNode[])=>a.length===b.length&&a.every((value,index)=>expressionStructurallyEqual(value,b[index]!,select.from.items,false,columnUses));
  // expr.c:ExprListCompare compares DESC/BIGNULL, not syntactic bNulls.
  const sortFlags=(term:OrderTermNode)=>[term.descending,term.nulls==='last'?!term.descending:term.nulls==='first'?term.descending:false] as const;
  const groups:typeof found=[];let multiple=false;
@@ -635,15 +640,20 @@ export function expandAndResolveSelect(select:SelectNode,schema:ResolutionSchema
  // Nonconstant VALUES rows fall back to independently resolved SF_Values
  // ELists upstream. Retain every row's column/nested identity in the packed
  // carrier even when EXISTS or scalar LIMIT1 will not evaluate that row.
- for(const arm of child.arms)for(const row of arm.valuesRows?.slice(1)??[]){
+ const valuesRowPlans:ResolvedSelect[]=[];
+ for(const arm of child.arms)for(const row of arm.valuesRows??[]){
   const single:SelectNode={...child,result:row,from:arm.from,where:arm.where,hasValues:false,hasCompound:false,hasOrderBy:false,orderBy:Object.freeze([]),limit:null,offset:null,hasLimit:false,arms:Object.freeze([{...arm,result:row,origin:'select',valuesRows:null}])};
   const rowPlan=expandAndResolveSelect(single,schema,outerContext,nextCursor);
+  valuesRowPlans.push(rowPlan);
   nextCursor=Math.max(nextCursor,lastCursor(rowPlan)+1);
   resolved=Object.freeze({...resolved,columnUses:Object.freeze([...resolved.columnUses,...rowPlan.columnUses]),nested:Object.freeze([...resolved.nested,...rowPlan.nested]),correlated:resolved.correlated||rowPlan.correlated});
  }
+ // TK_SELECT columnType follows the rightmost SELECT's EList (select.c
+ // 2035ff), while multiSelectValues executes row ELists from left to right.
+ // Keep per-row descriptors separate from that enclosing metadata owner.
  // TK_EXISTS consumes presence, not projection fields (select.c SRT_Exists).
  // Still resolve the full expanded projection for name/error semantics.
- resolved=Object.freeze({...resolved,source:child});
+ resolved=Object.freeze({...resolved,source:child,...(valuesRowPlans.length?{valuesRowPlans:Object.freeze(valuesRowPlans),result:valuesRowPlans.at(-1)!.result}:{})});
  if(child.hasCompound){
   const compoundArms=child.arms.map(arm=>{const single:SelectNode={...child,result:arm.result,from:arm.from,where:arm.where,hasDistinct:arm.hasDistinct,hasGroupBy:arm.hasGroupBy,hasHaving:arm.hasHaving,groupBy:arm.groupBy??Object.freeze([]),having:arm.having??null,hasCompound:false,hasOrderBy:false,orderBy:Object.freeze([]),limit:null,offset:null,hasLimit:false,arms:Object.freeze([arm])};const plan=expandAndResolveSelect(single,schema,outerContext,nextCursor);nextCursor=Math.max(nextCursor,lastCursor(plan)+1);return plan;});
   for(let i=1;i<compoundArms.length;i++)if(compoundArms[i-1]!.result.length!==compoundArms[i]!.result.length){
@@ -733,7 +743,7 @@ export function expandAndResolveSelect(select:SelectNode,schema:ResolutionSchema
   const aggregate=hasAggregate(expression)?firstAggregateName(expression):null;
   if(aggregate&&!select.groupBy.length&&!select.result.some(hasAggregate))throw new NameResolutionError(`misuse of aggregate: ${aggregate}()`);
  }
- const resolvedWindowGraph=collectResolvedWindows(select,windowDefinitions);
+ const resolvedWindowGraph=collectResolvedWindows(select,windowDefinitions,columnUses);
  const plan:ResolvedSelect=Object.freeze({...(schema instanceof SchemaGraph?{metadataSchema:schema}:{}),aggregateUses:context.aggregateUses!,aliasUses:context.aliasUses!,orderResultColumns:Object.freeze(orderResultColumns),source:select,sources,result:Object.freeze(output),correlated:context.nRef>0,nested:Object.freeze(nested),columnUses:Object.freeze(columnUses),windowDefinitions,windows:resolvedWindowGraph.windows,multipleWindowPartitions:resolvedWindowGraph.multiple});
  const metadataResults=plan.result.map(item=>{
   const expression=item.expression.reduction;
