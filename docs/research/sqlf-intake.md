@@ -1,10 +1,15 @@
 # Frozen SQL correctness packet: bounded pre-1.0 intake
 
-MANUAL-HEX and INITIAL-001 have bounded independently accepted G29 repairs:
-[signed-hex evidence](signed-hex.md) and [index evidence](index-null-repair.md).
-Original wrong type/value and separate grouped SQLF-0001 and SQLF-0003 inputs
-remain preserved and OPEN for their own full-fixture replay. Combined release
-qualification remains open; finite reduction acceptance does not close those rows.
+Three manual reductions have bounded independent acceptance: MANUAL-HEX and
+INITIAL-001 under [root review19](record:///review.md?card=project&v=19), and
+MANUAL-VECTOR on G35 under [root review20](record:///review.md?card=project&v=20).
+See [hex](signed-hex.md), [index](index-null-repair.md) and
+[vector disposition](row-between-repair.md#bounded-root-disposition-g35).
+All361 entries remain. U6's MANUAL-VECTOR reconciliation changes OPEN359→358;
+T Review57 separately accepts exact SQLF-0001's three original occurrences,
+leaving **357 mandatory OPEN**. SQLF-0002/0003/0010 remain OPEN. O18 corrects
+only original query0's three DISTINCT occurrences, not the SQLF-0003 group.
+Combined release qualification remains open.
 
 ## Authority and identities
 
@@ -53,8 +58,15 @@ crash. Historical host paths map by packet-relative corpus/report/snapshot path.
 ## Complete disposition map and owner routing
 
 [sqlf-dispositions.tsv](sqlf-dispositions.tsv) has one row per SQLF-0001–0358,
-plus INITIAL-001 and named manual hex/vector witnesses. Every row is **OPEN for
-current-candidate adjudication**, not confirmed, dismissed, duplicate or repaired.
+plus INITIAL-001 and named manual hex/vector witnesses. The three manual rows
+have bounded accepted dispositions above. [T Review57](record:///review.md?card=card-t&v=57)
+accepts exact SQLF-0001's three original occurrences and nearby grouped diagnostics
+([source/replay](sqlf-0001-grouped.md));357 automatic rows remain OPEN.
+[O18](record:///status.md?card=card-o&v=18) accepts the bounded Window result repair
+([source/evidence](sqlf0003-window-distinct.md)), while SQLF-0003 stays OPEN-partial:
+206 registered;49 tested on G35=25 provisional matches+24 nonmatches;157 unrun.
+Only query0's three encoding occurrences are corrected, not the other203.
+Routes alone are not confirmed, dismissed, duplicate or repaired causes.
 The compact row keeps register key, full representative SQL hash and relative
 report/query/encoding pointer; the original register retains all SQL, encodings,
 occurrences, commits and responses. TSV `intake_route` resolves to owner/evidence
@@ -121,9 +133,12 @@ is part of this packet adoption; G8/W238 resource restrictions remain unchanged.
 prints the committed TSV. This deterministic read-only intake helper consumes
 complete ISSUES/JSON, verifies 358 unique matching IDs, exact representative SQL
 and existence of all representative database/report paths, and emits all361
-work rows. It runs **no SQL**. It deliberately assigns no root cause or closure.
-Hashes above bind the complete inputs; updating real dispositions later is an
-ordinary owner edit, not regeneration over adjudicated evidence.
+work rows. It runs **no SQL**. Automatic rows retain intake routing; only exact
+SQLF-0001 and SQLF-0003 dispositions above override initial intake, alongside the
+three manual dispositions. Hashes above bind the complete frozen inputs; future
+adjudications must update both the register and projection without overwriting
+accepted evidence. The original all-OPEN projection and author checks below are
+G26-era provenance, not current disposition or verification of G35.
 
 Author checks: proc-284b0c543fdd authenticated all5516 G26 members before clone;
 proc-46a574f546bc projection exit0/362 lines including header, exact packet hashes.

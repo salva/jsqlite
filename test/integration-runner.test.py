@@ -535,8 +535,11 @@ class Runner(unittest.TestCase):
   vectors={str(p) for p in pathlib.Path('test/conformance/row-vector').glob('*.test.mjs')}
   self.assertEqual(len(vectors),11)
   self.assertEqual(set(files)&vectors,vectors)
-  # Historical cohorts below exclude the newly enrolled nested vector cohort.
-  files=[file for file in files if file not in beta8|beta9|cf06|setup_a8|g24|g25|g28|g30|g31|vectors]
+  g36={'test/conformance/sqlf-0001-grouped.test.mjs',
+       'test/conformance/sqlf0003-window-distinct.test.mjs'}
+  self.assertEqual(set(files)&g36,g36)
+  # Historical cohorts exclude new G36 original-corpus regressions and vectors.
+  files=[file for file in files if file not in beta8|beta9|cf06|setup_a8|g24|g25|g28|g30|g31|vectors|g36]
   self.assertEqual(len(files),556)
   prefix_era=[file for file in files if file not in beta7]
   self.assertEqual(len(prefix_era),537)
@@ -559,8 +562,8 @@ class Runner(unittest.TestCase):
   for key in selected:
    self.assertEqual(plan.count(runner.select_fixture_command(key,library,root)),1,key)
   expected=sorted({str(p) for pattern in ('test/conformance/*.test.mjs','test/conformance/run-*-ts.mjs','test/storage/*.test.mjs','test/parser/*.test.mjs') for p in pathlib.Path('.').glob(pattern)})
-  self.assertEqual(sorted(current_files),sorted(files+list(beta8|beta9|cf06|setup_a8|g24|g25|g28|g30|g31|vectors)))
-  self.assertEqual(files,[file for file in expected if file not in beta8|beta9|cf06|setup_a8|g24|g25|g28|g30|g31])
+  self.assertEqual(sorted(current_files),sorted(files+list(beta8|beta9|cf06|setup_a8|g24|g25|g28|g30|g31|vectors|g36)))
+  self.assertEqual(files,[file for file in expected if file not in beta8|beta9|cf06|setup_a8|g24|g25|g28|g30|g31|g36])
 
  def test_sqlf_repair_enrollment(self):
   import tempfile

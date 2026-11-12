@@ -29,11 +29,14 @@ class VectorEnrollment(unittest.TestCase):
     def test_exact_union_and_selection(self):
         runner = load('integration')
         files = runner.discover_files(ROOT)
-        self.assertEqual(len(files), 593)
+        self.assertEqual(len(files), 595)
+        self.assertEqual([f for f in files if 'sqlf' in f], [
+            'test/conformance/sqlf-0001-grouped.test.mjs',
+            'test/conformance/sqlf0003-window-distinct.test.mjs'])
         self.assertEqual(files, sorted(set(files)))
         self.assertEqual([f for f in files if f.startswith(PREFIX)], FILES)
         self.assertEqual(hashlib.sha256(('\n'.join(files)+'\n').encode()).hexdigest(),
-                         '33361e9c2bbf506caa066168fe4ca321dc33112a34c0b685a0ad796aa2f98a07')
+                         '236963fcc404a848ca4796a961c29e8fb79209655d661a2efb46350ce5c83196')
         command = ['python3', 'tools/test/row-vector-native.py', '/library', '/work/row-vector-native']
         for selection in ([f] for f in FILES):
             self.assertEqual(runner.prerequisite_commands(selection, pathlib.Path('/library'), pathlib.Path('/work')), [command])

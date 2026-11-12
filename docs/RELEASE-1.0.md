@@ -1,11 +1,12 @@
 # JSQLite 1.0 release ledger and structural support draft
 
-Shared producer prerequisite O16/c48 F3: correlated expression-child VALUES now
+Source-era prerequisite note (O16/c48 F3): correlated expression-child VALUES
 retains per-row linked NameContext identity through existing destinations, with
-scalar rightmost-EList metadata ownership. [Bounded author evidence](research/linked-values.md).
-Original reproducer and stopped tails pass in author checkout; combined-input
-independent O adjudication remains required. This does not close A2/A3/A11 family
-acceptance, A10, SQLF or whole-product release gates.
+scalar rightmost-EList metadata ownership. [Original author evidence](research/linked-values.md).
+The original author-checkout and pending-O wording records that stage, not a new
+pending gate for G35 MANUAL-VECTOR, accepted by
+[root review20](record:///review.md?card=project&v=20). This bounded acceptance
+does not close A2/A3/A11 families, A10, grouped SQLF or whole-product release gates.
 
 **State: OPEN — documentation handoff, not release acceptance.** This is the
 finite release worklist for the owner-adopted contract, not an executable support
@@ -132,10 +133,18 @@ A1–A21, CF01–06, algorithm/ownership or R1–R7 obligation. The
 [SQLF intake](research/sqlf-intake.md) binds exact inputs, practical first bounded
 semantic-owner groups and the complete [361-row disposition map](research/sqlf-dispositions.tsv):
 all358 automatic groups plus INITIAL-001/manual hex/vector witnesses. The
-MANUAL-HEX and INITIAL-001 reductions have bounded independently accepted G29
-repairs ([hex](research/signed-hex.md), [index](research/index-null-repair.md)).
-Other entries, including SQLF-0001's full grouped input and SQLF-0003,
-remain OPEN for current-candidate adjudication, not358 proven independent defects.
+MANUAL-HEX and INITIAL-001 reductions retain bounded acceptance under
+[root review19](record:///review.md?card=project&v=19)
+([hex](research/signed-hex.md), [index](research/index-null-repair.md)).
+MANUAL-VECTOR is bounded accepted/fixed on G35 under
+[root review20](record:///review.md?card=project&v=20):
+[exact candidate and evidence](research/row-between-repair.md#bounded-root-disposition-g35).
+All361 entries are preserved; U6's mandatory OPEN **359→358** transition is solely
+MANUAL-VECTOR. [T Review57](record:///review.md?card=card-t&v=57) separately accepts
+exact SQLF-0001's three original occurrences, leaving **357 mandatory OPEN**.
+SQLF-0002/0003/0010 remain OPEN, not proven independent causes. O18's Window
+DISTINCT repair settles only three SQLF-0003 occurrences; group206 remains partial
+(G35:49 tested=25 provisional matches+24 nonmatches,157 unrun).
 
 Existing semantic owners triage/reduce against authenticated current integrated
 source, relevant accepted fixes and a qualified pinned3.53.4 oracle. Confirmed

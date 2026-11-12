@@ -1,11 +1,47 @@
-# G32 row-value BETWEEN repair evidence
+# Row-value BETWEEN repair evidence
 
-Base: G32 `ebdb56e7b7882de6cb4db9913e7346631eb9b1b1`, tree
+The source-era implementation and author runs below began on G32 `ebdb56e7b7882de6cb4db9913e7346631eb9b1b1`, tree
 `f1e9f0d79a05a5ef2e42b9fd15df80d7d1586876`. Tests-first authority:
 [[card:card-i-a]] status27, commits `935e41df`/`909ce96d`.
 The unchanged manual native/public helpers are retained
 here; `manual-between-results.json` in commit `935e41df` is **pre-repair** evidence, not current results.
-No SQLF ledger closure or duplicate disposition is made.
+That implementation stage made no SQLF ledger closure or duplicate disposition;
+the current bounded manual disposition follows below.
+
+## Bounded root disposition (G35)
+
+[Root review20](record:///review.md?card=project&v=20) accepts **MANUAL-VECTOR**
+as bounded fixed on candidate `ffe1ee208f11a4fd4c2c8a150c110c256db2e707`, tree
+`774336ff982cda74e6f8e1bdfe729981aed8cd13`, not grouped SQLF-0002 closure.
+The original `SELECT (1,2,3) NOT BETWEEN (0,0,0) AND (2,2,2)` INTEGER0 witness,
+necessary CASE/WHERE caller corrections, reconciled observers and persistent
+vector enrollment are included. The ledger changes only that manual row;
+INITIAL-001/MANUAL-HEX retain review19 dispositions. At U6's delivery all358
+grouped rows were OPEN; subsequent [T Review57](record:///review.md?card=card-t&v=57)
+accepts exact SQLF-0001 separately, not through this manual witness.
+SQLF-0002/0003/0010 remain OPEN. No runtime or release credit is made by this
+ documentation reconciliation.
+
+Review20 records direct pinned `expr.c:exprCodeBetween` and predicate-owner
+comparison plus independent execution attribution:
+- [I review8](record:///review.md?card=card-i&v=8) semantic repair; review9 and
+  [T review56](record:///review.md?card=card-t&v=56) separate observer corrections.
+- [Q status32](record:///status.md?card=card-q&v=32) persistent enrollment;
+  [G35 receipt](record:///status.md?card=card-g&v=35) exact incorporation.
+- [W323](record:///status.md?card=card-w&v=323) exact G35 full593/70 native
+  prerequisites and [V-d77](record:///status.md?card=card-v-d&v=77) independent
+  combined/installed real-HTTP Chromium evidence: BETWEEN45/CASE69/WHERE63,
+  three encodings, typed values/five metadata fields/reset/error controls.
+  Final manifest: `work:///cards/card-w/g35-verification/full/integration-run/manifest.json`.
+
+This ledger successor authenticates the actual G35 Git carrier against its
+5555-member source manifest SHA256
+`f7d1ff3a4f282eb663a09dac67de2d3c66eeced4ebb4d1b672974ea04ba01c4a`;
+review20's separate archive receipt is attributed, not rehashed here.
+Original G33/W318593 RED591success/two observer failures, earlier red CASE/WHERE
+attempts and resource/tooling qualifications remain historical nonpasses. R1–R7,
+mandatory workloads, remaining A/CF/algorithm ownership, specialized branches and
+full SELECT caller migration remain open. No campaign restart or publication.
 
 ## Source comparison
 

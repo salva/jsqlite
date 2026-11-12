@@ -43,8 +43,15 @@ for key, v in sorted(issues.items(), key=lambda kv: kv[1]['id']):
     assert (packet / report).is_file()
     assert (packet / 'corpus' / Path(r['corpus']).name / (r['encoding'] + '.db')).is_file()
     digest = hashlib.sha256(sql.encode()).hexdigest()
-    print('\t'.join([v['id'], route, 'OPEN-current-adjudication', v['classification'], key,
-                     report + '#query=' + str(r['id']) + ';encoding=' + r['encoding'], digest]))
-print('INITIAL-001\tSCHEMA\tOPEN-current-adjudication\tmanual-all-encoding\t-\treports/minimal-index-null/results.json\t-')
-print('MANUAL-HEX\tHEX\tOPEN-current-adjudication\tmanual-witness\tSQLF-0001\tHANDOFF.md#first-priorities\t-')
-print('MANUAL-VECTOR\tVECTOR\tOPEN-current-adjudication\tmanual-witness\tSQLF-0002\tHANDOFF.md#first-priorities\t-')
+    disposition = 'OPEN-current-adjudication'
+    evidence = report + '#query=' + str(r['id']) + ';encoding=' + r['encoding']
+    # Bounded independent dispositions, not automatic root-cause classification.
+    if v['id'] == 'SQLF-0001':
+        disposition = 'INDEPENDENT-ACCEPTED-T57-exact-three-occurrences'
+    elif v['id'] == 'SQLF-0003':
+        disposition = 'OPEN-partial-window-distinct-O18-independent'
+        evidence += ';docs/research/sqlf0003-window-distinct.md;remaining-group-not-closed-157-unrun'
+    print('\t'.join([v['id'], route, disposition, v['classification'], key, evidence, digest]))
+print('INITIAL-001\tSCHEMA\tINDEPENDENT-ACCEPTED-E34-bounded-see-index-null-repair.md\tmanual-all-encoding\t-\treports/minimal-index-null/results.json\t-')
+print('MANUAL-HEX\tHEX\tINDEPENDENT-ACCEPTED-T55-F9-bounded\tmanual-witness\tSQLF-0001\tHANDOFF.md#first-priorities;docs/research/signed-hex.md\t-')
+print('MANUAL-VECTOR\tVECTOR\tINDEPENDENT-ACCEPTED-root-review20-G35-bounded\tmanual-witness\tSQLF-0002\tHANDOFF.md#first-priorities;docs/research/row-between-repair.md#bounded-root-disposition-g35\t-')

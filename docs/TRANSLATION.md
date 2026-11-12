@@ -8,7 +8,10 @@ negFlag/address/allocation delta without weakening equality or shared references
 
 `integer-literal.ts` owns util.c `sqlite3DecOrHexToI64` status and expr.c
 `codeInteger` negFlag branches for compiler INTEGER/unary production and legacy
-lowering. Legal hex carries signed64 bit identity, unlike decimal overflow;
+lowering. Grouped capability probes retain typed unsupported rejection but propagate
+SQLite integer diagnostics rather than masking them as unsupported aggregate
+forms ([original SQLF-0001 and diagnostic regression](research/sqlf-0001-grouped.md)).
+Legal hex carries signed64 bit identity, unlike decimal overflow;
 unary minimum-hex/oversized hex are prepare errors. DEFAULT/probe extraction
 shares lexical status but retains vdbemem.c `valueFromExpr` affinity ownership.
 Resolver/compound ORDER structural identity uses parse.y EP_IntValue signed32
@@ -22,6 +25,16 @@ matching instead. Thus `-(1 COLLATE binary)` is not an ordinal, whereas
 not an ordinal, while `-2147483647` is an out-of-range ordinal. Decimal
 text CAST, Mem, IN and KeyInfo ownership are unchanged. Source/caller mapping,
 finite native matrix and limitations: [signed-hex evidence](research/signed-hex.md).
+
+## Window result DISTINCT
+
+Window rewriting retains DISTINCT on the outer SELECT. Window result lowering
+uses the ordinary budgeted ephemeral Found/IdxInsert key over the complete
+resolved result tuple before ORDER insertion, OFFSET and LIMIT; it never
+removes duplicate input rows before window evaluation. Generated SELECT ALL
+and empty distinct productions do not set DISTINCT, including compound arms.
+Bounded original SQLF-0003 evidence and limitations:
+[window DISTINCT repair](research/sqlf0003-window-distinct.md).
 
 ## Index declaration self-reference
 
@@ -118,6 +131,10 @@ latency or permission to weaken resource/abort assertions. Historical 30-second
 and 60-second failures retain their original status. Controls: `test/integration-runner.test.py`;
 current integration evidence: [[card:card-w]]. Default discovery includes nested
 row-vector tests as well as top-level conformance/storage/parser/schema tests.
+The composed inventory also includes original SQLF-0001 and Window DISTINCT
+regressions (595 files); the latter requires `SQLF0003_CORPUS` pointing to the
+unchanged frozen `corpus/final-seed42` directory. It is not a generated fixture.
+Exact inventory and vector native negative controls remain in the enrollment test.
 Selecting a vector consumer regenerates its native corpus and fixtures in a
 fresh invocation-owned capture root, compares typed outcomes and fixture hashes
 to the retained corpus, and inventories mandatory generated outputs. The native

@@ -15,7 +15,13 @@ SQLF-0002 or establish full specialized branch lowering. See
 G32-relative candidate is independently approved for bounded integration in
 [I Review8](record:///review.md?card=card-i&v=8), with original execution evidence
 in [I-c status52](record:///status.md?card=card-i-c&v=52). This supersedes pending
-review wording, not the historical failures or the open grouped SQLF disposition.
+review wording, not the historical failures or grouped SQLF-0002 disposition.
+Original grouped SQLF-0001 separately has [exact-fixture G35 author evidence](../research/sqlf-0001-grouped.md):
+its signed INTEGER now agrees in all three original encodings. Nearby invalid
+hex revealed a grouped capability probe swallowing SQLite diagnostics; the
+scoped repair propagates those errors while retaining typed unsupported
+rejection. [T Review57](record:///review.md?card=card-t&v=57) independently accepts
+the exact three-occurrence group and diagnostic repair; no broader grouped closure.
 
 G30 WhereLevel baseline reconciliation is independently accepted for the finite
 `codeInteger` negFlag emission delta ([immediate-owner review8](record:///review.md?card=card-s-b&v=8));

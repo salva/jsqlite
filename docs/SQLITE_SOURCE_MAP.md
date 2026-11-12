@@ -1,5 +1,13 @@
 # SQLite source map
 
+- `window.c:sqlite3WindowRewrite`, `select.c:selectInnerLoop/codeDistinct` →
+  `vdbe.ts:compileWindowSelectLowering` final result Found/IdxInsert before
+  ORDER/OFFSET/LIMIT; `parse.y:distinct` → `parse.ts` standalone/arm DISTINCT
+  flag excludes ALL. Coverage:
+  `test/conformance/sqlf0003-window-distinct.test.mjs`, its pinned public-C
+  `sqlf0003-window-distinct-native.{py,json}` typed/metadata corpus, and
+  [bounded original-corpus evidence](research/sqlf0003-window-distinct.md).
+
 - `expr.c:exprCodeBetween/exprCodeVector/sqlite3ExprToRegister` →
   `vdbe.ts:compileExpressionTree` saved scalar/vector registers and shared
   vector-SELECT carrier, synthetic GE/LE/AND; `resolve.ts:resolveAgainstSources`
@@ -24,6 +32,10 @@
   (pre-lowering EP_IntValue admission, caller-only outer COLLATE stripping,
   recursive unary recognition retaining inner COLLATE, then structural fallback; never runtime signed32 membership).
   Tests: `signed-hex.test.mjs`, native capture `capture-signed-hex.py`;
+  grouped admission propagates codeInteger errors through `simpleGroupShape` →
+  `aggregateShapeSupported` → `compileAggregateSelect`; original-fixture
+  `sqlf-0001-grouped.test.mjs` / `capture-sqlf-0001.py`
+  ([finite source and native evidence](research/sqlf-0001-grouped.md));
   [source/caller comparison and finite evidence](research/signed-hex.md).
 
 - `build.c:sqlite3CreateIndex/sqlite3StringToId`,
