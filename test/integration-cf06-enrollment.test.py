@@ -88,7 +88,7 @@ class CF06(unittest.TestCase):
             pin.write_text(json.dumps(data))
             # Minimal ordinary Git checkout: pin rejection happens before any
             # fixture or public import, through the actual CLI prerequisite.
-            for name in ('tools/test/integration.py', 'tools/test/cf06-paired.py',
+            for name in ('tools/test/integration.py', 'tools/test/sqlf-native.py', 'tools/test/cf06-paired.py',
                          'tools/test/cf06-native.py', 'tools/test/cf06-paired.mjs',
                          'tools/test/cf06-cases.json', CONSUMER):
                 target = work/name; target.parent.mkdir(parents=True, exist_ok=True)

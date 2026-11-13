@@ -80,7 +80,7 @@ class NativeEnrollment(unittest.TestCase):
                     root = pathlib.Path(tempfile.mkdtemp(prefix='beta7-reject-', dir=os.environ['SAIVAGE_CARD_WORK_ROOT']))
                     checkout = root/'checkout'
                     checkout.mkdir()
-                    names = ['tools/test/integration.py', 'tools/test/capture-default.py', 'tools/test/capture-prefix.py',
+                    names = ['tools/test/integration.py', 'tools/test/sqlf-native.py', 'tools/test/capture-default.py', 'tools/test/capture-prefix.py',
                              'reference/sqlite/manifest.json', 'test/conformance/capture-index-planner.py', consumer]
                     patterns = (('capture-column-default*.py', 'cases/column-default*-native.json', 'fixtures/column-default*.db')
                                 if mode=='default' else ('capture-like-prefix.py', 'cases/like-prefix-composite-native.json', 'fixtures/like-prefix-composite*.db'))

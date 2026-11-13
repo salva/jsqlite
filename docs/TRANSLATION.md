@@ -134,6 +134,17 @@ row-vector tests as well as top-level conformance/storage/parser/schema tests.
 The composed inventory also includes original SQLF-0001 and Window DISTINCT
 regressions (595 files); the latter requires `SQLF0003_CORPUS` pointing to the
 unchanged frozen `corpus/final-seed42` directory. It is not a generated fixture.
+Each original SQLF consumer selects its unchanged original capture recipe via
+`tools/test/sqlf-native.py`. Version/SourceID and original encoding-DB membership
+and byte hashes qualify before consumers; fresh native typed/metadata captures
+must equal the committed goldens. Recipes run against owned copies (including
+the grouped recipe's writable-open inputs), never mutate the original packet.
+Capture, receipt and three copied DBs are mandatory inventoried outputs. The
+receipt binds recipe/golden/library and original fixture provenance. External
+Window DBs are also inventoried before preparation, requalified immediately
+before consumers and rehashed after execution; missing/changed bytes fail without
+replacing component results. Controls: `test/integration-sqlf-enrollment.test.py`;
+revision-bound author evidence and delivery: [[card:card-w]].
 Exact inventory and vector native negative controls remain in the enrollment test.
 Selecting a vector consumer regenerates its native corpus and fixtures in a
 fresh invocation-owned capture root, compares typed outcomes and fixture hashes

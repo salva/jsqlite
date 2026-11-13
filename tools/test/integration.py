@@ -1,6 +1,14 @@
 #!/usr/bin/env python3
 """Development-only bounded integration runner. A watchdog is failure, not credit."""
 import argparse, hashlib, json, os, pathlib, signal, subprocess, time, shutil, sys
+import importlib.util
+
+
+def sqlf_module():
+    spec = importlib.util.spec_from_file_location('sqlf_native', 'tools/test/sqlf-native.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 EXPRESSION_PAIRS = ('select-collate-scalar-width', 'function-descriptor-resolution',
                     'function-registration-boundaries')
@@ -95,6 +103,9 @@ def setup_limit_selected(files):
 def prerequisite_commands(files, library, work_root):
     """Fixture producers run in dependency order, outside the source tree."""
     commands = []
+    for kind in sqlf_module().selected(files):
+        commands.append(['python3', 'tools/test/sqlf-native.py', kind,
+                         str(library), str(work_root/('sqlf-native-'+kind))])
     if vector_selected(files):
         commands.append(['python3', 'tools/test/row-vector-native.py',
                          str(library), str(work_root/'row-vector-native')])
@@ -381,6 +392,13 @@ def generated_inventory(files, work_root, require_captures=False):
                     if f'column-default{mode}.test.mjs' in names]
     paths = {path for directory in directories
              for path in (work_root/directory).rglob('*') if path.is_file()}
+    sqlf = sqlf_module()
+    for kind in sqlf.selected(files):
+        for name in sqlf.outputs(kind):
+            path = work_root/('sqlf-native-'+kind)/name
+            if require_captures or path.is_file():
+                paths.add(path)
+                path.read_bytes()
     if vector_selected(files):
         # Exact mandatory outputs, not an optional directory glob. Final absence
         # remains observable drift; initial absence prevents consumer execution.
@@ -552,6 +570,15 @@ def main():
     def save():
         (work/'manifest.json').write_text(json.dumps(report, indent=2)+'\n')
     save()
+    sqlf = sqlf_module()
+    sqlf_kinds = sqlf.selected(files)
+    try:
+        report['sqlf_original_inputs'] = {kind: sqlf.qualified_fixtures(kind) for kind in sqlf_kinds}
+    except (OSError, KeyError, AssertionError) as error:
+        report['sqlf_fixture_error'] = str(error)
+        report['not_run'] = files
+        save()
+        return 1
     work_root = pathlib.Path(os.environ['SAIVAGE_CARD_WORK_ROOT']).resolve()
     library = args.oracle_library.resolve() if args.oracle_library else work_root/'oracle-build/build/libsqlite3-oracle.so'
     commands = prerequisite_commands(files, library, work_root)
@@ -587,17 +614,23 @@ def main():
         # WR producer deliberately refuses to overwrite old fixtures.
         if any(pathlib.Path(f).name.startswith('skipscan-') for f in files):
             env['SKIPSCAN_NATIVE_ROOT'] = str(work_root/'skipscan-native')
-        report['fixture_environment'] = {k:env[k] for k in ('SAIVAGE_CARD_WORK_ROOT','SKIPSCAN_NATIVE_ROOT','CHINOOK_DB','JSQLITE_CHINOOK','MULTI_OUTPUT_FIXTURES','WIDE_COMPOUND_FIXTURES','COVERED_DEFERRED_DIR','WR_ORACLE','WR_FIXTURES','INDEX_FIXTURES','INDEX_PLANNER_TYPED_NATIVE', *SELECT_FIXTURES) if k in env}
+        report['fixture_environment'] = {k:env[k] for k in ('SAIVAGE_CARD_WORK_ROOT','SKIPSCAN_NATIVE_ROOT','CHINOOK_DB','JSQLITE_CHINOOK','MULTI_OUTPUT_FIXTURES','WIDE_COMPOUND_FIXTURES','COVERED_DEFERRED_DIR','WR_ORACLE','WR_FIXTURES','INDEX_FIXTURES','INDEX_PLANNER_TYPED_NATIVE','SQLF0003_CORPUS', *SELECT_FIXTURES) if k in env}
         for i, command in enumerate(commands):
             result = component(command, work/f'prerequisite-{i}.log', 180, env)
             report['prerequisites'].append(result); save()
             if result['classification'] != 'completed':
                 report['not_run'] = files; save(); return 1
         try:
+            assert {kind: sqlf.qualified_fixtures(kind) for kind in sqlf_kinds} == report['sqlf_original_inputs']
             report['generated_inputs'] = generated_inventory(files, work_root, require_captures=True)
         except FileNotFoundError as error:
             print(str(error), file=sys.stderr)
             report['missing_generated_input'] = str(error.filename)
+            report['not_run'] = files
+            save()
+            return 1
+        except (AssertionError, KeyError, OSError) as error:
+            report['sqlf_fixture_error'] = str(error)
             report['not_run'] = files
             save()
             return 1
@@ -622,6 +655,13 @@ def main():
         report['input_drift'].extend(
             str(work_root/f) for f in sorted(original.keys() | final.keys())
             if original.get(f) != final.get(f))
+    for kind, original in report['sqlf_original_inputs'].items():
+        try:
+            final = sqlf.inventory(kind)
+        except OSError:
+            final = {}
+        report['input_drift'].extend(path for path in sorted(original.keys() | final.keys())
+                                     if original.get(path) != final.get(path))
     save()
     return int(bool(report['input_drift']) or bool(report['not_run']) or any(r['classification']!='completed' for r in report['results']))
 

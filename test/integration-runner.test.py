@@ -90,6 +90,7 @@ class Runner(unittest.TestCase):
   with tempfile.TemporaryDirectory(prefix='root-control-',dir=os.environ['SAIVAGE_CARD_WORK_ROOT']) as tmp:
    parent=pathlib.Path(tmp);export=parent/'export';(export/'tools/test').mkdir(parents=True)
    shutil.copyfile('tools/test/integration.py',export/'tools/test/integration.py')
+   shutil.copyfile('tools/test/sqlf-native.py',export/'tools/test/sqlf-native.py')
    (export/'a.test.mjs').write_text('import {test} from "node:test";test("root",()=>{});')
    subprocess.run(['git','init','-q',str(parent)],check=True)
    command=[sys.executable,'tools/test/integration.py','a.test.mjs']
@@ -105,7 +106,7 @@ class Runner(unittest.TestCase):
    self.assertEqual(accepted.returncode,0,accepted.stderr)
    report=json.loads((parent/'accepted/integration-run/manifest.json').read_text())
    self.assertEqual(report['head'],subprocess.check_output(['git','rev-parse','HEAD'],cwd=export,text=True).strip())
-   self.assertEqual(set(report['inputs']),{'a.test.mjs','tools/test/integration.py'})
+   self.assertEqual(set(report['inputs']),{'a.test.mjs','tools/test/integration.py','tools/test/sqlf-native.py'})
    self.assertEqual([r['exit'] for r in report['results']],[0])
 
  def test_cf01_original_pair_and_integrity(self):

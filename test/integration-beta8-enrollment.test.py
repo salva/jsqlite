@@ -47,6 +47,7 @@ class Beta8Enrollment(unittest.TestCase):
                 target = root / 'tools/test/integration.py'
                 target.parent.mkdir(parents=True)
                 shutil.copyfile(RUNNER, target)
+                shutil.copyfile(ROOT/'tools/test/sqlf-native.py', target.parent/'sqlf-native.py')
                 subprocess.run(['git', '-C', str(root), 'add', '.'], check=True)
                 subprocess.run(['git', '-C', str(root), '-c', 'user.name=Fixture',
                                 '-c', 'user.email=fixture@example.invalid',
@@ -89,6 +90,7 @@ class Beta8Enrollment(unittest.TestCase):
                 target = root / 'tools/test/integration.py'
                 target.parent.mkdir(parents=True)
                 shutil.copyfile(RUNNER, target)
+                shutil.copyfile(ROOT/'tools/test/sqlf-native.py', target.parent/'sqlf-native.py')
                 (target.parent / 'capture-prefix.py').write_text(
                     "import pathlib,sys\n"
                     "p=pathlib.Path(sys.argv[sys.argv.index('--output')+1]); "
@@ -140,6 +142,7 @@ class Beta8Enrollment(unittest.TestCase):
                 target = root / 'tools/test/integration.py'
                 target.parent.mkdir(parents=True)
                 shutil.copyfile(RUNNER, target)
+                shutil.copyfile(ROOT/'tools/test/sqlf-native.py', target.parent/'sqlf-native.py')
                 work = base / 'work'
                 library = base / 'not-loaded.so'
                 library.write_bytes(b'placeholder never loaded')
@@ -192,6 +195,7 @@ class Beta8Enrollment(unittest.TestCase):
                 base = pathlib.Path(directory); root = base/'source'
                 target = root/'tools/test/integration.py'; target.parent.mkdir(parents=True)
                 shutil.copyfile(RUNNER, target)
+                shutil.copyfile(ROOT/'tools/test/sqlf-native.py', target.parent/'sqlf-native.py')
                 shutil.copyfile(ROOT/'tools/test/verify-expression-capture.py', target.parent/'verify-expression-capture.py')
                 pin = root/'reference/sqlite/manifest.json'; pin.parent.mkdir(parents=True)
                 manifest = json.loads((ROOT/'reference/sqlite/manifest.json').read_text())
@@ -294,6 +298,7 @@ class Beta8Enrollment(unittest.TestCase):
                 base = pathlib.Path(directory); root = base/'source'
                 target = root/'tools/test/integration.py'; target.parent.mkdir(parents=True)
                 shutil.copyfile(RUNNER, target)
+                shutil.copyfile(ROOT/'tools/test/sqlf-native.py', target.parent/'sqlf-native.py')
                 pin = root/'reference/sqlite/manifest.json'; pin.parent.mkdir(parents=True)
                 manifest = json.loads((ROOT/'reference/sqlite/manifest.json').read_text())
                 if mode == 'wrong-pin': manifest['sqliteSourceId'] = 'wrong identity'
