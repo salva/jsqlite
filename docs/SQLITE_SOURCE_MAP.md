@@ -1659,6 +1659,13 @@ seen-XOR-invert branches → `pattern.ts:globSet`; shared
 `test/conformance/` cover primitive and typed scalar/infix paths.
 [A18 bounded evidence](research/a18-pattern-class-state.md).
 
+`date.c:computeYMD_HMS/parseModifier` calendar-cache authority →
+`date-time.ts:apply` consumes `displayFields` before cache invalidation for
+ordinary/compound month/year and retains `start of` calendar state;
+`test/conformance/cases/date-overflow.json`, `capture-date-overflow.py` and
+`run-date-overflow-ts.mjs` cover typed pinned-native overflow/order/floor controls.
+[A19 evidence](research/a19-date-overflow.md).
+
 `date.c:setDateTimeToCurrent/osLocaltime/toLocaltime/parseModifier(utc)`,
 `vdbeapi.c:sqlite3StmtCurrentTime`, `vdbe.c:iCurrentTime` and
 `os.c:sqlite3OsCurrentTimeInt64` → private `date-time.ts` environment,

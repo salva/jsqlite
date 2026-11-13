@@ -1961,7 +1961,12 @@ receives the byte extent but overwrites it before consumption; its own string
 scans terminate at NUL. `setRawDateNumber` and unixepoch/auto validate native ranges
 before integer conversion, retaining unresolved raw seconds for NULL rejection.
 The shared `isDate` owner completes modifiers, JD/range admission and single-argument
-calendar normalization. `timediffFunc` completes operand one before admitting
+calendar normalization. Calendar modifiers consume valid parsed YMD/HMS before
+clearing caches, even when iJD already contains the normalized overflow date;
+ordinary day/time shifts invalidate them before subsequent calendar operations.
+`start of` retains its newly valid calendar/midnight state. Compound and ordinary
+month/year modifiers share this ownership. See [A19 evidence](research/a19-date-overflow.md).
+`timediffFunc` completes operand one before admitting
 operand two, without suppressing VM argument-expression evaluation or reached
 second-operand purity/provider errors.
 [Argument admission evidence](research/card-q-a-b-date-admission.md) records typed

@@ -1627,6 +1627,18 @@ expected step errors, first-error object identity and finalize failures. Literal
 `0 AND`/nonzero `OR` retains source-shaped short-circuit lowering, while the audit's
 nonliteral projection forms remain eager as observed from the pinned oracle.
 
+## Revision 2026-11-13 — A19 calendar modifier state
+
+Fresh native/public reproduction confirmed premature overflow normalization in
+month modifiers on baseline8d4b7c6, despite earlier bounded date controls passing.
+`apply` now consumes valid YMD/HMS before invalidation for ordinary and compound
+calendar modifiers and retains the new state from `start of`. The preserved
+42-execution reproducer passes; 28 additional controls compare84 independently
+pinned typed native observations against168 public executions, including exact
+REAL bits. These add zero corpus credit and do not establish exhaustive date
+compatibility. [Source comparison and commands](../research/a19-date-overflow.md)
+records compiler and independent-review qualifications.
+
 ## Revision 2026-09-20 — date/time finding update ([[card:card-q-a-b]])
 
 The earlier date/time absence prediction is no longer current workspace fact.
