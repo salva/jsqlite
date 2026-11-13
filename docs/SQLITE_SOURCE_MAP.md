@@ -1652,6 +1652,13 @@ promised.
 [json.ts](../src/internal/json.ts), [utf.ts](../src/internal/utf.ts),
 [mem.ts](../src/internal/mem.ts).
 
+`func.c:patternCompare` initial literal-`]`/prior endpoint, range reset and
+seen-XOR-invert branches → `pattern.ts:globSet`; shared
+`cases/pattern-class-state.json`, `pattern-class-state-native.py`,
+`pattern-class-state.test.mjs` and `run-ordinary-scalars-pattern-ts.mjs` under
+`test/conformance/` cover primitive and typed scalar/infix paths.
+[A18 bounded evidence](research/a18-pattern-class-state.md).
+
 `date.c:setDateTimeToCurrent/osLocaltime/toLocaltime/parseModifier(utc)`,
 `vdbeapi.c:sqlite3StmtCurrentTime`, `vdbe.c:iCurrentTime` and
 `os.c:sqlite3OsCurrentTimeInt64` → private `date-time.ts` environment,

@@ -25,7 +25,9 @@ function sameCharacter(left: string, right: string, noCase: boolean): boolean {
 function globSet(pattern: readonly string[], start: number, value: string): { end: number; matches: boolean } | null {
   let i = start, invert = false, seen = false, prior: number | null = null;
   if (pattern[i] === "^") { invert = true; i++; }
-  if (pattern[i] === "]") { if (value === "]") seen = true; prior = 0x5d; i++; }
+  // func.c:patternCompare does not seed prior_c with the special initial ']'.
+  // A following '-' is a literal, not a range with ']' as its lower endpoint.
+  if (pattern[i] === "]") { if (value === "]") seen = true; i++; }
   while (i < pattern.length && pattern[i] !== "]") {
     const current = pattern[i++]!;
     if (current === "-" && prior !== null && i < pattern.length && pattern[i] !== "]") {

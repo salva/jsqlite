@@ -1929,6 +1929,11 @@ Exact F1 correction and isolated/combined evidence: [[card:card-s-j-c]] status.
 
 ## Functions, text and JSON
 
+GLOB class matching preserves `func.c:patternCompare`'s special initial-`]`
+transition: the literal matches without establishing a range lower endpoint.
+Scalar and infix calls share this primitive. See the bounded
+[A18 source comparison and native/public regressions](research/a18-pattern-class-state.md).
+
 `func.c`, `printf.c`, `date.c`, `json.c`, `utf.c`, `vdbemem.c` and comparison
 routines map to `functions.ts`, `ordinary-scalars.ts`, `pattern.ts`, `printf.ts`,
 `date-time.ts`, `math.ts`, `json.ts`, `utf.ts`, `mem.ts`, `comparison.ts`.

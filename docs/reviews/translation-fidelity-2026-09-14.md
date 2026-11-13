@@ -5437,6 +5437,19 @@ baselines supply no causal credit. Native-FIRST chronology is unchanged.
 Historical checkpoint only (superseded for skip-scan production): at this revision, STAT4 sample estimates were unimplemented and noSkipScan was unconsumed outside the internal opt-in positional producer; advanced24/30 and analyzeC0/24 and the then-current fences describe that revision, not current admission. For the single current bounded production contract and independent-review disposition, see the [skip-scan coverage contract](../research/card-s-g/COVERAGE.md#current-bounded-contract-and-review). Detailed chronology remains in [IMPLEMENTATION](../research/card-s-g/IMPLEMENTATION.md).
 
 
+### A18 initial-`]` GLOB class-state correction (bounded author evidence)
+
+On input `13039ff9372127eb700f136ff1403ae3df7f407b`, direct source comparison and
+native-first reproduction confirmed that `globSet` incorrectly seeded the range
+prior endpoint in the special initial-`]` branch. The correction leaves it unset,
+as pinned `func.c:patternCompare` does. Typed scalar/infix tests include positive
+and inverted membership and reset/rebind across all three fixture encodings;
+existing caller, C4, error and limit gates remain passing. This supersedes any
+inference of full pattern-class fidelity from earlier selected observations,
+not the separate infix caller repair below. Exact revision-bound commands,
+counts, source comparison and limitations: [A18 evidence](../research/a18-pattern-class-state.md).
+No universal compatibility, independent acceptance or broader failure erasure.
+
 ### Current bounded infix caller repair — card-p-b-c (2026-10-04)
 
 Pinned `parse.y:1363–1383` creates LIKE/GLOB function lists as RHS pattern,
