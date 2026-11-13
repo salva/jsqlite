@@ -508,7 +508,10 @@ compatibility credit.
 - Enabled math uses SQLite numeric-type admission, preserves INTEGER rounding
   inputs and REAL callback results, and maps NaN to NULL. Finite transcendental
   last bits may differ by host libm/ECMAScript Math; no cross-host bit identity
-  is guaranteed. See [combined evidence](research/card-q-a-b-combined-r3.md).
+  is guaranteed. Both `pow`/`power` return REAL 1.0 for bases ±1 with either
+  infinite exponent, matching pinned libm rather than ECMAScript NaN. Negative
+  nonintegral domains still yield NULL. See [A20 boundary evidence](research/a20-pow.md)
+  and [combined evidence](research/card-q-a-b-combined-r3.md).
 - Date/format arguments follow SQLite SQL-to-TEXT conversion, including carried
   BLOB encoding. Date strings and formats stop at C NUL; pinned modifier branches
   also stop at their own C-string scans. Numeric storage enters raw-date state

@@ -1982,6 +1982,10 @@ affinity. INTEGER rounding inputs remain INTEGER; callback doubles produce REAL
 and NaN becomes NULL. Binary log converts its second operand with value-double
 only after base/domain gates. ECMAScript Math replaces host libm in the browser;
 finite transcendental last bits remain host-dependent, not cross-libm guarantees.
+Both pow aliases restore the pinned libm result REAL 1 for absolute-value-one
+bases and either infinite exponent before Mem NaN admission. Other inputs retain
+Math.pow and shared domain/NULL conversion; this is a bounded browser adaptation,
+not general numeric parity. [A20 source comparison and evidence](research/a20-pow.md).
 The accepted corpus is 23 cases/69 typed observations in three encodings;
 30 registration rows/29 names remain enabled. Date selected credit remains
 29 assertions (18 upstream +11 controls), public40/120; admission117/234 and

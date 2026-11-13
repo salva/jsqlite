@@ -1952,6 +1952,11 @@ Tests: `run-math-cases-ts.mjs` (23 cases/69 typed observations, 30 registration
 rows/29 names), `math-manifest.test.py`; INTEGER-preserving rounding and
 second-operand log coercion retain source ownership. ECMAScript Math is the
 browser-safe libm adaptation; finite host last-bit qualifications persist.
+`func.c:math2Func` and pow/power registration rows → shared `math.ts:pow`
+callback: abs(base)=1 with ±infinite exponent returns 1 before result admission;
+other inputs retain Math.pow. Tests: `a20-pow.test.mjs` with native-first
+`cases/a20-pow.native.json` (44 pairs/both aliases/three encodings, metadata,
+reset/binding/arity). [Bounded comparison/provenance](research/a20-pow.md).
 DATE/provider mappings above use the same combined callers, not a parallel
 execution path. [Combined provenance/validation](research/card-q-a-b-combined-r3.md).
 

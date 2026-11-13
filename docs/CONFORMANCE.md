@@ -668,6 +668,10 @@ and result storage class. `capture-math.py` pins source/profile and
 uses only the public API and requires **23/23** TS credit (69/69 observations).
 Finite transcendental payloads are observations of this host libm, not a claim that
 all supported hosts return identical last bits.
+A separate A20 regression captures 44 pow boundary pairs / both aliases through
+132 three-encoding public observations with reset, binding, all five metadata
+fields and arity controls. It adds no selected upstream-corpus credit to 23/69.
+[Reproduction, bounded adaptation and commands](research/a20-pow.md).
 
 ## Date/time selected accounting
 

@@ -5985,3 +5985,15 @@ parity. [Diagnosis and verification](../research/compound-wide-repair.md).
 Same-operator UNION/UNION ALL consumers admit recursive INNER/CROSS/LEFT arms and physical arms through the existing full-row compound merge. One lazy Once-guarded retained recursive producer supplies independent OpenDup readers; Queue/Current retains body controls while the compound owner retains outer ORDER/LIMIT, arity and full-row duplicate semantics. Leftmost setup-expression collation is independent of rightmost metadata provenance. Materialization charges the full requested producer before its first row; this is not streaming or native work/allocation parity. Mixed operators, grouped/window/derived arms and additional recursive declarations remain temporary gaps in this route; RIGHT/FULL and physical producer-term joins remain outside this slice.
 
 `test/conformance/recursive-cte-compound.test.mjs` and [source comparison and finite native/public evidence](../research/recursive-join/compound-evidence.md) cover this boundary, without additional upstream assertion credit.
+
+## Revision — A20 pow infinite exponent (bounded candidate)
+
+On G39/A18 input `ff2503a1996190051f8bf1683a0c833c598952d2`, native-first
+comparison confirmed Math.pow(±1,±Infinity) incorrectly became NULL versus
+pinned libm REAL1. The shared alias callback now adapts this boundary before
+Mem NaN admission; other inputs and shared wrapper ownership remain unchanged.
+44 captured pairs/both aliases match across 132 public observations with
+reset/bind/metadata/arity controls; selected math credit remains 23/69.
+[A20 source rationale, provenance and validation](../research/a20-pow.md).
+Author candidate only: A20 still awaits independent/parent admission; parent
+ledger357OPEN/R1–R7/full-release gates are not closed by these results.

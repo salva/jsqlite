@@ -24,9 +24,16 @@ const unaryCallbacks:Readonly<Record<string,(value:number)=>number>>=Object.free
  radians:(value)=>value*(Math.PI/180),
  degrees:(value)=>value*(180/Math.PI),
 });
+// func.c registers libm pow for both aliases. ECMAScript instead returns NaN
+// for abs(base)==1 with an infinite exponent. Restore the pinned libm result
+// before shared Mem NaN admission; leave other domain/rounding behavior to
+// Math.pow. This bounded adaptation is not cross-libm last-bit equivalence.
+function pow(left:number,right:number):number {
+ return Math.abs(left)===1&&(right===Infinity||right===-Infinity)?1:Math.pow(left,right);
+}
 const binaryCallbacks:Readonly<Record<string,(left:number,right:number)=>number>>=Object.freeze({
- pow:Math.pow,
- power:Math.pow,
+ pow,
+ power:pow,
  mod:(left,right)=>left%right,
  atan2:Math.atan2,
 });
