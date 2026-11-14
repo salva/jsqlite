@@ -1965,7 +1965,9 @@ calendar normalization. Calendar modifiers consume valid parsed YMD/HMS before
 clearing caches, even when iJD already contains the normalized overflow date;
 ordinary day/time shifts invalidate them before subsequent calendar operations.
 `start of` retains its newly valid calendar/midnight state. Compound and ordinary
-month/year modifiers share this ownership. See [A19 evidence](research/a19-date-overflow.md).
+month/year modifiers share this ownership. `floor` retains the overflow count,
+so repeated floor subtracts it again; `ceiling` and ordinary numeric offsets reset
+it, while calendar offsets recompute it. See [A19 evidence](research/a19-date-overflow.md).
 `timediffFunc` completes operand one before admitting
 operand two, without suppressing VM argument-expression evaluation or reached
 second-operand purity/provider errors.

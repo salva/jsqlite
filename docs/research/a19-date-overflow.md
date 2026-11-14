@@ -53,6 +53,33 @@ controls/33 compositions/9 lifecycle, IN63/63 and sum/REAL16 tests. Output:
 `work:///cards/card-q-a-b/processes/proc-1554ea025fc7/stdout.log` (terminal tail read).
 `git diff --check` passes. No native fallback in product execution.
 
+## Repeated-floor correction (successor to d16cdd6c)
+
+Independent [c74](record:///status.md?card=card-q-a-c&v=74) found that pinned
+`parseModifier` floor subtracts nFloor and clears calendar caches but does not
+reset nFloor. TS did reset it, making repeated floor incorrectly idempotent.
+Accepted owner red [status67](record:///status.md?card=card-q-a-b&v=67) confirmed
+two public mismatches. The correction removes only that reset from the shared
+floor branch; ceiling reset and ordinary numeric reset/calendar recomputation
+remain unchanged. This preserves d16cdd6c's calendar repair, not a new mechanism.
+
+Added12 cases to the original28: repeated/triple floor, start-of overflow,
+ceiling before/after floor, and intervening +0days/subsec/start-of/weekday/+0months,
+compound offset and leap-year controls. Native-first proc-9e92070c2c3f recaptured
+120 observations with the unchanged generator/library above and proved every
+original84 receipt remains equal. It printed Feb27 and Feb28 for the two witnesses.
+Public expanded runner before repair failed at the first repeated floor
+(proc-22a9d3cc18ab exit1: Feb29 instead of Feb27 across all four cells).
+After the one-branch correction, guarded serial proc-59e8ecbfbe02 exit0 passes
+240 public observations (40×3×2), original42/0, date120, seams4, provider3×2,
+provider failure108, entry/yield/subquery/reset, Once21×2×3 and bounded
+23/24/abort/deadline/output/reset/reuse. Each Node invocation uses timeout100s
+with3s kill grace and --test-timeout=100000; nine commands, no parallel batch.
+Primary logs are the named process outputs under work:///cards/card-q-a-b/processes/;
+exact commands remain in conversation/tool evidence. Original reproducer unchanged.
+This is author verification, not independent acceptance; no new corpus credit or
+native metadata equivalence. Prior historical evidence above remains revision-bound.
+
 No candidate-local compiler is present; no ancestor tsc/npx or installation was
 used. Typecheck is not claimed. Further independent candidate review and parent
 full-product/release verification remain required; these bounded controls are not

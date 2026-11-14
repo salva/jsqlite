@@ -26,5 +26,17 @@
  ["2024-02-30",["bad modifier"]],
  [null,["+1 month"]],
  ["2024-02-30",[null]],
- ["2024-02-31",["+0 month","floor"]]
+ ["2024-02-31",["+0 month","floor"]],
+ ["2024-01-31",["+1 month","floor","floor"]],
+ ["2024-02-30",["start of day","floor","floor"]],
+ ["2024-01-31",["+1 month","floor","floor","floor"]],
+ ["2024-01-31",["+1 month","floor","ceiling","floor"]],
+ ["2024-01-31",["+1 month","ceiling","floor","floor"]],
+ ["2024-01-31",["+1 month","floor","+0 days","floor"]],
+ ["2024-01-31",["+1 month","floor","subsec","floor"]],
+ ["2024-01-31",["+1 month","floor","start of day","floor"]],
+ ["2024-01-31",["+1 month","floor","weekday 4","floor"]],
+ ["2024-01-31",["+1 month","floor","+0 months","floor"]],
+ ["2024-01-31",["+0000-01-00","floor","floor"]],
+ ["2024-02-29",["+1 year","floor","floor"]]
 ]

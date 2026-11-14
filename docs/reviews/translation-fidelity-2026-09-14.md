@@ -1633,9 +1633,11 @@ Fresh native/public reproduction confirmed premature overflow normalization in
 month modifiers on baseline8d4b7c6, despite earlier bounded date controls passing.
 `apply` now consumes valid YMD/HMS before invalidation for ordinary and compound
 calendar modifiers and retains the new state from `start of`. The preserved
-42-execution reproducer passes; 28 additional controls compare84 independently
-pinned typed native observations against168 public executions, including exact
-REAL bits. These add zero corpus credit and do not establish exhaustive date
+42-execution reproducer passes. Independent review then found a pre-existing
+repeated-floor divergence: TS reset nFloor where pinned C retains it. The shared
+floor owner now retains the count; 40 controls (the original28 plus12 floor/order
+controls) compare120 pinned typed native observations against240 public executions,
+including exact REAL bits. These add zero corpus credit and do not establish exhaustive date
 compatibility. [Source comparison and commands](../research/a19-date-overflow.md)
 records compiler and independent-review qualifications.
 

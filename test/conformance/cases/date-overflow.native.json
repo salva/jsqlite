@@ -729,6 +729,350 @@
       ]
     },
     {
+      "encoding": "UTF-8",
+      "sql": "SELECT date(?1,?2,?3,?4),datetime(?1,?2,?3,?4),julianday(?1,?2,?3,?4),strftime('%Y-%m-%d %H:%M:%S',?1,?2,?3,?4)",
+      "params": [
+        "2024-01-31",
+        "+1 month",
+        "floor",
+        "floor"
+      ],
+      "row": [
+        {
+          "type": "text",
+          "value": "2024-02-27"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-27 00:00:00"
+        },
+        {
+          "type": "real",
+          "hex": "4142c567c0000000"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-27 00:00:00"
+        }
+      ]
+    },
+    {
+      "encoding": "UTF-8",
+      "sql": "SELECT date(?1,?2,?3,?4),datetime(?1,?2,?3,?4),julianday(?1,?2,?3,?4),strftime('%Y-%m-%d %H:%M:%S',?1,?2,?3,?4)",
+      "params": [
+        "2024-02-30",
+        "start of day",
+        "floor",
+        "floor"
+      ],
+      "row": [
+        {
+          "type": "text",
+          "value": "2024-02-28"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-28 00:00:00"
+        },
+        {
+          "type": "real",
+          "hex": "4142c56840000000"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-28 00:00:00"
+        }
+      ]
+    },
+    {
+      "encoding": "UTF-8",
+      "sql": "SELECT date(?1,?2,?3,?4,?5),datetime(?1,?2,?3,?4,?5),julianday(?1,?2,?3,?4,?5),strftime('%Y-%m-%d %H:%M:%S',?1,?2,?3,?4,?5)",
+      "params": [
+        "2024-01-31",
+        "+1 month",
+        "floor",
+        "floor",
+        "floor"
+      ],
+      "row": [
+        {
+          "type": "text",
+          "value": "2024-02-25"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-25 00:00:00"
+        },
+        {
+          "type": "real",
+          "hex": "4142c566c0000000"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-25 00:00:00"
+        }
+      ]
+    },
+    {
+      "encoding": "UTF-8",
+      "sql": "SELECT date(?1,?2,?3,?4,?5),datetime(?1,?2,?3,?4,?5),julianday(?1,?2,?3,?4,?5),strftime('%Y-%m-%d %H:%M:%S',?1,?2,?3,?4,?5)",
+      "params": [
+        "2024-01-31",
+        "+1 month",
+        "floor",
+        "ceiling",
+        "floor"
+      ],
+      "row": [
+        {
+          "type": "text",
+          "value": "2024-02-29"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-29 00:00:00"
+        },
+        {
+          "type": "real",
+          "hex": "4142c568c0000000"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-29 00:00:00"
+        }
+      ]
+    },
+    {
+      "encoding": "UTF-8",
+      "sql": "SELECT date(?1,?2,?3,?4,?5),datetime(?1,?2,?3,?4,?5),julianday(?1,?2,?3,?4,?5),strftime('%Y-%m-%d %H:%M:%S',?1,?2,?3,?4,?5)",
+      "params": [
+        "2024-01-31",
+        "+1 month",
+        "ceiling",
+        "floor",
+        "floor"
+      ],
+      "row": [
+        {
+          "type": "text",
+          "value": "2024-03-02"
+        },
+        {
+          "type": "text",
+          "value": "2024-03-02 00:00:00"
+        },
+        {
+          "type": "real",
+          "hex": "4142c569c0000000"
+        },
+        {
+          "type": "text",
+          "value": "2024-03-02 00:00:00"
+        }
+      ]
+    },
+    {
+      "encoding": "UTF-8",
+      "sql": "SELECT date(?1,?2,?3,?4,?5),datetime(?1,?2,?3,?4,?5),julianday(?1,?2,?3,?4,?5),strftime('%Y-%m-%d %H:%M:%S',?1,?2,?3,?4,?5)",
+      "params": [
+        "2024-01-31",
+        "+1 month",
+        "floor",
+        "+0 days",
+        "floor"
+      ],
+      "row": [
+        {
+          "type": "text",
+          "value": "2024-02-29"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-29 00:00:00"
+        },
+        {
+          "type": "real",
+          "hex": "4142c568c0000000"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-29 00:00:00"
+        }
+      ]
+    },
+    {
+      "encoding": "UTF-8",
+      "sql": "SELECT date(?1,?2,?3,?4,?5),datetime(?1,?2,?3,?4,?5),julianday(?1,?2,?3,?4,?5),strftime('%Y-%m-%d %H:%M:%S',?1,?2,?3,?4,?5)",
+      "params": [
+        "2024-01-31",
+        "+1 month",
+        "floor",
+        "subsec",
+        "floor"
+      ],
+      "row": [
+        {
+          "type": "text",
+          "value": "2024-02-27"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-27 00:00:00.000"
+        },
+        {
+          "type": "real",
+          "hex": "4142c567c0000000"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-27 00:00:00"
+        }
+      ]
+    },
+    {
+      "encoding": "UTF-8",
+      "sql": "SELECT date(?1,?2,?3,?4,?5),datetime(?1,?2,?3,?4,?5),julianday(?1,?2,?3,?4,?5),strftime('%Y-%m-%d %H:%M:%S',?1,?2,?3,?4,?5)",
+      "params": [
+        "2024-01-31",
+        "+1 month",
+        "floor",
+        "start of day",
+        "floor"
+      ],
+      "row": [
+        {
+          "type": "text",
+          "value": "2024-02-27"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-27 00:00:00"
+        },
+        {
+          "type": "real",
+          "hex": "4142c567c0000000"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-27 00:00:00"
+        }
+      ]
+    },
+    {
+      "encoding": "UTF-8",
+      "sql": "SELECT date(?1,?2,?3,?4,?5),datetime(?1,?2,?3,?4,?5),julianday(?1,?2,?3,?4,?5),strftime('%Y-%m-%d %H:%M:%S',?1,?2,?3,?4,?5)",
+      "params": [
+        "2024-01-31",
+        "+1 month",
+        "floor",
+        "weekday 4",
+        "floor"
+      ],
+      "row": [
+        {
+          "type": "text",
+          "value": "2024-02-27"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-27 00:00:00"
+        },
+        {
+          "type": "real",
+          "hex": "4142c567c0000000"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-27 00:00:00"
+        }
+      ]
+    },
+    {
+      "encoding": "UTF-8",
+      "sql": "SELECT date(?1,?2,?3,?4,?5),datetime(?1,?2,?3,?4,?5),julianday(?1,?2,?3,?4,?5),strftime('%Y-%m-%d %H:%M:%S',?1,?2,?3,?4,?5)",
+      "params": [
+        "2024-01-31",
+        "+1 month",
+        "floor",
+        "+0 months",
+        "floor"
+      ],
+      "row": [
+        {
+          "type": "text",
+          "value": "2024-02-29"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-29 00:00:00"
+        },
+        {
+          "type": "real",
+          "hex": "4142c568c0000000"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-29 00:00:00"
+        }
+      ]
+    },
+    {
+      "encoding": "UTF-8",
+      "sql": "SELECT date(?1,?2,?3,?4),datetime(?1,?2,?3,?4),julianday(?1,?2,?3,?4),strftime('%Y-%m-%d %H:%M:%S',?1,?2,?3,?4)",
+      "params": [
+        "2024-01-31",
+        "+0000-01-00",
+        "floor",
+        "floor"
+      ],
+      "row": [
+        {
+          "type": "text",
+          "value": "2024-02-27"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-27 00:00:00"
+        },
+        {
+          "type": "real",
+          "hex": "4142c567c0000000"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-27 00:00:00"
+        }
+      ]
+    },
+    {
+      "encoding": "UTF-8",
+      "sql": "SELECT date(?1,?2,?3,?4),datetime(?1,?2,?3,?4),julianday(?1,?2,?3,?4),strftime('%Y-%m-%d %H:%M:%S',?1,?2,?3,?4)",
+      "params": [
+        "2024-02-29",
+        "+1 year",
+        "floor",
+        "floor"
+      ],
+      "row": [
+        {
+          "type": "text",
+          "value": "2025-02-27"
+        },
+        {
+          "type": "text",
+          "value": "2025-02-27 00:00:00"
+        },
+        {
+          "type": "real",
+          "hex": "4142c61ec0000000"
+        },
+        {
+          "type": "text",
+          "value": "2025-02-27 00:00:00"
+        }
+      ]
+    },
+    {
       "encoding": "UTF-16le",
       "sql": "SELECT date(?1,?2),datetime(?1,?2),julianday(?1,?2),strftime('%Y-%m-%d %H:%M:%S',?1,?2)",
       "params": [
@@ -1456,6 +1800,350 @@
       ]
     },
     {
+      "encoding": "UTF-16le",
+      "sql": "SELECT date(?1,?2,?3,?4),datetime(?1,?2,?3,?4),julianday(?1,?2,?3,?4),strftime('%Y-%m-%d %H:%M:%S',?1,?2,?3,?4)",
+      "params": [
+        "2024-01-31",
+        "+1 month",
+        "floor",
+        "floor"
+      ],
+      "row": [
+        {
+          "type": "text",
+          "value": "2024-02-27"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-27 00:00:00"
+        },
+        {
+          "type": "real",
+          "hex": "4142c567c0000000"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-27 00:00:00"
+        }
+      ]
+    },
+    {
+      "encoding": "UTF-16le",
+      "sql": "SELECT date(?1,?2,?3,?4),datetime(?1,?2,?3,?4),julianday(?1,?2,?3,?4),strftime('%Y-%m-%d %H:%M:%S',?1,?2,?3,?4)",
+      "params": [
+        "2024-02-30",
+        "start of day",
+        "floor",
+        "floor"
+      ],
+      "row": [
+        {
+          "type": "text",
+          "value": "2024-02-28"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-28 00:00:00"
+        },
+        {
+          "type": "real",
+          "hex": "4142c56840000000"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-28 00:00:00"
+        }
+      ]
+    },
+    {
+      "encoding": "UTF-16le",
+      "sql": "SELECT date(?1,?2,?3,?4,?5),datetime(?1,?2,?3,?4,?5),julianday(?1,?2,?3,?4,?5),strftime('%Y-%m-%d %H:%M:%S',?1,?2,?3,?4,?5)",
+      "params": [
+        "2024-01-31",
+        "+1 month",
+        "floor",
+        "floor",
+        "floor"
+      ],
+      "row": [
+        {
+          "type": "text",
+          "value": "2024-02-25"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-25 00:00:00"
+        },
+        {
+          "type": "real",
+          "hex": "4142c566c0000000"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-25 00:00:00"
+        }
+      ]
+    },
+    {
+      "encoding": "UTF-16le",
+      "sql": "SELECT date(?1,?2,?3,?4,?5),datetime(?1,?2,?3,?4,?5),julianday(?1,?2,?3,?4,?5),strftime('%Y-%m-%d %H:%M:%S',?1,?2,?3,?4,?5)",
+      "params": [
+        "2024-01-31",
+        "+1 month",
+        "floor",
+        "ceiling",
+        "floor"
+      ],
+      "row": [
+        {
+          "type": "text",
+          "value": "2024-02-29"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-29 00:00:00"
+        },
+        {
+          "type": "real",
+          "hex": "4142c568c0000000"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-29 00:00:00"
+        }
+      ]
+    },
+    {
+      "encoding": "UTF-16le",
+      "sql": "SELECT date(?1,?2,?3,?4,?5),datetime(?1,?2,?3,?4,?5),julianday(?1,?2,?3,?4,?5),strftime('%Y-%m-%d %H:%M:%S',?1,?2,?3,?4,?5)",
+      "params": [
+        "2024-01-31",
+        "+1 month",
+        "ceiling",
+        "floor",
+        "floor"
+      ],
+      "row": [
+        {
+          "type": "text",
+          "value": "2024-03-02"
+        },
+        {
+          "type": "text",
+          "value": "2024-03-02 00:00:00"
+        },
+        {
+          "type": "real",
+          "hex": "4142c569c0000000"
+        },
+        {
+          "type": "text",
+          "value": "2024-03-02 00:00:00"
+        }
+      ]
+    },
+    {
+      "encoding": "UTF-16le",
+      "sql": "SELECT date(?1,?2,?3,?4,?5),datetime(?1,?2,?3,?4,?5),julianday(?1,?2,?3,?4,?5),strftime('%Y-%m-%d %H:%M:%S',?1,?2,?3,?4,?5)",
+      "params": [
+        "2024-01-31",
+        "+1 month",
+        "floor",
+        "+0 days",
+        "floor"
+      ],
+      "row": [
+        {
+          "type": "text",
+          "value": "2024-02-29"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-29 00:00:00"
+        },
+        {
+          "type": "real",
+          "hex": "4142c568c0000000"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-29 00:00:00"
+        }
+      ]
+    },
+    {
+      "encoding": "UTF-16le",
+      "sql": "SELECT date(?1,?2,?3,?4,?5),datetime(?1,?2,?3,?4,?5),julianday(?1,?2,?3,?4,?5),strftime('%Y-%m-%d %H:%M:%S',?1,?2,?3,?4,?5)",
+      "params": [
+        "2024-01-31",
+        "+1 month",
+        "floor",
+        "subsec",
+        "floor"
+      ],
+      "row": [
+        {
+          "type": "text",
+          "value": "2024-02-27"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-27 00:00:00.000"
+        },
+        {
+          "type": "real",
+          "hex": "4142c567c0000000"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-27 00:00:00"
+        }
+      ]
+    },
+    {
+      "encoding": "UTF-16le",
+      "sql": "SELECT date(?1,?2,?3,?4,?5),datetime(?1,?2,?3,?4,?5),julianday(?1,?2,?3,?4,?5),strftime('%Y-%m-%d %H:%M:%S',?1,?2,?3,?4,?5)",
+      "params": [
+        "2024-01-31",
+        "+1 month",
+        "floor",
+        "start of day",
+        "floor"
+      ],
+      "row": [
+        {
+          "type": "text",
+          "value": "2024-02-27"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-27 00:00:00"
+        },
+        {
+          "type": "real",
+          "hex": "4142c567c0000000"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-27 00:00:00"
+        }
+      ]
+    },
+    {
+      "encoding": "UTF-16le",
+      "sql": "SELECT date(?1,?2,?3,?4,?5),datetime(?1,?2,?3,?4,?5),julianday(?1,?2,?3,?4,?5),strftime('%Y-%m-%d %H:%M:%S',?1,?2,?3,?4,?5)",
+      "params": [
+        "2024-01-31",
+        "+1 month",
+        "floor",
+        "weekday 4",
+        "floor"
+      ],
+      "row": [
+        {
+          "type": "text",
+          "value": "2024-02-27"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-27 00:00:00"
+        },
+        {
+          "type": "real",
+          "hex": "4142c567c0000000"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-27 00:00:00"
+        }
+      ]
+    },
+    {
+      "encoding": "UTF-16le",
+      "sql": "SELECT date(?1,?2,?3,?4,?5),datetime(?1,?2,?3,?4,?5),julianday(?1,?2,?3,?4,?5),strftime('%Y-%m-%d %H:%M:%S',?1,?2,?3,?4,?5)",
+      "params": [
+        "2024-01-31",
+        "+1 month",
+        "floor",
+        "+0 months",
+        "floor"
+      ],
+      "row": [
+        {
+          "type": "text",
+          "value": "2024-02-29"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-29 00:00:00"
+        },
+        {
+          "type": "real",
+          "hex": "4142c568c0000000"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-29 00:00:00"
+        }
+      ]
+    },
+    {
+      "encoding": "UTF-16le",
+      "sql": "SELECT date(?1,?2,?3,?4),datetime(?1,?2,?3,?4),julianday(?1,?2,?3,?4),strftime('%Y-%m-%d %H:%M:%S',?1,?2,?3,?4)",
+      "params": [
+        "2024-01-31",
+        "+0000-01-00",
+        "floor",
+        "floor"
+      ],
+      "row": [
+        {
+          "type": "text",
+          "value": "2024-02-27"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-27 00:00:00"
+        },
+        {
+          "type": "real",
+          "hex": "4142c567c0000000"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-27 00:00:00"
+        }
+      ]
+    },
+    {
+      "encoding": "UTF-16le",
+      "sql": "SELECT date(?1,?2,?3,?4),datetime(?1,?2,?3,?4),julianday(?1,?2,?3,?4),strftime('%Y-%m-%d %H:%M:%S',?1,?2,?3,?4)",
+      "params": [
+        "2024-02-29",
+        "+1 year",
+        "floor",
+        "floor"
+      ],
+      "row": [
+        {
+          "type": "text",
+          "value": "2025-02-27"
+        },
+        {
+          "type": "text",
+          "value": "2025-02-27 00:00:00"
+        },
+        {
+          "type": "real",
+          "hex": "4142c61ec0000000"
+        },
+        {
+          "type": "text",
+          "value": "2025-02-27 00:00:00"
+        }
+      ]
+    },
+    {
       "encoding": "UTF-16be",
       "sql": "SELECT date(?1,?2),datetime(?1,?2),julianday(?1,?2),strftime('%Y-%m-%d %H:%M:%S',?1,?2)",
       "params": [
@@ -2179,6 +2867,350 @@
         {
           "type": "text",
           "value": "2024-02-29 00:00:00"
+        }
+      ]
+    },
+    {
+      "encoding": "UTF-16be",
+      "sql": "SELECT date(?1,?2,?3,?4),datetime(?1,?2,?3,?4),julianday(?1,?2,?3,?4),strftime('%Y-%m-%d %H:%M:%S',?1,?2,?3,?4)",
+      "params": [
+        "2024-01-31",
+        "+1 month",
+        "floor",
+        "floor"
+      ],
+      "row": [
+        {
+          "type": "text",
+          "value": "2024-02-27"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-27 00:00:00"
+        },
+        {
+          "type": "real",
+          "hex": "4142c567c0000000"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-27 00:00:00"
+        }
+      ]
+    },
+    {
+      "encoding": "UTF-16be",
+      "sql": "SELECT date(?1,?2,?3,?4),datetime(?1,?2,?3,?4),julianday(?1,?2,?3,?4),strftime('%Y-%m-%d %H:%M:%S',?1,?2,?3,?4)",
+      "params": [
+        "2024-02-30",
+        "start of day",
+        "floor",
+        "floor"
+      ],
+      "row": [
+        {
+          "type": "text",
+          "value": "2024-02-28"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-28 00:00:00"
+        },
+        {
+          "type": "real",
+          "hex": "4142c56840000000"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-28 00:00:00"
+        }
+      ]
+    },
+    {
+      "encoding": "UTF-16be",
+      "sql": "SELECT date(?1,?2,?3,?4,?5),datetime(?1,?2,?3,?4,?5),julianday(?1,?2,?3,?4,?5),strftime('%Y-%m-%d %H:%M:%S',?1,?2,?3,?4,?5)",
+      "params": [
+        "2024-01-31",
+        "+1 month",
+        "floor",
+        "floor",
+        "floor"
+      ],
+      "row": [
+        {
+          "type": "text",
+          "value": "2024-02-25"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-25 00:00:00"
+        },
+        {
+          "type": "real",
+          "hex": "4142c566c0000000"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-25 00:00:00"
+        }
+      ]
+    },
+    {
+      "encoding": "UTF-16be",
+      "sql": "SELECT date(?1,?2,?3,?4,?5),datetime(?1,?2,?3,?4,?5),julianday(?1,?2,?3,?4,?5),strftime('%Y-%m-%d %H:%M:%S',?1,?2,?3,?4,?5)",
+      "params": [
+        "2024-01-31",
+        "+1 month",
+        "floor",
+        "ceiling",
+        "floor"
+      ],
+      "row": [
+        {
+          "type": "text",
+          "value": "2024-02-29"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-29 00:00:00"
+        },
+        {
+          "type": "real",
+          "hex": "4142c568c0000000"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-29 00:00:00"
+        }
+      ]
+    },
+    {
+      "encoding": "UTF-16be",
+      "sql": "SELECT date(?1,?2,?3,?4,?5),datetime(?1,?2,?3,?4,?5),julianday(?1,?2,?3,?4,?5),strftime('%Y-%m-%d %H:%M:%S',?1,?2,?3,?4,?5)",
+      "params": [
+        "2024-01-31",
+        "+1 month",
+        "ceiling",
+        "floor",
+        "floor"
+      ],
+      "row": [
+        {
+          "type": "text",
+          "value": "2024-03-02"
+        },
+        {
+          "type": "text",
+          "value": "2024-03-02 00:00:00"
+        },
+        {
+          "type": "real",
+          "hex": "4142c569c0000000"
+        },
+        {
+          "type": "text",
+          "value": "2024-03-02 00:00:00"
+        }
+      ]
+    },
+    {
+      "encoding": "UTF-16be",
+      "sql": "SELECT date(?1,?2,?3,?4,?5),datetime(?1,?2,?3,?4,?5),julianday(?1,?2,?3,?4,?5),strftime('%Y-%m-%d %H:%M:%S',?1,?2,?3,?4,?5)",
+      "params": [
+        "2024-01-31",
+        "+1 month",
+        "floor",
+        "+0 days",
+        "floor"
+      ],
+      "row": [
+        {
+          "type": "text",
+          "value": "2024-02-29"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-29 00:00:00"
+        },
+        {
+          "type": "real",
+          "hex": "4142c568c0000000"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-29 00:00:00"
+        }
+      ]
+    },
+    {
+      "encoding": "UTF-16be",
+      "sql": "SELECT date(?1,?2,?3,?4,?5),datetime(?1,?2,?3,?4,?5),julianday(?1,?2,?3,?4,?5),strftime('%Y-%m-%d %H:%M:%S',?1,?2,?3,?4,?5)",
+      "params": [
+        "2024-01-31",
+        "+1 month",
+        "floor",
+        "subsec",
+        "floor"
+      ],
+      "row": [
+        {
+          "type": "text",
+          "value": "2024-02-27"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-27 00:00:00.000"
+        },
+        {
+          "type": "real",
+          "hex": "4142c567c0000000"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-27 00:00:00"
+        }
+      ]
+    },
+    {
+      "encoding": "UTF-16be",
+      "sql": "SELECT date(?1,?2,?3,?4,?5),datetime(?1,?2,?3,?4,?5),julianday(?1,?2,?3,?4,?5),strftime('%Y-%m-%d %H:%M:%S',?1,?2,?3,?4,?5)",
+      "params": [
+        "2024-01-31",
+        "+1 month",
+        "floor",
+        "start of day",
+        "floor"
+      ],
+      "row": [
+        {
+          "type": "text",
+          "value": "2024-02-27"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-27 00:00:00"
+        },
+        {
+          "type": "real",
+          "hex": "4142c567c0000000"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-27 00:00:00"
+        }
+      ]
+    },
+    {
+      "encoding": "UTF-16be",
+      "sql": "SELECT date(?1,?2,?3,?4,?5),datetime(?1,?2,?3,?4,?5),julianday(?1,?2,?3,?4,?5),strftime('%Y-%m-%d %H:%M:%S',?1,?2,?3,?4,?5)",
+      "params": [
+        "2024-01-31",
+        "+1 month",
+        "floor",
+        "weekday 4",
+        "floor"
+      ],
+      "row": [
+        {
+          "type": "text",
+          "value": "2024-02-27"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-27 00:00:00"
+        },
+        {
+          "type": "real",
+          "hex": "4142c567c0000000"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-27 00:00:00"
+        }
+      ]
+    },
+    {
+      "encoding": "UTF-16be",
+      "sql": "SELECT date(?1,?2,?3,?4,?5),datetime(?1,?2,?3,?4,?5),julianday(?1,?2,?3,?4,?5),strftime('%Y-%m-%d %H:%M:%S',?1,?2,?3,?4,?5)",
+      "params": [
+        "2024-01-31",
+        "+1 month",
+        "floor",
+        "+0 months",
+        "floor"
+      ],
+      "row": [
+        {
+          "type": "text",
+          "value": "2024-02-29"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-29 00:00:00"
+        },
+        {
+          "type": "real",
+          "hex": "4142c568c0000000"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-29 00:00:00"
+        }
+      ]
+    },
+    {
+      "encoding": "UTF-16be",
+      "sql": "SELECT date(?1,?2,?3,?4),datetime(?1,?2,?3,?4),julianday(?1,?2,?3,?4),strftime('%Y-%m-%d %H:%M:%S',?1,?2,?3,?4)",
+      "params": [
+        "2024-01-31",
+        "+0000-01-00",
+        "floor",
+        "floor"
+      ],
+      "row": [
+        {
+          "type": "text",
+          "value": "2024-02-27"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-27 00:00:00"
+        },
+        {
+          "type": "real",
+          "hex": "4142c567c0000000"
+        },
+        {
+          "type": "text",
+          "value": "2024-02-27 00:00:00"
+        }
+      ]
+    },
+    {
+      "encoding": "UTF-16be",
+      "sql": "SELECT date(?1,?2,?3,?4),datetime(?1,?2,?3,?4),julianday(?1,?2,?3,?4),strftime('%Y-%m-%d %H:%M:%S',?1,?2,?3,?4)",
+      "params": [
+        "2024-02-29",
+        "+1 year",
+        "floor",
+        "floor"
+      ],
+      "row": [
+        {
+          "type": "text",
+          "value": "2025-02-27"
+        },
+        {
+          "type": "text",
+          "value": "2025-02-27 00:00:00"
+        },
+        {
+          "type": "real",
+          "hex": "4142c61ec0000000"
+        },
+        {
+          "type": "text",
+          "value": "2025-02-27 00:00:00"
         }
       ]
     }

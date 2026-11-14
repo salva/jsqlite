@@ -21,4 +21,4 @@ for(const [encoding,file] of Object.entries({'UTF-8':'users-utf8.db','UTF-16le':
  }finally{st.finalize();}}
  }finally{db?.closeDeferred();await new Promise(r=>server.close(r));}
 }
-assert.equal(observations,168);console.log(JSON.stringify({observations,native:84,cases:28,encodings:3,executions:2,corpusCredit:0}));
+assert.equal(observations,240);console.log(JSON.stringify({observations,native:120,cases:40,encodings:3,executions:2,corpusCredit:0}));

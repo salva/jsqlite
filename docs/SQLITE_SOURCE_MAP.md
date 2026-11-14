@@ -1663,7 +1663,9 @@ seen-XOR-invert branches → `pattern.ts:globSet`; shared
 `date-time.ts:apply` consumes `displayFields` before cache invalidation for
 ordinary/compound month/year and retains `start of` calendar state;
 `test/conformance/cases/date-overflow.json`, `capture-date-overflow.py` and
-`run-date-overflow-ts.mjs` cover typed pinned-native overflow/order/floor controls.
+`run-date-overflow-ts.mjs` cover typed pinned-native overflow/order/floor controls,
+including retained `nFloor` across repeated floor and intervening modifiers versus
+ceiling/numeric-reset and calendar-recompute branches.
 [A19 evidence](research/a19-date-overflow.md).
 
 `date.c:setDateTimeToCurrent/osLocaltime/toLocaltime/parseModifier(utc)`,
