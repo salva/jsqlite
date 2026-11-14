@@ -70,6 +70,33 @@ for (const [id, mode] of [['inspection-run', 'normal'], ['inspection-cap', 'cap'
     finally { buttons.forEach(b => b.disabled = false); }
   });
 }
+const reportEvidence = await fetch(new URL('report/expected.json', import.meta.url)).then(r => {
+  if (!r.ok) throw new Error(`Report expectations HTTP ${r.status}`);
+  return r.json();
+});
+for (const scale of reportEvidence.scales) {
+  const option = document.createElement('option'); option.value = option.textContent = scale.id;
+  $('report-scale').append(option);
+}
+const selectedReport = () => reportEvidence.scales.find(s => s.id === $('report-scale').value);
+const showReport = () => { $('report-expected').textContent = JSON.stringify(selectedReport(), null, 2); };
+$('report-scale').addEventListener('change', showReport); showReport();
+for (const [id, mode] of [['report-run', 'normal'], ['report-cap', 'cap'], ['report-cancel', 'cancel']]) {
+  $(id).disabled = false;
+  $(id).addEventListener('click', async () => {
+    const buttons = ['report-run', 'report-cap', 'report-cancel', 'report-scale'].map($);
+    buttons.forEach(b => b.disabled = true);
+    try {
+      const scale = selectedReport(), controller = new AbortController();
+      if (mode === 'cancel') controller.abort('deliberate report preabort');
+      const result = await catalog(scale, { mode, signal: controller.signal, fixtureDirectory: 'report', verifyErrors: true });
+      const expected = scale.cases.map(({ id, metadata, runs }) => ({ id, metadata, runs }));
+      const pass = !result.error && JSON.stringify(result.cases) === JSON.stringify(expected);
+      $('report-actual').textContent = JSON.stringify({ pass, ...result }, null, 2);
+    } catch (error) { $('report-actual').textContent = describe(error); }
+    finally { buttons.forEach(b => b.disabled = false); }
+  });
+}
 for (const [id, mode] of [['catalog-run', 'normal'], ['catalog-cap', 'cap'], ['catalog-cancel', 'cancel']]) {
   $(id).addEventListener('click', async () => {
     const buttons = ['catalog-run', 'catalog-cap', 'catalog-cancel', 'catalog-scale'].map($);

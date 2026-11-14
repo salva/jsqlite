@@ -43,6 +43,15 @@ lifecycle helper without changing catalog controls. Native expected disk and
 resident-memory database_list filenames remain explicitly distinct. Preabort
 coverage is not a midwork cancellation claim; global R4midwork stays open.
 
+The APPLICATION REPORT panel adds bounded employee/sales reporting: nullable
+manager/sales foreign keys, self aliases, NOCASE grouping/order, exact >2^53 IDs,
+grouped HAVING, correlated EXISTS, materialized ordinary CTE ORDER/LIMIT and
+indexed-versus-scan controls. All six scale/encoding inputs have independent
+native typed answers, five metadata fields and prepare errors. See
+[report reproduction](report/README.md). The browser cancellation button is
+preaborted; a separate deterministic public-API child-progress regression exists,
+not a global R4 cancellation/termination guarantee.
+
 `query.js` uses only public named `open`/`JSQLiteError`, prepare/step, indexed
 metadata/column access, finalize and close. Rows are positional, not keyed by
 column names. INTEGER decimal strings are labeled separately from REAL numbers
