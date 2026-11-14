@@ -84,6 +84,30 @@ try {
       console.log('PASS catalog', scale, id, result.durationMs, 'ms');
     }
   }
+  const inspection = JSON.parse(fs.readFileSync(path.join(root, 'examples/browser/inspection/expected.json')));
+  for (const native of inspection.scales) {
+    assert.equal(crypto.createHash('sha256').update(fs.readFileSync(path.join(root, 'examples/browser/inspection', native.fixture))).digest('hex'), native.sha256);
+    await page.waitForFunction(() => !document.querySelector('#inspection-run').disabled);
+    await page.selectOption('#inspection-scale', native.id);
+    assert.equal(JSON.parse(await page.textContent('#inspection-expected')).id, native.id);
+    for (const id of ['inspection-run', 'inspection-cap', 'inspection-cancel', 'inspection-run']) {
+      await page.click(`#${id}`);
+      await page.waitForFunction(() => !document.querySelector('#inspection-run').disabled);
+      const result = JSON.parse(await page.textContent('#inspection-actual'));
+      assert.equal(result.pass, true, JSON.stringify(result));
+      assert.deepEqual(result.cases, native.cases.map(({ id, metadata, runs }) => ({ id, metadata, runs })));
+      assert.equal(result.events.at(-1), 'closed');
+      assert.equal(result.events.filter(e => e === 'finalized').length, native.cases.length);
+      assert.equal(result.events.filter(e => e === 'native-error:prepare').length, native.nativeErrors.length);
+      assert.deepEqual(result.secondary, []);
+      if (id !== 'inspection-run') {
+        const runs = native.cases.reduce((n,c) => n+c.runs.length, 0);
+        assert.equal(result.events.filter(e => e === `control:${id === 'inspection-cap' ? 'limit' : 'cancelled'}`).length, runs);
+        assert.equal(result.events.filter(e => e === 'reset-after-error').length, runs);
+      }
+      console.log('PASS inspection', native.id, id, result.durationMs, 'ms');
+    }
+  }
   const precedence = await page.evaluate(async () => {
     const { execute } = await import('./query.js');
     const calls=[];

@@ -35,6 +35,14 @@ SQL, parameters, full positional metadata and independent typed results remain
 visible in the CATALOG expected panel. REAL cells use exact IEEE754 bits in that
 panel. See [CATALOG reproduction and boundaries](catalog/README.md).
 
+The separate [inspection/interchange panel](inspection/README.md) offers both
+bounded scales in all three encodings: physical sqlite_schema, seven metadata
+modules, composite WITHOUT ROWID keys, generated/STRICT columns and exact
+mixed/overflow values. Normal/cap/preaborted-step runs use the same prepared
+lifecycle helper without changing catalog controls. Native expected disk and
+resident-memory database_list filenames remain explicitly distinct. Preabort
+coverage is not a midwork cancellation claim; global R4midwork stays open.
+
 `query.js` uses only public named `open`/`JSQLiteError`, prepare/step, indexed
 metadata/column access, finalize and close. Rows are positional, not keyed by
 column names. INTEGER decimal strings are labeled separately from REAL numbers

@@ -24,5 +24,10 @@ No C, WASM, native engine or query server at runtime. All assets and database by
 <select id="catalog-scale"><option>small</option><option>larger</option></select>
 <button id="catalog-run">Run catalog</button><button id="catalog-cap">Deliberate work cap then reuse</button><button id="catalog-cancel">Cancelled step then reuse</button>
 <pre id="catalog-expected">Loading catalog expectations…</pre><pre id="catalog-actual"></pre>
+<h2>Physical INSPECTION / typed interchange</h2>
+<p>Both finite scales in UTF-8, UTF-16le and UTF-16be; SQL, bindings, native expectations and actual metadata/typed bytes below. Cancellation control is preaborted at step entry, not proof of midwork cancellation.</p>
+<select id="inspection-scale"></select>
+<button id="inspection-run" disabled>Run inspection</button><button id="inspection-cap" disabled>Work cap then same-handle reuse</button><button id="inspection-cancel" disabled>Preaborted step then same-handle reuse</button>
+<pre id="inspection-expected"></pre><pre id="inspection-actual"></pre>
 <script type="module" src="app.js"></script>
 </html>
