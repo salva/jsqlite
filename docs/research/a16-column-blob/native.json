@@ -1,0 +1,423 @@
+{
+  "sourceId": "2026-07-24 19:02:57 bf7c7f30031888f4e796e429ab3978879485813aaca6f641c7b33e4e09459bcc",
+  "sql": "SELECT 9223372036854775807,-9223372036854775808,1.0,-0.0,1e20,1e-7,1e-6,1e15,1e16,NULL,?1,x'00ff80'",
+  "cases": [
+    {
+      "encoding": "UTF-8",
+      "metadata": [
+        {
+          "name": "9223372036854775807",
+          "declaredType": null,
+          "database": null,
+          "table": null,
+          "origin": null
+        },
+        {
+          "name": "-9223372036854775808",
+          "declaredType": null,
+          "database": null,
+          "table": null,
+          "origin": null
+        },
+        {
+          "name": "1.0",
+          "declaredType": null,
+          "database": null,
+          "table": null,
+          "origin": null
+        },
+        {
+          "name": "-0.0",
+          "declaredType": null,
+          "database": null,
+          "table": null,
+          "origin": null
+        },
+        {
+          "name": "1e20",
+          "declaredType": null,
+          "database": null,
+          "table": null,
+          "origin": null
+        },
+        {
+          "name": "1e-7",
+          "declaredType": null,
+          "database": null,
+          "table": null,
+          "origin": null
+        },
+        {
+          "name": "1e-6",
+          "declaredType": null,
+          "database": null,
+          "table": null,
+          "origin": null
+        },
+        {
+          "name": "1e15",
+          "declaredType": null,
+          "database": null,
+          "table": null,
+          "origin": null
+        },
+        {
+          "name": "1e16",
+          "declaredType": null,
+          "database": null,
+          "table": null,
+          "origin": null
+        },
+        {
+          "name": "NULL",
+          "declaredType": null,
+          "database": null,
+          "table": null,
+          "origin": null
+        },
+        {
+          "name": "?1",
+          "declaredType": null,
+          "database": null,
+          "table": null,
+          "origin": null
+        },
+        {
+          "name": "x'00ff80'",
+          "declaredType": null,
+          "database": null,
+          "table": null,
+          "origin": null
+        }
+      ],
+      "columns": [
+        {
+          "type": 1,
+          "blob": "39323233333732303336383534373735383037"
+        },
+        {
+          "type": 1,
+          "blob": "2d39323233333732303336383534373735383038"
+        },
+        {
+          "type": 2,
+          "blob": "312e30"
+        },
+        {
+          "type": 2,
+          "blob": "302e30"
+        },
+        {
+          "type": 2,
+          "blob": "312e30652b3230"
+        },
+        {
+          "type": 2,
+          "blob": "312e30652d3037"
+        },
+        {
+          "type": 2,
+          "blob": "312e30652d3036"
+        },
+        {
+          "type": 2,
+          "blob": "313030303030303030303030303030302e30"
+        },
+        {
+          "type": 2,
+          "blob": "31303030303030303030303030303030302e30"
+        },
+        {
+          "type": 5,
+          "blob": null
+        },
+        {
+          "type": 3,
+          "blob": "c3a9cea9"
+        },
+        {
+          "type": 4,
+          "blob": "00ff80"
+        }
+      ]
+    },
+    {
+      "encoding": "UTF-16le",
+      "metadata": [
+        {
+          "name": "9223372036854775807",
+          "declaredType": null,
+          "database": null,
+          "table": null,
+          "origin": null
+        },
+        {
+          "name": "-9223372036854775808",
+          "declaredType": null,
+          "database": null,
+          "table": null,
+          "origin": null
+        },
+        {
+          "name": "1.0",
+          "declaredType": null,
+          "database": null,
+          "table": null,
+          "origin": null
+        },
+        {
+          "name": "-0.0",
+          "declaredType": null,
+          "database": null,
+          "table": null,
+          "origin": null
+        },
+        {
+          "name": "1e20",
+          "declaredType": null,
+          "database": null,
+          "table": null,
+          "origin": null
+        },
+        {
+          "name": "1e-7",
+          "declaredType": null,
+          "database": null,
+          "table": null,
+          "origin": null
+        },
+        {
+          "name": "1e-6",
+          "declaredType": null,
+          "database": null,
+          "table": null,
+          "origin": null
+        },
+        {
+          "name": "1e15",
+          "declaredType": null,
+          "database": null,
+          "table": null,
+          "origin": null
+        },
+        {
+          "name": "1e16",
+          "declaredType": null,
+          "database": null,
+          "table": null,
+          "origin": null
+        },
+        {
+          "name": "NULL",
+          "declaredType": null,
+          "database": null,
+          "table": null,
+          "origin": null
+        },
+        {
+          "name": "?1",
+          "declaredType": null,
+          "database": null,
+          "table": null,
+          "origin": null
+        },
+        {
+          "name": "x'00ff80'",
+          "declaredType": null,
+          "database": null,
+          "table": null,
+          "origin": null
+        }
+      ],
+      "columns": [
+        {
+          "type": 1,
+          "blob": "39323233333732303336383534373735383037"
+        },
+        {
+          "type": 1,
+          "blob": "2d39323233333732303336383534373735383038"
+        },
+        {
+          "type": 2,
+          "blob": "312e30"
+        },
+        {
+          "type": 2,
+          "blob": "302e30"
+        },
+        {
+          "type": 2,
+          "blob": "312e30652b3230"
+        },
+        {
+          "type": 2,
+          "blob": "312e30652d3037"
+        },
+        {
+          "type": 2,
+          "blob": "312e30652d3036"
+        },
+        {
+          "type": 2,
+          "blob": "313030303030303030303030303030302e30"
+        },
+        {
+          "type": 2,
+          "blob": "31303030303030303030303030303030302e30"
+        },
+        {
+          "type": 5,
+          "blob": null
+        },
+        {
+          "type": 3,
+          "blob": "e900a903"
+        },
+        {
+          "type": 4,
+          "blob": "00ff80"
+        }
+      ]
+    },
+    {
+      "encoding": "UTF-16be",
+      "metadata": [
+        {
+          "name": "9223372036854775807",
+          "declaredType": null,
+          "database": null,
+          "table": null,
+          "origin": null
+        },
+        {
+          "name": "-9223372036854775808",
+          "declaredType": null,
+          "database": null,
+          "table": null,
+          "origin": null
+        },
+        {
+          "name": "1.0",
+          "declaredType": null,
+          "database": null,
+          "table": null,
+          "origin": null
+        },
+        {
+          "name": "-0.0",
+          "declaredType": null,
+          "database": null,
+          "table": null,
+          "origin": null
+        },
+        {
+          "name": "1e20",
+          "declaredType": null,
+          "database": null,
+          "table": null,
+          "origin": null
+        },
+        {
+          "name": "1e-7",
+          "declaredType": null,
+          "database": null,
+          "table": null,
+          "origin": null
+        },
+        {
+          "name": "1e-6",
+          "declaredType": null,
+          "database": null,
+          "table": null,
+          "origin": null
+        },
+        {
+          "name": "1e15",
+          "declaredType": null,
+          "database": null,
+          "table": null,
+          "origin": null
+        },
+        {
+          "name": "1e16",
+          "declaredType": null,
+          "database": null,
+          "table": null,
+          "origin": null
+        },
+        {
+          "name": "NULL",
+          "declaredType": null,
+          "database": null,
+          "table": null,
+          "origin": null
+        },
+        {
+          "name": "?1",
+          "declaredType": null,
+          "database": null,
+          "table": null,
+          "origin": null
+        },
+        {
+          "name": "x'00ff80'",
+          "declaredType": null,
+          "database": null,
+          "table": null,
+          "origin": null
+        }
+      ],
+      "columns": [
+        {
+          "type": 1,
+          "blob": "39323233333732303336383534373735383037"
+        },
+        {
+          "type": 1,
+          "blob": "2d39323233333732303336383534373735383038"
+        },
+        {
+          "type": 2,
+          "blob": "312e30"
+        },
+        {
+          "type": 2,
+          "blob": "302e30"
+        },
+        {
+          "type": 2,
+          "blob": "312e30652b3230"
+        },
+        {
+          "type": 2,
+          "blob": "312e30652d3037"
+        },
+        {
+          "type": 2,
+          "blob": "312e30652d3036"
+        },
+        {
+          "type": 2,
+          "blob": "313030303030303030303030303030302e30"
+        },
+        {
+          "type": 2,
+          "blob": "31303030303030303030303030303030302e30"
+        },
+        {
+          "type": 5,
+          "blob": null
+        },
+        {
+          "type": 3,
+          "blob": "00e903a9"
+        },
+        {
+          "type": 4,
+          "blob": "00ff80"
+        }
+      ]
+    }
+  ]
+}

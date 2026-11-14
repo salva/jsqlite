@@ -137,6 +137,13 @@ recovery-requiring snapshots, malformed headers/pages, or unsupported storage
 features fail explicitly as documented under errors. The eventual engine must
 support the SPEC's UTF-8, UTF-16le, and UTF-16be database encodings.
 
+`prepare` validates timeout options before parsing (invalid duration: `misuse`),
+checks abort before elapsed timeout at entry, after parsing, at schema/compiler
+checkpoints and before publication, including empty SQL. A failed prepare leaves
+no registered handle; its connection remains reusable. Synchronous construction
+cannot observe newly queued event-loop aborts until JavaScript returns; elapsed
+checks are cooperative, not preemption. Lifecycle misuse precedes option checks.
+
 `signal` is observed before and during streaming and bounded work. `timeoutMs` is
 a finite nonnegative duration measured from operation entry. Zero permits only
 already-completed checks. Aborting wins over timeout if abort is already observable;
@@ -288,7 +295,13 @@ that row even after typed conversion. This is a deliberate deterministic adaptat
 returns that initial-class public value. Typed accessors implement SQLite's
 `sqlite3_column_int64/double/text/blob` conversion behavior but are nullable:
 `columnInteger`, `columnReal`, `columnText`, and `columnBlob` return `null` for SQL
-NULL. Empty TEXT is `""`; empty BLOB is a zero-length `Uint8Array`, never null.
+NULL. `columnBlob` returns copied resident TEXT/BLOB bytes, or SQLite-rendered
+UTF8 numeric bytes, without changing initial storage class/value. Bound TEXT is
+connection-encoded, as are scalar SQL TEXT literals. An actual NUL inside a quoted
+SQL token is not valid literal syntax; bind TEXT to supply embedded NUL data.
+See [accessor evidence](research/a16-column-blob/README.md) and
+[finite literal parity](research/utf16-literal/README.md).
+Empty TEXT is `""`; empty BLOB is a zero-length `Uint8Array`, never null.
 This avoids C's ambiguous zero-length BLOB pointer. Out-of-range indexes are
 `sqlite`/`SQLITE_RANGE`; unsupported conversion cannot be approximated.
 

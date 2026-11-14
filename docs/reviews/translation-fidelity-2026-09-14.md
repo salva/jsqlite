@@ -1,3 +1,19 @@
+A16/API-05 numeric columnBlob (G42+A15-based author correction): the public
+caller now uses existing Mem.stringify UTF8 for numeric values rather than JS
+String, and copies resident TEXT/BLOB bytes without changing row value/type.
+[Finite native matrix/source comparison](../research/a16-column-blob/README.md)
+The separate UTF16 scalar TEXT producer gap is corrected at expression/PRAGMA
+String8 emission, not in this accessor; quoted-token NUL admission is corrected
+at tokenize.c's owner. [Finite native parity/source evidence](../research/utf16-literal/README.md)
+does not imply whole encoding certification. Combined independent qualification
+remains revision-bound to the A15/A16 input; the new producer delta needs review.
+
+A15/API-04 prepare admission (exact G42-based author correction): source-free
+and empty prepares now share validated timeout/abort entry and publication checks
+with schema/compiler construction. Invalid durations are typed misuse; no handle
+is registered on failure. Synchronous parser work is not host-task preemptible.
+This does not close A12–A14 or claim independent approval; [bounded evidence](../research/a15-prepare-controls.md).
+
 A12–A14 acquisition (G41-based bounded author correction): real gzip delivery,
 unread header-rejected response teardown and zero-timeout publication were
 reproduced on the authenticated G41 export. `index.ts:open` now separates

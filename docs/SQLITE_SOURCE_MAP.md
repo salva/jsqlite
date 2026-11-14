@@ -1,5 +1,25 @@
 # SQLite source map
 
+- `vdbeapi.c:sqlite3_column_blob`/`sqlite3_value_blob` numeric fallback to
+  `sqlite3_value_text` and `vdbemem.c:sqlite3VdbeMemStringify` → existing
+  `Mem.stringify`, called by `vdbe.ts:columnBlob`. Resident TEXT/BLOB bytes are
+  copied; numeric rendering leaves row value/type unchanged. Tests:
+  `test/select/a16-column-blob.test.mjs`; [native comparison](research/a16-column-blob/README.md).
+- `expr.c:sqlite3ExprCode` TK_STRING / `sqlite3VdbeLoadString` and
+  `vdbeaux.c:sqlite3VdbeMultiLoad` → expression/PRAGMA `String8` producers;
+  `vdbe.c:OP_String8` → existing Mem UTF8-to-database encoding dispatch.
+  Superseded UTF8-only `String` path removed. `tokenize.c:CC_QUOTE` NUL stop
+  → `tokenize.ts` quoted-token illegal span. Tests:
+  `test/select/utf16-literal.test.mjs`; [source/branch evidence](research/utf16-literal/README.md).
+
+- `prepare.c:sqlite3Prepare` error-finalize/success-ppStmt publication,
+  `resolve.c:resolveSelectStep`/`lookupName` and `vdbe.c:OP_Init` retain their
+  compilation/execution owners. `index.ts:ConnectionImpl.prepare` adds API-only
+  validated entry/parse-return/schema/compiler/publication control checks, with
+  unpublished VM finalize on late rejection. Native has no millisecond timeout
+  option equivalent; synchronous JS does not preempt parsing or dispatch timers.
+  Test: `test/acquisition/a15-prepare-controls.test.mjs`; [evidence](research/a15-prepare-controls.md).
+
 - `main.c:openDatabase` / `btree.c:sqlite3BtreeOpen` /
   `pager.c:sqlite3PagerOpen` immutable branch → `index.ts:open` browser Fetch
   boundary → existing ImmutableStorage validation/residency. Native VFS opening

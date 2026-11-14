@@ -1,0 +1,248 @@
+{
+  "sourceId": "2026-07-24 19:02:57 bf7c7f30031888f4e796e429ab3978879485813aaca6f641c7b33e4e09459bcc",
+  "cases": [
+    {
+      "encoding": "UTF-8",
+      "sql": "SELECT 'éΩ'",
+      "binding": null,
+      "metadata": {
+        "name": "'éΩ'",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      },
+      "type": 3,
+      "blob": "c3a9cea9",
+      "text": "éΩ"
+    },
+    {
+      "encoding": "UTF-8",
+      "sql": "SELECT ''",
+      "binding": null,
+      "metadata": {
+        "name": "''",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      },
+      "type": 3,
+      "blob": "",
+      "text": ""
+    },
+    {
+      "encoding": "UTF-8",
+      "sql": "SELECT 'a\u0000b'",
+      "binding": null,
+      "error": "unrecognized token: \"'a\""
+    },
+    {
+      "encoding": "UTF-8",
+      "sql": "SELECT ?1",
+      "binding": "éΩ",
+      "metadata": {
+        "name": "?1",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      },
+      "type": 3,
+      "blob": "c3a9cea9",
+      "text": "éΩ"
+    },
+    {
+      "encoding": "UTF-8",
+      "sql": "SELECT ?1",
+      "binding": "a\u0000b",
+      "metadata": {
+        "name": "?1",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      },
+      "type": 3,
+      "blob": "610062",
+      "text": "a\u0000b"
+    },
+    {
+      "encoding": "UTF-8",
+      "sql": "SELECT a FROM t1",
+      "binding": null,
+      "metadata": {
+        "name": "a",
+        "declaredType": null,
+        "database": "main",
+        "table": "t1",
+        "origin": "a"
+      },
+      "type": 3,
+      "blob": "6f6e65",
+      "text": "one"
+    },
+    {
+      "encoding": "UTF-16le",
+      "sql": "SELECT 'éΩ'",
+      "binding": null,
+      "metadata": {
+        "name": "'éΩ'",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      },
+      "type": 3,
+      "blob": "e900a903",
+      "text": "éΩ"
+    },
+    {
+      "encoding": "UTF-16le",
+      "sql": "SELECT ''",
+      "binding": null,
+      "metadata": {
+        "name": "''",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      },
+      "type": 3,
+      "blob": "",
+      "text": ""
+    },
+    {
+      "encoding": "UTF-16le",
+      "sql": "SELECT 'a\u0000b'",
+      "binding": null,
+      "error": "unrecognized token: \"'a\""
+    },
+    {
+      "encoding": "UTF-16le",
+      "sql": "SELECT ?1",
+      "binding": "éΩ",
+      "metadata": {
+        "name": "?1",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      },
+      "type": 3,
+      "blob": "e900a903",
+      "text": "éΩ"
+    },
+    {
+      "encoding": "UTF-16le",
+      "sql": "SELECT ?1",
+      "binding": "a\u0000b",
+      "metadata": {
+        "name": "?1",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      },
+      "type": 3,
+      "blob": "610000006200",
+      "text": "a\u0000b"
+    },
+    {
+      "encoding": "UTF-16le",
+      "sql": "SELECT a FROM t1",
+      "binding": null,
+      "metadata": {
+        "name": "a",
+        "declaredType": null,
+        "database": "main",
+        "table": "t1",
+        "origin": "a"
+      },
+      "type": 3,
+      "blob": "6f006e006500",
+      "text": "one"
+    },
+    {
+      "encoding": "UTF-16be",
+      "sql": "SELECT 'éΩ'",
+      "binding": null,
+      "metadata": {
+        "name": "'éΩ'",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      },
+      "type": 3,
+      "blob": "00e903a9",
+      "text": "éΩ"
+    },
+    {
+      "encoding": "UTF-16be",
+      "sql": "SELECT ''",
+      "binding": null,
+      "metadata": {
+        "name": "''",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      },
+      "type": 3,
+      "blob": "",
+      "text": ""
+    },
+    {
+      "encoding": "UTF-16be",
+      "sql": "SELECT 'a\u0000b'",
+      "binding": null,
+      "error": "unrecognized token: \"'a\""
+    },
+    {
+      "encoding": "UTF-16be",
+      "sql": "SELECT ?1",
+      "binding": "éΩ",
+      "metadata": {
+        "name": "?1",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      },
+      "type": 3,
+      "blob": "00e903a9",
+      "text": "éΩ"
+    },
+    {
+      "encoding": "UTF-16be",
+      "sql": "SELECT ?1",
+      "binding": "a\u0000b",
+      "metadata": {
+        "name": "?1",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      },
+      "type": 3,
+      "blob": "006100000062",
+      "text": "a\u0000b"
+    },
+    {
+      "encoding": "UTF-16be",
+      "sql": "SELECT a FROM t1",
+      "binding": null,
+      "metadata": {
+        "name": "a",
+        "declaredType": null,
+        "database": "main",
+        "table": "t1",
+        "origin": "a"
+      },
+      "type": 3,
+      "blob": "006f006e0065",
+      "text": "one"
+    }
+  ]
+}

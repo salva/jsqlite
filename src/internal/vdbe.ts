@@ -134,8 +134,7 @@ function compoundOrderExpressionEqual(left:Expression,right:Expression):boolean{
 type Op =
   | { readonly code: "Integer"; readonly p1: bigint; readonly p2: number }
   | { readonly code: "Real"; readonly p1: number; readonly p2: number }
-  | { readonly code: "String"; readonly p1: string; readonly p2: number }
-  // whereLikeOptimizationStringFixup: retain UTF-8 bytes and P3/P5 pass state.
+  // expr.c/whereLikeOptimizationStringFixup: UTF-8 program bytes, optional P3/P5 pass state.
   | { readonly code: "String8"; readonly p1: Uint8Array; readonly p2: number; readonly p3?: number; readonly p5?: 0|1 }
   | { readonly code: "Blob"; readonly p1: Uint8Array; readonly p2: number }
   | { readonly code: "FilterInit"; readonly p1:number; readonly bytes:number }
@@ -2440,7 +2439,7 @@ function compileExpressionTree(expression:Expression,ops:Op[],allocate:()=>numbe
   };
   if(expression.kind==="register") { const r=allocate();ops.push({code:"Copy",p1:expression.index,p2:r});return r; }
   if(expression.kind==="variable") { if(!parameters)throw new JSQLiteError("internal","missing parameter builder");const spelling=expression.spelling;let index:number;const retained=expression.startByte===undefined?undefined:parameters.positions?.get(expression.startByte);if(retained!==undefined)index=retained;else if(spelling==="?")index=parameters.maximum+1;else if(spelling[0]==="?")index=Number(spelling.slice(1));else index=parameters.named.get(spelling)??parameters.maximum+1;if(!Number.isSafeInteger(index)||index<1||index>32766)throw new JSQLiteError("sqlite","variable number must be between ?1 and ?32766",{code:1});if(spelling!=="?"&&!parameters.named.has(spelling))parameters.named.set(spelling,index);while(parameters.names.length<index)parameters.names.push(null);if(spelling!=="?"&&parameters.names[index-1]===null)parameters.names[index-1]=spelling;parameters.maximum=Math.max(parameters.maximum,index);const r=allocate();ops.push({code:"Variable",p1:index,p2:r});return r; }
-  if(expression.kind==="literal") { const r=allocate(),v=expression.value;if(v===null)ops.push({code:"Null",p2:r});else if(typeof v==="bigint")ops.push({code:"Integer",p1:v,p2:r});else if(typeof v==="number")ops.push({code:"Real",p1:v,p2:r});else if(typeof v==="string")ops.push({code:"String",p1:v,p2:r});else ops.push({code:"Blob",p1:v,p2:r});return r; }
+  if(expression.kind==="literal") { const r=allocate(),v=expression.value;if(v===null)ops.push({code:"Null",p2:r});else if(typeof v==="bigint")ops.push({code:"Integer",p1:v,p2:r});else if(typeof v==="number")ops.push({code:"Real",p1:v,p2:r});else if(typeof v==="string")ops.push({code:"String8",p1:new TextEncoder().encode(v),p2:r});else ops.push({code:"Blob",p1:v,p2:r});return r; }
   if(expression.kind==="scalar-subquery") {
     const width=expressionVectorWidth(expression);
     if(!expression.exists&&width!==1)throw new JSQLiteError("sqlite",`sub-select returns ${width} columns - expected 1`,{code:1});
@@ -10732,7 +10731,6 @@ export class VdbeStatement implements Statement {
           case "IndexPrev": {this.#privateAccounting={...this.#privateAccounting,indexNext:this.#privateAccounting.indexNext+1};const cursor=this.#indexCursors.get(op.p1);if(!cursor)throw new JSQLiteError("internal","previous on unopened index cursor");this.#records.delete(op.p1);this.#recordRowids.delete(op.p1);if(cursor.previous()){this.#loadIndexRecord(op.p1);this.#pc=op.p2;}break;}
           case "Integer": {const old=this.#inSets.get(op.p2);if(old){for(const value of old.values)value.release();this.#privateBytes.release(old.bytes);this.#inSets.delete(op.p2);}this.#registers[op.p2]!.setInt64(op.p1);break;}
           case "Real": this.#registers[op.p2]!.setDouble(op.p1); break;
-          case "String": this.#registers[op.p2]!.setText(new TextEncoder().encode(op.p1),"utf-8"); break;
           case "String8": {
             // vdbe.c OP_String8 -> OP_String. Immutable TS programs convert
             // per execution instead of mutating a cached opcode. Mem owns
@@ -10922,7 +10920,22 @@ export class VdbeStatement implements Statement {
   columnInteger(index: number): bigint | null { const cell = this.#cell(index); if(cell.initialStorageClass === "null")return null;const copy=new Mem();copy.copyFrom(cell);copy.cast("integer",this.#program.encoding);return copy.integerValue(); }
   columnReal(index: number): number | null { const cell = this.#cell(index); if(cell.initialStorageClass === "null")return null;const copy=new Mem();copy.copyFrom(cell);copy.cast("real",this.#program.encoding);return copy.realValue(); }
   columnText(index: number): string | null { const cell = this.#cell(index); if (cell.initialStorageClass === "null") return null; const copy = new Mem(); copy.copyFrom(cell); copy.cast("text", "utf-8"); return copy.textValue(); }
-  columnBlob(index: number): Uint8Array | null { const cell = this.#cell(index); if (cell.initialStorageClass === "null") return null; const value = memToPublicInitial(cell); return value instanceof Uint8Array ? value : memFromPublic(String(value), "utf-8").textBytes().slice(); }
+  columnBlob(index: number): Uint8Array | null {
+    const cell = this.#cell(index);
+    // vdbeapi.c:sqlite3_value_blob retains resident TEXT/BLOB bytes; numeric
+    // values go through sqlite3_value_text (UTF-8 Mem stringify), not JS String.
+    switch (cell.initialStorageClass) {
+      case "null": return null;
+      case "blob": return cell.blobValue().slice();
+      case "text": return cell.textBytes().slice();
+      default: {
+        const copy = new Mem();
+        copy.copyFrom(cell);
+        try { copy.stringify("utf-8"); return copy.textBytes().slice(); }
+        finally { copy.release(); }
+      }
+    }
+  }
   #loadTableSeekRecord(cursorId:number,cursor:TableCursor):void {this.#borrow.invalidate();this.#records.set(cursorId,new CursorRecord(()=>cursor.payload(),this.#program.database!.encoding));this.#recordRowids.set(cursorId,cursor.rowid);}
   #loadIndexRecord(cursorId:number):void {
     this.#borrow.invalidate();const cursor=this.#indexCursors.get(cursorId);if(!cursor)throw new JSQLiteError("internal","index cursor is not open");

@@ -122,7 +122,7 @@ export function compilePragma(node:PragmaNode,schema:SchemaGraph,maxRows:number,
  // vdbeaux.c sqlite3VdbeMultiLoad; single common VM emission owner.
  const emit=(values:readonly (string|number|null)[])=>{
   check();
-  values.forEach((value,j)=>ops.push(value===null?{code:'Null',p2:j+1}:typeof value==='number'?{code:'Integer',p1:BigInt(value),p2:j+1}:{code:'String',p1:value,p2:j+1}));
+  values.forEach((value,j)=>ops.push(value===null?{code:'Null',p2:j+1}:typeof value==='number'?{code:'Integer',p1:BigInt(value),p2:j+1}:{code:'String8',p1:new TextEncoder().encode(value),p2:j+1}));
   ops.push({code:'ResultRow',p1:1,p2:values.length});
  };
  if(name==='database_list'){

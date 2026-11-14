@@ -29,7 +29,7 @@ export function tokenize(bytes: Uint8Array): readonly SqlToken[] {
     if (c === 32 || c === 9 || c === 10 || c === 12 || c === 13) { while (i < bytes.length && [32,9,10,12,13].includes(bytes[i]!)) i++; push("space",a,i); continue; }
     if (c === 45 && bytes[i+1] === 45) { i += 2; while (i < bytes.length && bytes[i] !== 10) i++; push("comment",a,i); continue; }
     if (c === 47 && bytes[i+1] === 42 && i+2 < bytes.length) { i += 3; while (i < bytes.length && !(bytes[i-1] === 42 && bytes[i] === 47)) i++; if (i < bytes.length) i++; push("comment",a,i); continue; }
-    if (c === 39 || c === 34 || c === 96) { const q=c; i++; let closed=false; while(i<bytes.length){ if(bytes[i]===q){ if(bytes[i+1]===q){i+=2;continue;} i++;closed=true;break;} i++; } push(closed ? (q===39?"string":"id") : "illegal",a,i); continue; }
+    if (c === 39 || c === 34 || c === 96) { const q=c; i++; let closed=false; while(i<bytes.length&&bytes[i]!==0){ if(bytes[i]===q){ if(bytes[i+1]===q){i+=2;continue;} i++;closed=true;break;} i++; } push(closed ? (q===39?"string":"id") : "illegal",a,i); continue; }
     if (c === 91) { i++; while(i<bytes.length && bytes[i]!==93)i++; const ok=i<bytes.length; if(ok)i++; push(ok?"id":"illegal",a,i); continue; }
     if ((c===120||c===88) && bytes[i+1]===39) { i+=2; while(i<bytes.length&&hex(bytes[i]!))i++; const ok=bytes[i]===39 && ((i-a)&1)===0; while(i<bytes.length&&bytes[i]!==39)i++; if(bytes[i]===39)i++; push(ok?"blob":"illegal",a,i); continue; }
     if (digit(c) || (c===46 && digit(bytes[i+1]??-1))) {

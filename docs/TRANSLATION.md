@@ -1,5 +1,33 @@
 # SQLite-to-TypeScript translation guide
 
+## Public columnBlob conversion
+
+`VdbeStatement.columnBlob` preserves resident TEXT/BLOB bytes and returns a copy;
+NULL stays null. Numeric values use a temporary copy and existing Mem.stringify
+UTF8 (vdbeapi.c sqlite3_value_blob → sqlite3_value_text), preserving initial type
+and row value. This is a caller correction, not a renderer substitution. Bound
+TEXT and ordinary scalar SQL TEXT literals follow connection encoding. Literal
+production uses expr.c TK_STRING → OP_String8 and existing Mem conversion;
+immutable programs convert per dispatch rather than native opcode-cache mutation.
+Quoted SQL tokens stop at NUL and reject unterminated quotes as tokenize.c does;
+NUL inside bound TEXT remains valid data.
+[Accessor evidence](research/a16-column-blob/README.md) and
+[literal producer/native regression](research/utf16-literal/README.md).
+
+## Public prepare operation controls
+
+`ConnectionImpl.prepare` validates finite nonnegative timeout before parsing,
+then observes abort before elapsed deadline at entry, after parsing, in existing
+schema/compiler checkpoints and before publication (including empty SQL).
+Invalid options are misuse before control observation; lifecycle/admission misuse
+still precedes option validation. Unpublished VM cleanup preserves the primary
+control error. No listener/timer or caller-controller mutation is needed for this
+synchronous API. Parser/tokenizer work remains size/work bounded but does not
+yield to host tasks: a new event-loop abort cannot run during synchronous prepare.
+Elapsed time is observed at checkpoints, not a hard realtime preemption promise.
+Native prepare/resolve/VDBE ownership is unchanged; this is an API control layer,
+not an alternative SQL compiler. [Input, source comparison and checks](research/a15-prepare-controls.md).
+
 ## Integer literal semantic production
 
 Full WhereLevel emission witnesses track source-faithful literal changes as well
