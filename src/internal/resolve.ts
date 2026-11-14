@@ -91,7 +91,7 @@ export function expressionStructurallyEqual(left:ExprNode,right:ExprNode,sources
    // expr.c:sqlite3ExprCompare compares resolved iTable/iColumn, not spelling.
    if(columnUses){
     const au=columnUses.find(use=>use.expression===a),bu=columnUses.find(use=>use.expression===b);
-    if(au||bu)return !!au&&!!bu&&au.source===bu.source&&au.columnIndex===bu.columnIndex&&au.selectDepth===bu.selectDepth;
+    if(au||bu)return !!au&&!!bu&&au.source.cursorId===bu.source.cursorId&&au.columnIndex===bu.columnIndex&&au.selectDepth===bu.selectDepth;
    }
    const resolvedBoolean=a.signature==='expr ::= nm DOT nm'||a.signature==='expr ::= nm DOT nm DOT nm'||b.signature==='expr ::= nm DOT nm'||b.signature==='expr ::= nm DOT nm DOT nm';
    const valid=(node:ExprReduction):boolean=>{if(node.signature==='expr ::= nm DOT nm'){const first=node.children.find((value):value is ExprReduction=>value.kind==='reduction'&&value.signature.startsWith('nm ::='));const token=first?.children.find(value=>value.kind==='terminal');return !!token&&token.kind==='terminal'&&sources.some(source=>sqliteIdentifierEqual(identifier(token.value.text),source.alias??source.tableName));}if(node.signature==='expr ::= nm DOT nm DOT nm'){const names=node.children.filter((value):value is ExprReduction=>value.kind==='reduction'&&value.signature.startsWith('nm ::='));const values=names.map(name=>name.children.find(value=>value.kind==='terminal')).filter((value):value is Extract<LemonValue<SqlToken>,{kind:'terminal'}>=>value?.kind==='terminal').map(value=>identifier(value.value.text));return sources.some(source=>sqliteIdentifierEqual(values[0]??'',source.databaseName??'main')&&sqliteIdentifierEqual(values[1]??'',source.alias??source.tableName));}return true;};

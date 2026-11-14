@@ -1485,7 +1485,13 @@ and [reprepare evidence](research/card-h-b-reprepare/README.md).
 `select.c:selectInnerLoop`, `pushOntoSorter`, `generateSortTail`,
 `computeLimitRegisters`, `multiSelect`, `multiSelectByMerge` own these paths.
 Typed sorter/ephemeral destinations compare complete keys and payloads; DISTINCT
-uses NULL-equal/numeric-equal set semantics. ORDER uses result alias, ordinal,
+uses NULL-equal/numeric-equal set semantics. Ordinary physical UNION ALL validates
+expanded result ELists before emission, including qualified/unqualified stars.
+Compound ORDER matching resolves each term in each arm's NameContext and compares
+source cursor plus column identity recursively, not qualifier-stripped names;
+alias and ordinal precedence remain unchanged. This is bounded ordinary-arm
+coverage, not named-CTE A9 closure. [G44 source/oracle evidence](research/g44-compound-evidence.md).
+ORDER uses result alias, ordinal,
 structural expression and then admitted source expression precedence; complete
 collation/direction/NULL flags reach the consumer. Equal complete ORDER keys have
 no public deterministic-order guarantee.

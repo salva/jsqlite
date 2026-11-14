@@ -413,6 +413,13 @@ destructors, or object-keyed rows.
 
 ## Current SQL admission
 
+Ordinary physical compound SELECT validates expanded `*`/`alias.*` widths at
+prepare, rejecting mismatches before stepping. Compound ORDER matching preserves
+resolved source occurrence/column identity (including wrapped expressions), with
+result aliases and ordinals retaining precedence. This correction does not admit
+additional CTE/view producers or imply whole-product compatibility.
+[G44 focused evidence](research/g44-compound-evidence.md).
+
 Explicitly MATERIALIZED noncompound source-free SELECT/VALUES and single
 physical/aggregate CTE producers support linked WHERE/expression consumers,
 including LEFT completion and final ORDER/OFFSET/LIMIT. Repeated aliases share

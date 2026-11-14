@@ -87,6 +87,12 @@ Evidence: [card status](record:///status.md?card=card-t-c).
 
 ## CF03 bounded ordinary ALL destination correction
 
+G44 ordinary physical expanded-width admission and qualified compound ORDER
+source identity now have a bounded author correction; named-CTE A9 remains a
+separate root obligation. Original three-column `t1` star-versus-two rejection
+is correct and retained. This does not close CF03 architecture debt or replace
+independent integration assessment. [Source/oracle evidence](../research/g44-compound-evidence.md).
+
 The G13 baseline rejected aggregate UNION ALL Mem/Exists children although the top-level aggregate producer existed. The correction removes both restricted raw arm loops and consumes compileCteUnionAll through linked compileWideSubquery normalization. W276 records Q23 incorporation and G15 enrollment, including original paired/resource producers; missing-fixture and outstanding-G13-assessment predictions are not current G15 facts. G15 nevertheless reproduced a physical expression caller dropping schema before the wide compound owner. The scoped caller correction passes the actual13 linked-consumer tests, with fresh whole-query native case equality; independent repaired-G15 combined assessment and the other W276 failures remain open ([[card:card-t-c]] status509). Subsequent category6 author repair consumes linked leftmost scalar metadata and routes source-free filtered ALL arms to the existing complete-arm producer; the unchanged scalar-child file passes26/26, with whole-query pinned native case300 comparison (status513). Other W276 categories and independent combined acceptance remain open. This corrects the bounded caller/composition gap, not all compound architecture debt. [Exact source/removal map and bounded historical evidence](../research/card-t-c-cf03.md).
 
 ## CF04 bounded physical setup destination

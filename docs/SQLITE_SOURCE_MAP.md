@@ -1571,6 +1571,14 @@ not universal current failures.
 
 ## Sort, compound and aggregates
 
+Ordinary physical arm expansion/arity and compound ORDER source identity map
+`resolve.c:resolveSelectStep/resolveOrderByTermToExprList`, `expr.c:sqlite3ExprCompare`
+and `select.c:multiSelect` to `compileCteUnionAll` → `compileSimpleTableCompound`,
+`resolveCompoundMergeOrder` → `resolveTransientArm` / `expressionStructurallyEqual`,
+including the `emitScalarCompoundMerge` consumer.
+[G44 finite native/public regression](../test/conformance/g44-compound.test.mjs),
+[source/provenance and limits](research/g44-compound-evidence.md).
+
 | Pinned owners | TS consumers | Tests/evidence |
 |---|---|---|
 | `select.c:pushOntoSorter`, `generateSortTail`, `computeLimitRegisters`, `DistinctCtx`, `SortCtx`; `vdbe.c` sorter/ephemeral ops | [vdbe.ts](../src/internal/vdbe.ts), [private-state.ts](../src/internal/private-state.ts), [comparison.ts](../src/internal/comparison.ts) | [relational lifecycle](../test/conformance/relational-private-lifecycle.test.mjs); prior guide ORDER/DISTINCT/LIMIT sections |

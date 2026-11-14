@@ -5682,6 +5682,11 @@ export function compileCteUnionAll(select:SelectNode,schema:SchemaGraph,database
      !owner?.linkedPlan&&!owner?.expressionBinding&&!owner?.sharedLimit&&!owner?.scalarPrepared){
     return owner?compileSimpleTableCompound(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,owner):compileSimpleTableCompound(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits);
   }
+  // Physical arms use expanded ELists before arity validation and emission.
+  if(select.arms.every(arm=>arm.origin==='select'&&arm.from.items.length>0&&!arm.from.derived&&!arm.from.cteDerived?.length&&!arm.hasGroupBy&&!arm.hasHaving&&!selectHasAggregate({...select,...arm} as SelectNode)&&!selectHasWindow({...select,...arm} as SelectNode))&&
+     !owner?.linkedPlan&&!owner?.expressionBinding&&!owner?.sharedLimit&&!owner?.scalarPrepared){
+    return owner?compileSimpleTableCompound(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,owner):compileSimpleTableCompound(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits);
+  }
   const arms=select.arms.map(arm=>({...select,result:arm.result,from:arm.from,where:arm.where,
     hasDistinct:arm.hasDistinct,hasGroupBy:arm.hasGroupBy,hasHaving:arm.hasHaving,
     groupBy:arm.groupBy??Object.freeze([]),having:arm.having??null,orderBy:Object.freeze([]),limit:null,offset:null,
@@ -5870,7 +5875,7 @@ function expressionIntegerOrdinal(node:LemonValue<SqlToken>):bigint|undefined{
  }
  return undefined;
 }
-function resolveCompoundMergeOrder(select:SelectNode,collations:readonly BuiltinCollation[]){
+function resolveCompoundMergeOrder(select:SelectNode,collations:readonly BuiltinCollation[],resolveOrder:(armIndex:number,expression:ExprNode)=>ReturnType<typeof expandAndResolveSelect>){
  const width=select.arms[0]!.result.length;
  return select.orderBy.map((term,index)=>{
   const tree=expressionFromReduction(term.expr.reduction!);let identity=tree;
@@ -5888,15 +5893,17 @@ function resolveCompoundMergeOrder(select:SelectNode,collations:readonly Builtin
   }else for(const arm of select.arms){
    if(identity.kind==='column'&&!identity.name.includes('.'))resultIndex=arm.result.findIndex(result=>!!result.alias&&sqliteIdentifierEqual(result.alias,sqlName(identity.name)));
    if(resultIndex<0){
-    const owned=(value:Expression):boolean=>{switch(value.kind){
-     case 'column': {const parts=value.name.split('.').map(sqlName);return parts.length<2||arm.from.items.some(item=>sqliteIdentifierEqual(parts.at(-2)!,item.alias??item.tableName));}
-     case 'unary':case 'cast':case 'collate':return owned(value.value);
-     case 'binary':return owned(value.left)&&owned(value.right);
-     case 'call':case 'aggregate':return value.args.every(owned);
-     case 'case':return (value.operand===null||owned(value.operand))&&value.pairs.every(([a,b])=>owned(a)&&owned(b))&&(value.otherwise===null||owned(value.otherwise));
-     default:return true;
-    }};
-    if(owned(identity))resultIndex=arm.result.findIndex(result=>!!result.reduction&&expressionStructurallyEqual(term.expr,result,arm.from.items));
+    {
+      // resolveCompoundOrderBy resolves in each arm NameContext before
+      // sqlite3ExprCompare compares iTable/iColumn recursively.
+      try{
+       const plan=resolveOrder(select.arms.indexOf(arm),term.expr),probe=plan.result.at(-1)!;
+       resultIndex=plan.result.slice(0,-1).findIndex(result=>
+        result.resolution==='direct'&&probe.resolution==='direct'
+         ?result.source?.cursorId===probe.source?.cursorId&&result.columnIndex===probe.columnIndex
+         :expressionStructurallyEqual(probe.expression,result.expression,arm.from.items,true,plan.columnUses));
+      }catch(error){if(!(error instanceof JSQLiteError&&error.kind==='sqlite'))throw error;}
+    }
    }
    if(resultIndex>=0)break;
   }
@@ -5977,7 +5984,10 @@ function compileSimpleTableCompound(select:SelectNode,schema:SchemaGraph,databas
     if(collation!=="binary"&&collation!=="nocase"&&collation!=="rtrim")throw new JSQLiteError("sqlite",`no such collation sequence: ${collation}`,{code:1});
     return {collation:collation as BuiltinCollation};
   });
-  const orderTerms=resolveCompoundMergeOrder(expandedSelect,keyTerms.map(term=>term.collation));
+  const orderTerms=resolveCompoundMergeOrder(expandedSelect,keyTerms.map(term=>term.collation),(index,expression)=>{
+    const standalone=resolved[index]!.standalone,result=[...standalone.result,expression];
+    return resolveTransientArm({...standalone,result,arms:[{...standalone.arms[0]!,result}]},schema);
+  });
   // select.c:multiSelect copies the caller SelectDest and codes arm scans into
   // the same Vdbe. This bounded table-set owner keeps its typed ephemeral
   // transition but allocates scan cursors, row/key registers and result
@@ -6338,7 +6348,10 @@ function emitScalarCompoundMerge(child:SelectNode,schema:SchemaGraph|undefined,d
       return {collation:normalized as BuiltinCollation};
     });
     const keyInfo=new KeyInfo({encoding:database.encoding,totalFieldCount:width,keyFieldCount:width,terms});
-    const order=resolveCompoundMergeOrder(child,terms.map(term=>term.collation!));
+    const order=resolveCompoundMergeOrder(child,terms.map(term=>term.collation!),(index,expression)=>{
+      const source=keyPlans[index]!.source,result=[...source.result,expression];
+      return resolveTransientArm({...source,result,hasCompound:false,hasOrderBy:false,orderBy:[],arms:[{...source.arms[0]!,result}]},schema!);
+    });
     // select.c convertCompoundSelectToSubquery5502ff: set equality cannot
     // use an alternative ORDER collation. Produce the un-ordered compound
     // with its own merge/duplicate KeyInfo, then sort its surviving payload.
