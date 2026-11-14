@@ -30,7 +30,11 @@ verbatim. Apply as B patch plus overlay, not replacements for newer shared files
   A12–14 on G42; [review25](record:///review.md?card=project&v=25) retains them
   on G43 and supports A15/A16 plus literal/PRAGMA and NUL producer corrections.
   Historical reds and source-era evidence remain in their existing research.
-  A18–20 rows are not promoted anew: review25 retains prior evidence but this
+  A19 is also supported by [review23](record:///review.md?card=project&v=23)
+  on G41 successor34c38fd1/tree1f8b1c32 and retained by review24/25.
+  Native120/public240 and installed controls are attributed, not new U runs;
+  rejected d16 repeated-floor reds and timezone/metadata limitations remain.
+  A18/A20 rows are not promoted anew: review25 retains prior evidence but this
   batch does not re-adjudicate their earlier scoped findings.
 
 All361 SQLF entries and357 OPEN remain untouched. R1–R7/full1.0 remain OPEN,
