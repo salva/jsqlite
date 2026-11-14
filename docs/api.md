@@ -127,8 +127,12 @@ signal. Transport, HTTP (non-2xx), CORS, unavailable/opaque body, premature EOF,
 and body-stream failures are `transport`, not SQLite errors. HTTP success does not
 imply a valid database.
 
-`maxFileBytes` is checked against trustworthy declared length when available and
-while streaming, before retaining excess data. `maxResultBytes` (default 1,000,000,000) bounds each scalar TEXT/BLOB result; see stepping below. Unsupported reserved bytes,
+`maxFileBytes` bounds decoded Fetch body bytes while streaming, before retaining
+excess data. Declared Content-Length is used for early rejection and final length
+comparison only for non-CORS identity representations. Encoded Content-Length does
+not measure decoded bytes; CORS may hide Content-Encoding, so Fetch owns wire
+framing checks there. Complete body acquisition and format validation are not
+whole-file integrity verification. `maxResultBytes` (default 1,000,000,000) bounds each scalar TEXT/BLOB result; see stepping below. Unsupported reserved bytes,
 recovery-requiring snapshots, malformed headers/pages, or unsupported storage
 features fail explicitly as documented under errors. The eventual engine must
 support the SPEC's UTF-8, UTF-16le, and UTF-16be database encodings.
@@ -138,7 +142,12 @@ a finite nonnegative duration measured from operation entry. Zero permits only
 already-completed checks. Aborting wins over timeout if abort is already observable;
 otherwise the first observed condition wins. Timeout does not abort the caller's
 controller. Open failure owns and releases partial buffers and exposes no
-connection.
+connection. Open uses elapsed-time checkpoints at admission, after Request
+construction and Fetch/read completion, during assembly and before publication;
+this is not a hard-real-time scheduling guarantee. Its owned controller is aborted
+on failure, and unread bodies/readers are explicitly cancelled without replacing
+the selected primary error. An already-selected timeout is not changed by an
+abort arriving during cleanup. Fetch failure does not abort the caller's controller.
 
 ## Immutable catalog SELECT
 

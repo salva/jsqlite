@@ -1,3 +1,12 @@
+A12–A14 acquisition (G41-based bounded author correction): real gzip delivery,
+unread header-rejected response teardown and zero-timeout publication were
+reproduced on the authenticated G41 export. `index.ts:open` now separates
+encoded length from decoded byte bounds, aborts owned transport on failure and
+checks entry-relative elapsed time before publication. Existing storage/seek
+acceptance is unchanged. This is author verification, not independent closure;
+CORS hidden-encoding coverage is a Fetch-boundary simulation, not browser E2E.
+[Exact bounded evidence and remaining limitations](../research/acquisition-a12-a14.md).
+
 G32 MANUAL-VECTOR / SQLF-0002 has a bounded author repair: BETWEEN retains the
 saved-left vector/SELECT width, field affinity and CollSeq through shared GE/LE
 and synthetic AND, instead of scalar-emitting a row into the standalone misuse

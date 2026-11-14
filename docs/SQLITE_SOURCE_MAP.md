@@ -1,5 +1,14 @@
 # SQLite source map
 
+- `main.c:openDatabase` / `btree.c:sqlite3BtreeOpen` /
+  `pager.c:sqlite3PagerOpen` immutable branch → `index.ts:open` browser Fetch
+  boundary → existing ImmutableStorage validation/residency. Native VFS opening
+  is not HTTP acquisition: TS owns decoded byte caps, representation-aware length
+  checks, transport abort/body cancellation and entry-relative publication
+  checkpoints. CORS-hidden encoding defers framing to Fetch. Tests:
+  `test/acquisition/a12-a14-red.test.mjs`, `a12-a14-boundaries.test.mjs`,
+  `open-http.test.mjs`. [Rationale/evidence](research/acquisition-a12-a14.md).
+
 - `window.c:sqlite3WindowRewrite`, `select.c:selectInnerLoop/codeDistinct` →
   `vdbe.ts:compileWindowSelectLowering` final result Found/IdxInsert before
   ORDER/OFFSET/LIMIT; `parse.y:distinct` → `parse.ts` standalone/arm DISTINCT

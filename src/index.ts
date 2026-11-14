@@ -289,14 +289,9 @@ function validateFile(bytes: Uint8Array, maxFileBytes: number): ImmutableStorage
   }
 }
 
-function mapAcquisitionError(error: unknown, timedOut: boolean, signal?: AbortSignal): never {
-  if (error instanceof JSQLiteError) throw error;
-  if (signal?.aborted) failure("cancelled", "database acquisition was cancelled", { cause: error });
-  if (timedOut) failure("timeout", "database acquisition timed out", { cause: error });
-  failure("transport", "database acquisition failed", { cause: error });
-}
-
 export async function open(source: string | URL | Request, options: OpenOptions = {}): Promise<Connection> {
+  const now = typeof globalThis.performance?.now === "function" ? () => globalThis.performance.now() : () => Date.now();
+  const started = now();
   const timeoutMs = finiteNonnegative(options.timeoutMs, "timeoutMs");
   const maxFileBytes = finiteNonnegative(options.limits?.maxFileBytes, "limits.maxFileBytes") ?? 64 * 1024 * 1024;
   if (!Number.isSafeInteger(maxFileBytes)) failure("misuse", "limits.maxFileBytes must be a safe integer");
@@ -315,12 +310,31 @@ export async function open(source: string | URL | Request, options: OpenOptions 
   if (options.signal?.aborted) failure("cancelled", "database acquisition was cancelled", { cause: options.signal.reason });
 
   const controller = new AbortController();
-  let timedOut = false;
-  const abort = () => controller.abort(options.signal?.reason);
+  // First observed control failure is stable, including across cleanup awaits.
+  let controlError: JSQLiteError | undefined;
+  const observeControl = () => {
+    if (controlError === undefined) {
+      if (options.signal?.aborted) controlError = new JSQLiteError("cancelled", "database acquisition was cancelled", { cause: options.signal.reason });
+      else if (timeoutMs !== undefined && now() - started >= timeoutMs) controlError = new JSQLiteError("timeout", "database acquisition timed out");
+    }
+    if (controlError !== undefined) controller.abort();
+    return controlError;
+  };
+  const checkpoint = () => { const error = observeControl(); if (error !== undefined) throw error; };
+  const abort = () => { observeControl(); };
   options.signal?.addEventListener("abort", abort, { once: true });
-  const timer = timeoutMs === undefined ? undefined : setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs);
+  // Avoid host timer overflow for durations above signed int32 milliseconds.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const armTimer = () => {
+    if (timeoutMs === undefined || observeControl() !== undefined) return;
+    timer = setTimeout(armTimer, Math.min(0x7fffffff, Math.max(1, timeoutMs - (now() - started))));
+  };
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  let response: Response | undefined;
+  let storage: ImmutableStorage | undefined;
   try {
+    checkpoint();
+    armTimer();
     const suppliedInit = options.fetchOptions as RequestInit | undefined;
     // Runtime callers may still supply signal despite the Omit type; it is intentionally ignored.
     const { signal: _ignored, ...explicitInit } = suppliedInit ?? {};
@@ -328,12 +342,18 @@ export async function open(source: string | URL | Request, options: OpenOptions 
       ? { ...explicitInit, signal: controller.signal }
       : { credentials: "omit", cache: "default", redirect: "follow", ...explicitInit, signal: controller.signal };
     const request = new Request(source, init);
-    const response = await fetch(request);
+    checkpoint();
+    response = await fetch(request);
+    checkpoint();
     if (!response.ok) failure("transport", `HTTP ${response.status} while acquiring database`);
     if (response.type === "opaque" || response.body === null) failure("transport", "Fetch response has no readable body");
     const lengthText = response.headers.get("content-length");
     let declaredLength: number | undefined;
-    if (lengthText !== null && /^\d+$/.test(lengthText)) {
+    // Fetch decodes the representation; Content-Length counts encoded bytes.
+    // CORS may hide Content-Encoding, so let Fetch enforce wire framing there.
+    const encoding = response.headers.get("content-encoding");
+    const comparableLength = response.type !== "cors" && (encoding === null || encoding.trim().toLowerCase() === "identity");
+    if (comparableLength && lengthText !== null && /^\d+$/.test(lengthText)) {
       declaredLength = Number(lengthText);
       if (!Number.isSafeInteger(declaredLength)) failure("transport", "invalid Content-Length");
       if (declaredLength > maxFileBytes) failure("limit", "database exceeds maxFileBytes");
@@ -342,7 +362,9 @@ export async function open(source: string | URL | Request, options: OpenOptions 
     const chunks: Uint8Array[] = [];
     let total = 0;
     while (true) {
+      checkpoint();
       const result = await reader.read();
+      checkpoint();
       if (result.done) break;
       if (result.value.byteLength > maxFileBytes - total) failure("limit", "database exceeds maxFileBytes");
       chunks.push(result.value); total += result.value.byteLength;
@@ -350,13 +372,22 @@ export async function open(source: string | URL | Request, options: OpenOptions 
     if (declaredLength !== undefined && total !== declaredLength) failure("transport", "response body ended before Content-Length");
     const bytes = new Uint8Array(total);
     let offset = 0;
-    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+    for (const chunk of chunks) { checkpoint(); bytes.set(chunk, offset); offset += chunk.byteLength; }
     const internalOptions=options as OpenOptions&{readonly [dateTimeEnvironmentOption]?:DateTimeEnvironment};
-    return new OpenConnection(validateFile(bytes, maxFileBytes), parserLimits, finiteLimit(options.limits?.maxRows, "limits.maxRows", 1_000_000), { maxBtreeDepth: finiteLimit(options.limits?.maxBtreeDepth, "limits.maxBtreeDepth", 64), maxOverflowPages: finiteLimit(options.limits?.maxOverflowPages, "limits.maxOverflowPages", 1_000_000) },internalOptions[dateTimeEnvironmentOption]);
+    checkpoint();
+    storage = validateFile(bytes, maxFileBytes);
+    const connection = new OpenConnection(storage, parserLimits, finiteLimit(options.limits?.maxRows, "limits.maxRows", 1_000_000), { maxBtreeDepth: finiteLimit(options.limits?.maxBtreeDepth, "limits.maxBtreeDepth", 64), maxOverflowPages: finiteLimit(options.limits?.maxOverflowPages, "limits.maxOverflowPages", 1_000_000) },internalOptions[dateTimeEnvironmentOption]);
+    checkpoint();
+    storage = undefined; // Transfer only after the publication checkpoint.
+    return connection;
   } catch (error) {
-    try { await reader?.cancel(); } catch { /* preserve the primary failure */ }
-    return mapAcquisitionError(error, timedOut, options.signal);
+    const primary = observeControl() ?? (error instanceof JSQLiteError ? error : new JSQLiteError("transport", "database acquisition failed", { cause: error }));
+    controller.abort(); // Owns unread responses too, not only a locked reader.
+    try { if (reader !== undefined) await reader.cancel(); else await response?.body?.cancel(); } catch { /* preserve primary */ }
+    storage?.close();
+    throw primary;
   } finally {
+    reader?.releaseLock();
     if (timer !== undefined) clearTimeout(timer);
     options.signal?.removeEventListener("abort", abort);
   }

@@ -670,7 +670,17 @@ smoke coverage, not an additional evaluator or full compatibility claim.
 `main.c`, `prepare.c`, `vdbeapi.c`, `vdbeaux.c` map to `src/index.ts` and the
 compiler/VM. `open()` performs Fetch acquisition, bounds and format validation;
 `prepare()` compiles only the first statement and publishes no statement on
-failure. Empty SQL returns no statement with an exact UTF-8-byte tail offset.
+failure. Fetch acquisition is a browser boundary adaptation, not a replacement
+pager algorithm: pinned `main.c:openDatabase` opens through Btree/Pager and
+`pager.c`'s immutable branch forces read-only/no-lock state. TS acquires the
+complete decoded file before the existing ImmutableStorage validator. Encoded
+Content-Length is not a decoded-size bound; CORS-hidden encoding defers framing
+to Fetch while decoded caps remain mandatory. Failure aborts owned transport and
+cancels unread/locked bodies; entry-relative deadline checkpoints guard admission,
+reads, assembly and publication, with stable first-observed control errors. These
+checks are cooperative, not hard real-time, nor whole-file integrity validation.
+[Bounded A12–A14 evidence](research/acquisition-a12-a14.md).
+Empty SQL returns no statement with an exact UTF-8-byte tail offset.
 One connection rejects overlapping stateful operations, including while a VM is
 suspended; separate connections may overlap.
 
