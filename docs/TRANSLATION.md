@@ -2,6 +2,11 @@
 
 ## Public binding budget
 
+The integration harness detects endpoint source/generated membership/hash drift
+using initial/final key unions; changed/missing/added owned inputs fail aggregate
+status without erasing component outcomes. It is not continuous immutability or
+mutate-and-restore detection. [Exact TEST-01 adjudication](research/g43-contract-ledger.md).
+
 Public bind uses owned Mem values but passes no MemLimits. There is no configured
 binding byte ceiling; maxResultBytes is result-only, not an admission budget.
 Synchronous encoding/copying precedes step controls. This differs from native

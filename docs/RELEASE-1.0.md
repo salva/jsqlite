@@ -47,9 +47,16 @@ Primary finding inputs (revision-bound, not current failure assertions):
 
 ## Exact baseline and candidate enrollment
 
+Current bounded adjudication base: G43 `eb7944e8bfa5b2ed79809316943897b8d4497085`,
+tree `f88213f83b8c71768e4e2f3160590e6aaee089e6` (root review25).
+A21 is the separate direct-child B candidate04d099c7, independently approved by
+B review4; this documentation overlay is not a new integrated runtime identity.
+The G26/G23 identities below are historical intake/enrollment provenance, not the
+current source or final qualification. [Batch evidence](research/g43-contract-ledger.md).
+
 | Identity / evidence | Current value and applicability |
 |---|---|
-| Current integrated intake base | G26 `c2ac11587741ea12afb234f4f3bb14e65b45e3ca`, tree `a339e825fc31aa2762a023dd80fe2476c8dc0ae0`; [G26](record:///status.md?card=card-g&v=26). 5516-member manifest SHA256 `5303e51af1e60bbbd7a446490e478bdc787c4e7ea1aa1916f352053ffde67062`. Authenticated intake base, not final qualification. The current integration additionally adopts O15/c45-approved W301 coverage and U5 SQLF documentation; exact combined identity is in [[card:card-g]] status. |
+| Historical integrated intake base | G26 `c2ac11587741ea12afb234f4f3bb14e65b45e3ca`, tree `a339e825fc31aa2762a023dd80fe2476c8dc0ae0`; [G26](record:///status.md?card=card-g&v=26). 5516-member manifest SHA256 `5303e51af1e60bbbd7a446490e478bdc787c4e7ea1aa1916f352053ffde67062`. Authenticated intake base, not final qualification. The current integration additionally adopts O15/c45-approved W301 coverage and U5 SQLF documentation; exact combined identity is in [[card:card-g]] status. |
 | Historical accepted baseline | G23 `38aa53d7ea8aabdd22b1e5550ac3e3ca1a5867bb`, tree `2fbb3e2f11564e60126f3a714324ba451319483a`; [G23](record:///status.md?card=card-g&v=23), root [status51](record:///status.md?card=project&v=51). Not 1.0 acceptance. |
 | Complete source manifest | 5508 members, SHA256 `41241208c4ce31b43c54856827ab769dfd782edf5a1d0109fbd059863a3e05db`; `work:///cards/card-g/t69-integration/source-manifest.json`. |
 | Historical G23 tarball | SHA256 `51f87443ef339a6157e72064ef902790813a477036c6c45b56c18e6f45b94c06`, 627801 bytes, 120 members/59 modules; attributed root/W/V evidence, not newly built here or final 1.0 bytes. |
@@ -108,16 +115,16 @@ because a newer commit exists.
 | A9 | Pre-expansion width, **two sites**: named CTE and unordered UNION ALL | N and J/T: reconcile each separately on candidate, star/named width and error controls; one correction does not close both. |
 | A10 | Qualified compound ORDER identity, older363eaa snapshot | J/T: current reproduction/source disposition plus named-vs-positional controls, typed order/LIMIT. |
 | A11 | Window key identity/sort elision: reproduced G27 wrong rows; bounded author repair | O/T: resolved occurrence/column/depth keys and preserved multi-layer parent ORDER; selfjoin ORDER/PARTITION, running sum/row_number and same-key controls match pinned native. [Evidence](research/window-owner-reconciliation.md); independent/combined acceptance open, A10 separate. |
-| A12 | Compressed HTTP decoded length, older network failure | D/B: actual Fetch gzip vs identity, declared/decoded bounds and typed failures. Mandatory network contract. |
-| A13 | Unread response ownership/teardown observation, not proof of permanent leak | D/B: candidate early-failure cancellation/reader ownership; error return alone insufficient. |
-| A14 | Open deadline success publication, older zero-timeout witness | D/B: prepublication deadline and cleanup/reuse controls, not real-time guarantee. |
-| A15 | Prepare abort/invalid-timeout/empty-SQL bypass, older witness | H/T/B: source-free and schema-dependent prepare, phase/code and connection reuse. |
-| A16 | Numeric columnBlob bytes differ from pinned accessor | F/H: candidate numeric formatting/accessor witnesses preserving INTEGER/REAL and BLOB bytes. |
-| A17 | Generated-input drift control; later harness evidence not automatic closure | Q/W: selected harness tamper/drift control once; retain receipts and source/fixture/options/environment applicability. No retroactive contamination claim. |
+| A12 | Bounded decoded-length correction supported on G42, retained on G43 | [Root review24](record:///review.md?card=project&v=24)/[review25](record:///review.md?card=project&v=25): gzip/identity decoded caps; Fetch framing is not gzip integrity attestation. Final gates open. |
+| A13 | Bounded response teardown correction supported on G42, retained on G43 | Root review24/25: primary error before owned abort/cancel and unpublished storage cleanup; not universal host reclamation or proof of permanent historical leak. |
+| A14 | Bounded open-deadline publication correction supported on G42, retained on G43 | Root review24/25: entry-relative elapsed checkpoints and unpublished-owner cleanup; cooperative, not hard-real-time/native interruption parity. |
+| A15 | Bounded prepare-control correction supported on G43 | Root review25: source-free/empty/schema admission and late-failure finalize before registration; synchronous parsing is not host-task preemption. |
+| A16 | Bounded columnBlob and exposed TEXT producer correction supported on G43 | Root review25: existing Mem renderer, resident encoded bytes/copy lifetime, String8 literal/PRAGMA lowering and quoted NUL admission; not universal encoding certification. |
+| A17 | Exact TEST-01 final generated-drift finding independently closed on G43 | [Q40](record:///status.md?card=card-q&v=40)/[c78](record:///status.md?card=card-q-a-c&v=78): four committed controls and16 original-family controls (4stable/12drift), source proof; no runner change or SQL compatibility credit. Original false success preserved. |
 | A18 | GLOB translation alignment, older snapshot | P: candidate pinned-source algorithm/typed positive/negative/error reconciliation. |
 | A19 | Date/time alignment, older snapshot | Q: candidate native/source boundary controls; historical date acceptance remains exact-input evidence. |
 | A20 | pow/math alignment, older snapshot | Q/F: candidate libm/value/type controls; no fabricated native universal numerical parity. |
-| A21 | Binding-budget contract **ambiguity, not proven bypass** | B candidate clarification: public bind has no configured byte ceiling; maxResultBytes remains result-only. [Source/ownership and bounded bind/reset/clear evidence](research/a21-binding-budget.md). Independent acceptance pending; no native LIMIT_LENGTH parity claim. |
+| A21 | Binding-budget contract **ambiguity, not proven bypass**; bounded clarification approved | [B review4](record:///review.md?card=card-b&v=4) accepts candidate04d099c7 on G43: no configured binding ceiling; maxResultBytes remains result-only. [Source/evidence](research/a21-binding-budget.md). Native LIMIT_LENGTH and replacement-error parity remain gaps, not waived requirements. |
 | CF01 | Outer WHERE omission; earlier guard/repair not global consumer migration | T/N: bounded historical containment preserved; A1/A6 shared enrollment overlaps ordinary consumers but does not close all retained aggregate/window/set/repeated paths. Source and witness closure required. |
 | CF02 | Recursive qualifier resolution | N/T: bounded direct fix evidenced in [CF02](research/recursive-join/cf02-evidence.md); candidate applicability, alias/wrong qualifier and phase controls; not reopened merely by CF04. |
 | CF03 | Destination-dependent compound mini-compilers | T/J: linked ordinary ALL corrections preserved; migrate remaining affected Mem/Exists/table/derived/set/ordered callers and retire superseded gates/arm loops; source-owned algorithms retained. [Evidence](research/card-t-c-cf03.md). |

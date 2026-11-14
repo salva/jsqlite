@@ -3,7 +3,8 @@ maxResultBytes remains result-only. The unspecified source/translated binding
 ceiling promise is replaced by an explicit synchronous allocation/input-budget
 limitation, not native LIMIT_LENGTH parity. Bounded three-encoding reset/clear
 and copy tests plus [source adjudication](../research/a21-binding-budget.md)
-support the clarification; independent acceptance is pending. No unrelated
+support the clarification, independently approved for candidate04d099c7/G43 in
+[B review4](record:///review.md?card=card-b&v=4). Native input-limit and replacement-error parity remain gaps. No unrelated
 finding or release gate is closed.
 
 A16/API-05 numeric columnBlob (G42+A15-based author correction): the public
@@ -14,20 +15,20 @@ The separate UTF16 scalar TEXT producer gap is corrected at expression/PRAGMA
 String8 emission, not in this accessor; quoted-token NUL admission is corrected
 at tokenize.c's owner. [Finite native parity/source evidence](../research/utf16-literal/README.md)
 does not imply whole encoding certification. Combined independent qualification
-remains revision-bound to the A15/A16 input; the new producer delta needs review.
+is supported on exact G43 by [root review25](record:///review.md?card=project&v=25), including this producer delta; final release gates remain open.
 
 A15/API-04 prepare admission (exact G42-based author correction): source-free
 and empty prepares now share validated timeout/abort entry and publication checks
 with schema/compiler construction. Invalid durations are typed misuse; no handle
 is registered on failure. Synchronous parser work is not host-task preemptible.
-This does not close A12–A14 or claim independent approval; [bounded evidence](../research/a15-prepare-controls.md).
+[Root review25](record:///review.md?card=project&v=25) supports this bounded correction on G43; [bounded evidence](../research/a15-prepare-controls.md). No full-product approval follows.
 
 A12–A14 acquisition (G41-based bounded author correction): real gzip delivery,
 unread header-rejected response teardown and zero-timeout publication were
 reproduced on the authenticated G41 export. `index.ts:open` now separates
 encoded length from decoded byte bounds, aborts owned transport on failure and
 checks entry-relative elapsed time before publication. Existing storage/seek
-acceptance is unchanged. This is author verification, not independent closure;
+acceptance is unchanged. [Root review24](record:///review.md?card=project&v=24) supports the bounded G42 correction, retained by review25 on G43;
 CORS hidden-encoding coverage is a Fetch-boundary simulation, not browser E2E.
 [Exact bounded evidence and remaining limitations](../research/acquisition-a12-a14.md).
 
