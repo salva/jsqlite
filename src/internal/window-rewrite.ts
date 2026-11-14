@@ -1,7 +1,6 @@
 import type {LemonValue} from "./lemon-runtime.ts";
 import type {ExprNode, OrderTermNode, SelectNode} from "./parse.ts";
 import {resolvedExpressionCarrier, type ResolvedExpressionCarrier, expressionStructurallyEqual, type ResolvedColumnUse, type ResolvedResult, type ResolvedSelect, type ResolvedSource, type ResolvedWindow} from "./resolve.ts";
-import {sqliteAsciiFold} from "./sqlite-case.ts";
 import type {SqlToken} from "./tokenize.ts";
 import {productions, tokenIds} from "../generated/parser-tables.ts";
 
@@ -37,10 +36,8 @@ export interface WindowRewriteGraph {
  readonly movedClauses:readonly ["from","where","groupBy","having"];readonly retainedClauses:readonly ["orderBy","limit","offset"];
  readonly multipleWindowPartitions:boolean;readonly frameExecution:"unsupported";
 }
-const aggregateNames=new Set(["avg","count","group_concat","max","min","sum","total","string_agg","json_group_array","jsonb_group_array","json_group_object","jsonb_group_object","median","percentile","percentile_cont","percentile_disc"]);
 function leaves(node:LemonValue<SqlToken>):SqlToken[]{return node.kind==="terminal"?(node.value?[node.value]:[]):node.children.flatMap(leaves)}
 function expression(node:Reduction,alias?:string):ExprNode{return Object.freeze({kind:"tokens",tokens:Object.freeze(leaves(node)),reduction:node,...(alias===undefined?{}:{alias})})}
-function functionName(node:Reduction):string|null{if(!node.signature.startsWith("expr ::= ID|INDEXED|JOIN_KW LP"))return null;const token=node.children.find(child=>child.kind==="terminal")?.value;return token?sqliteAsciiFold(token.text):null}
 function integerSortKey(value:ExprNode):boolean{
  const unwrap=(node:LemonValue<SqlToken>):LemonValue<SqlToken>=>{if(node.kind!=="reduction")return node;if(node.signature.startsWith("expr ::= LP expr RP")||node.signature.startsWith("expr ::= expr COLLATE")||node.signature==="expr ::= term"){const child=node.children.find(item=>item.kind==="reduction"&&(item.signature.startsWith("expr ::=")||item.signature.startsWith("term ::=")));return child?unwrap(child):node;}return node;};
  const node=value.reduction?unwrap(value.reduction):undefined;return !!node&&node.kind==="reduction"&&node.signature==="term ::= INTEGER";
@@ -66,7 +63,7 @@ function sameOrderTerm(parent:OrderTermNode,producer:WindowRewriteSortTerm,resol
  // expr.c:sqlite3ExprListCompare compares sort flags before sqlite3ExprCompare.
  // The generated sort is a deep copy, so parser-node identity is unavailable.
  return parent.descending===producer.descending&&parent.nulls===producer.nulls&&
-  expressionStructurallyEqual(parent.expr,producer.expression,resolved.source.from.items,false);
+  expressionStructurallyEqual(parent.expr,producer.copiedIntegerToNull?producer.expression:producer.sourceExpression,resolved.source.from.items,false,resolved.columnUses);
 }
 function windowArguments(owner:ExprNode):readonly ExprNode[]{
  const call=owner.reduction;
@@ -90,24 +87,23 @@ function liftExpressions(owners:readonly ExprNode[],select:ResolvedSelect,main:R
  const output:WindowLiftedExpression[]=[], repairs:WindowAggregateDepthRepair[]=[], outerCursors=new Set(select.sources.map(source=>source.cursorId));
  const uses=new Map<Reduction,{readonly cursorId:number;readonly selectDepth:number}>();
  const collectUses=(resolved:ResolvedSelect):void=>{for(const use of resolved.columnUses)uses.set(use.expression,{cursorId:use.source.cursorId,selectDepth:use.selectDepth});resolved.nested.forEach(collectUses);};
+ const aggregates=new Map<Reduction,number>();
+ const collectAggregates=(resolved:ResolvedSelect):void=>{for(const [node,depth] of resolved.aggregateUses??[])aggregates.set(node,depth);resolved.nested.forEach(collectAggregates);};
+ collectAggregates(select);
  collectUses(select);
  const append=(node:Reduction,kind:WindowLiftedExpression["kind"],depth:number,correlated:boolean,aggDepth:number|null)=>{const expr=expression(node);output.push(Object.freeze({expression:expr,kind,bufferColumn:output.length,selectDepth:depth,aggregateDepthBefore:aggDepth,aggregateDepthAfter:aggDepth===null?null:aggDepth+1,correlatedFromScalarSubquery:correlated}));};
  const walk=(node:LemonValue<SqlToken>,depth:number,owner:ExprNode):void=>{
   if(node.kind!=="reduction")return;
   const nested=node.signature==="expr ::= LP select RP"||node.signature==="expr ::= EXISTS LP select RP"||node.signature==="expr ::= expr in_op LP select RP";
   if(nested){const selected=node.children.find(child=>child.kind==="reduction"&&child.signature.startsWith("select ::="));const semantic=selected?.kind==="reduction"?selected.semantic as SelectNode|undefined:undefined;if(semantic){for(const item of [...semantic.result,...semantic.orderBy.map(term=>term.expr),...(semantic.where?[semantic.where]:[])])if(item.reduction)walk(item.reduction,depth+1,item);}return;}
-  const name=functionName(node);
   const isWindow=node.children.some(child=>child.kind==="reduction"&&child.signature.startsWith("filter_over ::=")&&child.children.some(part=>part.kind==="reduction"&&part.signature.startsWith("over_clause ::=")));
-  if(isWindow){if(!select.windows.some(window=>window.owner===owner&&window.compatibleGroup===main.compatibleGroup))append(node,"window",depth,false,null);return;}
-  if(name&&aggregateNames.has(name)){
-   if(depth===0)append(node,"aggregate",depth,false,0);
+  if(isWindow){if(!select.windows.some(window=>window.owner.reduction===node&&window.compatibleGroup===main.compatibleGroup))append(node,"window",depth,false,null);return;}
+  if(aggregates.has(node)){
+   if(depth===0)append(node,"aggregate",depth,false,aggregates.get(node)!);
    else {
-    // window.c:sqlite3WindowExtraAggFuncDepth increments only aggregates whose
-    // resolver op2 reaches across the SELECT depth introduced by rewrite. A
-    // correlated column owned by the original SrcList is the immutable
-    // resolver evidence for that ownership; local nested aggregates are left.
-    const crossing=(value:LemonValue<SqlToken>):number=>{if(value.kind!=="reduction")return 0;const use=uses.get(value);return use&&outerCursors.has(use.cursorId)?use.selectDepth:Math.max(0,...value.children.map(crossing));};
-    const aggregateDepth=crossing(node);
+    // Resolved TK_AGG_FUNCTION.op2 already owns lexical aggregate depth;
+    // rewrite adds one only when that owner crosses the introduced SELECT.
+    const aggregateDepth=aggregates.get(node)!;
     if(aggregateDepth>=depth)repairs.push(Object.freeze({expression:expression(node),selectDepth:depth,aggregateDepthBefore:aggregateDepth,aggregateDepthAfter:aggregateDepth+1}));
    }
    return;
@@ -144,7 +140,7 @@ export function sqlite3WindowRewrite(resolved:ResolvedSelect,allocation?:{regist
  const groupEntries=[...groups.entries()];
  for(const [groupIndex,[compatibleGroup,windows]] of groupEntries.entries()){const main=windows[0]!;
   const orderFlags=main.orderTerms;const producerOrderBy=Object.freeze([...main.partitionBy.map(value=>{const copiedIntegerToNull=integerSortKey(value);return Object.freeze({expression:copySortExpression(value,copiedIntegerToNull),sourceExpression:value,binding:resolvedBinding(value,uses),source:"partition" as const,copiedIntegerToNull,descending:false,nulls:null});}),...main.orderBy.map((value,index)=>{const copiedIntegerToNull=integerSortKey(value),flags=orderFlags[index]??{descending:false,nulls:null};return Object.freeze({expression:copySortExpression(value,copiedIntegerToNull),sourceExpression:value,binding:resolvedBinding(value,uses),source:"order" as const,copiedIntegerToNull,...flags});})]);
-  if(layers.length===0&&parentOrder.length<=producerOrderBy.length&&parentOrder.every((term,index)=>sameOrderTerm(term,producerOrderBy[index]!,resolved))){parentOrder=Object.freeze([]);prefixElided=true;}
+  if(groupEntries.length===1&&layers.length===0&&parentOrder.length<=producerOrderBy.length&&parentOrder.every((term,index)=>sameOrderTerm(term,producerOrderBy[index]!,resolved))){parentOrder=Object.freeze([]);prefixElided=true;}
   const terminalRewrite=liftExpressions([...resolved.result.map(result=>result.expression),...parentOrder.map(term=>{const index=resolved.orderResultColumns[resolved.source.orderBy.indexOf(term)];return index!==null&&index!==undefined?resolved.result[index]!.expression:term.expr;}),...groupEntries.slice(groupIndex+1).flatMap(([,pending])=>pending.flatMap(window=>[...window.partitionBy,...window.orderBy,...windowArguments(window.owner)]))],resolved,main),lifted=terminalRewrite.lifted,buffer:ExprNode[]=lifted.map(item=>item.expression),bufferBindings:(WindowExpressionBinding|null)[]=buffer.map(value=>resolvedBinding(value,uses));
   for(const value of [...main.partitionBy,...main.orderBy]){buffer.push(value);bufferBindings.push(resolvedBinding(value,uses));}
   const functions=windows.map(window=>{const argumentColumn=buffer.length;for(const value of windowArguments(window.owner)){buffer.push(value);bufferBindings.push(resolvedBinding(value,uses));}const filterReduction=window.filter?.reduction;const filterExpr=filterReduction?.kind==='reduction'?filterReduction.children.find((child):child is Reduction=>child.kind==='reduction'&&child.signature.startsWith('expr ::=')):undefined;const filterCarrier=filterExpr?resolvedExpressionCarrier(resolved,filterExpr):null;const filterValue=filterExpr?expression(filterExpr):null;const filterColumn=filterValue?(buffer.push(filterValue),bufferBindings.push(resolvedBinding(filterValue,uses)),buffer.length-1):null;return Object.freeze({window,argumentColumn,filterColumn,filterCarrier,regAccum:++nextRegister,regResult:++nextRegister});});

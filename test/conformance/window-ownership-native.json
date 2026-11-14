@@ -1,0 +1,1150 @@
+[
+  {
+    "sql": "SELECT a.a,b.a,row_number() OVER (ORDER BY a.a),row_number() OVER (ORDER BY b.a) FROM t1 a,t1 b WHERE a.a+b.a=8 ORDER BY a.a",
+    "metadata": [
+      {
+        "name": "a",
+        "declaredType": "INTEGER",
+        "database": "main",
+        "table": "t1",
+        "origin": "a"
+      },
+      {
+        "name": "a",
+        "declaredType": "INTEGER",
+        "database": "main",
+        "table": "t1",
+        "origin": "a"
+      },
+      {
+        "name": "row_number() OVER (ORDER BY a.a)",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      },
+      {
+        "name": "row_number() OVER (ORDER BY b.a)",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        {
+          "type": "integer",
+          "value": "1"
+        },
+        {
+          "type": "integer",
+          "value": "7"
+        },
+        {
+          "type": "integer",
+          "value": "1"
+        },
+        {
+          "type": "integer",
+          "value": "4"
+        }
+      ],
+      [
+        {
+          "type": "integer",
+          "value": "3"
+        },
+        {
+          "type": "integer",
+          "value": "5"
+        },
+        {
+          "type": "integer",
+          "value": "2"
+        },
+        {
+          "type": "integer",
+          "value": "3"
+        }
+      ],
+      [
+        {
+          "type": "integer",
+          "value": "5"
+        },
+        {
+          "type": "integer",
+          "value": "3"
+        },
+        {
+          "type": "integer",
+          "value": "3"
+        },
+        {
+          "type": "integer",
+          "value": "2"
+        }
+      ],
+      [
+        {
+          "type": "integer",
+          "value": "7"
+        },
+        {
+          "type": "integer",
+          "value": "1"
+        },
+        {
+          "type": "integer",
+          "value": "4"
+        },
+        {
+          "type": "integer",
+          "value": "1"
+        }
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT a.a,b.a,sum(a.a) OVER (ORDER BY a.a),sum(a.a) OVER (ORDER BY b.a) FROM t1 a,t1 b WHERE a.a+b.a=8 ORDER BY a.a",
+    "metadata": [
+      {
+        "name": "a",
+        "declaredType": "INTEGER",
+        "database": "main",
+        "table": "t1",
+        "origin": "a"
+      },
+      {
+        "name": "a",
+        "declaredType": "INTEGER",
+        "database": "main",
+        "table": "t1",
+        "origin": "a"
+      },
+      {
+        "name": "sum(a.a) OVER (ORDER BY a.a)",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      },
+      {
+        "name": "sum(a.a) OVER (ORDER BY b.a)",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        {
+          "type": "integer",
+          "value": "1"
+        },
+        {
+          "type": "integer",
+          "value": "7"
+        },
+        {
+          "type": "integer",
+          "value": "1"
+        },
+        {
+          "type": "integer",
+          "value": "16"
+        }
+      ],
+      [
+        {
+          "type": "integer",
+          "value": "3"
+        },
+        {
+          "type": "integer",
+          "value": "5"
+        },
+        {
+          "type": "integer",
+          "value": "4"
+        },
+        {
+          "type": "integer",
+          "value": "15"
+        }
+      ],
+      [
+        {
+          "type": "integer",
+          "value": "5"
+        },
+        {
+          "type": "integer",
+          "value": "3"
+        },
+        {
+          "type": "integer",
+          "value": "9"
+        },
+        {
+          "type": "integer",
+          "value": "12"
+        }
+      ],
+      [
+        {
+          "type": "integer",
+          "value": "7"
+        },
+        {
+          "type": "integer",
+          "value": "1"
+        },
+        {
+          "type": "integer",
+          "value": "16"
+        },
+        {
+          "type": "integer",
+          "value": "7"
+        }
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT a.a,b.a,row_number() OVER (ORDER BY a.a) FROM t1 a,t1 b WHERE a.a+b.a=8 ORDER BY b.a",
+    "metadata": [
+      {
+        "name": "a",
+        "declaredType": "INTEGER",
+        "database": "main",
+        "table": "t1",
+        "origin": "a"
+      },
+      {
+        "name": "a",
+        "declaredType": "INTEGER",
+        "database": "main",
+        "table": "t1",
+        "origin": "a"
+      },
+      {
+        "name": "row_number() OVER (ORDER BY a.a)",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        {
+          "type": "integer",
+          "value": "7"
+        },
+        {
+          "type": "integer",
+          "value": "1"
+        },
+        {
+          "type": "integer",
+          "value": "4"
+        }
+      ],
+      [
+        {
+          "type": "integer",
+          "value": "5"
+        },
+        {
+          "type": "integer",
+          "value": "3"
+        },
+        {
+          "type": "integer",
+          "value": "3"
+        }
+      ],
+      [
+        {
+          "type": "integer",
+          "value": "3"
+        },
+        {
+          "type": "integer",
+          "value": "5"
+        },
+        {
+          "type": "integer",
+          "value": "2"
+        }
+      ],
+      [
+        {
+          "type": "integer",
+          "value": "1"
+        },
+        {
+          "type": "integer",
+          "value": "7"
+        },
+        {
+          "type": "integer",
+          "value": "1"
+        }
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT a.a,b.a,sum(a.a) OVER (PARTITION BY a.a),sum(a.a) OVER (PARTITION BY b.a) FROM t1 a,t1 b WHERE a.a<=3 AND b.a<=3 ORDER BY a.a,b.a",
+    "metadata": [
+      {
+        "name": "a",
+        "declaredType": "INTEGER",
+        "database": "main",
+        "table": "t1",
+        "origin": "a"
+      },
+      {
+        "name": "a",
+        "declaredType": "INTEGER",
+        "database": "main",
+        "table": "t1",
+        "origin": "a"
+      },
+      {
+        "name": "sum(a.a) OVER (PARTITION BY a.a)",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      },
+      {
+        "name": "sum(a.a) OVER (PARTITION BY b.a)",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        {
+          "type": "integer",
+          "value": "1"
+        },
+        {
+          "type": "integer",
+          "value": "1"
+        },
+        {
+          "type": "integer",
+          "value": "2"
+        },
+        {
+          "type": "integer",
+          "value": "4"
+        }
+      ],
+      [
+        {
+          "type": "integer",
+          "value": "1"
+        },
+        {
+          "type": "integer",
+          "value": "3"
+        },
+        {
+          "type": "integer",
+          "value": "2"
+        },
+        {
+          "type": "integer",
+          "value": "4"
+        }
+      ],
+      [
+        {
+          "type": "integer",
+          "value": "3"
+        },
+        {
+          "type": "integer",
+          "value": "1"
+        },
+        {
+          "type": "integer",
+          "value": "6"
+        },
+        {
+          "type": "integer",
+          "value": "4"
+        }
+      ],
+      [
+        {
+          "type": "integer",
+          "value": "3"
+        },
+        {
+          "type": "integer",
+          "value": "3"
+        },
+        {
+          "type": "integer",
+          "value": "6"
+        },
+        {
+          "type": "integer",
+          "value": "4"
+        }
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT a.a,b.a,row_number() OVER (ORDER BY a.a),row_number() OVER (ORDER BY a.a) FROM t1 a,t1 b WHERE a.a+b.a=8 ORDER BY a.a",
+    "metadata": [
+      {
+        "name": "a",
+        "declaredType": "INTEGER",
+        "database": "main",
+        "table": "t1",
+        "origin": "a"
+      },
+      {
+        "name": "a",
+        "declaredType": "INTEGER",
+        "database": "main",
+        "table": "t1",
+        "origin": "a"
+      },
+      {
+        "name": "row_number() OVER (ORDER BY a.a)",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      },
+      {
+        "name": "row_number() OVER (ORDER BY a.a)",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        {
+          "type": "integer",
+          "value": "1"
+        },
+        {
+          "type": "integer",
+          "value": "7"
+        },
+        {
+          "type": "integer",
+          "value": "1"
+        },
+        {
+          "type": "integer",
+          "value": "1"
+        }
+      ],
+      [
+        {
+          "type": "integer",
+          "value": "3"
+        },
+        {
+          "type": "integer",
+          "value": "5"
+        },
+        {
+          "type": "integer",
+          "value": "2"
+        },
+        {
+          "type": "integer",
+          "value": "2"
+        }
+      ],
+      [
+        {
+          "type": "integer",
+          "value": "5"
+        },
+        {
+          "type": "integer",
+          "value": "3"
+        },
+        {
+          "type": "integer",
+          "value": "3"
+        },
+        {
+          "type": "integer",
+          "value": "3"
+        }
+      ],
+      [
+        {
+          "type": "integer",
+          "value": "7"
+        },
+        {
+          "type": "integer",
+          "value": "1"
+        },
+        {
+          "type": "integer",
+          "value": "4"
+        },
+        {
+          "type": "integer",
+          "value": "4"
+        }
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT min(2,3),row_number() OVER ()",
+    "metadata": [
+      {
+        "name": "min(2,3)",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      },
+      {
+        "name": "row_number() OVER ()",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        {
+          "type": "integer",
+          "value": "2"
+        },
+        {
+          "type": "integer",
+          "value": "1"
+        }
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT EXISTS(SELECT row_number() OVER ())",
+    "metadata": [
+      {
+        "name": "EXISTS(SELECT row_number() OVER ())",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        {
+          "type": "integer",
+          "value": "1"
+        }
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT (SELECT row_number() OVER ())",
+    "metadata": [
+      {
+        "name": "(SELECT row_number() OVER ())",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        {
+          "type": "integer",
+          "value": "1"
+        }
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT 1 IN (SELECT row_number() OVER ())",
+    "metadata": [
+      {
+        "name": "1 IN (SELECT row_number() OVER ())",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        {
+          "type": "integer",
+          "value": "1"
+        }
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT CASE WHEN 0 THEN (SELECT row_number() OVER ()) ELSE 7 END",
+    "metadata": [
+      {
+        "name": "CASE WHEN 0 THEN (SELECT row_number() OVER ()) ELSE 7 END",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        {
+          "type": "integer",
+          "value": "7"
+        }
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT (SELECT row_number() OVER (ORDER BY a) FROM t1 ORDER BY a DESC LIMIT 1)",
+    "metadata": [
+      {
+        "name": "(SELECT row_number() OVER (ORDER BY a) FROM t1 ORDER BY a DESC LIMIT 1)",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        {
+          "type": "integer",
+          "value": "4"
+        }
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT EXISTS(SELECT row_number() OVER () FROM t1 LIMIT 0)",
+    "metadata": [
+      {
+        "name": "EXISTS(SELECT row_number() OVER () FROM t1 LIMIT 0)",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        {
+          "type": "integer",
+          "value": "0"
+        }
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT a FROM t1 WHERE a IN (SELECT row_number() OVER () FROM t1) ORDER BY a",
+    "metadata": [
+      {
+        "name": "a",
+        "declaredType": "INTEGER",
+        "database": "main",
+        "table": "t1",
+        "origin": "a"
+      }
+    ],
+    "rows": [
+      [
+        {
+          "type": "integer",
+          "value": "1"
+        }
+      ],
+      [
+        {
+          "type": "integer",
+          "value": "3"
+        }
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT a,(SELECT row_number() OVER (ORDER BY b.a) FROM t1 b WHERE b.a=t1.a) FROM t1 ORDER BY a",
+    "metadata": [
+      {
+        "name": "a",
+        "declaredType": "INTEGER",
+        "database": "main",
+        "table": "t1",
+        "origin": "a"
+      },
+      {
+        "name": "(SELECT row_number() OVER (ORDER BY b.a) FROM t1 b WHERE b.a=t1.a)",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        {
+          "type": "integer",
+          "value": "1"
+        },
+        {
+          "type": "integer",
+          "value": "1"
+        }
+      ],
+      [
+        {
+          "type": "integer",
+          "value": "3"
+        },
+        {
+          "type": "integer",
+          "value": "1"
+        }
+      ],
+      [
+        {
+          "type": "integer",
+          "value": "5"
+        },
+        {
+          "type": "integer",
+          "value": "1"
+        }
+      ],
+      [
+        {
+          "type": "integer",
+          "value": "7"
+        },
+        {
+          "type": "integer",
+          "value": "1"
+        }
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT a,a IN (SELECT row_number() OVER () FROM t1 b WHERE b.a=t1.a) FROM t1 ORDER BY a",
+    "metadata": [
+      {
+        "name": "a",
+        "declaredType": "INTEGER",
+        "database": "main",
+        "table": "t1",
+        "origin": "a"
+      },
+      {
+        "name": "a IN (SELECT row_number() OVER () FROM t1 b WHERE b.a=t1.a)",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        {
+          "type": "integer",
+          "value": "1"
+        },
+        {
+          "type": "integer",
+          "value": "1"
+        }
+      ],
+      [
+        {
+          "type": "integer",
+          "value": "3"
+        },
+        {
+          "type": "integer",
+          "value": "0"
+        }
+      ],
+      [
+        {
+          "type": "integer",
+          "value": "5"
+        },
+        {
+          "type": "integer",
+          "value": "0"
+        }
+      ],
+      [
+        {
+          "type": "integer",
+          "value": "7"
+        },
+        {
+          "type": "integer",
+          "value": "0"
+        }
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT a FROM t1 WHERE (SELECT row_number() OVER () FROM t1 b WHERE b.a=t1.a)=1 ORDER BY a",
+    "metadata": [
+      {
+        "name": "a",
+        "declaredType": "INTEGER",
+        "database": "main",
+        "table": "t1",
+        "origin": "a"
+      }
+    ],
+    "rows": [
+      [
+        {
+          "type": "integer",
+          "value": "1"
+        }
+      ],
+      [
+        {
+          "type": "integer",
+          "value": "3"
+        }
+      ],
+      [
+        {
+          "type": "integer",
+          "value": "5"
+        }
+      ],
+      [
+        {
+          "type": "integer",
+          "value": "7"
+        }
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT a,EXISTS(SELECT row_number() OVER () FROM t1 b WHERE b.a<t1.a) FROM t1 ORDER BY a",
+    "metadata": [
+      {
+        "name": "a",
+        "declaredType": "INTEGER",
+        "database": "main",
+        "table": "t1",
+        "origin": "a"
+      },
+      {
+        "name": "EXISTS(SELECT row_number() OVER () FROM t1 b WHERE b.a<t1.a)",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        {
+          "type": "integer",
+          "value": "1"
+        },
+        {
+          "type": "integer",
+          "value": "0"
+        }
+      ],
+      [
+        {
+          "type": "integer",
+          "value": "3"
+        },
+        {
+          "type": "integer",
+          "value": "1"
+        }
+      ],
+      [
+        {
+          "type": "integer",
+          "value": "5"
+        },
+        {
+          "type": "integer",
+          "value": "1"
+        }
+      ],
+      [
+        {
+          "type": "integer",
+          "value": "7"
+        },
+        {
+          "type": "integer",
+          "value": "1"
+        }
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT a FROM t1 WHERE EXISTS(SELECT row_number() OVER () FROM t1 b WHERE b.a<t1.a) ORDER BY a",
+    "metadata": [
+      {
+        "name": "a",
+        "declaredType": "INTEGER",
+        "database": "main",
+        "table": "t1",
+        "origin": "a"
+      }
+    ],
+    "rows": [
+      [
+        {
+          "type": "integer",
+          "value": "3"
+        }
+      ],
+      [
+        {
+          "type": "integer",
+          "value": "5"
+        }
+      ],
+      [
+        {
+          "type": "integer",
+          "value": "7"
+        }
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT a,(SELECT row_number() OVER (ORDER BY b.a) FROM t1 b WHERE b.a<t1.a ORDER BY b.a DESC LIMIT 1) FROM t1 ORDER BY a",
+    "metadata": [
+      {
+        "name": "a",
+        "declaredType": "INTEGER",
+        "database": "main",
+        "table": "t1",
+        "origin": "a"
+      },
+      {
+        "name": "(SELECT row_number() OVER (ORDER BY b.a) FROM t1 b WHERE b.a<t1.a ORDER BY b.a DESC LIMIT 1)",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        {
+          "type": "integer",
+          "value": "1"
+        },
+        {
+          "type": "null",
+          "value": null
+        }
+      ],
+      [
+        {
+          "type": "integer",
+          "value": "3"
+        },
+        {
+          "type": "integer",
+          "value": "1"
+        }
+      ],
+      [
+        {
+          "type": "integer",
+          "value": "5"
+        },
+        {
+          "type": "integer",
+          "value": "2"
+        }
+      ],
+      [
+        {
+          "type": "integer",
+          "value": "7"
+        },
+        {
+          "type": "integer",
+          "value": "3"
+        }
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT a,CASE WHEN a>0 THEN 7 ELSE (SELECT sum(abs(-9223372036854775808)) OVER () FROM t1) END FROM t1 ORDER BY a",
+    "metadata": [
+      {
+        "name": "a",
+        "declaredType": "INTEGER",
+        "database": "main",
+        "table": "t1",
+        "origin": "a"
+      },
+      {
+        "name": "CASE WHEN a>0 THEN 7 ELSE (SELECT sum(abs(-9223372036854775808)) OVER () FROM t1) END",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        {
+          "type": "integer",
+          "value": "1"
+        },
+        {
+          "type": "integer",
+          "value": "7"
+        }
+      ],
+      [
+        {
+          "type": "integer",
+          "value": "3"
+        },
+        {
+          "type": "integer",
+          "value": "7"
+        }
+      ],
+      [
+        {
+          "type": "integer",
+          "value": "5"
+        },
+        {
+          "type": "integer",
+          "value": "7"
+        }
+      ],
+      [
+        {
+          "type": "integer",
+          "value": "7"
+        },
+        {
+          "type": "integer",
+          "value": "7"
+        }
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT a,(SELECT row_number() OVER () FROM t1 b WHERE b.a=t1.a LIMIT 0),EXISTS(SELECT row_number() OVER () FROM t1 b WHERE b.a=t1.a LIMIT 0) FROM t1 ORDER BY a",
+    "metadata": [
+      {
+        "name": "a",
+        "declaredType": "INTEGER",
+        "database": "main",
+        "table": "t1",
+        "origin": "a"
+      },
+      {
+        "name": "(SELECT row_number() OVER () FROM t1 b WHERE b.a=t1.a LIMIT 0)",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      },
+      {
+        "name": "EXISTS(SELECT row_number() OVER () FROM t1 b WHERE b.a=t1.a LIMIT 0)",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        {
+          "type": "integer",
+          "value": "1"
+        },
+        {
+          "type": "null",
+          "value": null
+        },
+        {
+          "type": "integer",
+          "value": "0"
+        }
+      ],
+      [
+        {
+          "type": "integer",
+          "value": "3"
+        },
+        {
+          "type": "null",
+          "value": null
+        },
+        {
+          "type": "integer",
+          "value": "0"
+        }
+      ],
+      [
+        {
+          "type": "integer",
+          "value": "5"
+        },
+        {
+          "type": "null",
+          "value": null
+        },
+        {
+          "type": "integer",
+          "value": "0"
+        }
+      ],
+      [
+        {
+          "type": "integer",
+          "value": "7"
+        },
+        {
+          "type": "null",
+          "value": null
+        },
+        {
+          "type": "integer",
+          "value": "0"
+        }
+      ]
+    ]
+  }
+]

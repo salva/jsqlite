@@ -149,6 +149,13 @@ class OpenConnection implements Connection, StorageOwnerCarrier {
       // for the entire construction interval; no cross-clock subtraction.
       const prepareNow=typeof globalThis.performance?.now==="function"?()=>globalThis.performance.now():()=>Date.now();
       const prepareStarted=prepareNow();
+      const timeoutMs=finiteNonnegative(options?.timeoutMs,"timeoutMs");
+      const signal=options?.signal;
+      const checkControl=()=>{
+        if(signal?.aborted)failure("cancelled","statement construction was cancelled",{cause:signal.reason});
+        if(timeoutMs!==undefined&&prepareNow()-prepareStarted>=timeoutMs)failure("timeout","statement construction deadline exceeded");
+      };
+      checkControl();
       const operationWork = finiteLimit(options?.maxWorkUnits, "maxWorkUnits", this.#limits.maxWorkUnits);
       // Connection maxWorkUnits is the statement execution budget. Keep parse
       // admission independently bounded when that execution budget is tiny;
@@ -160,6 +167,7 @@ class OpenConnection implements Connection, StorageOwnerCarrier {
         ...this.#limits,
         maxWorkUnits: parserWork,
       });
+      checkControl();
       if (parsed.statement === null) {
         return { statement: null, tailOffset: parsed.tailOffset, tail: sql.slice(parsed.tailCodeUnit) };
       }
@@ -177,15 +185,13 @@ class OpenConnection implements Connection, StorageOwnerCarrier {
       // or publish a Program.
       let schemaWork=0;
       const schema = (parsed.statement.kind==="select"&&!selectGraphNeedsSchema(parsed.statement)||parsed.statement.kind==="pragma"&&!pragmaNeedsSchema(parsed.statement))?sourceFreeSchemaGraph(this):loadSchemaGraph(this,{check:(_phase,units)=>{
-        if(options?.signal?.aborted)failure("cancelled","statement construction was cancelled",{cause:options.signal.reason});
-        if(options?.timeoutMs!==undefined&&prepareNow()-prepareStarted>=options.timeoutMs)failure("timeout","statement construction deadline exceeded");
+        checkControl();
         schemaWork+=units;if(schemaWork>parserWork)failure("limit","schema construction work exceeded");
       }});
       const recursiveEncoding = this.#source!.encoding === 1 ? "utf-8" : this.#source!.encoding === 2 ? "utf-16le" : "utf-16be";
       let constructionWork=0;
       const checkConstruction=()=>{
-        if(options?.signal?.aborted)failure("cancelled","statement construction was cancelled",{cause:options.signal.reason});
-        if(options?.timeoutMs!==undefined&&prepareNow()-prepareStarted>=options.timeoutMs)failure("timeout","statement construction deadline exceeded");
+        checkControl();
         if(++constructionWork>parserWork)failure("limit","statement construction work limit exceeded");
       };
       let program:Program;
@@ -214,11 +220,7 @@ class OpenConnection implements Connection, StorageOwnerCarrier {
           selected, schema, btreeFromConnection(this, this.#btreeLimits), recursiveEncoding,
           this.#maxRows, this.#limits.maxWorkUnits, this.#limits.maxResultBytes,
           this.#limits.privateStateLimits, recursiveOwner !== null,
-          () => {
-            if(options?.signal?.aborted)failure("cancelled","statement construction was cancelled",{cause:options.signal.reason});
-            if(options?.timeoutMs!==undefined&&prepareNow()-prepareStarted>=options.timeoutMs)failure("timeout","statement construction deadline exceeded");
-            if(++constructionWork>parserWork)failure("limit","statement construction work limit exceeded");
-          },
+          checkConstruction,
         );
         recompile = (bindings,check) => {
           // prepare.c:sqlite3Reprepare: saved SQL is parsed again, with the old
@@ -233,6 +235,9 @@ class OpenConnection implements Connection, StorageOwnerCarrier {
           return this.#dateTimeEnvironment?{...replacement,dateTimeEnvironment:this.#dateTimeEnvironment}:replacement;
         };
       }
+      // prepare.c publishes ppStmt only after successful construction. Control
+      // failure here owns no public handle or connection registration.
+      checkControl();
       let statement!: VdbeStatement;
       const executionProgram=this.#dateTimeEnvironment?{...program,dateTimeEnvironment:this.#dateTimeEnvironment}:program;
       statement = new VdbeStatement(executionProgram,
@@ -250,6 +255,8 @@ class OpenConnection implements Connection, StorageOwnerCarrier {
           if (source !== null) this.#finishClose(source);
         }
       }, recompile);
+      try { checkControl(); }
+      catch (error) { try { statement.finalize(); } finally { throw error; } }
       this.#statements.add(statement);
       return { statement, tailOffset: parsed.tailOffset, tail: sql.slice(parsed.tailCodeUnit) };
     } catch (error) {
@@ -289,14 +296,9 @@ function validateFile(bytes: Uint8Array, maxFileBytes: number): ImmutableStorage
   }
 }
 
-function mapAcquisitionError(error: unknown, timedOut: boolean, signal?: AbortSignal): never {
-  if (error instanceof JSQLiteError) throw error;
-  if (signal?.aborted) failure("cancelled", "database acquisition was cancelled", { cause: error });
-  if (timedOut) failure("timeout", "database acquisition timed out", { cause: error });
-  failure("transport", "database acquisition failed", { cause: error });
-}
-
 export async function open(source: string | URL | Request, options: OpenOptions = {}): Promise<Connection> {
+  const now = typeof globalThis.performance?.now === "function" ? () => globalThis.performance.now() : () => Date.now();
+  const started = now();
   const timeoutMs = finiteNonnegative(options.timeoutMs, "timeoutMs");
   const maxFileBytes = finiteNonnegative(options.limits?.maxFileBytes, "limits.maxFileBytes") ?? 64 * 1024 * 1024;
   if (!Number.isSafeInteger(maxFileBytes)) failure("misuse", "limits.maxFileBytes must be a safe integer");
@@ -315,12 +317,31 @@ export async function open(source: string | URL | Request, options: OpenOptions 
   if (options.signal?.aborted) failure("cancelled", "database acquisition was cancelled", { cause: options.signal.reason });
 
   const controller = new AbortController();
-  let timedOut = false;
-  const abort = () => controller.abort(options.signal?.reason);
+  // First observed control failure is stable, including across cleanup awaits.
+  let controlError: JSQLiteError | undefined;
+  const observeControl = () => {
+    if (controlError === undefined) {
+      if (options.signal?.aborted) controlError = new JSQLiteError("cancelled", "database acquisition was cancelled", { cause: options.signal.reason });
+      else if (timeoutMs !== undefined && now() - started >= timeoutMs) controlError = new JSQLiteError("timeout", "database acquisition timed out");
+    }
+    if (controlError !== undefined) controller.abort();
+    return controlError;
+  };
+  const checkpoint = () => { const error = observeControl(); if (error !== undefined) throw error; };
+  const abort = () => { observeControl(); };
   options.signal?.addEventListener("abort", abort, { once: true });
-  const timer = timeoutMs === undefined ? undefined : setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs);
+  // Avoid host timer overflow for durations above signed int32 milliseconds.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const armTimer = () => {
+    if (timeoutMs === undefined || observeControl() !== undefined) return;
+    timer = setTimeout(armTimer, Math.min(0x7fffffff, Math.max(1, timeoutMs - (now() - started))));
+  };
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  let response: Response | undefined;
+  let storage: ImmutableStorage | undefined;
   try {
+    checkpoint();
+    armTimer();
     const suppliedInit = options.fetchOptions as RequestInit | undefined;
     // Runtime callers may still supply signal despite the Omit type; it is intentionally ignored.
     const { signal: _ignored, ...explicitInit } = suppliedInit ?? {};
@@ -328,12 +349,18 @@ export async function open(source: string | URL | Request, options: OpenOptions 
       ? { ...explicitInit, signal: controller.signal }
       : { credentials: "omit", cache: "default", redirect: "follow", ...explicitInit, signal: controller.signal };
     const request = new Request(source, init);
-    const response = await fetch(request);
+    checkpoint();
+    response = await fetch(request);
+    checkpoint();
     if (!response.ok) failure("transport", `HTTP ${response.status} while acquiring database`);
     if (response.type === "opaque" || response.body === null) failure("transport", "Fetch response has no readable body");
     const lengthText = response.headers.get("content-length");
     let declaredLength: number | undefined;
-    if (lengthText !== null && /^\d+$/.test(lengthText)) {
+    // Fetch decodes the representation; Content-Length counts encoded bytes.
+    // CORS may hide Content-Encoding, so let Fetch enforce wire framing there.
+    const encoding = response.headers.get("content-encoding");
+    const comparableLength = response.type !== "cors" && (encoding === null || encoding.trim().toLowerCase() === "identity");
+    if (comparableLength && lengthText !== null && /^\d+$/.test(lengthText)) {
       declaredLength = Number(lengthText);
       if (!Number.isSafeInteger(declaredLength)) failure("transport", "invalid Content-Length");
       if (declaredLength > maxFileBytes) failure("limit", "database exceeds maxFileBytes");
@@ -342,7 +369,9 @@ export async function open(source: string | URL | Request, options: OpenOptions 
     const chunks: Uint8Array[] = [];
     let total = 0;
     while (true) {
+      checkpoint();
       const result = await reader.read();
+      checkpoint();
       if (result.done) break;
       if (result.value.byteLength > maxFileBytes - total) failure("limit", "database exceeds maxFileBytes");
       chunks.push(result.value); total += result.value.byteLength;
@@ -350,13 +379,22 @@ export async function open(source: string | URL | Request, options: OpenOptions 
     if (declaredLength !== undefined && total !== declaredLength) failure("transport", "response body ended before Content-Length");
     const bytes = new Uint8Array(total);
     let offset = 0;
-    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+    for (const chunk of chunks) { checkpoint(); bytes.set(chunk, offset); offset += chunk.byteLength; }
     const internalOptions=options as OpenOptions&{readonly [dateTimeEnvironmentOption]?:DateTimeEnvironment};
-    return new OpenConnection(validateFile(bytes, maxFileBytes), parserLimits, finiteLimit(options.limits?.maxRows, "limits.maxRows", 1_000_000), { maxBtreeDepth: finiteLimit(options.limits?.maxBtreeDepth, "limits.maxBtreeDepth", 64), maxOverflowPages: finiteLimit(options.limits?.maxOverflowPages, "limits.maxOverflowPages", 1_000_000) },internalOptions[dateTimeEnvironmentOption]);
+    checkpoint();
+    storage = validateFile(bytes, maxFileBytes);
+    const connection = new OpenConnection(storage, parserLimits, finiteLimit(options.limits?.maxRows, "limits.maxRows", 1_000_000), { maxBtreeDepth: finiteLimit(options.limits?.maxBtreeDepth, "limits.maxBtreeDepth", 64), maxOverflowPages: finiteLimit(options.limits?.maxOverflowPages, "limits.maxOverflowPages", 1_000_000) },internalOptions[dateTimeEnvironmentOption]);
+    checkpoint();
+    storage = undefined; // Transfer only after the publication checkpoint.
+    return connection;
   } catch (error) {
-    try { await reader?.cancel(); } catch { /* preserve the primary failure */ }
-    return mapAcquisitionError(error, timedOut, options.signal);
+    const primary = observeControl() ?? (error instanceof JSQLiteError ? error : new JSQLiteError("transport", "database acquisition failed", { cause: error }));
+    controller.abort(); // Owns unread responses too, not only a locked reader.
+    try { if (reader !== undefined) await reader.cancel(); else await response?.body?.cancel(); } catch { /* preserve primary */ }
+    storage?.close();
+    throw primary;
   } finally {
+    reader?.releaseLock();
     if (timer !== undefined) clearTimeout(timer);
     options.signal?.removeEventListener("abort", abort);
   }

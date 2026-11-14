@@ -18,15 +18,42 @@ export interface PrivateStateControl {
 export class PrivateStateLimitError extends Error { constructor(message:string){super(message);this.name="PrivateStateLimitError"} }
 /** One execution-owned aggregate budget shared by every private cursor. */
 export class PrivateStateByteBudget {
-  readonly maxBytes:number; #used=0;
+  readonly maxBytes:number; #used=0; #charged=0; #refunded=0; #highwater=0;
+  static #nextOwner=0;
+  readonly ownerId=++PrivateStateByteBudget.#nextOwner;
+  #entryDemand=0; #keyDemand=0;
+  #packedPages=0; #packedPagesHighwater=0;
+  #payloadScratchBytes=0; #payloadScratchHighwaterBytes=0;
+  #scratchBytes=0; #scratchHighwaterBytes=0;
+  #memBytes=0; #memHighwaterBytes=0;
+  reserveMem(bytes:number):void{this.reserve(bytes);this.#memBytes+=bytes;this.#memHighwaterBytes=Math.max(this.#memHighwaterBytes,this.#memBytes)}
+  releaseMem(bytes:number):void{this.release(bytes);this.#memBytes-=bytes}
+  #recordBytes=0; #recordHighwaterBytes=0;
+  /** Admitted arena control/lease/staging, cursor and conversion scratch, including payload copies. Not all JS temporaries or VM Mem. */
+  reserveScratch(bytes:number):void{this.reserve(bytes);this.#scratchBytes+=bytes;this.#scratchHighwaterBytes=Math.max(this.#scratchHighwaterBytes,this.#scratchBytes)}
+  releaseScratch(bytes:number):void{this.release(bytes);this.#scratchBytes-=bytes}
+  /** Packed MakeRecord register ownership, separate from conversion scratch. */
+  reserveRecord(bytes:number):void{this.reserve(bytes);this.#recordBytes+=bytes;this.#recordHighwaterBytes=Math.max(this.#recordHighwaterBytes,this.#recordBytes)}
+  releaseRecord(bytes:number):void{this.release(bytes);this.#recordBytes-=bytes}
+  /** Await-owned accessPayload copies are a subset of aggregate byte ownership. */
+  reservePayloadScratch(bytes:number):void{this.reserveScratch(bytes);this.#payloadScratchBytes+=bytes;this.#payloadScratchHighwaterBytes=Math.max(this.#payloadScratchHighwaterBytes,this.#payloadScratchBytes)}
+  releasePayloadScratch(bytes:number):void{this.releaseScratch(bytes);this.#payloadScratchBytes-=bytes}
+  /** Physical arena backing pages, including retained freelist pages. */
+  acquirePackedPage():void{this.#packedPages++;this.#packedPagesHighwater=Math.max(this.#packedPagesHighwater,this.#packedPages)}
+  releasePackedPages(count:number):void{this.#packedPages-=count}
+  /** Max per-cursor policy demand; only byte ownership is aggregate. */
+  observeDemand(entries:number,keyBytes=0):void{this.#entryDemand=Math.max(this.#entryDemand,entries);this.#keyDemand=Math.max(this.#keyDemand,keyBytes)}
+  snapshot(){return Object.freeze({memBytes:this.#memBytes,memHighwaterBytes:this.#memHighwaterBytes,scratchBytes:this.#scratchBytes,scratchHighwaterBytes:this.#scratchHighwaterBytes,recordBytes:this.#recordBytes,recordHighwaterBytes:this.#recordHighwaterBytes,payloadScratchBytes:this.#payloadScratchBytes,payloadScratchHighwaterBytes:this.#payloadScratchHighwaterBytes,packedPages:this.#packedPages,packedPagesHighwater:this.#packedPagesHighwater,highwaterEntries:this.#entryDemand,highwaterKeyBytes:this.#keyDemand,ownerId:this.ownerId,chargedBytes:this.#charged,refundedBytes:this.#refunded,ownedBytes:this.#used,highwaterBytes:this.#highwater})}
   constructor(maxBytes:number){this.maxBytes=maxBytes}
-  reserve(bytes:number,message="private state exceeds total byte limit"):void{if(!Number.isSafeInteger(bytes)||bytes<0)throw new Error("invalid private-state byte reservation");if(this.#used+bytes>this.maxBytes)throw new PrivateStateLimitError(message);this.#used+=bytes}
-  replace(oldBytes:number,newBytes:number,message="private state exceeds total byte limit"):void{if(!Number.isSafeInteger(oldBytes)||!Number.isSafeInteger(newBytes)||oldBytes<0||newBytes<0||oldBytes>this.#used)throw new Error("invalid private-state byte replacement");if(this.#used-oldBytes+newBytes>this.maxBytes)throw new PrivateStateLimitError(message);this.#used+=newBytes-oldBytes}
-  release(bytes:number):void{if(!Number.isSafeInteger(bytes)||bytes<0||bytes>this.#used)throw new Error("invalid private-state byte release");this.#used-=bytes}
+  reserve(bytes:number,message="private state exceeds total byte limit"):void{if(!Number.isSafeInteger(bytes)||bytes<0)throw new Error("invalid private-state byte reservation");if(this.#used+bytes>this.maxBytes)throw new PrivateStateLimitError(message);this.#used+=bytes;this.#charged+=bytes;this.#highwater=Math.max(this.#highwater,this.#used)}
+  replace(oldBytes:number,newBytes:number,message="private state exceeds total byte limit"):void{if(!Number.isSafeInteger(oldBytes)||!Number.isSafeInteger(newBytes)||oldBytes<0||newBytes<0||oldBytes>this.#used)throw new Error("invalid private-state byte replacement");if(this.#used-oldBytes+newBytes>this.maxBytes)throw new PrivateStateLimitError(message);this.#used+=newBytes-oldBytes;this.#charged+=newBytes;this.#refunded+=oldBytes;this.#highwater=Math.max(this.#highwater,this.#used)}
+  release(bytes:number):void{if(!Number.isSafeInteger(bytes)||bytes<0||bytes>this.#used)throw new Error("invalid private-state byte release");this.#used-=bytes;this.#refunded+=bytes}
   get usedBytes():number{return this.#used}
 }
 type Entry={key:Mem[];payload:Mem[];sequence:number;bytes:number};
-function cellBytes(value:Mem):number { const kind=value.initialStorageClass;return kind==="text"?value.textBytes().byteLength:kind==="blob"?value.blobValue().byteLength:kind==="integer"||kind==="real"?8:0; }
+// Mem.diagnostic validates borrow lifetime and reads prefix length+nZero without
+// expansion (vdbemem.c:sqlite3ValueBytes); blobValue is an allocating consumer.
+function cellBytes(value:Mem):number { const kind=value.initialStorageClass;return kind==="text"||kind==="blob"?value.diagnostic().byteLength:kind==="integer"||kind==="real"?8:0; }
 function logicalBytes(values:readonly Mem[]):number{return values.reduce((n,value)=>n+cellBytes(value),0)}
 function copyCells(values:readonly Mem[]):Mem[]{return values.map(value=>{const copy=new Mem();copy.copyFrom(value);return copy})}
 function releaseEntry(entry:Entry):void{entry.key.forEach(x=>x.release());entry.payload.forEach(x=>x.release())}
@@ -51,6 +78,7 @@ export class SorterCursor {
    if(key.length!==this.keyInfo.keyFieldCount)throw new Error("sorter key width does not match KeyInfo");
    if(keyBytes>this.limits.maxKeyBytes)throw new PrivateStateLimitError("sorter key exceeds byte limit");
    if(this.#entries.length>=this.limits.maxEntries)throw new PrivateStateLimitError("sorter exceeds entry limit");
+   this.#budget.observeDemand(this.#entries.length+1,keyBytes);
    this.#budget.reserve(bytes,"sorter exceeds total byte limit");
    try { await control.checkpoint(1+bytes); // admitted record plus every logical byte copied
    await control.checkpoint(0);      // immediately before bounded growth
@@ -73,6 +101,7 @@ export class SorterCursor {
    if(await compareEntry(candidate,this.#entries[worst]!,this.keyInfo,control)>=0){await control.checkpoint(1);return}
    const keyBytes=logicalBytes(key),bytes=keyBytes+logicalBytes(payload),old=this.#entries[worst]!;
    if(keyBytes>this.limits.maxKeyBytes)throw new PrivateStateLimitError("sorter key exceeds byte limit");
+   this.#budget.observeDemand(this.#entries.length,keyBytes);
    this.#budget.replace(old.bytes,bytes,"sorter exceeds total byte limit");
    try{await control.checkpoint(1+bytes);await control.checkpoint(0)}catch(error){this.#budget.replace(bytes,old.bytes);throw error}
    let replacement:Entry;try{replacement={key:copyCells(key),payload:copyCells(payload),sequence:this.#sequence++,bytes}}catch(error){this.#budget.replace(bytes,old.bytes);throw error}
@@ -108,7 +137,7 @@ export class FifoCursor {
   constructor(limits:PrivateStateLimits,budget=new PrivateStateByteBudget(limits.maxBytes)){this.limits=limits;this.#budget=budget}
   get size():number{this.#live();return this.#entries.length}
   async insert(values:readonly Mem[],control:PrivateStateControl):Promise<void>{
-    this.#live();const bytes=logicalBytes(values);if(bytes>this.limits.maxKeyBytes)throw new PrivateStateLimitError("recursive queue row exceeds byte limit");if(this.#entries.length>=this.limits.maxEntries)throw new PrivateStateLimitError("recursive queue exceeds entry limit");this.#budget.reserve(bytes,"recursive queue exceeds total byte limit");
+    this.#live();const bytes=logicalBytes(values);if(bytes>this.limits.maxKeyBytes)throw new PrivateStateLimitError("recursive queue row exceeds byte limit");if(this.#entries.length>=this.limits.maxEntries)throw new PrivateStateLimitError("recursive queue exceeds entry limit");this.#budget.observeDemand(this.#entries.length+1,bytes);this.#budget.reserve(bytes,"recursive queue exceeds total byte limit");
     try{await control.checkpoint(1+bytes);await control.checkpoint(0)}catch(error){this.#budget.release(bytes);throw error}
     let entry:Entry;try{entry={key:copyCells(values),payload:[],sequence:0,bytes}}catch(error){this.#budget.release(bytes);throw error}this.#entries.push(entry);
     try{await control.checkpoint(0)}catch(error){this.#entries.pop();releaseEntry(entry);this.#budget.release(bytes);throw error}
@@ -126,7 +155,7 @@ export class PriorityQueueCursor {
   #entries:Entry[]=[];#sequence=0;#closed=false;readonly #budget:PrivateStateByteBudget;
   constructor(keyInfo:KeyInfo,limits:PrivateStateLimits,budget=new PrivateStateByteBudget(limits.maxBytes)){this.keyInfo=keyInfo;this.limits=limits;this.#budget=budget}
   async insert(key:readonly Mem[],payload:readonly Mem[],control:PrivateStateControl):Promise<void>{
-    this.#live();const keyBytes=logicalBytes(key),bytes=keyBytes+logicalBytes(payload);if(key.length!==this.keyInfo.keyFieldCount)throw new Error("priority queue key width does not match KeyInfo");if(keyBytes>this.limits.maxKeyBytes)throw new PrivateStateLimitError("recursive queue key exceeds byte limit");if(this.#entries.length>=this.limits.maxEntries)throw new PrivateStateLimitError("recursive queue exceeds entry limit");this.#budget.reserve(bytes,"recursive queue exceeds total byte limit");
+    this.#live();const keyBytes=logicalBytes(key),bytes=keyBytes+logicalBytes(payload);if(key.length!==this.keyInfo.keyFieldCount)throw new Error("priority queue key width does not match KeyInfo");if(keyBytes>this.limits.maxKeyBytes)throw new PrivateStateLimitError("recursive queue key exceeds byte limit");if(this.#entries.length>=this.limits.maxEntries)throw new PrivateStateLimitError("recursive queue exceeds entry limit");this.#budget.observeDemand(this.#entries.length+1,keyBytes);this.#budget.reserve(bytes,"recursive queue exceeds total byte limit");
     try{await control.checkpoint(1+bytes);await control.checkpoint(0)}catch(error){this.#budget.release(bytes);throw error}
     let entry:Entry;try{entry={key:copyCells(key),payload:copyCells(payload),sequence:this.#sequence++,bytes}}catch(error){this.#budget.release(bytes);throw error}
     let at=0;try{for(;at<this.#entries.length;at++){const c=await compareEntry(entry,this.#entries[at]!,this.keyInfo,control);if(c<0||(c===0&&entry.sequence<this.#entries[at]!.sequence))break}await control.checkpoint(0)}catch(error){this.#sequence--;releaseEntry(entry);this.#budget.release(bytes);throw error}
@@ -180,11 +209,18 @@ export class EphemeralIndexCursor {
   }
   async insert(key:readonly Mem[],control:PrivateStateControl,ordered=false):Promise<void>{
    this.#live();const at=ordered?await this.#keyPosition(key,control):this.#shared.entries.length;
-   const owned=copyCells(key),bytes=logicalBytes(owned);
-   if(bytes>this.limits.maxKeyBytes){owned.forEach(value=>value.release());throw new PrivateStateLimitError("ephemeral key exceeds byte limit")}
-   if(this.#shared.entries.length>=this.limits.maxEntries){owned.forEach(value=>value.release());throw new PrivateStateLimitError("ephemeral index exceeds entry limit")}
-   try{this.#budget.reserve(bytes,"ephemeral index exceeds total byte limit")}catch(error){owned.forEach(value=>value.release());throw error}
-   try{await control.checkpoint(1+bytes);await control.checkpoint(0)}catch(error){owned.forEach(value=>value.release());this.#budget.release(bytes);throw error}
+   const bytes=logicalBytes(key);
+   if(bytes>this.limits.maxKeyBytes)throw new PrivateStateLimitError("ephemeral key exceeds byte limit");
+   if(this.#shared.entries.length>=this.limits.maxEntries)throw new PrivateStateLimitError("ephemeral index exceeds entry limit");
+   this.#budget.observeDemand(this.#shared.entries.length+1,bytes);
+   // Admit the logical owner before MemCopy allocates its backing. Input
+   // registers and any packed record remain separately owned by the caller.
+   this.#budget.reserve(bytes,"ephemeral index exceeds total byte limit");
+   let owned:Mem[]=[];
+   try{
+    for(const value of key){const copy=new Mem();owned.push(copy);copy.copyFrom(value)}
+    await control.checkpoint(1+bytes);await control.checkpoint(0);
+   }catch(error){owned.forEach(value=>value.release());this.#budget.release(bytes);throw error}
    const entry:Entry={key:owned,payload:[],sequence:this.#shared.sequence,bytes};
    this.#shared.entries.splice(at,0,entry);const wasSorted=this.#shared.sorted;this.#shared.sorted=ordered;
    try { await control.checkpoint(0); }
@@ -196,6 +232,7 @@ export class EphemeralIndexCursor {
   async replace(key:readonly Mem[],control:PrivateStateControl):Promise<void>{
    this.#live();if(!this.insertionOrder&&!this.#shared.sorted)await this.sort(control);const start=this.insertionOrder?0:await this.#keyPosition(key,control),end=this.insertionOrder?this.#shared.entries.length:Math.min(start+1,this.#shared.entries.length);for(let i=start;i<end;i++)if(await compareEntry(this.#shared.entries[i]!,{key:key as Mem[],payload:[],sequence:0,bytes:0},this.keyInfo,control)===0){
     const bytes=logicalBytes(key),old=this.#shared.entries[i]!;if(bytes>this.limits.maxKeyBytes)throw new PrivateStateLimitError("ephemeral index exceeds byte limit");
+    this.#budget.observeDemand(this.#shared.entries.length,bytes);
     this.#budget.replace(old.bytes,bytes,"ephemeral index exceeds byte limit");try{await control.checkpoint(1+bytes);await control.checkpoint(0)}catch(error){this.#budget.replace(bytes,old.bytes);throw error}
     let replacement:Entry;try{replacement={key:copyCells(key),payload:[],sequence:old.sequence,bytes}}catch(error){this.#budget.replace(bytes,old.bytes);throw error}this.#shared.entries[i]=replacement;
     try{await control.checkpoint(0)}catch(error){this.#shared.entries[i]=old;releaseEntry(replacement);this.#budget.replace(bytes,old.bytes);throw error}releaseEntry(old);return;
@@ -211,6 +248,16 @@ export class EphemeralIndexCursor {
   get nullRow():boolean{this.#live();return this.#nullRow}
   setNullRow():void{this.#live();this.#nullRow=true;this.#at=-1;this.#deleted=false}
   first():boolean{this.#live();this.#nullRow=this.#shared.entries.length===0;this.#deleted=false;this.#at=0;return !this.#nullRow}
+  /** vdbe.c Last and prefix SeekGE for window.c application indices. */
+  last():boolean{this.#live();this.#at=this.#shared.entries.length-1;this.#deleted=false;this.#nullRow=this.#at<0;return !this.#nullRow}
+  async seekGE(key:readonly Mem[],control:PrivateStateControl):Promise<boolean>{
+   this.#live();let lo=0,hi=this.#shared.entries.length;
+   while(lo<hi){const mid=lo+Math.floor((hi-lo)/2),entry=this.#shared.entries[mid]!;
+    let cmp=0;for(let i=0;i<key.length&&!cmp;i++){await control.checkpoint(1);cmp=compareMem(entry.key[i]!,key[i]!,this.keyInfo.terms[i]?.collation??'binary');if(this.keyInfo.terms[i]?.desc)cmp=-cmp;}
+    if(cmp<0)lo=mid+1;else hi=mid;
+   }
+   this.#at=lo;this.#deleted=false;this.#nullRow=lo>=this.#shared.entries.length;return !this.#nullRow;
+  }
   /** window.c1948ff / vdbe.c OP_SeekRowid: a completed integer seek
    * clears nullRow even on a miss; failed lookup follows the caller's jump.
    * Browser linear lookup charges every visited shared record;

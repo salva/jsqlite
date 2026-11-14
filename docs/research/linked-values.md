@@ -1,0 +1,25 @@
+# Linked VALUES producer correction
+
+## Current owner mapping
+
+`resolve.c:resolveSelectStep` result NameContext `pNext` → `resolve.ts` expression-child resolution retains `valuesRowPlans`, one resolved EList per packed VALUES row. Their column/nested identities also remain in the enclosing linked plan for correlation detection and validation of unevaluated rows. Every row is resolved before bytecode publication, including later scalar/EXISTS rows. `select.c:multiSelectValues` → `vdbe.ts:compileScalarSelect` iterates those ELists in source order on the enclosing builder/destination, passing each row's own linked plan rather than re-resolving it with an empty NameContext. Existing expressionBinding locates enclosing cursors. No alternative resolver/evaluator or algorithm substitution.
+
+`expr.c:sqlite3CodeSubselect` still owns correlation/Once, initial NULL/EXISTS0 and normalized child LIMIT; IN retains existing Set destination, KeyInfo, affinity and NULL handling. Row lowering does not change these owners. `select.c:columnType`, TK_SELECT branch2035ff, follows the subquery's rightmost EList for declared type/origin; the enclosing VALUES plan retains that descriptor independently of first-row execution. This distinction matters for `(VALUES(p.a),(p.id))`: output is first-row a, but scalar expression metadata follows id. Row-specific descriptors must not replace the enclosing metadata owner or vice versa. No Window correction is rolled back.
+
+## Revision-bound author evidence
+
+Base O corrected `23a7b8db94c4e6e5e1e8885f2479cd827c05a464` / tree `7f39531890560a52b639dc8861d1b8a2f4de7953`, full5523-file authenticated export atop G27. [[card:card-t-c]] accepted status534 retains original3-encoding RED and independent native/G27 receipts; current status carries delivery identities.
+
+Native-first `capture-linked-values.py` consumed reused W g16 pinned3.53.4 library, SHA256 `0d9bd04d435fc9eb0e382e0365e8a1cd944c704d835de681ed9bd18b802c0223`, and asserts manifest SourceID before SQL. No fresh build/profile claim. Command:
+
+```
+python3 test/conformance/capture-linked-values.py /work/jsqlite2/.saivage/work/cards/card-w/g16-validation/native-fresh/oracle-build/build/libsqlite3-oracle.so > docs/research/linked-values-native.json
+```
+
+proc-4289e0d82fd4 exit0:12SQL ×3enc ×2 executions/reset, typed rows and five metadata fields, finalize/close0. Compact golden retains every case; public expectations are not derived from TS. Cases cover original IN, scalar first row, nested scalar rows, NULL/NOT IN, lazy EXISTS overflow projection, outer/nested correlation, shadowed inner alias, REAL arithmetic, TEXT/BLOB-capable cell capture, lazy CASE and uncorrelated control. Actual pairs fixture determines types; no claim all cases contain BLOB/REAL output. Public `linked-values.test.mjs` checks these rows/types/metadata, two full cycles, interrupted reset reuse and repeated invalid-later-row prepare errors. Original `row-vector/subquery-consumers.test.mjs` remains byte-for-byte unchanged and now executes its previously stopped tails.
+
+First propagation fixed original3/3 (proc-17b2a8047fe4), but expanded test failed scalar first-row identity (proc-dac1cb666679; trailing tsc exit0 did not make tests pass). Reusing the packed plan as first-row plan was incorrect because parser's scalar VALUES result carrier differs from row EList; resolving every row with original outerContext fixes identity. proc-bddb8d2f26a6 supplies exact scalar witness. proc-37f183342562 then exposed five-field metadata mismatch (a/NUMERIC versus native id/INTEGER), corrected at enclosing TK_SELECT descriptor owner, not test expectation. proc-17fa62e192cd: expanded3/3 pass. These failed invocations remain evidence, not acceptance.
+
+Final proc-55ffa12b175a `set -e`: serial per-file `timeout 100s node --experimental-strip-types --test --test-concurrency=1 --test-timeout=100000` over linked-values, row-vector/subquery-consumers, structured-values, derived-values-registers, cte-expression-compound, window-linked-source-owner, window-call-identity, window-ownership, window-rewrite; all nine files pass, then isolated `beta8-c1-tooling` tsc `--noEmit -p tsconfig.json` and `git diff --check` exit0. Full process receipt is `work:///cards/card-t-c/processes/proc-55ffa12b175a/stdout.log` (terminal tail read). Existing lifecycle/resource assertions in those suites are author regressions, not newly obtained native error/cancellation parity. No new allocation owner, cursor lifetime or async boundary introduced by this compile-time plan propagation.
+
+Full suite/C1-C6/Chinook/package/browser/release and independent O combined-input adjudication remain open. Parent composes this delta on O corrected base; same nonauthor O reviewer must assess combined source and affected tails. Author passing tails is not independent approval. G8 restrictions and historical failed invocations remain as in status534. This correction closes the reproduced finite producer gap, not arbitrary VALUES/compound/window composition or the full migration brief.

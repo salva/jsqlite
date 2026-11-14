@@ -1,4 +1,5 @@
-import { resolvedGeneratedExpressionCarrier, NameResolutionError, type ResolvedSource } from "./resolve.ts";
+import { ownStat4Record } from './stat4-record.ts';
+import { resolvedGeneratedExpressionCarrier, resolvedIndexExpressionCarrier, NameResolutionError, type ResolvedSource } from "./resolve.ts";
 import { btreeFromConnection, BtreeCursorStateError, BtreeFormatError } from "./btree.ts";
 import { decodeRecord, RecordFormatError, type DatabaseEncoding, type RawRecordValue } from "./record.ts";
 import { parseSql, SqlParseError, type ExprNode, type SchemaDdlNode, type SchemaTriggerStep, type SchemaTriggerUpsert, type SelectNode } from "./parse.ts";
@@ -141,6 +142,9 @@ export type SchemaObject = TableNode | IndexNode | ViewNode | TriggerNode;
 
 interface SchemaRow { type: string; name: string; tableName: string; rootPage: number; sql: string | null; }
 
+function schemaDeclarationError(name:string, message?:string):never {
+  throw new SchemaFormatError(`malformed database schema (${name})${message ? ` - ${message}` : ""}`);
+}
 function malformed(message: string, cause?: unknown): never {
   throw new SchemaFormatError(`malformed database schema: ${message}`, cause === undefined ? {} : { cause });
 }
@@ -343,8 +347,8 @@ export function loadStat4Samples<T extends object>(
   charge(BigInt(n) + 8n);
   const p = new Uint8Array(n + 8);
   for (let at = 0; at < n; at += 4096) { const end = Math.min(n, at + 4096); check("copy", end - at); p.set(row.bytes.subarray(at, end), at); }
-  // Published consumers receive a copy, never a mutable alias to owned bytes.
-  const sample = { get p(): Uint8Array { return p.slice(); }, n, anEq, anLt, anDLt };
+  // Public readers copy; trusted readers borrow the charged native-like identity.
+  const sample = ownStat4Record({ get p(): Uint8Array { return p.slice(); }, n, anEq, anLt, anDLt }, p);
   state.samples.push(sample); state.nSample++;
  }
  check("finalize"); average(previous);
@@ -849,6 +853,12 @@ export function loadSchemaGraph(connection: StorageOwnerCarrier, context: Schema
   const indexes = new Map<string, IndexNode>();
   const views = new Map<string, ViewNode>();
   const triggers = new Map<string, TriggerNode>();
+  // Load-local declaration ownership, not SQL memoization. Ordinary rowid
+  // declarations retain their existing computation and error timing.
+  const withoutRowidDefinitions = new Map<TableNode, ReturnType<typeof implicitIndexDefinitions>>();
+  const attachmentDefinitions = (table:TableNode) => table.withoutRowid
+    ? withoutRowidDefinitions.get(table)!
+    : implicitIndexDefinitions(table,parseDdl(table.sql,"create-table",table.name));
   let triggerBytes=0;
   const names = new Set<string>();
   // prepare.c:sqlite3InitOne/build.c:sqlite3StartTable synthesize a Table at
@@ -873,7 +883,7 @@ export function loadSchemaGraph(connection: StorageOwnerCarrier, context: Schema
       // EndTable STRICT validation; declaration errors must win over types.
       for (const name of declaredPrimary) {
         const column = ddl.columns.find(column => sqliteIdentifierEqual(column.name, name));
-        if (!column) malformed(`no such column: ${name}`);
+        if (!column) schemaDeclarationError(item.name,`no such column: ${name}`);
         if (column.generatedExpr) malformed('generated columns cannot be part of the PRIMARY KEY');
       }
       // build.c sqlite3EndTable STRICT pass: validate in declaration order,
@@ -893,8 +903,11 @@ export function loadSchemaGraph(connection: StorageOwnerCarrier, context: Schema
       // build.c equivalent UNIQUE/PK constraints retain the first index's
       // direction. The WR physical primary must consume that retained owner
       // before duplicate-key compaction and storage layout are constructed.
-      const effectivePrimaryKeyTerms=ddl.withoutRowid
-        ? implicitIndexDefinitions({columns,name:item.name,integerPrimaryKey:null,withoutRowid:true},ddl).find(index=>index.primary)?.terms??declaredPrimaryKeyTerms
+      const definitions=ddl.withoutRowid
+        ? implicitIndexDefinitions({columns,name:item.name,integerPrimaryKey:null,withoutRowid:true},ddl)
+        : null;
+      const effectivePrimaryKeyTerms=definitions
+        ? definitions.find(index=>index.primary)?.terms??declaredPrimaryKeyTerms
         : declaredPrimaryKeyTerms;
       // build.c convertToWithoutRowidTable/isDupColumn: collapse only
       // identical column+collation pairs, keeping the first sort direction.
@@ -921,6 +934,7 @@ export function loadSchemaGraph(connection: StorageOwnerCarrier, context: Schema
       const self:ResolvedSource={table,cursorId:-1,tableName:table.name,databaseName:null,arguments:null,alias:null,indexedBy:null,notIndexed:false,on:null,using:null,leftOfRightJoin:false,joinFromLeft:{inner:true,cross:false,natural:false,left:false,right:false,outer:false,error:false}};
       try{for(let i=0;i<columns.length;i++)if(columns[i]!.generatedExpr)resolvedGeneratedExpressionCarrier(self,i);}
       catch(error){if(error instanceof NameResolutionError)throw new SchemaFormatError(`malformed database schema (${item.name}) - ${error.message}`,{cause:error});throw error;}
+      if(definitions)withoutRowidDefinitions.set(table,definitions);
       tables.set(folded, table);
     }
   }
@@ -931,7 +945,7 @@ export function loadSchemaGraph(connection: StorageOwnerCarrier, context: Schema
   for(const table of tables.values())if(table.withoutRowid){
     if(!table.primaryKey.length)malformed(`WITHOUT ROWID table ${table.name} has no PRIMARY KEY`);
     const terms=table.primaryKeyTerms;
-    const definitions=implicitIndexDefinitions(table,parseDdl(table.sql,"create-table",table.name));
+    const definitions=attachmentDefinitions(table);
     const ordinal=definitions.findIndex(definition=>definition.primary)+1;
     if(ordinal<1)malformed(`WITHOUT ROWID table ${table.name} has no primary index definition`);
     const name=`sqlite_autoindex_${table.name}_${ordinal}`;
@@ -948,7 +962,7 @@ export function loadSchemaGraph(connection: StorageOwnerCarrier, context: Schema
   for (const item of [...automaticRows,...rows.filter(item=>!(item.type==="index"&&item.sql===null))]) {
     if(!implicitPublished&&!(item.type==="index"&&item.sql===null)){
       for(const table of tables.values()){
-        const definitions=implicitIndexDefinitions(table,parseDdl(table.sql,"create-table",table.name));
+        const definitions=attachmentDefinitions(table);
         const byOrdinal=new Map(table.indexes.map(index=>[Number(index.name.slice(index.name.lastIndexOf("_")+1))-1,index]));
         const linked:IndexNode[]=[];
         definitions.forEach((definition,ordinal)=>{
@@ -962,16 +976,15 @@ export function loadSchemaGraph(connection: StorageOwnerCarrier, context: Schema
     if (item.type === "table") continue;
     if (item.type === "index") {
       const table = tables.get(sqliteAsciiFold(item.tableName));
-      if (!table) malformed(`index ${item.name} refers to unknown table ${item.tableName}`);
-      if (item.rootPage < 1 || item.rootPage > database.pageCount) malformed(`invalid root page for ${item.name}`);
+      if (!table) schemaDeclarationError(item.name);
+      if (item.rootPage < 1 || item.rootPage > database.pageCount) schemaDeclarationError(item.name,"invalid rootpage");
       if (item.sql === null) {
         // build.c:sqlite3CreateIndex constructs persistent automatic indexes
         // for PRIMARY KEY and UNIQUE constraints. These are existing on-disk
         // b-trees, not OP_OpenAutoindex/runtime index construction.
         const primary = table.primaryKey;
         const rowidAlias = table.integerPrimaryKey !== null;
-        const ddl=parseDdl(table.sql,"create-table",table.name);
-        const implicit=implicitIndexDefinitions(table,ddl);
+        const implicit=attachmentDefinitions(table);
         const prefix=`sqlite_autoindex_${table.name}_`,ordinal=item.name.startsWith(prefix)?Number(item.name.slice(prefix.length)):NaN,definition=implicit[ordinal-1],terms=definition?.terms;
         if(!Number.isSafeInteger(ordinal)||ordinal<1||!terms)throw new SchemaUnsupportedError(`automatic index construction is not implemented: ${item.name}`);
         const index = { kind: "index", name: item.name, tableName: item.tableName, rootPage: item.rootPage, sql: null, table, terms, unique: true, onError:definition!.onError,origin: definition!.primary ? "primary-key" : "unique", partialWhere:null, physical:null } as unknown as IndexNode;
@@ -984,9 +997,12 @@ export function loadSchemaGraph(connection: StorageOwnerCarrier, context: Schema
       if (ddl.tableName === null || !sqliteIdentifierEqual(ddl.tableName, item.tableName)) malformed(`index ${item.name} has mismatched table name`);
       const terms = Object.freeze(ddl.indexTerms.map(term => {
         const tokens = term.expr.tokens;
-        const simple = tokens.length === 1 && (tokens[0]!.kind === "id" || tokens[0]!.kind === "keyword") ? identifier(tokens[0]) : null;
-        const column = simple === null ? null : table.columns.find(candidate => sqliteIdentifierEqual(candidate.name, simple)) ?? null;
-        if (simple !== null && !column) malformed(`index refers to unknown column ${simple}`);
+        const self:ResolvedSource={table,cursorId:-1,tableName:table.name,databaseName:null,arguments:null,alias:null,indexedBy:null,notIndexed:false,on:null,using:null,leftOfRightJoin:false,joinFromLeft:{inner:true,cross:false,natural:false,left:false,right:false,outer:false,error:false}};
+        let column:ColumnNode|null=null;
+        try{
+          const resolved=resolvedIndexExpressionCarrier(self,term.expr);
+          if(resolved.column)column=table.columns[resolved.column.columnIndex]??null;
+        }catch(error){if(error instanceof NameResolutionError)throw new SchemaFormatError(`malformed database schema (${item.name}) - ${error.message}`,{cause:error});throw error;}
         return Object.freeze({ column, expression: column ? null : term.expr, expressionSql: column ? null : tokens.map(token => token.text).join(" "), descending: term.descending, collation: term.collation, nulls: term.nulls });
       }));
       const index = { kind: "index", name: item.name, tableName: item.tableName, rootPage: item.rootPage, sql: item.sql, table, terms, unique: ddl.indexUnique, onError:ddl.indexUnique?"abort":"none",origin: "create", partialWhere:ddl.indexWhere, physical:null } as unknown as IndexNode;

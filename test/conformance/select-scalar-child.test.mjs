@@ -519,7 +519,12 @@ test('nonaggregate joined child consumes enclosing builder at scan and sorter dr
  // Joined producers reserve at least one register even for a zero-width carrier;
  // ownership stays with the enclosing builder, not a relocated child program.
  assert.match(producer,/owner\?owner\.builder\.range\(Math\.max\(1,expanded\.result\.length\)\)/);
- assert.match(producer,/emitSelectDestination\(ops,owner\.destination,resultStart,expanded\.result\.length\)/);
+ assert.match(producer,/createSelectDelivery\(builder,\{[^]*?first:resultStart,count:expanded.result.length,destination:owner\?\.destination\?\?\{kind:'output'\}/);
+ assert.match(producer,/delivery.innerLoop\(\)/);
+ assert.match(producer,/delivery.sortTail\(\)/);
+ const delivery=text.slice(text.indexOf('function createSelectDelivery('),text.indexOf('function compileInnerTableSelect('));
+ assert.match(delivery,/const ops=builder.ops/);
+ assert.match(delivery,/emitSelectDestination\(ops,row.destination,row.first,row.count\)/);
  assert.match(caller,/compileWideSubquery\(expression,expanded,selectProgramBuilder,resultOps,parameters/);
  const wide=text.slice(text.indexOf('function compileWideSubquery('),text.indexOf('function compileWideSubquery(')+18000);
  assert.match(wide,/const preparedOwner=\{\.\.\.owner/);
@@ -554,7 +559,18 @@ test('ungrouped ordered aggregate child retains the enclosing destination',()=>{
  const text=fs.readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');
  const caller=text.slice(text.indexOf('export function compileScalarSelect('),text.indexOf('function compileInnerTableSelect('));
  assert.match(text,/function simpleUngroupedAggregateOrder\(/);
- assert.match(caller,/selectHasAggregate\(nested\)&&aggregateShapeSupported\(nested\)/);
+ // expr.c owns the destination independently of select.c's grouped/ungrouped
+ // choice. Check the actual consolidated guard's union, not helper adjacency.
+ const guard=/if\(([^\n]+)\)\{\n\s+const destination=allocate\(\),isIn=expression\.kind==="in-subquery";/.exec(caller);
+ assert.ok(guard,'aggregate destination guard remains in the enclosing caller');
+ const admits=Function('nested','aggregateShapeSupported','selectHasAggregate',`return (${guard[1]});`);
+ for(const supported of [false,true])for(const sources of [0,1,2])
+ for(const grouped of [false,true])for(const aggregate of [false,true]){
+  const nested={from:{items:Array(sources)},hasGroupBy:grouped};
+  assert.equal(admits(nested,()=>supported,()=>aggregate),
+   supported&&sources>=1&&(grouped||aggregate),
+   JSON.stringify({supported,sources,grouped,aggregate}));
+ }
  assert.match(caller,/compileAggregateSelect\(nested,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,\{builder:selectProgramBuilder/);
 });
 test('zero-source derived count child emits producer cardinality into parent aggregate destination',()=>{

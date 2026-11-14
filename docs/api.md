@@ -1,5 +1,28 @@
 # Public API contract
 
+Represented row-value `BETWEEN`/`NOT BETWEEN` uses ordinary field comparison
+semantics (including NULL, affinity and COLLATE), saves the left once, and
+rejects incompatible widths. CASE/WHERE consume the same structured expression;
+this is not general row projection or universal vector composition admission.
+[Bounded source/native evidence](research/row-between-repair.md).
+
+SQL INTEGER hex literals use SQLite signed64 bit identity (for example,
+`0xffffffff9b0a1fae` is INTEGER -1693835346). Oversized hex and unary negation
+of minimum signed64 hex fail preparation with SQLite errors; decimal overflow
+and decimal-text CAST retain their distinct conversion semantics. Bind values
+are storage values, not SQL-token hex spellings. [Bounded native/source evidence](research/signed-hex.md).
+
+Represented scalar/EXISTS/IN expression children containing multirow VALUES retain
+enclosing resolved column bindings per row. Preparation validates later rows even
+when scalar/EXISTS stops before evaluating them; EXISTS does not evaluate its
+projection. Scalar values come from the first accepted row while declared type
+and origin follow SQLite's rightmost SELECT EList metadata owner. Existing IN
+affinity/NULL semantics and statement reset/finalize remain unchanged.
+[Bounded source/native evidence](research/linked-values.md); this is not arbitrary
+compound/window composition or whole-product acceptance.
+
+Ordinary table-containing unordered UNION ALL scalar/EXISTS children can compose represented aggregate arms through the shared SELECT destination owner, including empty groups/HAVING and normalized child LIMIT/OFFSET. Preparation validates later arms even if execution stops at the first accepted row. This does not imply arbitrary compound/window/recursive composition; unsupported shapes remain atomic typed temporary errors. [Bounded CF03 evidence](research/card-t-c-cf03.md).
+
 Physical/JSON Window inputs now enter the shared Window rewrite before scalar
 module projection, retaining positioned sourceRow payload and independent rowid.
 Finite typed/full-metadata and lifecycle author evidence, source comparison and
@@ -21,7 +44,7 @@ Bounded SELECT consumers admit `pragma_database_list`, `pragma_table_info`, `pra
 
 `PRAGMA [main.]table_info` and `table_xinfo` accept omitted, parenthesized or `=` table-name arguments through pinned Lemon command semantics. Immutable catalog columns lower to ordinary VDBE literal loads/ResultRow, preserving logical declaration order, compact visible cid, generated hidden 2/3, PK ordinal and retained default span. Explicit temp is empty; absent databases error. Views derive names and types at prepare through the existing stored-view SELECT expansion/resolution owner, without executing rows. View columns do not inherit base PK, notnull, defaults or generated hidden flags; explicit names, duplicate-name disambiguation, nested/circular views and NONE versus BLOB affinity follow the same source graph. `index_list`, `index_info`, `index_xinfo` and `foreign_key_list` consume the same linked catalog graph: linked index order/origin/partial flags, logical column ordinals versus physical suffix fields, expression/rowid sentinels, key bits/collations/direction, and reverse-declaration FK order/actions. WITHOUT ROWID table names may denote their PK index.  `database_list` reports the resident immutable memory snapshot as main with empty filename (not the Fetch URL or native-oracle path); explicit temp PRAGMA preparation opens an empty temp metadata state, subsequently listed with empty filename. Unknown names absent from the pinned pragma registry prepare as zero-column no-ops, even with arguments; known untranslated names remain unsupported. No mutating or extension operation is enabled. This is bounded common metadata coverage, not arbitrary PRAGMA support. Source/verification and outstanding coverage: [card-e-n repair evidence](research/card-e-n-pragma-red/REPAIR.md) and [VIEW derivation](research/card-e-n-pragma-red/VIEW.md).
 
-`SELECT` admits bounded `pragma_table_info`, `pragma_table_xinfo`, `pragma_index_list`, `pragma_index_info`, `pragma_index_xinfo`, `pragma_foreign_key_list` and sole-source `pragma_database_list` sources: sole-source projection/filter/order, positional or usable hidden `arg`/`schema` equality arguments, and physical-table/catalog-left INNER or LEFT correlation. A shared real Table/Column/view metadata producer feeds statement-owned Filter/Next cursors and ordinary expression, predicate and ResultRow owners, without nested public prepares. Ready outer INNER WHERE/ON terms run before correlated Filter; LEFT ON and NULL completion stay separate from WHERE. Visible types are absent; hidden argument columns retain native empty declared types. Runtime schema errors and reset/finalize follow the common VM lifecycle. Explicit temp is empty; attached schemas, metadata rowid, generated outer-column binding, distinct/limited joins, broader join shapes remain temporarily unsupported. Database_list has no hidden arguments, is sole-source only, and retains empty-text memory filenames; mixed metadata stars include visible fields only. Their canonical expanded result list precedes ORDER ordinal/alias resolution and also owns projection, output metadata and destination width. Ordered mixed metadata joins reuse the shared SELECT sorter/destination after Filter/Next and LEFT completion; the metadata cursor remains the row-state owner. Bounded sole-source and physical-left metadata GROUP/HAVING consumers retain the module NameContext descriptor through AggInfo and feed the existing group sorter from that same producer, not a catalog OpenRead. The scan selects hidden EQ inputs before Filter and evaluates residual WHERE once before aggregate input; the aggregate consumer does not repeat that predicate. See [GROUP source comparison and finite evidence](research/card-e-n-pragma-red/TVF-GROUP.md). See [ordered-join source comparison and finite evidence](research/card-e-n-pragma-red/TVF-ORDER.md). This is not generic virtual-table admission. See [TVF source and finite verification](research/card-e-n-pragma-red/TVF.md) and [independent assessment](research/card-e-n-pragma-red/independent-tvf-assessment.md).
+`SELECT` admits bounded `pragma_table_info`, `pragma_table_xinfo`, `pragma_index_list`, `pragma_index_info`, `pragma_index_xinfo`, `pragma_foreign_key_list` and sole-source `pragma_database_list` sources: sole-source projection/filter/order, positional or usable hidden `arg`/`schema` equality arguments, and physical-table/catalog-left INNER or LEFT correlation. A shared real Table/Column/view metadata producer feeds statement-owned Filter/Next cursors and ordinary expression, predicate and ResultRow owners, without nested public prepares. Ready outer INNER WHERE/ON terms run before correlated Filter; LEFT ON and NULL completion stay separate from WHERE. Visible types are absent; hidden argument columns retain native empty declared types. Runtime schema errors and reset/finalize follow the common VM lifecycle. Explicit temp is empty. Metadata rowid aliases follow the bounded identity contract above; linked resolved-expression consumers retain generated outer-column dependencies and positioned storage bindings. Bounded physical-left INNER/LEFT scalar metadata consumers now use the shared resolved WHERE producer, including generated VIRTUAL/STORED Filter arguments, generated schema arguments, projection and predicates. Generated expressions retain SELF dependency identity, physical storage positioning and NullRow-before-evaluation. Aggregate consume callbacks enroll positioned source payloads and independent rowids through the same resolved WHERE producer before AggInfo consumption; bounded count/sum and grouped/HAVING consumers retain generated argument and storage lowering. This is not arbitrary generated-column/metadata composition support. Attached schemas, distinct/limited joins and broader unadmitted join shapes remain temporarily unsupported. Database_list has no hidden arguments, is sole-source only, and retains empty-text memory filenames; mixed metadata stars include visible fields only. Their canonical expanded result list precedes ORDER ordinal/alias resolution and also owns projection, output metadata and destination width. Ordered mixed metadata joins reuse the shared SELECT sorter/destination after Filter/Next and LEFT completion; the metadata cursor remains the row-state owner. Bounded sole-source and physical-left metadata GROUP/HAVING consumers retain the module NameContext descriptor through AggInfo and feed the existing group sorter from that same producer, not a catalog OpenRead. The scan selects hidden EQ inputs before Filter and evaluates residual WHERE once before aggregate input; the aggregate consumer does not repeat that predicate. See [GROUP source comparison and finite evidence](research/card-e-n-pragma-red/TVF-GROUP.md). See [ordered-join source comparison and finite evidence](research/card-e-n-pragma-red/TVF-ORDER.md). This is not generic virtual-table admission. See [TVF source and finite verification](research/card-e-n-pragma-red/TVF.md) and [independent assessment](research/card-e-n-pragma-red/independent-tvf-assessment.md).
 
 
 Status: implemented browser-safe read-only API with bounded progressive SQL admission.
@@ -70,11 +93,20 @@ scalar, then follows `src/vdbeapi.c:bindText`/`sqlite3_bind_text`: the Mem value
 enters as copied UTF-8 and is translated immediately to the connection database
 encoding (UTF-8, UTF-16le, or UTF-16be) by the SQLite-derived UTF routines. Embedded
 NUL is ordinary data because the adapter always supplies an explicit byte length;
-it does not terminate the value. Byte limits account for both the complete source
-UTF-8 byte length and the translated logical byte length (excluding any terminator),
-and failure is `limit`. UTF-16 lengths are bytes, not JS code units. This rule is
-tested across all three database encodings; it does not use WHATWG replacement
-semantics.
+it does not terminate the value. UTF-16 lengths are bytes, not JS code units;
+encoding does not use WHATWG replacement semantics.
+
+Binding currently has **no configurable byte ceiling**. `maxResultBytes` limits
+scalar results, not bound inputs: an eight-byte parameter can produce an INTEGER
+length with `maxResultBytes: 1`. Binding is synchronous: TEXT validation/encoding
+and owned byte copies, and BLOB copying, occur before step-time work,
+cancellation and result checks. These controls do not bound binding allocation
+or time. Applications must bound parameter sizes before `bind`; host OOM is not
+a recoverability guarantee. Unlike native `SQLITE_LIMIT_LENGTH`, the current API
+supplies no binding length option. Internal Mem operations can check source UTF-8
+and translated logical lengths when given a limit, but public binding supplies
+none. This is an explicit input-budget limitation, not native length-limit
+parity; configured file, SQL, execution and result controls remain unchanged.
 
 Inputs are copied when bound. Every returned BLOB is a fresh copy owned by the
 caller; strings and scalar values are JS values. Thus subsequent conversion, step,
@@ -104,18 +136,34 @@ signal. Transport, HTTP (non-2xx), CORS, unavailable/opaque body, premature EOF,
 and body-stream failures are `transport`, not SQLite errors. HTTP success does not
 imply a valid database.
 
-`maxFileBytes` is checked against trustworthy declared length when available and
-while streaming, before retaining excess data. `maxResultBytes` (default 1,000,000,000) bounds each scalar TEXT/BLOB result; see stepping below. Unsupported reserved bytes,
+`maxFileBytes` bounds decoded Fetch body bytes while streaming, before retaining
+excess data. Declared Content-Length is used for early rejection and final length
+comparison only for non-CORS identity representations. Encoded Content-Length does
+not measure decoded bytes; CORS may hide Content-Encoding, so Fetch owns wire
+framing checks there. Complete body acquisition and format validation are not
+whole-file integrity verification. `maxResultBytes` (default 1,000,000,000) bounds each scalar TEXT/BLOB result; see stepping below. Unsupported reserved bytes,
 recovery-requiring snapshots, malformed headers/pages, or unsupported storage
 features fail explicitly as documented under errors. The eventual engine must
 support the SPEC's UTF-8, UTF-16le, and UTF-16be database encodings.
+
+`prepare` validates timeout options before parsing (invalid duration: `misuse`),
+checks abort before elapsed timeout at entry, after parsing, at schema/compiler
+checkpoints and before publication, including empty SQL. A failed prepare leaves
+no registered handle; its connection remains reusable. Synchronous construction
+cannot observe newly queued event-loop aborts until JavaScript returns; elapsed
+checks are cooperative, not preemption. Lifecycle misuse precedes option checks.
 
 `signal` is observed before and during streaming and bounded work. `timeoutMs` is
 a finite nonnegative duration measured from operation entry. Zero permits only
 already-completed checks. Aborting wins over timeout if abort is already observable;
 otherwise the first observed condition wins. Timeout does not abort the caller's
 controller. Open failure owns and releases partial buffers and exposes no
-connection.
+connection. Open uses elapsed-time checkpoints at admission, after Request
+construction and Fetch/read completion, during assembly and before publication;
+this is not a hard-real-time scheduling guarantee. Its owned controller is aborted
+on failure, and unread bodies/readers are explicitly cancelled without replacing
+the selected primary error. An already-selected timeout is not changed by an
+abort arriving during cleanup. Fetch failure does not abort the caller's controller.
 
 ## Immutable catalog SELECT
 
@@ -256,7 +304,13 @@ that row even after typed conversion. This is a deliberate deterministic adaptat
 returns that initial-class public value. Typed accessors implement SQLite's
 `sqlite3_column_int64/double/text/blob` conversion behavior but are nullable:
 `columnInteger`, `columnReal`, `columnText`, and `columnBlob` return `null` for SQL
-NULL. Empty TEXT is `""`; empty BLOB is a zero-length `Uint8Array`, never null.
+NULL. `columnBlob` returns copied resident TEXT/BLOB bytes, or SQLite-rendered
+UTF8 numeric bytes, without changing initial storage class/value. Bound TEXT is
+connection-encoded, as are scalar SQL TEXT literals. An actual NUL inside a quoted
+SQL token is not valid literal syntax; bind TEXT to supply embedded NUL data.
+See [accessor evidence](research/a16-column-blob/README.md) and
+[finite literal parity](research/utf16-literal/README.md).
+Empty TEXT is `""`; empty BLOB is a zero-length `Uint8Array`, never null.
 This avoids C's ambiguous zero-length BLOB pointer. Out-of-range indexes are
 `sqlite`/`SQLITE_RANGE`; unsupported conversion cannot be approximated.
 
@@ -359,6 +413,21 @@ destructors, or object-keyed rows.
 
 ## Current SQL admission
 
+Ordinary physical compound SELECT validates expanded `*`/`alias.*` widths at
+prepare, rejecting mismatches before stepping. Compound ORDER matching preserves
+resolved source occurrence/column identity (including wrapped expressions), with
+result aliases and ordinals retaining precedence. This correction does not admit
+additional CTE/view producers or imply whole-product compatibility.
+[G44 focused evidence](research/g44-compound-evidence.md).
+
+Explicitly MATERIALIZED noncompound source-free SELECT/VALUES and single
+physical/aggregate CTE producers support linked WHERE/expression consumers,
+including LEFT completion and final ORDER/OFFSET/LIMIT. Repeated aliases share
+materialization with independent reader positions. Window/set fallback consumers
+still reject outer WHERE with `temporary` unsupported after name resolution,
+rather than omitting it. General retained-source composition is not yet complete.
+[Boundaries and source-based controls](research/retained-constant-composition.md).
+
 Admission follows parsed/resolved graph branches and is atomic at prepare unless a
 registered runtime boundary is explicitly stated. Feature names alone do not
 promise arbitrary composition. The current [translation guide](TRANSLATION.md)
@@ -371,6 +440,18 @@ compatibility credit.
   CROSS, INNER and LEFT joins are present. Ordinary rowid RIGHT/FULL barriers,
   including repeated/mixed barriers, downstream ordinary joins and represented
   USING/NATURAL metadata, execute through per-level match/continuation owners.
+  Up to three physical rowid tables with exactly one RIGHT/FULL barrier without USING/NATURAL
+  additionally admit matched persistent-index access through the shared WHERE
+  caller. Repeated barriers, wider/WR/module matched planning retain fallback; no public selection,
+  ordering or work-count promise follows from this bounded optimization
+  ([source and evidence](research/right-matched-evidence.md)).
+  Mixed physical/JSON RIGHT/FULL also uses that owner with independent module
+  row identities and register-backed prefix NULL extension. Forward references
+  in outer-join table-function arguments reject at prepare with SQLite errors;
+  preceding-source arguments remain legal. Malformed JSON errors arise at step,
+  and reset reports the saved error after cleanup. Finite native tests
+  cover all four JSON modules and both directions, not arbitrary correlation or
+  virtual-table planning ([evidence](research/recursive-join/json-right-full-evidence.md)).
   Original window input on the represented joined route consumes that same
   SELECT/WHERE producer rather than a separate raw scan. This is bounded
   progressive admission, not arbitrary aggregate/window/correlation composition
@@ -382,8 +463,19 @@ compatibility credit.
   LEFT nullable-side OR also retains selected execution and null extension.
   Nullable ON/USING factoring exclusions do not prohibit LEFT admission; forced and
   NOT INDEXED guards remain unchanged. This does not expand aggregate admission
-  or promise optimizer parity. WITHOUT ROWID RIGHT/FULL match tracking remains temporary
-  unsupported (ordinary rowid RIGHT/FULL admission is unchanged).
+  or promise optimizer parity. WITHOUT ROWID RIGHT/FULL uses complete typed primary
+  keys for per-barrier match tracking and unmatched output; built-in PK collation,
+  sort order and database encoding are retained. Two-source rowid-LHS/WR-RHS
+  RIGHT/FULL also supports represented selected matched index access with complete
+  physical PK extraction and independently positioned selected/primary/drain
+  cursors; the shared primary-reader contract is retained on matched and fresh-drain
+  scans. Missing secondary PK references continue rather than exposing a neighbouring
+  primary row. Record fields are decoded on demand, with cache invalidation before
+  physical movement (including EOF), null-extension and reuse; demanded terminal
+  header/payload disagreement reports corruption before publishing the field.
+  Unvisited payload corruption is not promised eager detection. WR-LHS/multiple-WR selected
+  layouts remain fallback. This does not imply arbitrary
+  joined aggregate/window/compound admission.
 - ORDER BY supports multiple terms, alias/ordinal/identical-result/source-expression
   precedence, built-in collation, ASC/DESC and NULLS FIRST/LAST. DISTINCT uses
   complete projected keys. Equal complete ORDER keys have no public deterministic
@@ -417,12 +509,22 @@ compatibility credit.
 - Ordinary WITH has represented flatten/coroutine/materialized and repeated-source
   routes. Recursive WITH has iterative Queue/Current, duplicate and queue-order
   behavior, body LIMIT/OFFSET separate from the outer consumer, and selected
-  aggregate/window consumers. One recursive declaration joined to physical tables
+  aggregate/window consumers. Bounded physical setup SELECTs feed the existing
+  queue through the ordinary table producer; source-free GROUP/HAVING setup
+  uses the ordinary aggregate producer with that same queue destination.
+  Recursive-step shape restrictions remain unchanged. [Setup boundary/evidence](research/recursive-join/cf04-evidence.md).
+  Direct consumers validate table qualifiers and
+  alias hiding before execution (including LIMIT 0); a schema-qualified name
+  cannot refer to the schema-less recursive Current declaration.
+  One recursive declaration joined to physical tables
   or repeated outer aliases supports inner/CROSS and LEFT joins in either source
   order, and ordinary aggregate/GROUP/HAVING consumers; retained input is bounded
   and materialized once before consumer output, with independent alias readers.
-  RIGHT/FULL joins and unrepresented joined compound/window consumers remain
-  temporary unsupported; the represented physical INNER recursive join plus
+  Same-operator UNION/UNION ALL recursive JOIN-arm compounds share existing full-row merge and one lazy retained producer; mixed/grouped/window/derived arms remain temporary gaps in this route. See [bounded source comparison](research/recursive-join/compound-evidence.md).
+  Retained recursive readers support RIGHT/FULL on either side, including
+  independent aliases of one declaration. Unrepresented joined compound/window
+  consumers remain temporary unsupported. See [bounded evidence](research/recursive-join/right-full-evidence.md).
+  The represented physical INNER recursive join plus
   row_number window remains supported. The physical-join
   specialization does not preempt represented derived-input or distinct multiple
   recursive declaration routes. Aggregates/windows in the recursive term itself
@@ -444,7 +546,10 @@ compatibility credit.
 - Enabled math uses SQLite numeric-type admission, preserves INTEGER rounding
   inputs and REAL callback results, and maps NaN to NULL. Finite transcendental
   last bits may differ by host libm/ECMAScript Math; no cross-host bit identity
-  is guaranteed. See [combined evidence](research/card-q-a-b-combined-r3.md).
+  is guaranteed. Both `pow`/`power` return REAL 1.0 for bases ±1 with either
+  infinite exponent, matching pinned libm rather than ECMAScript NaN. Negative
+  nonintegral domains still yield NULL. See [A20 boundary evidence](research/a20-pow.md)
+  and [combined evidence](research/card-q-a-b-combined-r3.md).
 - Date/format arguments follow SQLite SQL-to-TEXT conversion, including carried
   BLOB encoding. Date strings and formats stop at C NUL; pinned modifier branches
   also stop at their own C-string scans. Numeric storage enters raw-date state
@@ -532,6 +637,13 @@ expand optimizer, STAT4, skipscan or specialized SELECT guarantees.
 
 The represented ordinary-derived projection route preserves transient column
 names for unaliased direct columns before flattening; explicit AS takes priority.
+A first ordinary derived source with one physical producer can also retain later
+joined caller sources through resolved-identity substitution. This bounded route
+does not extend joined-star or window admission. Separately, joined retained
+DISTINCT, ORDER/LIMIT or GROUP/HAVING/aggregate over one physical producer uses the existing resolved
+coroutine/materialization route, completing the child's order, grouping, HAVING
+and row limit before the parent join/filter; broader retained derived shapes remain
+unsupported rather than flattened.
 An ordered physical-derived filter outside the represented producer route still
 fails with typed temporary unsupported, including repeated RIGHT/FULL producers.
 This is not a general derived ORDER admission (card-k-h-b post-v24 checkpoint).
@@ -555,7 +667,8 @@ strategy completeness is not claimed.
 
 Selected persistent WR OR uses physical PK dedup in shared ordinary/INNER/simple
 scalar and represented safe LEFT consumers. WITHOUT ROWID RIGHT/FULL tracking
-remains temporary unsupported. Represented STAT4-sensitive bindings may trigger
+uses the same complete physical PK identity in matching and drain.
+Represented STAT4-sensitive bindings may trigger
 bounded reprepare while retaining bindings; no planner/timing/work-count parity
 is promised. Ordinary joined direct-column projection retains column metadata,
 storage classes and early LIMIT termination.
@@ -615,6 +728,14 @@ Represented REAL generated values report REAL including integral values after co
 
 Represented stat1 positional skip-scan is supported through the existing ordinary, joined and recursive-OR callers, including represented LEFT ON-OR. This is a bounded access-path contract, not general optimizer equivalence: RIGHT/FULL skipscan, general STAT4 sample-parity, transformed EXISTS producer admission, vectors/subquery-IN and arbitrary cross-feature composition are not established by this slice. There is no public planner, ordering, timing or work-count guarantee. Internal selection and strict-prefix evidence is retained in [source mapping](SQLITE_SOURCE_MAP.md#linked-notnull-range-owner) and [owner research](research/card-s-g/IMPLEMENTATION.md); callers must continue to use explicit ORDER BY for ordered results.
 
+
+## Joined metadata Window input
+
+Resident physical/metadata joins can feed the shared Window producer, including
+representative LEFT empty inputs, hidden arguments, generated outer columns and
+filter-before-window. Incompatible Window groups preserve per-peer result values.
+This bounded route does not promise arbitrary module planning or change execution
+limits. [Finite native/source and lifecycle evidence](research/joined-metadata-window/README.md).
 
 ## Direct JSON Window input
 

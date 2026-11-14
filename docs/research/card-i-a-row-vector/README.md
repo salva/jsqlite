@@ -1,5 +1,14 @@
 # Row-value/vector baseline — refuted current-admission conclusion
 
+> Historical I-a reassessment, not the current residual inventory. Preserve both
+> captures and their dirty-worktree attribution below. Later bounded MANUAL-VECTOR
+> saved-left BETWEEN and predicate-caller acceptance is recorded in
+> [repair evidence](../row-between-repair.md) and
+> [the release ledger](../../RELEASE-1.0.md); it does not close grouped SQLF-0002
+> or validate all residuals below. The replaced pre-reassessment README remains
+> available at this path in Git revision
+> `b192b968863e365ab7329744f293686ea36009af`; it is historical, not current admission authority.
+
 Owner: [[card:card-i-a]]. Accepted assessment:
 `record:///status.md?card=card-i-a&v=21`.
 Evidence-only report; no runtime repair or independent implementation approval.

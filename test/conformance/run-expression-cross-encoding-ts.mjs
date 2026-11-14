@@ -8,6 +8,9 @@ const bridge=await startFixtureServer(path.join(root,"test/fixtures"));
 const fixtures=["storage-p4096","storage-p4096-utf16le","storage-p4096-utf16be"];
 const encodings=["utf-8","utf-16le","utf-16be"];
 const text="A\0😀é";
+// sqlite3_value_blob preserves resident TEXT bytes (A16); public bind uses
+// connection encoding, including embedded NUL and the non-BMP surrogate pair.
+const residentTextHex=["4100f09f9880c3a9","410000003dd800dee900","00410000d83dde0000e9"];
 const results=[];
 try {
   for(let i=0;i<fixtures.length;i++){
@@ -21,10 +24,12 @@ try {
       assert.equal(await read.step(),"row"); assert.equal(read.columnText(0),"min"); read.finalize(); read=null;
       bind=db.prepare("SELECT ?1").statement; assert.ok(bind); bind.bind(1,text);
       assert.equal(await bind.step(),"row"); assert.equal(bind.columnType(0),"text"); assert.equal(bind.columnText(0),text);
-      assert.equal(Buffer.from(bind.columnBlob(0)).toString("hex"),"4100f09f9880c3a9");
+      const boundTextResidentHex=Buffer.from(bind.columnBlob(0)).toString("hex");
+      assert.equal(boundTextResidentHex,residentTextHex[i]);
+      assert.equal(bind.columnType(0),"text"); assert.equal(bind.columnText(0),text);
       assert.equal(await bind.step(),"done");
-      results.push({fixture:fixtures[i],encoding:encodings[i],outcome:"pass"});
+      results.push({fixture:fixtures[i],encoding:encodings[i],boundTextResidentHex,outcome:"pass"});
     } finally { try{read?.finalize()}catch{} try{bind?.finalize()}catch{} try{db.closeDeferred()}catch{} }
   }
-  console.log(JSON.stringify({schema:"jsqlite-expression-cross-encoding-ts/1",declared:3,passed:3,boundTextUtf8Hex:"4100f09f9880c3a9",results}));
+  console.log(JSON.stringify({schema:"jsqlite-expression-cross-encoding-ts/2",declared:3,passed:3,results}));
 } finally { await new Promise((resolve,reject)=>bridge.server.close(error=>error?reject(error):resolve())); }

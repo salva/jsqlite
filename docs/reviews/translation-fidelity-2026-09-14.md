@@ -1,3 +1,705 @@
+A21/API-06 contract clarification candidate: public binding passes no MemLimits;
+maxResultBytes remains result-only. The unspecified source/translated binding
+ceiling promise is replaced by an explicit synchronous allocation/input-budget
+limitation, not native LIMIT_LENGTH parity. Bounded three-encoding reset/clear
+and copy tests plus [source adjudication](../research/a21-binding-budget.md)
+support the clarification, independently approved for candidate04d099c7/G43 in
+[B review4](record:///review.md?card=card-b&v=4). Native input-limit and replacement-error parity remain gaps. No unrelated
+finding or release gate is closed.
+
+A16/API-05 numeric columnBlob (G42+A15-based author correction): the public
+caller now uses existing Mem.stringify UTF8 for numeric values rather than JS
+String, and copies resident TEXT/BLOB bytes without changing row value/type.
+[Finite native matrix/source comparison](../research/a16-column-blob/README.md)
+The separate UTF16 scalar TEXT producer gap is corrected at expression/PRAGMA
+String8 emission, not in this accessor; quoted-token NUL admission is corrected
+at tokenize.c's owner. [Finite native parity/source evidence](../research/utf16-literal/README.md)
+does not imply whole encoding certification. Combined independent qualification
+is supported on exact G43 by [root review25](record:///review.md?card=project&v=25), including this producer delta; final release gates remain open.
+
+A15/API-04 prepare admission (exact G42-based author correction): source-free
+and empty prepares now share validated timeout/abort entry and publication checks
+with schema/compiler construction. Invalid durations are typed misuse; no handle
+is registered on failure. Synchronous parser work is not host-task preemptible.
+[Root review25](record:///review.md?card=project&v=25) supports this bounded correction on G43; [bounded evidence](../research/a15-prepare-controls.md). No full-product approval follows.
+
+A12–A14 acquisition (G41-based bounded author correction): real gzip delivery,
+unread header-rejected response teardown and zero-timeout publication were
+reproduced on the authenticated G41 export. `index.ts:open` now separates
+encoded length from decoded byte bounds, aborts owned transport on failure and
+checks entry-relative elapsed time before publication. Existing storage/seek
+acceptance is unchanged. [Root review24](record:///review.md?card=project&v=24) supports the bounded G42 correction, retained by review25 on G43;
+CORS hidden-encoding coverage is a Fetch-boundary simulation, not browser E2E.
+[Exact bounded evidence and remaining limitations](../research/acquisition-a12-a14.md).
+
+G32 MANUAL-VECTOR / SQLF-0002 has a bounded author repair: BETWEEN retains the
+saved-left vector/SELECT width, field affinity and CollSeq through shared GE/LE
+and synthetic AND, instead of scalar-emitting a row into the standalone misuse
+guard. Independent status49 then exposed searched CASE inheriting value context:
+false-lower/overflow-upper returned overflow instead of INTEGER7. The follow-up
+candidate explicitly carries CASE predicate polarity/NULL policy through boolean
+owners, with value boundaries for operands/branches/arguments. Independent
+status50 resolved CASE6/6 but reproduced WHERE/NULL rejection reaching overflow.
+The caller follow-up removes ambiguous boolean predicate mode, passes actual
+polarity/NULL policy at branch leaves and unifies scalar-table residual boolean
+lowering. Native-first WHERE/ON/HAVING/FILTER and value-boundary evidence is in
+[caller repair evidence](../research/where-predicate-repair.md). This does not close
+SQLF-0002 or establish full specialized branch lowering. See
+[repair source comparison/evidence](../research/row-between-repair.md). The full
+G32-relative candidate is independently approved for bounded integration in
+[I Review8](record:///review.md?card=card-i&v=8), with original execution evidence
+in [I-c status52](record:///status.md?card=card-i-c&v=52). This supersedes pending
+review wording, not the historical failures or grouped SQLF-0002 disposition.
+Original grouped SQLF-0001 separately has [exact-fixture G35 author evidence](../research/sqlf-0001-grouped.md):
+its signed INTEGER now agrees in all three original encodings. Nearby invalid
+hex revealed a grouped capability probe swallowing SQLite diagnostics; the
+scoped repair propagates those errors while retaining typed unsupported
+rejection. [T Review57](record:///review.md?card=card-t&v=57) independently accepts
+the exact three-occurrence group and diagnostic repair; no broader grouped closure.
+
+G30 WhereLevel baseline reconciliation is independently accepted for the finite
+`codeInteger` negFlag emission delta ([immediate-owner review8](record:///review.md?card=card-s-b&v=8));
+[source-derived migration and sensitivity](../research/where-level-g30.md)
+retain complete program equality. The separate schema-init annotation/NEEDCOLL
+correction is accepted in [E Review35](record:///review.md?card=card-e&v=35).
+Neither finite acceptance greens original W311 full581 RED578/3 or closes
+SQLF-0003/0010, broader audit findings or whole-goal acceptance.
+
+The nested WITH VALUES witnesses are now author-green: the scalar caller enters
+the existing retained VALUES coroutine producer instead of scanning a transient
+Table as a persistent Btree. The consumer normalizes scalar LIMIT via expr.c's
+FIRST semantics and preserves ordinary OFFSET coercion. Exact positives across
+encodings, multirow/LIMIT controls and retained negative tests pass; this does not
+settle combined acceptance. The substitution-identity preflight is now author-green:
+its two manual physical source replacements retained stale derived descriptors.
+The fixture now replaces descriptor ownership as well as SrcItems, preserving
+original nested identity assertions and explicit stale-descriptor rejection controls
+across all three encodings. Expression substitution and resolver production are
+unchanged; all285 where-plan-analysis tests pass (current card evidence).
+The enclosing window/cardinality
+failure is now author-green: resolver aggregate depth already identified outer-only
+SUM, but retained window lowering bypassed the grouped producer. The retained
+coroutine now feeds shared AggInfo's positioned-input contract before window
+stepping; all170 scalar-owner tests and80 affected regressions/type pass. Whole-query
+pinned native one-row evidence includes original LIMIT0/fractional witnesses.
+Independent/combined adjudication remains open.
+Evidence: [card status](record:///status.md?card=card-t-c).
+
+## CF03 bounded ordinary ALL destination correction
+
+G44 ordinary physical expanded-width admission and qualified compound ORDER
+source identity now have a bounded author correction; named-CTE A9 remains a
+separate root obligation. Original three-column `t1` star-versus-two rejection
+is correct and retained. This does not close CF03 architecture debt or replace
+independent integration assessment. [Source/oracle evidence](../research/g44-compound-evidence.md).
+
+The G13 baseline rejected aggregate UNION ALL Mem/Exists children although the top-level aggregate producer existed. The correction removes both restricted raw arm loops and consumes compileCteUnionAll through linked compileWideSubquery normalization. W276 records Q23 incorporation and G15 enrollment, including original paired/resource producers; missing-fixture and outstanding-G13-assessment predictions are not current G15 facts. G15 nevertheless reproduced a physical expression caller dropping schema before the wide compound owner. The scoped caller correction passes the actual13 linked-consumer tests, with fresh whole-query native case equality; independent repaired-G15 combined assessment and the other W276 failures remain open ([[card:card-t-c]] status509). Subsequent category6 author repair consumes linked leftmost scalar metadata and routes source-free filtered ALL arms to the existing complete-arm producer; the unchanged scalar-child file passes26/26, with whole-query pinned native case300 comparison (status513). Other W276 categories and independent combined acceptance remain open. This corrects the bounded caller/composition gap, not all compound architecture debt. [Exact source/removal map and bounded historical evidence](../research/card-t-c-cf03.md).
+
+## CF04 bounded physical setup destination
+
+A4 reconciliation on candidate29240bf0 confirms false-HAVING now yields empty,
+but positive-HAVING bypassed Queue and returned only its seed. The source-free
+caller now forwards the queue destination through ordinary aggregate delegation;
+no grouped evaluator or recursive STEP widening was added. Positive/false HAVING,
+DISTINCT, empty and seed-error controls are bounded companion evidence, not
+additional upstream credit. [A4 evidence](../research/recursive-join/a4-evidence.md).
+
+G20 e35961af reproduces physical setup R1 rejection while source-free R0 works.
+The scoped author repair adds shared queue delivery and calls the existing table
+producer for physical setup, scalar producer for source-free setup. History,
+priority stability and Queue/Current lifecycle remain with their existing owners;
+recursive STEP guards remain unchanged. This repairs the tested setup edge, not
+all recursive SELECT composition or outer-consumer architecture debt.
+[Revision-bound comparison and tests](../research/recursive-join/cf04-evidence.md).
+Independent and combined acceptance remain open.
+
+## CF02 direct recursive qualifier resolution
+
+The eee2c783/tree b037b565 input reproduced CF02: `wrong.n` silently read
+Current. The scoped candidate now prepares direct consumers through the existing
+transient declaration/linked resolver, lowers resolved identities to Current
+registers and removes the outer spelling binder. Schema matching also excludes
+schema-less recursive Current tables. R0/R2 match the pinned oracle across three
+encodings; bounded controls and evidence are in
+[CF02 evidence](../research/recursive-join/cf02-evidence.md).
+This is author evidence, not independent acceptance, integration or closure of
+CF04/setup-step translation or other composition findings.
+
+## CF01 materialized fallback: wrong-result containment
+
+On the CF01 audit input (`vdbe.ts`3315876b…69cce), outer WHERE was resolved but
+never emitted by `compileCteDerivedSourcesFallback`. Containment rejected all
+filters after resolution. The beta9 candidate now routes one explicitly
+MATERIALIZED physical/aggregate source through the existing resolved retained
+producer and shared WHERE/destination owner, displacing manual projection/loops
+on that slice. M0/M1/M2/M3, false/NULL/true/error and bind/reset controls pass in
+three encodings. R43's unused physical-child error suppression is corrected by
+passing CTE ownership to the select.c:5315 unused-result guard; paired tests retain
+runtime error/reset and ordinary-derived pruning controls. Window/set/repeated-source fallback still rejects outer WHERE;
+general composition and independent adjudication remain open.
+[Evidence and remaining gates](../research/cf01-containment.md).
+
+## Joined WhereLevel representation — bounded approval; combined gates pending
+
+The representation below is independently approved on S60's explicit composed
+input (author69 / immediate-owner review7), not bare0931 or this later T/S/E
+integration. The combined schema adds E review32's retained WR declaration owner
+and affected corruptSchema diagnostics while preserving beta7 STAT4 branches;
+[WR source and reproducible controls](../../test/schema/wr-declaration-README.md).
+G's scoped composition checks are author integration evidence, not independent
+combined-tree or release approval. W/V final exact-input gates remain pending.
+
+The previously parallel continuation collections in `compileInnerTableSelect`
+are replaced by implementation-level objects retaining FROM/selected-loop
+identity, match state, IN/prefix addresses and separate RIGHT state references.
+This addresses representation ownership, not additional optimizer coverage.
+Full pre-change/candidate emitted-program comparisons now include strict prefix
+retry, reordered FROM identity and two-filter temporary borrowing/restored seek
+exits. RIGHT state is allocated through its owning level; reverse unwind and
+forward drain remain separate. Source mapping is in SQLITE_SOURCE_MAP's joined
+implementation-level section. Focused typed public/native ordinary69 and selected
+lifecycle witnesses are complete; broader/final combined W/V, integration and
+manifest/capture/generated/package/browser gates remain pending. No independent
+approval or whole-fidelity claim is implied.
+Revision-bound evidence: [[card:card-s-b-a-a-b-a-a-a]],
+[typed/native status58](record:///status.md?card=card-s-b-a-a-b-a-a-a&v=58)
+and [selected lifecycle/status62](record:///status.md?card=card-s-b-a-a-b-a-a-a&v=62).
+
+## Function construction limit (author correction)
+
+Generated function-expression productions now apply expr.c's pinned 1000-argument
+construction limit before resolution, rather than exposing descriptor wrong-arity
+errors for oversized calls. Paired descriptor tests exercise native/public token
+spelling, nested/competing errors and entrypoints in all three encodings. This
+bounded correction does not consolidate remaining SELECT/expression walkers;
+revision-bound evidence and failed intermediate checks: [[card:card-t-c]] status.
+
+## Resolver descriptor-policy increment (author evidence)
+
+Resolver scalar/date/math/JSON name and arity policy now uses the existing
+functions.ts descriptors instead of duplicate lists. Registration minima now follow
+callback.c (-1/zero, -3/one, -4/two), distinct from invocation checks; R36.1's
+strftime/JSON false prepare errors are corrected at descriptor and JSON body
+owners. Paired function-registration-boundaries controls compare the finite
+catalog to pinned registrations and verify NULL/TEXT/BLOB and error phase in
+three encodings. One-argument min/max aggregate
+overloads remain specialized and distinct from scalar variadic calls for OVER.
+Mixed-case arity diagnostics and child-error precedence have paired public/native
+controls in function-descriptor-resolution; other aggregate/window policy remains
+specialized. This is bounded P1 progress, not complete walker/producer migration.
+Revision-bound commands and remaining gates: [[card:card-t-c]] current status.
+
+## Resolver COLLATE scalar-width correction (author evidence)
+
+The current C1 reproduction traced to array callback indices leaking into
+`resolveAgainstSources.walk`'s consumer-width argument, not unsupported scalar
+COLLATE. Function and COLLATE child callbacks now forward only nodes; scalar
+width remains one and vector/IN/parenthesis consumers retain their explicit
+rules. Native/public `select-collate-scalar-width{,-native}` controls cover exact
+prepare errors, storage, metadata, reset/rebind and three encodings. This is a
+bounded correctness correction, not P1 function-descriptor consolidation credit.
+Revision-bound evidence: [[card:card-t-c]] status; broader gates remain open.
+
+## Retained-window semantic adapter disposition (author evidence)
+
+Review32's remaining projection/ORDER spelling owner is replaced in the bounded
+`compileDerivedProducer` path: the linked parent plan supplies expanded results,
+source ordinals, ORDER alias/ordinal substitution and name errors. The spool
+adapter only admits direct payload reads; this is not computed-expression or
+whole-window compatibility. Explicit setup/entry/drain remains separate, preserved
+machinery. Native/public alias, ordinal and qualified-star controls extend the
+existing predicate/reset matrix. Window result CASE child binding also now follows
+`window.c:selectWindowRewriteExprCb` terminal rewriting: the shared linked binder
+visits base/WHEN/THEN/ELSE for `window-source`, rather than leaving stale column
+leaves in an otherwise compiled CASE. Paired review32 boundary controls reproduce
+then repair mixed NULL/REAL/TEXT/BLOB values and ordering across three encodings;
+searched CASE covers WHEN/THEN/ELSE column reads. Repeated/empty scalar/EXISTS/IN
+controls pass at their finite boundaries. Current grouped JSON `sum(atom)` agrees
+with pinned `text` / REAL0.0; the earlier string/INTEGER0 relay is not a current
+reproduction. This is author evidence, not whole-family acceptance. Source mapping and revision-bound commands,
+failures and identities: [source map](../SQLITE_SOURCE_MAP.md),
+[[card:card-t-c]] current status. Broader review32 caller/combined gates remain open.
+
+## LIKE/GLOB prefix producer increment (author evidence)
+
+The historical LIKE producer absence below is superseded only for the bounded
+[standalone selected range, including scalar equality prefixes](../TRANSLATION.md#bounded-likeglob-prefix-ranges).
+Paired virtual terms now reach shared native-derived candidate selection and
+TEXT/BLOB continuation; scalar operand correctness alone remains no range credit.
+Complete residuals are conservatively retained, prefix STAT4 extraction and
+joined/nested consumers remain gaps. Native-FIRST receipt and finite public
+selected-work/encoding/lifecycle evidence are mapped in
+[conformance](../CONFORMANCE.md#bounded-likeglob-prefix-evidence).
+Branch follow-up adds native-FIRST SQL reverse/DESC, empty-pass/end-state and
+first/second seek interruption/fault controls across encodings. S59/c37/G98
+independently accept the bounded physically populated prefix composition, not
+whole-candidate fidelity. Their original ALTER ADD COLUMN short-record DEFAULT
+wrong-answer is now repaired in an uncommitted author candidate: Column lowering
+attaches an encoding/affinity-owned default and dispatch uses it only for absent
+fields, preserving stored NULL/NullRow. The DEFAULT-id bridge retains raw
+quotation before boolean recognition, matching expr.c's EP_Quoted guard; quoted
+TRUE/FALSE remain strings. The constant extractor now retains numeric token
+spelling until affinity, rather than passing DEFAULT through eager numeric IR;
+review26's reproduced FLOAT/TEXT mismatch is corrected locally with original
+ALTER fixtures preserved and distinct numeric/unary/CAST/hex branch evidence.
+Review27's nested CAST type-ownership divergence is locally repaired by reading
+the current production's direct E/T children in both DEFAULT and expression IR,
+with distinct native-read synthetic-short and ordinary SELECT CAST controls.
+Review28's REAL-before-BLOB classifier divergence is locally repaired at the
+shared affinity seam using sqlite3AffinityType's scan branches; BLOB overrides
+REAL in either order below INT/TEXT. Distinct native-read mixed-marker short
+DEFAULT/SELECT controls cover all encodings, filled/NULL/NullRow and reset
+(`column-default-affinity.test.mjs`). Review29's empty CAST/absent declaration
+conflation is locally repaired by a shared native classifier for resolver/IR/DEFAULT;
+empty and dequoted-empty CAST are NUMERIC while column absence remains BLOB at
+column callers. Native-read empty/quoted-prefix multiword/unknown/mixed controls
+cover SELECT and synthetic-short DEFAULT in all encodings with exact types/bytes,
+metadata/reset and filled/storedNULL/NullRow (`column-default-empty.test.mjs`).
+Review30's lexical-leaf reconstruction gap is locally repaired: resolver and both
+CAST consumers now use the existing parser typetoken.semantic raw span, retaining
+interior comments/dimensions and empty input before native dequote/affinity scan.
+Native-read raw-span and boundary controls cover SELECT and actual synthetic-short
+DEFAULT in all encodings, types/bytes/metadata/reset/filled/storedNULL/NullRow
+(`column-default-raw-token.test.mjs`). Previous complete-token claims did not
+hold for lexical reconstruction. These remain author evidence, not independent whole-delta approval.
+The adjacent nested CASE producer now reads its own operand/list/optional ELSE
+carriers (`parse.y:1569–1596`), not flattened nested ELSE tokens; bounded
+native-derived simple/searched ownership/reset controls pass locally in
+`select-case-owner.test.mjs`. This is not whole-expression fidelity acceptance.
+Original and extended native controls pass locally across encodings; independent
+whole-delta repair adjudication and combined
+W/V acceptance remain outstanding. Exact input,
+commands, native receipts and limitations: [[card:card-t-c]] status.
+Historical failed runs and broader optimizer limitations below are not rewritten
+as passes.
+
+## W198 descriptor/joined quota observers (author evidence)
+
+On4b314d36, six reproduced two-file failures include omitted live input Mem
+charges in descriptor exact/replacement formulas, a zero-quota WR phase assertion
+that precedes selected access, and an obsolete blanket-zero joined-order
+expectation. Current controls retain original negatives, separately admit input
+backing, and retain matched outer prefix1 without claiming full two-term order;
+wrong-collation/inner-only controls still require0. G91's missing public caller
+boundary is covered by `joined-order-boundary.test.mjs`: nonunique nullable
+outer prefix1 retains sorting of two terms; represented outer rowid plus inner
+key full2 omits it. Native typed ordered rows/five metadata, selected-index and
+sorter witnesses run across encodings/reset. This is bounded regression evidence,
+not an expanded order-proof guarantee. WR tests measure whole-operation
+H, reject0/H−1 at the first public step, and compare H success twice against
+new pinned-native exact two-column SQL rows/five metadata. G89 correctly found
+the previous drain-rejection/self-measurement assertions insufficient. Independent
+TEXT recovery now checks native typed bags (unordered SQL), positive Mem
+highwater/charges and refunds; same-connection numeric survival remains at the
+original cap. H is TS allocation evidence, not native allocator equivalence.
+This is observer reconciliation, not a
+public quota change or independent fidelity approval. Exact evidence and remaining
+obligations: [[card:card-s-c-d-e]] current status.
+
+## Selected-IN register-boundary observer correction (author evidence)
+
+On base4ca2e8b, no-ephemeral reuse does not imply zero total private bytes:
+OP_Column's projected TEXT owns charged register backing. The focused NULL and
+physical-error tests preserve original zero rejection, independently measure
+register-only H, check H−1 rejection and H native success/reset, and require no
+arena/set/probe where bypassed. This repairs stale observers, not a translated
+engine defect or budget waiver. Routed reset observers now distinguish changed
+execution/owner identities from stable work; full-operation peak rejection drains
+the operation rather than checking only its first row. Author147/147 plus Chinook
+checks pass; independent acceptance and broader integration remain outstanding.
+[Source rationale and evidence](../research/selected-select-in-delivery.md#register-backing-boundary).
+
+## Beta5 window producer retention correction (author evidence)
+
+Review28 independently exposed bounded extrema's oldest numeric tie. The current
+owner repair dispatches inverse-capable extrema to shared keyed application
+state/sequence/prefix SeekGE/Delete/Last and preserves ordinary aggregate ties.
+Typed tests cover both directions/all encodings and cleanup. Bounded extrema now
+uses the supplied packed PrivateKeyVmCursor facade for insert, prefix seek,
+Delete, Last and owned Column. The earlier array application is removed; other
+ephemeral consumers are unchanged. Reviewer31's post-release close failure is
+corrected at the application teardown owner: detach before close, collect errors
+while completing halt and make accumulator cleanup idempotent. Focused throwing
+destructor coverage accompanies the correction; independent acceptance remains
+required. Integrated caller/resource/native/browser
+acceptance remains pending, not established by local primitive approval. Concat now owns UTF-8 StrAccum capacity, nAccum and
+separator-length inverse state instead of row chunks; window lowering explicitly
+selects application ownership instead of scanning inverse opcodes. These changed
+paths require independent acceptance. [Bounded evidence](../research/card-s-i/review28-extrema-application.md).
+
+Current scoped repair makes sourceRow snapshot policy caller-owned: complete
+physical/module payload and identity by default for AggInfo, modules-only for the
+window caller whose physical cursors stay positioned across Yield. The previous
+global module-only filter broke mixed JSON/metadata physical aggregate consumers;
+existing caller regressions cover that loss alongside the terminal-only window
+witness. The unused window b/c copies caused the366-versus359 peak. Live Mem
+charges remain; cache85-byte boundary and done-time context release controls are
+now explicit. [Source comparison and evidence](../research/card-s-i/window-owner-correction.md).
+This does not certify whole-window, installed/browser or full-matrix acceptance.
+Review27 prior-regression fixtures now distinguish complete live aggregate/Mem
+peaks from retained-best bytes, and zero-cap streaming CROSS from selected
+OpenAutoindex storage. Chinook asserts selected counters plus balanced live
+ownership rather than absence of new diagnostics. These are test-owner
+reconciliations, not a runtime accounting exemption or a new window algorithm.
+[Source comparison and bounded evidence](../research/card-s-i/review27-resource-reconciliation.md).
+
+## Automatic covering-index and independent standalone Bloom consumers (author repair)
+
+The original research consumer now executes admitted INNER record/page faults,
+selected/broad/header corruption and confirmed build/probe interruptions with
+saved-primary/reset/retry/survivor checks. Full-consumption INNER has no offpath
+slot (asserted); collision LEFT retains mandatory offpath damage. Enrollment
+regression and exact revision-bound execution evidence: [[card:card-s-j-c]] status
+and `where-autoindex-enrollment.test.mjs`. This resolves the missing consumer
+coverage finding, not exhaustive safety or independent combined acceptance.
+
+The finite consumed-IPK/live-affinity coverage gap is exercised by the existing
+native capture `--semantic-probes` and baseline consumer: independent pulled
+filters receive preserved INTEGER/REAL/TEXT/fraction/BLOB/NULL probes, with native
+on/off placement and typed reset results plus MustBeInt borrowed-target checks.
+This adds representative semantic evidence, not every IPK safety permutation or
+new runtime machinery. Revision-bound results: [[card:card-s-j-c]] status.
+
+Current standalone persistent-index safety consumers now enroll the admitted
+multi-filter pulldown cases. Fault/progress controls select the second actual
+filter owner, require prior live ownership for allocation failure, and observe
+selected add/probe completion rather than aggregate counts. Dependent local
+builds can follow prior probes. Representative two-filter shared capacity now
+uses native-first complete expression-key sort controls and separate whole-owner
+byte/entry/key H−1/H/H+1 limits with a live 20000-byte filter survivor. This does
+not establish pre-publication failure for streaming plans whose demand grows
+after a row. Exact native/public execution and remaining
+limits: [[card:card-s-j-c]] status and boundary evidence; this is author evidence,
+not independent or exhaustive safety acceptance.
+
+Current standalone persistent-index lowering now groups deeper ready builds under
+one Once and consumes their filters before the initiating seek, with its absent/
+NULL continuation; dependent RHS remains local. Pinned three-source independent/
+dependent receipts now have actual public execution and structural placement
+assertions in `where-autoindex-baseline.mjs` (current [[card:card-s-j-c]] status).
+This supersedes the two-source-only implementation boundary, not the unfinished
+scratch/Mem and exhaustive lifetime obligations. Local LEFT/IN filters now
+translate current-level construction/probe separately from the later-group
+outer/IN exclusions; Filter miss targets next-IN/outer continuation. Native-first
+three-encoding rows, metadata, reset and positive dispatched filters are mapped
+in [boundary evidence](../research/where-autoindex-boundary.md). Equality skip
+now retains native descriptor enrollment, builds all nEq fields including skipped
+prefixes, and supplies locally positioned prefixes before Filter/seek. Ready
+skip filters may share construction Once but are not consumed by filterPullDown;
+native-first two-filter control asserts this distinction and compares public
+rows/metadata/reset/release. Scalar-child binding/aggregate consumers now use the shared builder's source-local Once/build/probe path, including exhausted count and early first-row return. The blanket expressionBinding/consumeRow gate was not source-required; cursorFor and binding location already preserve local/outer identity. Physical standalone filters now also coexist with retained materialized siblings using existing source-level Gosub/Once and cursor identity; Physical standalone targets retain that exclusion; independent materialized producer readers now support automatic covering construction after Gosub, with per-source ephemeral setup cost, not a standalone filter on an unindexed transient table. `where.c:whereLoopAddBtree`/`constructAutomaticIndex`/materialized invocation → `where-plan.ts:WherePlanRequest.automaticIndexEphemeralSources` and `vdbe.ts:compileInnerTableSelect`. Native-first public all-encoding/reset typed rows, five metadata and dispatched build/probe/release assertions: `docs/research/where-autoindex-materialized.mjs`. Coroutine conversion, generalized bound consumers and RIGHT match-membership Bloom remain open; one-source RIGHT drain is not a native standalone-selection witness. Native/public boundary controls cover a later independent materialized source at exhaustion and ordered LIMIT return. Derived-target/generalized producer, range and RIGHT-drain placement breadth remain open. Current author evidence: [boundary investigation](../research/where-autoindex-boundary.md) and [[card:card-s-j-c]] status.
+The existing MustBeInt primitive translates native nonzero-P2 no-match and
+zero/omitted-P2 mismatch branches, with shared NUMERIC affinity and sentinel-aware
+relocation. IPK standalone now builds Rowid keys and probes with MustBeInt before
+Filter/SeekRowid. Native heterogeneous local and independent deeper-ready public
+controls pass. A dependent CROSS JOIN control also passes native and public TS
+placement (second Filter after its prerequisite seek); this isolates runtime
+continuation ownership, not ordinary JOIN planning. The ordinary-JOIN dependent-IPK witness now enrolls both filters after correcting
+ordered-path rowid-prefix continuation (`wherePathSatisfiesOrderBy` →
+`where-plan.ts:joinedOrder`). The old solver discarded order after a non-singleton
+outer loop instead of retaining order-distinct rowid ownership. The correction
+is at path selection, not Bloom eligibility or query-specific forcing; native
+public all-encoding controls and prefix/direction regressions are recorded in
+[[card:card-s-j-c]] status. This is bounded physical-rowid direct-column proof,
+not generalized expression-index/WR ordering or full placement acceptance.
+Payload-copy scratch now has actual live/highwater observation on the shared
+budget, with paused-await/failing-callback controls. Explicit arena cursor scratch
+and MakeRecord conversion overlap now have shared scratch live/highwater;
+packed output register ownership has separate record live/highwater through
+replacement/consume/halt. These are admitted deterministic units, not all VM Mem
+or JS storage. Ordinary register owned TEXT/BLOB backing now shares admission
+and live/highwater Mem observation, with copy/borrow/move/replacement and
+halt/error/reset/finalize controls (`private-demand-observation.test.mjs`). Detached
+temporaries, scalar slots and aggregate/rowset internals remain outside that proof.
+Numeric stringify now admits exact ASCII backing demand before byte production
+and refunds producer failure; native reusable allocator capacity and JS numeric
+rendering are not heap accounting. UTF8→UTF16 now admits exact byte demand
+before encoding, using decoded JS code-unit length (JS string storage excluded).
+Production instrumentation covers rejected/admitted replacement overlap and
+producer failure/refund/retry. UTF16→UTF8 now admits native `2*evenLength+1`
+backing before production and retains that capacity charge with the result
+subarray; original and true overlap boundaries plus producer/length failure
+controls cover both source endians. Adopt producer allocation overlap remains
+outside that proof. UTF-16 endian translation:
+it now follows native MakeWriteable/in-place swap, reusing owned backing and
+admitting borrowed/static copying before allocation. Isolated allocation
+instrumentation and boundary/odd-byte tests cover this bounded correction.
+Internal arena control, lease/raw
+lease capabilities and derived/packed temporary staging now report through the
+same scratch owner, retaining packed backing as aggregate-only/page-counted.
+The accepted v31 acquisition witness and boundary/init-failure/raw-view controls
+are in `private-demand-observation.test.mjs`; this closes category omission, not
+all-consumer capacity or exhaustive lifetime acceptance, which remain open.
+This is partial author repair, not full placement acceptance.
+
+Production-private snapshots now distinguish fresh executions and retained program
+identity across reset, with immutable detached observations. Reprepare retains the
+execution and replaces the program identity; these are realm-local diagnostics,
+not full resource accounting. Unique entered TS opcode names are now observed
+separately from emitted names; reset clears dispatch history. Shared byte-budget
+snapshots carry actual charges/refunds/highwater and fresh execution owners,
+with reset retaining release totals until next entry. VM-owner controls are not
+full SQL lifetime acceptance. Identity owner and actual consumer controls:
+[[card:card-s-j-c]]. Initial candidate rejection now follows the actual seek and
+first prefix test, with duplicate-exhaustion/reset controls and63 actual collision
+rejects per selected collision execution. Once build-exit and covered source
+cursor observations now support the finite version1 work contract on actual
+absent/collision/empty consumers; empty builds distinguish emitted FilterAdd from
+entered code. Partial-build and positive table-access controls prevent constant
+completion/zero lookup claims. Actual distinct cursor slots, Once state and
+Bloom bytes now supply release snapshots; actual SQL survivor controls cover
+done/reset/finalize and post-row cancel/timeout with native row continuation.
+The same owner now enrolls positive INNER/LEFT, actual unlimited-LIMIT rebind,
+and separate zombie-close connections with two distinct live owners and
+independent survivor completion. Parameter-sensitive standalone reprepare now
+uses an independently captured STAT4/Bloom join witness and the same owner;
+program replacement, native rows/metadata and positive real filter work are
+required. Retained-plan LIMIT binding remains a separate control. Representative
+replacement-planning work-limit failures check prepublication retained identity,
+saved-error reset/finalize, balanced failed-entry accounting and independent
+survival; partial-allocation and residual safety breadth remain open. Evidence:
+[[card:card-s-j-c]] status.
+Additional source-owned serial controls now interrupt actual build/probe after
+confirmed progress for automatic and standalone, inject second-page and reserved
+filter-init faults, and require exact first/saved error, release, unchanged real
+survivor and native-result retry. These are selected schedules, not exhaustive
+fault/lifetime acceptance. Additional actual partial-build MakeRecord backing
+allocation faults now preserve exact first/saved error, release and native retry
+with a live real survivor. Collision-probe pointer-array damage across index
+backing pages errors; untraversed page-one signature damage preserves native
+rows. This is not isolated selected-child/offpath-subtree coverage. Physical packed backing-page live/highwater observations
+now cover partial opens, concurrent arenas and actual automatic progress/halt;
+full scratch/Mem completeness remains open as qualified above. Actual byte
+capacity H−1/H/H+1 now includes positive INNER/LEFT covering consumers in all
+three encodings, with positive record/scratch/Mem/payload/page highwaters,
+zero live categories after release and actual build/probe/covering work. These
+individual peaks do not prove simultaneous category maxima. Coverage includes
+the combined auto/Bloom/sorter/scratch owner and separately the standalone filter/sorter owner;
+independently live SQL survivor remains excluded and unchanged. The same schedules separately cover maxEntries and maxKeyBytes with other
+limits nonbinding; these are maximum per-cursor policy demands, including
+unpacked seek target bytes, not aggregate entries or JS heap. Deeper placement
+and the complete finite fault/cancel/lifetime schedule remain unfinished.
+
+Ordinary two-physical-rowid INNER/CROSS equality-only SQL now enrolls the existing standalone descriptor and executes Once/source-local build/FilterAdd plus live-affinity Filter before persistent seek. Native-FIRST typed rows, five metadata fields and reset agree across three encodings; the standalone witness reduces persistent seeks from1023 to34. Two-rowid INNER/LEFT SQL now lowers native-costed automatic descriptors through shared packed build/probe/covering and LEFT null-extension ownership. Absent/collision/empty native-FIRST controls pass all encodings/reset with dispatched build/insert/filter/seek counters. Outer/IN/range/frame standalone Bloom placement, complete emitted-versus-dispatched observation and finite fault/resource acceptance remain open. This is partial author evidence, not independent acceptance or full finding closure: [[card:card-s-j-b]] status.
+
+## Scalar comparison affinity correction
+
+The scalar Binary emitter now uses both operand affinities from resolved bindings,
+matching `expr.c:codeCompare/binaryCompareP5/sqlite3CompareAffinity`; the former
+left-biased selection incorrectly compared TEXT '01' with INTEGER1 as text.
+The shared helper and joined binding metadata were already correct. Vector
+fields already used this helper. Native-FIRST cross-affinity LEFT join and
+scalar/reset controls are recorded in [finite evidence](../research/scalar-comparison-affinity.md).
+This is author repair evidence, not full expression-lowering or autoindex credit.
+
+## RIGHT/FULL matched persistent access (bounded independent acceptance)
+
+Outer-ON conjunction lowering now consumes ordered WhereSplit base terms,
+deferring TERM_VARSELECT correlated terms, rather than treating the original
+AND as an unsplit expr.c branch. The uncorrelated scalar-first/NULL error gap
+is corrected at this caller; reversed and correlated controls retain their
+native suppression. RIGHT-aware terms come from full constraint analysis, not
+an access-planner fallback's empty clause. Evidence and qualified broad gates
+remain in [[card:card-k-e]] status; author verification is not independent approval.
+
+Joined predicate rejection translates `expr.c:sqlite3ExprIfTrue/IfFalse`'s
+mutually recursive AND/OR/NOT branches: polarity and NULL policy propagate into
+nested operands; `exprEvalRhsFirst` postpones the sole subquery-bearing operand.
+This corrects independent F3 (nested NULL AND under OR evaluated a suppressed
+error). Value-producing boolean expressions retain their three-valued path;
+leaf predicates still use that expression compiler, not full specialized
+comparison/TRUTH/BETWEEN branch lowering. One patched failure continuation remains
+owned by each joined caller, including LEFT fallback and RIGHT drain. No cursor
+alias, conversion cache or alternate plan is introduced. Native typed rows/errors,
+reset and author regression/source receipts are in [[card:card-k-e]] status;
+this delta needs independent acceptance.
+
+The prior blanket matched-pass planner bypass is replaced for up to three physical
+rowid tables with exactly one RIGHT/FULL barrier without USING/NATURAL. Source-order prerequisites
+and RHS-owned outer ON admission feed the existing index caller; physical selected
+index tail identity enters the match set before WHERE, without forcing deferred
+primary lookup. Shared drain still uses the primary reader. Repeated barriers,
+wider/WR-LHS/multiple-WR/module matched planning remains bypassed, not credited by scan/drain tests.
+A bounded two-source rowid-LHS/WR-RHS pair now admits selected access (author
+validation, independent acceptance open). Pinned wherecode.c2175 exact primary
+positioning and complete secondary PK extraction feed existing typed Found/IdxInsert;
+[decision and evidence](../research/wr-matched-evidence.md). The fresh-drain caller now retains WHERE_RIGHT_JOIN semantics after clearing jointype, so stale secondary PKs take exact NotFound/continue instead of deferred-lookup error. Representative selected mixed-PK/physical-empty/metadata/reset/native-corruption controls and first-admitted/second-rejected match capacity are author-tested there; entire-delta independent review remains open.
+The current author primitive consolidation retains independent cursor paths, exact
+membership false-before-publication, demand-decoded Column state and invalidation
+before physical movement including EOF. OP_Column's terminal header/data-size
+check is distinct from permissive generic record unpacking. Comparator direct
+INTEGER/TEXT paths retain per-call ownership/conversion, not persistent RHS
+mutation. LEFT IN NULL continuation preserves the initial IfNotOpen target unless
+EARLYOUT retargets past IfNoHope. [Current source decisions and finite controls](../research/wr-matched-evidence.md#persistent-primitive-consolidation--author-decisions)
+qualify these repairs; no entire-delta independent acceptance or performance
+causality is inferred from the passing original HTTP gate.
+Qualified expression-index leaves now retain resolved source ownership while nested
+COLLATE remains structural. [Three-source source/caller argument and controls](../research/three-source-matched-evidence.md)
+documents the extension independently accepted in [[card:card-s]]
+[review18](record:///review.md?card=card-s&v=18). Native and
+public three-encoding typed/metadata/error/reset/access evidence and remaining
+limits: [repair evidence](../research/right-matched-evidence.md). G73-1 now has
+representative native-first selected RHS corrupt required/off-path controls and
+post-selected cancellation/deadline/work, match-capacity and exact first-error/
+refund/reuse coverage; this is finite author evidence, not exhaustive safety.
+The finite extension has independent source/caller acceptance in review18, not
+whole-product or release acceptance. ROOT integration disposition and the downstream
+physical-observer reconciliation are maintained in [[card:card-w]]
+[status](record:///status.md?card=card-w).
+
+## Joined WHERE frontier repair (author evidence, independent acceptance open)
+
+The caller previously invoked ready WHERE emission only for LEFT/RIGHT levels;
+ordinary levels deferred uncoded terms to the final joined body. Pinned
+wherecode.c tests ripe terms at each level. The caller now uses the same ready
+frontier at ordinary levels, retaining outer-join placement and LTORJ deferral.
+G67-1 independently found that the initial single-pass frontier violated native
+error order. The current correction retains a semantic correlated-select flag
+and translates ordinary covered/noncorrelated/correlated passes; the separate
+LEFT-hit/RIGHT-subroutine WHERE phases remain single-pass. Native/public
+three-encoding error, reversal and reset controls cover the reproduced boundary.
+G68-1 then exposed a consumer gap: rowid-table covered columns still forced table
+lookup. The consumer now substitutes each available selected physical field,
+including rowid tails, even on non-covering loops; absent fields retain deferred
+table fallback. RIGHT shared-drain primary-reader identity is unchanged.
+Native/public covered rejection, uncovered error and off-path corrupt-table
+controls are retained in `covered-deferred.test.mjs` with pinned capture, three
+encodings and two executions/reset. This is author evidence, not independent
+acceptance of the combined delta. W172 additionally exposed an ordinary
+view-child IN cursor collision: its table OpenRead reused the SRT_Set cursor.
+The ordinary child caller now allocates physical readers and the destination
+from one builder rather than treating resolver identities as reserved slots.
+`select-scalar-child.test.mjs` verifies the reported typed member and reset;
+`w172-owner.test.mjs` additionally checks actual emitted reader/Set/DISTINCT cursor
+separation, native five-field metadata and typed/error twice/reset controls across
+three encodings ([evidence](../research/w172-owner-evidence.md)). Independent combined-delta acceptance remains open. The nested mixed-module
+prepare failure was a separate readiness divergence: exprSelectUsage walked
+child clauses but omitted SrcItem pFuncArg. The enclosing prerequisite walk now
+includes those arguments, preserving child-local exclusion and the existing
+unusable-input rejection. Planner dependency/constant controls and the three-
+encoding nested EXISTS reproduce this boundary. Author repair
+and exact checks are in [[card:card-s-c-d-e]] status, not combined approval.
+The original 20k correlated scan test now also bounds outer-rejected scan work;
+RHS rebuilding/residual semantics and workload/time ceilings are unchanged.
+This is a measured work reduction, not attribution of W170's unmarked timeout
+phase or a full integration reliability claim.
+[Current author evidence, failures and acceptance gaps](record:///status.md?card=card-s-c-d-e).
+
+## Retained FROM coroutine prefix correction
+
+The beta4 source.index>0 caller prediction was incorrect: select.c:7290–7295
+rejects preceding subqueries, not physical tables, and walks all intervening
+join barriers. The current route derives those facts from retained derived/CTE
+slots and schema views, recognizing implicit LEFT/RIGHT outer barriers.
+The original executable0482 assertion remains intact, alongside prefix/barrier
+regressions. [Author evidence and limits](../research/from-coroutine-prefix.md)
+are scoped; separate correlated20k timeouts and full integration remain unresolved.
+
+## Selected SELECT-IN — scoped author integration
+
+Committed vector lowering replaces the scalar-only prediction for
+selected partial/permuted vector prefixes: field children retain original RHS identity,
+grouped callers project slot-ordered linked results before KeyInfo/construction,
+and all NULL guards share advancement. Three-encoding native-first complete,
+partial, permuted, projected-duplicate, repeated RHS, unforced, INNER and LEFT
+witnesses pass selected seeks/reset/typed id/five metadata fields. This is author
+evidence, not whole-goal approval. The OR admission repair retains INDEXED BY
+through recursive candidates (native whereLoopAddOr has no forced-index veto),
+reuses AND-owned field analysis and links full-tuple residual subqueries. The
+frozen two-arm witness now checks positive seeks/probes, two OR starts and reset,
+with a NOT INDEXED control. Correlated selected frontier production now retains
+RHS masks, binds caller source locations and rebuilds the linked ephemeral set
+without Once, releasing its previous private tree. The all-encoding original
+CROSS JOIN reproducer passes selected access/reset. Finite correlated typed
+LEFT ON/WHERE, OR, empty/rebind and awaited-movement cancellation/deadline retry
+now have three-encoding witnesses, including live-owner rebuild interruption
+and terminal owned-byte-accounting refunds. Native-first selected-root corruption
+now covers correlated CROSS/LEFT ON/LEFT WHERE/OR, saved errors, reset/retry and
+unaffected NOT INDEXED controls. A bounded20k-LHS selected/scan contrast also
+passes with all three encodings now organized as mandatory serial per-encoding
+files sharing unchanged workload/assertions; focused file60 gates pass, not a
+runtime speedup or full inventory acceptance ([evidence](../research/selected-select-in-delivery.md#useful20k-same-work-organization)). The ordinary first-source derived
+route with one physical producer now resolves transient descriptors and splices
+by source identity while retaining later caller sources; its three-encoding
+public selected-IN witness passes. The independently reproduced G-R1-NESTED
+substitution failure is repaired by collecting resolved compound arms and mapping
+all nested arm/semantic/reduction carriers; source-free compound IN uses the
+existing shared SRT_Set producer. The unchanged three-encoding witness passes,
+as do ordinary/retained controls. G60 independently reconciles the finite nested,
+retained and resource ledger on 70d045af; it does not cover R14's newly reproduced
+ORDER projection branch. [Nested evidence](../research/selected-select-in-delivery.md#nested-compound-substitution).
+Joined retained DISTINCT, ORDER/LIMIT or GROUP/HAVING/aggregate over one physical
+producer enters the existing resolved coroutine/materialization owner, retaining
+child ordering and row limits before parent join/correlation. The original G56
+three-encoding native-positive witness passes author execution and G60 finite
+independent adjudication. GROUP classification dispatches validation and both
+retained destinations to the existing aggregate owner; G58's unchanged grouped
+witness passes author verification, without relaxing flattening fences.
+[Grouped evidence](../research/selected-select-in-delivery.md#retained-group-caller-repair).
+[Retained-limit evidence](../research/selected-select-in-delivery.md#retained-orderlimit-caller-repair).
+R14 identified stale ORDER result positions after reduced projection. The owning
+resolved projection now remaps retained slots and preserves removed expressions;
+linked table ORDER lowering no longer reinterprets ordinals against reduced width.
+GROUP bindings retain original resolved identity. R15 identified a remaining
+retained-reference KeyInfo defect: clause COLLATE was ignored in favor of the result
+descriptor. The current author candidate resolves ORDER comparison expressions
+independently of retained value slots, including original full-tuple residuals.
+Focused native/public checks pass; R15 independent acceptance and combined delivery
+verification remain pending (R14/G62 evidence alone does not cover this correction).
+[Projection evidence](../research/selected-select-in-delivery.md#r14-result-reference-repair).
+Broader arbitrary retained, prerequisite/resource and plan-parity branches remain
+outside that finite closure. This is not whole R1 acceptance. See [current evidence](../research/selected-select-in-delivery.md#correlated-finite-composition-and-fault-evidence).
+
+Selected scalar uncorrelated SELECT-IN now chooses eligible base-table ROWID or
+compatible single-column UNIQUE physical RHS reuse, otherwise entering the original
+linked SRT_Set producer/private UNIQUE cursor before chosen LHS seeks. Bounded all-encoding
+public companions compare native typed rows/metadata and actual seeks/probes for
+scalar/range/two-slot/INNER/LEFT/OR, original parameters and cancellation/reset.
+This corrects missing selected scalar caller predictions for measured branches,
+not vector/correlated reuse or every LEFT/OR/resource transition. Direct ROWID/
+UNIQUE ASC/DESC reuse currently has scalar/reset/source-gate evidence, not the
+full composition/lifecycle matrix. The ordinary membership tail and the separately
+reproduced joined tail now omit only exact enforced owning equality conjuncts at
+their ready frontier. Joined LEFT WHERE remains residual; owning ON omission
+precedes match/null-extension production and preserves unrelated predicates.
+The [joined finite matrix](../research/selected-select-in-delivery.md#joined-direct-rhs-residual-ownership)
+covers typed/metadata, fallback gates and useful20k access. Promoted
+[physical RHS evidence](../research/selected-select-in-delivery.md#physical-rhs-coverage-promotion)
+adds native selected/offpath corruption, public DESC movement cancellation/deadline
+with sticky reset/retry/finalize and selected two-branch OR. This is finite
+coverage, not exhaustive ROWID/ASC fault timing or general OR schedules.
+codeAllEqualityTerms slot-order correction now guards nullable equality before
+later RHS construction in ordinary/join/recursive-OR lowering; native-backed
+ordinary/LEFT NULL-prefix controls cover bypass with zero private capacity.
+Other LEFT/OR/resource transitions remain bounded by the linked evidence.
+SELECT-IN seek/end-prefix affinity now follows codeAllEqualityTerms BLOB
+suppression; linked SRT_Set owns coercion. All-encoding ordinary/join/recursive
+joined-OR companions observe actual prefix consumers and compare native typed
+multisets, rather than claiming ownership from equivalent rows alone.
+Non-SeekScan SELECT-IN prefix earlyout now has cursor-owned SeekHit/IfNoHope
+translation and native-backed absent/present/NULL/empty/LEFT/reset controls.
+Selected list-IN prefix earlyout now shares that cursor owner after its fused
+non-NULL ordered-list producer, with native-backed absent/present/NULL/empty,
+join/LEFT/reverse/two-slot and mixed-slot controls. Physical DESC LHS and broader
+composition/resource transitions remain gaps. Selected/off-path malformed LHS
+and injected private-page boundary failures have retry/reset/finalize coverage
+with zero measured retained private ledger; not allocator equivalence or private
+malformed-byte coverage. The original subquery-IN-RHS applicability fixture now
+asserts native-selected equality/range work, preserving its archived residual
+provenance rather than imposing that old negative admission.
+[Source mapping, evidence and remaining limits](../research/selected-select-in-delivery.md).
+Author verification is not independent acceptance; historical findings below
+retain their revision applicability.
+
+## Joined metadata Window correction — author evidence
+
+Joined metadata input now enters the existing WHERE/Window producer instead of
+legacy scalar projection. Cumulative peer and generic RANGE schedules are disjoint,
+matching windowAggFinal's once-per-peer value publication; rank callbacks are
+unchanged. [Native/source/control evidence](../research/joined-metadata-window/README.md)
+covers a finite all-encoding slice, not independent acceptance or root gate closure.
+Historical absence predictions below remain revision-bound.
+
 ## Metadata cursor identity — finite independent acceptance
 
 Physical/JSON Window inputs now enter the shared Window rewrite before scalar
@@ -18,6 +720,8 @@ remain open and separate. This does not close unrelated audit findings.
 ## Current packed expression membership disposition
 
 ## Metadata caller regression disposition
+
+The generated outer Filter rejection reproduced on d2780fb is repaired for physical-left two-source scalar metadata consumers by using the existing resolved WHERE producer, including selected hidden EQ and generated SELF/storage lowering. Native-first typed/full-metadata tests cover INNER/LEFT positional/hidden arg/schema and error readiness across encodings/two resets. Aggregate callbacks now feed genuine positioned source payloads/rowids from the shared WHERE producer into AggInfo; finite generated count/sum and GROUP/HAVING native/public coverage is recorded in the linked research. The whole finite nine-path aggregate delta at `989d40684e741b1d93ecd16ed95fa3f6f7498f9a` (tree `3fd51b7d07f8b29f2cb1eaa8d14c984f5e270d44`) has independent acceptance in [[card:card-e-l]] `record:///status.md?card=card-e-l&v=96`; no arbitrary composition claim follows. The whole finite nine-path scalar delta at `aca97e5754c7fc22d1a2a1189b71c980a59d0fa5` (tree `99c3252be66d9ef27feebd9a270d02d5454b116e`) has independent acceptance in [[card:card-e-l]] `record:///status.md?card=card-e-l&v=92`. Wider root changed-input integration and real Chromium remain separate and unwaived. [Source rationale, author evidence and failed attempts](../research/card-e-n-pragma-red/GENERATED.md).
 
 Independent l7 rejected exact2b2 for deleted five-family producers/resident binding and ordered mixed callers. The c31 correction restores these alongside genuine declarations and has finite independent acceptance in [[card:card-m-f-l]] status16; l7 remains rejection provenance for exact2b2, not the current disposition. See [restoration evidence](../research/card-m-f-k-production-integration.md#metadata-family-restoration).
 
@@ -963,6 +1667,20 @@ expected step errors, first-error object identity and finalize failures. Literal
 `0 AND`/nonzero `OR` retains source-shaped short-circuit lowering, while the audit's
 nonliteral projection forms remain eager as observed from the pinned oracle.
 
+## Revision 2026-11-13 — A19 calendar modifier state
+
+Fresh native/public reproduction confirmed premature overflow normalization in
+month modifiers on baseline8d4b7c6, despite earlier bounded date controls passing.
+`apply` now consumes valid YMD/HMS before invalidation for ordinary and compound
+calendar modifiers and retains the new state from `start of`. The preserved
+42-execution reproducer passes. Independent review then found a pre-existing
+repeated-floor divergence: TS reset nFloor where pinned C retains it. The shared
+floor owner now retains the count; 40 controls (the original28 plus12 floor/order
+controls) compare120 pinned typed native observations against240 public executions,
+including exact REAL bits. These add zero corpus credit and do not establish exhaustive date
+compatibility. [Source comparison and commands](../research/a19-date-overflow.md)
+records compiler and independent-review qualifications.
+
 ## Revision 2026-09-20 — date/time finding update ([[card:card-q-a-b]])
 
 The earlier date/time absence prediction is no longer current workspace fact.
@@ -1060,9 +1778,14 @@ JSONB table-function tranche. Source-derived representation, JSON5 canonicalizat
 subtype handoff and resource/lifecycle tests are now present. The recursive
 producer translates depth-first traversal and JSONB-offset id/parent shaping, with
 pinned scalar-root `json_tree.fullkey`, parameter/reset, hidden-input,
-JSONB-container, ORDER/LIMIT/OFFSET, and JSON-to-JSON/physical-left correlation and grouped aggregate/HAVING public evidence. RIGHT/FULL mixed joins, reverse correlation, and advanced aggregate modifiers,
-and the full virtual-table/path corpus remain gaps; this revision does not award
-them credit.
+JSONB-container, ORDER/LIMIT/OFFSET, and JSON-to-JSON/physical-left correlation and grouped aggregate/HAVING public evidence. Mixed physical/JSON RIGHT/FULL now has finite common-owner execution evidence
+([scope and remaining gaps](../research/recursive-join/json-right-full-evidence.md)).
+F2 forward table-function references now reject at linked semantic ownership,
+including nested/compound dependencies, and RIGHT fallback enforces positioned
+prerequisites. Author tests include ordered results and malformed-JSON error
+phases; independent combined acceptance and exact internal resource-phase proof
+remain open. This is not general virtual-table or correlation parity. Reverse correlation, advanced
+aggregate modifiers and the full virtual-table/path corpus remain gaps.
 
 ### Revision 2026-09-21 — JSON scalar finding
 
@@ -4725,7 +5448,10 @@ primary identity, physical column ordinals and secondary PK lookup, not a new
 evaluator or removal of the fence alone. New typed/native metadata/reset controls,
 selected/off-path corruption and LEFT/resources tests are in
 `without-rowid-joined.test.mjs`; manifest-checked capture script is retained.
-WR RIGHT/FULL Rowid match tracking remains honestly rejected; broader SELECT
+WR RIGHT/FULL now uses per-barrier complete PK tracking and active drain
+positioning, rather than Rowid on WR storage. See
+[WR corrective evidence](../research/recursive-join/wr-right-full-evidence.md)
+for source comparison, finite coverage and remaining phase-resource gaps. Broader SELECT
 fences and parent width-owning rerun are not waived. Ordinary69 and advanced
 runner verification are recorded with exact results in this card's status; no
 clean mixed-checkout/export or whole-goal approval follows from these tests.
@@ -4764,6 +5490,19 @@ reset/admission on reviewed source; sole causation is not proved and cancelled
 baselines supply no causal credit. Native-FIRST chronology is unchanged.
 Historical checkpoint only (superseded for skip-scan production): at this revision, STAT4 sample estimates were unimplemented and noSkipScan was unconsumed outside the internal opt-in positional producer; advanced24/30 and analyzeC0/24 and the then-current fences describe that revision, not current admission. For the single current bounded production contract and independent-review disposition, see the [skip-scan coverage contract](../research/card-s-g/COVERAGE.md#current-bounded-contract-and-review). Detailed chronology remains in [IMPLEMENTATION](../research/card-s-g/IMPLEMENTATION.md).
 
+
+### A18 initial-`]` GLOB class-state correction (bounded author evidence)
+
+On input `13039ff9372127eb700f136ff1403ae3df7f407b`, direct source comparison and
+native-first reproduction confirmed that `globSet` incorrectly seeded the range
+prior endpoint in the special initial-`]` branch. The correction leaves it unset,
+as pinned `func.c:patternCompare` does. Typed scalar/infix tests include positive
+and inverted membership and reset/rebind across all three fixture encodings;
+existing caller, C4, error and limit gates remain passing. This supersedes any
+inference of full pattern-class fidelity from earlier selected observations,
+not the separate infix caller repair below. Exact revision-bound commands,
+counts, source comparison and limitations: [A18 evidence](../research/a18-pattern-class-state.md).
+No universal compatibility, independent acceptance or broader failure erasure.
 
 ### Current bounded infix caller repair — card-p-b-c (2026-10-04)
 
@@ -5015,7 +5754,13 @@ independently of its `SQLITE_ENABLE_STAT4` sample-loading branch. The schema
 owner now loads Index-owned optional raw samples/counts through the STAT4 loader.
 Current consumers cost represented literal equality/IS/NULL, contiguous known
 prefixes, literal-list IN and ordinary scalar ranges with shared hot-term
-analysis and whole-loop reconstruction. Connection-owned probe reservations now
+analysis and whole-loop reconstruction. Invalid-prefix scalar ranges also consume
+`whereRangeSkipScanEst` through `stat4-skipscan.ts`, with native scalar sample
+extraction/counting and close-bound fallback; general sample/cost parity remains
+unclaimed. Canonical QNUMBER semantic production supplies both probes and ordinary
+VM lowering and canonical numeric structural identity (including matching generated
+production identity after dequote, without altering LR trace/goto or relaxing
+resolver equality; [numeric evidence](../research/card-s-h/NUMERIC_PRODUCTION.md)). Connection-owned probe reservations now
 cover all-field metadata/Mem and conservative extraction/value high-water capacity,
 with all-slot release. Finite AddAll stop controls now independently compare
 native success/no-path error outcomes; empty frontiers retain SQLITE_ERROR rather
@@ -5249,7 +5994,10 @@ Author evidence is not independent approval; see LEFT evidence for revision-boun
 checks and exact patch identity. Repeated outer aliases now share one retained
 recursive producer and independent OpenDup readers through shared WHERE/AggInfo;
 see [bounded source comparison and evidence](../research/recursive-join/repeated-evidence.md).
-RIGHT/FULL joins and unrepresented joined compound/window inputs remain gaps.
+Retained recursive readers now use shared per-barrier RIGHT/FULL lowering on
+either side, with stable insertion INTKEY identity and retained binding in drain.
+Unrepresented joined compound/window inputs remain gaps.
+[Finite native/public evidence](../research/recursive-join/right-full-evidence.md).
 The exact physical INNER recursive join plus row_number window is a matching
 positive control, not a current unsupported prediction. Source
 comparison, exact encoding/reset/metadata observations and residual evidence
@@ -5285,3 +6033,21 @@ COLLATE metadata divergences: dispatch now uses pinned full-key merge and resolv
 metadata follows result-expression ownership. Wide96 and exact six-field sorter
 boundaries are author evidence, not independent acceptance or arbitrary compound
 parity. [Diagnosis and verification](../research/compound-wide-repair.md).
+
+## Bounded recursive JOIN-arm compounds
+
+Same-operator UNION/UNION ALL consumers admit recursive INNER/CROSS/LEFT arms and physical arms through the existing full-row compound merge. One lazy Once-guarded retained recursive producer supplies independent OpenDup readers; Queue/Current retains body controls while the compound owner retains outer ORDER/LIMIT, arity and full-row duplicate semantics. Leftmost setup-expression collation is independent of rightmost metadata provenance. Materialization charges the full requested producer before its first row; this is not streaming or native work/allocation parity. Mixed operators, grouped/window/derived arms and additional recursive declarations remain temporary gaps in this route; RIGHT/FULL and physical producer-term joins remain outside this slice.
+
+`test/conformance/recursive-cte-compound.test.mjs` and [source comparison and finite native/public evidence](../research/recursive-join/compound-evidence.md) cover this boundary, without additional upstream assertion credit.
+
+## Revision — A20 pow infinite exponent (bounded candidate)
+
+On G39/A18 input `ff2503a1996190051f8bf1683a0c833c598952d2`, native-first
+comparison confirmed Math.pow(±1,±Infinity) incorrectly became NULL versus
+pinned libm REAL1. The shared alias callback now adapts this boundary before
+Mem NaN admission; other inputs and shared wrapper ownership remain unchanged.
+44 captured pairs/both aliases match across 132 public observations with
+reset/bind/metadata/arity controls; selected math credit remains 23/69.
+[A20 source rationale, provenance and validation](../research/a20-pow.md).
+Author candidate only: A20 still awaits independent/parent admission; parent
+ledger357OPEN/R1–R7/full-release gates are not closed by these results.

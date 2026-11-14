@@ -1,0 +1,259 @@
+# JSQLite 1.0 release ledger and structural support draft
+
+Source-era prerequisite note (O16/c48 F3): correlated expression-child VALUES
+retains per-row linked NameContext identity through existing destinations, with
+scalar rightmost-EList metadata ownership. [Original author evidence](research/linked-values.md).
+The original author-checkout and pending-O wording records that stage, not a new
+pending gate for G35 MANUAL-VECTOR, accepted by
+[root review20](record:///review.md?card=project&v=20). This bounded acceptance
+does not close A2/A3/A11 families, A10, grouped SQLF or whole-product release gates.
+
+**State: OPEN — documentation handoff, not release acceptance.** This is the
+finite release worklist for the owner-adopted contract, not an executable support
+change, a new audit, or a claim the existing implementation passes. Root freezes
+and completes the actual candidate ledger through existing owners. No publication
+is authorized. Current policy is in [SPEC](SPEC.md#adopted-jsqlite-10-release-boundary).
+
+## Authority, precedence and evidence
+
+The accepted root [brief v11](record:///brief.md?card=project&v=11) adopts the
+full substantive r2 contract at
+`/home/salva/review-inputs/jsqlite-alignment-20261111/jsqlite-release-boundaries-astra-20261111-KD8APP/RELEASE-BOUNDARIES.md`, approved in adjacent `REVIEW-r2.md`.
+Its historical proposal-only/prerelease headers are superseded: release is **1.0**.
+The later owner update also supersedes r2 permission to defer applicable submitted
+alignment/architecture issues: **all outstanding applicable submitted corrections
+must be completed before 1.0**. Guards contain danger while repair proceeds;
+they do not close those corrections. A3/A5 qualifications and A21 ambiguity remain;
+this rule does not turn risks into invented bugs. Unrelated unsubmitted debt and
+unknown bugs do not create a perfection gate. Legitimate documented adaptations
+remain possible under translation-first requirements.
+
+Primary finding inputs (revision-bound, not current failure assertions):
+
+- A1–A21: `SAIVAGE-HANDOFF.md` and `ANALYSIS.md` under
+  `/home/salva/review-inputs/jsqlite-alignment-20261111/jsqlite-astra-alignment-20261111-AQI3ow/`.
+- CF01–CF06: `FINDINGS.md`, `REPORT.md`, `00-SUBSYSTEM-MAP.md`, `EVIDENCE.md`
+  under `/home/salva/review-inputs/jsqlite-select-composition-fidelity-20261027/`.
+- Algorithm/simplification concerns: `REPORT-translation-first.md` and
+  `EVIDENCE-translation-first.md` under
+  `/home/salva/review-inputs/jsqlite-beta8-astra-translation-first-20261027/`;
+  contextual maintainability findings in
+  `/home/salva/review-inputs/jsqlite-quality-astra-20261025/REPORT.md`.
+- Current mutable [audit](reviews/translation-fidelity-2026-09-14.md),
+  [source map](SQLITE_SOURCE_MAP.md), [guide](TRANSLATION.md), [API](api.md).
+  Earlier predictions must be checked against the selected candidate, not repeated
+  as current fact. Full earlier guidance remains in the linked card-u history,
+  reconciliation and rule-correction artifacts; this handoff deletes none of it.
+
+## Exact baseline and candidate enrollment
+
+Current bounded adjudication base: G43 `eb7944e8bfa5b2ed79809316943897b8d4497085`,
+tree `f88213f83b8c71768e4e2f3160590e6aaee089e6` (root review25).
+A21 is the separate direct-child B candidate04d099c7, independently approved by
+B review4; this documentation overlay is not a new integrated runtime identity.
+The G26/G23 identities below are historical intake/enrollment provenance, not the
+current source or final qualification. [Batch evidence](research/g43-contract-ledger.md).
+
+| Identity / evidence | Current value and applicability |
+|---|---|
+| Historical integrated intake base | G26 `c2ac11587741ea12afb234f4f3bb14e65b45e3ca`, tree `a339e825fc31aa2762a023dd80fe2476c8dc0ae0`; [G26](record:///status.md?card=card-g&v=26). 5516-member manifest SHA256 `5303e51af1e60bbbd7a446490e478bdc787c4e7ea1aa1916f352053ffde67062`. Authenticated intake base, not final qualification. The current integration additionally adopts O15/c45-approved W301 coverage and U5 SQLF documentation; exact combined identity is in [[card:card-g]] status. |
+| Historical accepted baseline | G23 `38aa53d7ea8aabdd22b1e5550ac3e3ca1a5867bb`, tree `2fbb3e2f11564e60126f3a714324ba451319483a`; [G23](record:///status.md?card=card-g&v=23), root [status51](record:///status.md?card=project&v=51). Not 1.0 acceptance. |
+| Complete source manifest | 5508 members, SHA256 `41241208c4ce31b43c54856827ab769dfd782edf5a1d0109fbd059863a3e05db`; `work:///cards/card-g/t69-integration/source-manifest.json`. |
+| Historical G23 tarball | SHA256 `51f87443ef339a6157e72064ef902790813a477036c6c45b56c18e6f45b94c06`, 627801 bytes, 120 members/59 modules; attributed root/W/V evidence, not newly built here or final 1.0 bytes. |
+| Incorporated A1/A6 repair; historical author identity | G24 incorporated Review51's finite repair; combined final release gates remain open. Original T70/Review51 candidate `9feddb2248e9207f40c211f959240fe7c343c9a4`, tree `9860dc835b563b9f2a5375bb81a733f4d31e374e`; patch SHA256 `6b65caa7f8a7d2977f7f2278cc32b283817d580e0bbb36201071ce927edeca85`, 5511-member postmanifest `0fb6a91c03102726c16b9fe69d64fd64311f4b10a5902b8289c7ed72bab33bc2`. Original archive enrollment did not preserve G23 Git ancestry. [T70](record:///status.md?card=card-t&v=70). |
+| Incorporated independent O A7 repair | G25 `d1109ac0f6e3281ec521f7a5bc9be3bf8a0744e8`, tree `461cc0d4352cee07191818ec43224c1353d91318`, equals accepted O tree. G26 adds reviewed two-path native-prerequisite enrollment, not runtime delta. [G26](record:///status.md?card=card-g&v=26) retains exact finite evidence and gaps; not A2/A11 or SQLF closure. |
+| Separate window author effects | `/work/jsqlite2/g23-window-repair`, d234–236 author evidence only; no adoption/integration/independent approval. Do not stack it with the A1/A6 or documentation patches. Root resolves ownership through T/O. |
+| Pinned oracle/source | SQLite 3.53.4, API3053004/archive3530400; SourceID `2026-07-24 19:02:57 bf7c7f30031888f4e796e429ab3978879485813aaca6f641c7b33e4e09459bcc`; [manifest](../reference/sqlite/manifest.json). Archive SHA256 `d18fa15aec74d8c17e1463f861095adc01b5ad190256acb4f91d22f0368d232b`. W reused native library SHA256 `0d9bd04d435fc9eb0e382e0365e8a1cd944c704d835de681ed9bd18b802c0223`; not a new build/authentication here. Record actual options/profile with final expectations. |
+| Final 1.0 source/tree, lock/toolchain | **NOT FROZEN**. G freezes combined source; W/V record lock digest, Node/TypeScript/browser/OS/tool versions and build options. |
+| Final emitted closure/tar/install/browser | **NOT PRODUCED/QUALIFIED for 1.0**. V binds emitted-module closure, final tar digest, exports/contents, installed ESM and built/installed browser identities; W binds applicable tests. |
+| Final fixtures, expectations, inventory | **NOT FROZEN**. Owners record exact fixture/generator/typed-native expectation hashes, case/file inventory, app settings, structural rows, exceptions and per-component reuse. No moving filename alone authenticates evidence. |
+
+## Structural support matrix
+
+Two independent axes: **available / candidate / unknown** describe implementation
+and evidence; **stable / experimental / temporary unsupported** describe release
+treatment. The latter below is a **target proposal**, not a claim any row is
+already 1.0 stable or that a label implements a guard. Unlisted combinations are
+unknown and require honest admission boundaries, not a blanket compatibility claim.
+
+| Source → consumer/destination | Clauses/functions and boundary | Implementation/evidence now | Proposed 1.0 treatment / necessary evidence |
+|---|---|---|---|
+| Immutable physical rowid tables/indexes → ordinary SELECT/result/sorter | Parameters, filters, deterministic ORDER/LIMIT, joins/LEFT, grouping/HAVING, correlated EXISTS within represented shared owners | Available bounded routes; [API](api.md)/source map, not universal cross-product | Stable mandatory core after catalog/report native, metadata, lifecycle, indexed/scan and budget cases pass; A8/A9/A15/A16/A18–20 applicability still tracked below. |
+| Ordinary report CTEs / retained producers → ordinary WHERE/join/sort/final delivery | MATERIALIZED fence/Once/OpenDup; independent readers, affinity/collation, ON vs WHERE, ORDER before final LIMIT | Available bounded producers; A1/A6 shared consumer enrollment incorporated via G24, final qualification open | Stable **required report slice** after repair/combined tests. Cannot remove ordinary report CTEs to pass; other unsupported shapes remain explicit, not known wrong outputs. |
+| `sqlite_schema`/`sqlite_master`, supported metadata modules → inspection/report SELECT | Five catalog columns, physical rowid/NULL SQL, declared hidden fields; bounded module mixtures | Available bounded catalog/module consumers | Stable inspection slice after actual workload; not host graph-registration APIs, trigger execution, or general virtual-table support. |
+| WITHOUT ROWID / generated / STRICT → inspection and represented physical consumers | Composite PK layout, generated ownership and metadata/type rules; overflow TEXT/BLOB | Available bounded routes, broader joins/plans not universal | Stable mandatory inspection cases; unsupported advanced layouts explicit; all encodings/legal page boundaries retained. |
+| Compound arms → Result/Mem/Exists/derived destinations | ALL vs ordered/set merge, leftmost metadata and arm-local production; expanded widths and key identity | Available bounded paths, CF03/A9/A10 and caller migration outstanding | Stable only frozen required combinations after corrections; advanced rows experimental or temporary unsupported with tested structural gates. |
+| Window producers → direct/retained/nested consumers | Exact call identity, key identity/frame schedules, aggregate-before-window ordering | Available bounded routes; A7 incorporated via G25; A2/A11 and broader ownership concerns open; earlier separate author output remains unadopted | Advanced experimental/temporary unsupported until corrected and qualified; promoted analytics need finite native/resource workload. No experimental known-wrong-result exception. |
+| Recursive CTE Queue/Current → setup/step/outer destinations | History/priority, body vs outer limits, ordinary SELECT setup/step enrollment | Bounded A4 setup accepted; CF04 STEP/outer integration remains | Advanced experimental/temporary unsupported boundaries pending required submitted correction; keep genuine queue algorithm, not generic materialization replacement. |
+| JSON/module/derived/aggregate sources → enclosing expression/AggInfo consumers | Lexical identity, source-position enrollment, retained expression locations | Available bounded combinations; CF05/06 migration/caller evidence incomplete | Freeze only source-backed rows. Other combinations remain explicit; source-based owner corrections before submitted-issue closure. |
+| HTTP URL → immutable database / API statement lifecycle | Identity/gzip, decoded caps, early teardown, pre-abort/deadline, BUSY/reset/finalize, private/work/row caps | Available controls, A12–15/A21 candidate applicability unclosed | Stable mandatory acquisition/control contract after R3/R4; labels cannot waive cleanup or error-before-publication. |
+
+All rows preserve INTEGER/REAL/NULL/TEXT/BLOB and error distinctions, ordered
+metadata, UTF-8/UTF-16le/UTF-16be, legal page sizes512–65536, no runtime native/WASM
+backend, and explicit permanent exclusions in SPEC. No native work/plan-count or
+tie-order promise is added. Temporary unsupported is continuing scope, not exclusion.
+
+## Finite submitted-issue inventory
+
+Owners below are existing root routes, not new assignments/acceptance. Status is
+an evidence obligation, not twenty-one presumed current defects. Root/G/W attach
+candidate-bound closure for each before 1.0; duplicates share demonstrated repair
+only with both witnesses/consumers covered. Concrete obsolete/not-applicable
+rationale must identify source branches and candidate. No row is closed merely
+because a newer commit exists.
+
+| ID | Submitted concern / current disposition | Existing owner route; remaining evidence |
+|---|---|---|
+| A1 | CTE joins/affinity/collation: G23 reproduced; bounded Review51 repair incorporated via G24 | T/N (+J), G/W: preserve finite native witnesses/LEFT/ON/WHERE/affinity/metadata/reset evidence in G26; final combined/release and SQLF applicability remain open. |
+| A2 | Nested scalar/EXISTS/IN windows: bounded G27 author repair, not independent closure | O/T: local SELECT detection excludes scalar/EXISTS/IN children; shared Window Mem/Exists/Set destinations retain prepared scalar LIMIT/OFFSET. Zero/physical-source, physical-parent predicate/projection and correlated Window input controls (caller cursor/enclosing binding), dead CASE, ORDER/LIMIT controls: [author evidence](research/window-owner-reconciliation.md). Combined/independent qualification remains open. |
+| A3 | Competing function/aggregate classifiers: bounded Window reconciliation; **no bad-output witness** | O/T: rewrite now uses linked aggregateUses/depth rather than name-only classification; min(2,3) positive typed control stays correct. [Author evidence](research/window-owner-reconciliation.md); no unrelated global classifier or compound closure claimed. |
+| A4 | Recursive setup GROUP/HAVING: bounded G23 accepted fix, not STEP closure | N/T: preserve positive/false HAVING/Queue native controls; carry applicability into combined candidate. |
+| A5 | Map/decline-after-builder-mutation risk and misleading error; **no proven polluted successful bytecode** | T and affected owners: source/caller map and decline/publication controls at touched paths. Actual concerns require correction, not speculative bug claim. |
+| A6 | Retained ORDER/LIMIT before sort: G23 reproduced; Review51 repair incorporated via G24 | T/N (+J), G/W: retain separate A6 witnesses despite shared A1 implementation; sort/tie/negative/zero/early-error controls and final combined applicability. |
+| A7 | Window enclosing-expression call replacement: independently reviewed O repair incorporated via G25, exact call/FILTER ownership retained | O/T: G26 enrolls the original native14 UTF8/single-execution/INTEGER-REAL-NULL producer; original public tests cover all encodings/reset. O15/c45-approved W301 extends native/public coverage to18 queries ×3 encodings ×3 executions, TEXT/BLOB and six native prepare negatives; preserve A2/A11/combined qualification gaps. Earlier T-d author output was not independently accepted by this incorporation. |
+| A8 | Nested comma LIMIT role: bounded G23 accepted production fix | E/T: exact Lemon production, both forms/nested commas/zero-laziness; native metadata/finalize parity still not established by root51 evidence. |
+| A9 | Pre-expansion width, **two sites**: named CTE and unordered UNION ALL | N and J/T: reconcile each separately on candidate, star/named width and error controls; one correction does not close both. |
+| A10 | Qualified compound ORDER identity, older363eaa snapshot | J/T: current reproduction/source disposition plus named-vs-positional controls, typed order/LIMIT. |
+| A11 | Window key identity/sort elision: reproduced G27 wrong rows; bounded author repair | O/T: resolved occurrence/column/depth keys and preserved multi-layer parent ORDER; selfjoin ORDER/PARTITION, running sum/row_number and same-key controls match pinned native. [Evidence](research/window-owner-reconciliation.md); independent/combined acceptance open, A10 separate. |
+| A12 | Bounded decoded-length correction supported on G42, retained on G43 | [Root review24](record:///review.md?card=project&v=24)/[review25](record:///review.md?card=project&v=25): gzip/identity decoded caps; Fetch framing is not gzip integrity attestation. Final gates open. |
+| A13 | Bounded response teardown correction supported on G42, retained on G43 | Root review24/25: primary error before owned abort/cancel and unpublished storage cleanup; not universal host reclamation or proof of permanent historical leak. |
+| A14 | Bounded open-deadline publication correction supported on G42, retained on G43 | Root review24/25: entry-relative elapsed checkpoints and unpublished-owner cleanup; cooperative, not hard-real-time/native interruption parity. |
+| A15 | Bounded prepare-control correction supported on G43 | Root review25: source-free/empty/schema admission and late-failure finalize before registration; synchronous parsing is not host-task preemption. |
+| A16 | Bounded columnBlob and exposed TEXT producer correction supported on G43 | Root review25: existing Mem renderer, resident encoded bytes/copy lifetime, String8 literal/PRAGMA lowering and quoted NUL admission; not universal encoding certification. |
+| A17 | Exact TEST-01 final generated-drift finding independently closed on G43 | [Q40](record:///status.md?card=card-q&v=40)/[c78](record:///status.md?card=card-q-a-c&v=78): four committed controls and16 original-family controls (4stable/12drift), source proof; no runner change or SQL compatibility credit. Original false success preserved. |
+| A18 | GLOB translation alignment, older snapshot | P: candidate pinned-source algorithm/typed positive/negative/error reconciliation. |
+| A19 | Bounded calendar-state/repeated-floor correction supported on G41, retained on G43 | [Root review23](record:///review.md?card=project&v=23), review24/25: successor34c38fd1/tree1f8b1c32; native120/public240 and installed controls attributed. Rejected d16 repeated-floor reds remain; not universal DATE/timezone or metadata parity. |
+| A20 | pow/math alignment, older snapshot | Q/F: candidate libm/value/type controls; no fabricated native universal numerical parity. |
+| A21 | Binding-budget contract **ambiguity, not proven bypass**; bounded clarification approved | [B review4](record:///review.md?card=card-b&v=4) accepts candidate04d099c7 on G43: no configured binding ceiling; maxResultBytes remains result-only. [Source/evidence](research/a21-binding-budget.md). Native LIMIT_LENGTH and replacement-error parity remain gaps, not waived requirements. |
+| CF01 | Outer WHERE omission; earlier guard/repair not global consumer migration | T/N: bounded historical containment preserved; A1/A6 shared enrollment overlaps ordinary consumers but does not close all retained aggregate/window/set/repeated paths. Source and witness closure required. |
+| CF02 | Recursive qualifier resolution | N/T: bounded direct fix evidenced in [CF02](research/recursive-join/cf02-evidence.md); candidate applicability, alias/wrong qualifier and phase controls; not reopened merely by CF04. |
+| CF03 | Destination-dependent compound mini-compilers | T/J: linked ordinary ALL corrections preserved; migrate remaining affected Mem/Exists/table/derived/set/ordered callers and retire superseded gates/arm loops; source-owned algorithms retained. [Evidence](research/card-t-c-cf03.md). |
+| CF04 | Manual recursive setup/step vs ordinary SELECT Queue/Current composition | N/T: G23 bounded setup accepted; STEP/enclosing consumer ownership still open. Source setup/step call edges and history/priority/body-vs-outer limits remain required. [Evidence](research/recursive-join/a4-evidence.md). |
+| CF05 | Partial lexical preparation/retained expression consumption, **not blanket missing deep correlation** | T/N/J: NameContext/With identity and enclosing consumers, shared producer enrollment; preserve existing working deep references; expression-owned WITH and retained boundaries need exact disposition. |
+| CF06 | AggInfo module-position/count source enrollment | T/R/M: source-position/input/group contract through actual JSON/metadata/derived consumers; existing bounded fixes not generic completion. |
+| ALG/OWN | Submitted simplification/semantic-owner/algorithm concerns in translation-first and quality reports; compound materialization rationale | T and original semantic owners, root coordinates S/J/N/O as affected: reconcile submitted sections against current source/callers; retire superseded shape dispatch/walkers/manual relocation where replacement lands. Missing machinery is not platform necessity. Keep genuine upstream dispatch/queue/merge and legitimate representation adaptations; no metric quota/global rewrite. Record per-concern repair, duplicate, or candidate-bound legitimate-adaptation rationale. |
+
+## Frozen SQL correctness packet (mandatory pre-1.0)
+
+Owner adoption adds the frozen stopped SQLancer packet without replacing any
+A1–A21, CF01–06, algorithm/ownership or R1–R7 obligation. The
+[SQLF intake](research/sqlf-intake.md) binds exact inputs, practical first bounded
+semantic-owner groups and the complete [361-row disposition map](research/sqlf-dispositions.tsv):
+all358 automatic groups plus INITIAL-001/manual hex/vector witnesses. The
+MANUAL-HEX and INITIAL-001 reductions retain bounded acceptance under
+[root review19](record:///review.md?card=project&v=19)
+([hex](research/signed-hex.md), [index](research/index-null-repair.md)).
+MANUAL-VECTOR is bounded accepted/fixed on G35 under
+[root review20](record:///review.md?card=project&v=20):
+[exact candidate and evidence](research/row-between-repair.md#bounded-root-disposition-g35).
+All361 entries are preserved; U6's mandatory OPEN **359→358** transition is solely
+MANUAL-VECTOR. [T Review57](record:///review.md?card=card-t&v=57) separately accepts
+exact SQLF-0001's three original occurrences, leaving **357 mandatory OPEN**.
+SQLF-0002/0003/0010 remain OPEN, not proven independent causes. O18's Window
+DISTINCT repair settles only three SQLF-0003 occurrences; group206 remains partial
+(G35:49 tested=25 provisional matches+24 nonmatches,157 unrun).
+
+Existing semantic owners triage/reduce against authenticated current integrated
+source, relevant accepted fixes and a qualified pinned3.53.4 oracle. Confirmed
+in-scope discrepancies/regressions require source-owned corrections and faithful
+regressions before1.0. Already-fixed/duplicate, false-positive, build/profile,
+nondeterministic, resource-limit and genuine-exclusion dispositions need explicit
+candidate-bound evidence and rationale. Preserve original IDs/inputs when splitting
+or merging causes; shared error text alone proves neither duplicate nor root cause.
+
+Historical snapshot363eaa is not G26. Discovery compares typed bags and column
+names, not order/full metadata; process failures may include adapter cleanup or
+unhandled errors. The stopped88-batch receipt has an incomplete final report,
+not successful final coverage. No campaign restart, implementation/probes by this
+docs delivery, new blanket research gate or compatibility credit is authorized.
+R1 tracks every ID's disposition; R2 requires independent typed/native/error/
+metadata/encoding regressions for confirmed corrections; R4/R7 retain actual
+resource, adapter and incomplete-run accounting. First useful bounded slices may
+proceed before whole-register research is complete. Details and provenance remain
+in the intake, not duplicated as a run diary here.
+
+## Submitted algorithm/ownership subregister
+
+The translation-first report explicitly supersedes its earlier recommendations.
+These are finite submitted concerns, not permission to resurrect withdrawn designs.
+Root and original owners attach candidate-bound dispositions to each row:
+
+| Key | Surviving submission and exact correction boundary | Route / status |
+|---|---|---|
+| TF1 | Report §1 RETAIN: native WhereLevel implementation state, distinct from WhereLoop candidate; continuation stages and borrowed RIGHT/Bloom labels preserved. Replace displaced parallel collections, not a universal exit/iterator framework. | S/root with T callers: bounded current implementation/source map and regression applicability needed; no current absence inferred from old report. |
+| TF2 | Report §2 NARROW: selected retained-window errors are terminal; early preselection declines may remain untouched-builder. No producer preflight/admitted IR, rollback of terminal builders or invented contaminated-program witness. | T/O: current decline/publication controls and source/error-order disposition; overlaps A5 but not automatic closure. |
+| TF3 | Report §3 NARROW: implicit-index declaration identity through WR root attachment, not generic DDL/trigger caching. Keep raw declaration vs compacted PK layout phases distinct. | E/schema owners via root: current reuse/column identity, index_list/xinfo/read, error/publication and encoding evidence required. |
+| TF4 | Report §4 DROP: proposed window publication-facts policy is withdrawn. Preserve native return-row control as source comparison; no mandatory implementation of rejected policy. | O/T: candidate-bound explanation of legitimate scheduling adaptation/remaining submitted ownership concern, not a fabricated new requirement to add publication facts. |
+| Q6 | Quality REPORT P1 function classification; P2 admission/emission; P3 per-level continuation; P4 window setup/scheduling; P5 redundant mixed-module binder; VM switch ownership/lower-cost inventory and C1 width/C2 decline leads (§§91–212). These are contextual rankings, not size/count defects. Translation-first TF1–TF4 supersede conflicting remedies. | Root/semantic owners: reconcile each submitted item to accepted fixes/duplicates/current obligations; C1 overlaps A9 but needs exact-site evidence, C2 overlaps A5/TF2. Metrics do not require quotas, arbitrary splitting or global rewrite. |
+| CM | Surviving compound eager-materialization rationale and native merge/control comparison | T/J: route-specific rationale and observable error/work/suspension evidence remain open as described below. |
+
+The ALG/OWN row explicitly includes the surviving compound materialization
+question recorded in [card-u consolidation](research/card-u-consolidation.md):
+pinned `multiSelectByMerge` uses same-VM coroutine registers/PC, as TS now can.
+Bounded eager materialization has real storage/early-work/error/suspension tradeoffs;
+"no native resumable stack" is historical, not a current platform justification.
+Route-specific rationale and native intermediate error/work/suspension comparison
+remain owning Planner obligations, not a ban on legitimate materialization or
+permission for card-u to refactor runtime. The owners must enumerate the implicated
+report sections in their closure evidence; this aggregate row is not blanket closure
+of those submitted concerns.
+
+## Mandatory workload bundle and finite evidence to freeze
+
+Each family requires **both small interactive and larger-but-bounded** cases.
+Owners choose concrete fixture sizes/case IDs and finite app settings in existing
+workload evidence, then bind hashes/inventory here; these values are **not yet
+frozen**, and completion cannot be claimed without them. No workload is removed
+merely because a current admission path fails.
+
+| Family | Required coverage / expectations | Remaining owner evidence |
+|---|---|---|
+| Catalog browser | Chinook Album/Track, parameterized artist/album filters, deterministic pagination with tie keys, count/duration, unmatched LEFT, duplicates, typed/empty results, reset/rebind | W/V with SQL owners: small/larger fixtures, exact independent typed answers, finite settings, cancellation/cap-failure and successful app reuse on final installed distribution. |
+| Application report | Nullable foreign keys, self aliases, collation, exact large integer IDs, grouped HAVING, correlated EXISTS, **ordinary CTE ORDER/LIMIT**, indexed and scan controls | T/S/J/N + W/V: concrete small/larger app cases and expectations; A1/A6 integration does not itself qualify the report bundle. |
+| Inspection/interchange | Catalog/supported metadata modules, composite WR keys, generated/STRICT, overflow TEXT/BLOB/mixed values, all encodings | E/R/M + storage owners, W/V: small/larger bounded fixture matrix; eight legal page sizes with UTF-16 companions as required by R3; actual acquisition/control cases, no full-file integrity certificate. |
+| Advanced promoted rows | Any selected windows/recursive/set/module cross-products | Existing owners freeze exact structural promotion and finite analytics tests; ordinary technical choice, no new generic human gate. Known wrong results contained even if not promoted; applicable submitted repairs still mandatory. |
+
+## R1–R7 gate board (all OPEN for final 1.0)
+
+| Gate | Completion evidence needed / owner |
+|---|---|
+| R1 Scope/defects | Root + semantic owners: frozen structural rows, all submitted inventory reconciled and outstanding applicable corrections completed with source-based regressions; known reachable wrong-result classes repaired or contained before output. Guards alone cannot close submitted corrections. |
+| R2 Semantics | W + owners: every frozen mandatory item has an applicable pass; new/changed seams compare independently obtained pinned-native typed rows, ordered metadata and applicable error phase/code, all encodings, witnesses/nearby controls/enclosing consumers. Timeout/not-run/drift is not pass; order assertions only where SQL defines order. |
+| R3 Acquisition/storage | D/B/storage + W: eight-page-size/UTF-16 sweep, table/index/record/extreme-rowid/overflow/WR/schema, touched-corruption/traversal typed negatives/cleanup, real HTTP identity/gzip, missing/truncated body, decoded caps, early teardown, abort/deadline, CORS/default credentials. |
+| R4 Lifecycle/controls | B/H/owners + W: two-cycle reset/rebind/clear, saved errors/reset/finalize, BUSY/deferred close/overlap, BLOB lifetime, open/prepare pre-abort/invalid-expired timeout, mid-work abort, row/file/result/work/private caps/reuse. Representative malformed/oversized/deep SQL and schema SQL-byte/parser/expression-depth bounds; each stable materializing family gets controls. No exhaustive security corpus. |
+| R5 Useful workloads | W/V + app/SQL owners: full small/larger bundle above on candidate distribution, exact answers, recorded settings/size/time, cancellation/cap failure and reuse. No general performance promise or weakened workload. |
+| R6 Distribution/browser | V/W: typecheck, source package and final channel metadata/exports/contents/install instructions, final tar/closure identity, actually installed ESM and real Chromium/Fetch/demo/workloads/static import; no hidden native/WASM/Node backend. Private source assertions remain separate from conditional registry overlay. Chromium qualification is not Chromium-only product scope. Record browser/OS/tool versions, not all-browser certification. |
+| R7 Integrity/decision | G/Q/W/V/root: static/generated drift, complete selected-outcome accounting, original reds plus explicit applicable replacements/nonmandatory dispositions, closure/options/environment-based reuse, affected/combined seams, final-runtime-matching installed/browser evidence, ordinary independent acceptance and one root readiness decision. Publication remains separate. |
+
+Orchestration remains serial100000ms/file, at most80 files/batch, independent600s
+batch ceiling, prerequisite180s plus appropriate termination grace; not an API
+performance guarantee. No global rerun is required when finite applicable reuse
+can be demonstrated. Source/harness/fixture/oracle/options/environment changes
+must be assessed: shared semantic changes require affected closure and modest
+combined seams; installed/browser evidence must match final runtime bytes.
+
+Original W293 full575 remains **RED:546 completed-success,2 failures,1 cutoff,
+26 not_run**,64 prerequisites completed0. Root51 reports a bounded composite
+575=546 unchanged+29 focused, built/installed230 each and147 native/public pairs;
+that does not erase the original600.032s overrun, prove all 1.0 gates or automatically
+close A17. Preserve each component's replacement and unchanged-input reasoning;
+unknown applicability remains a gap. Full detail in G23/root51 and W records.
+Other earlier red/cutoff/not-run invocations, analyzer669.934s>600/cumulative1127.984s
+and batch1465.786s/incomplete accounting remain unwaived, not reset by this ledger.
+
+**Resource incident retained:** G8/W238 removed Playwright/core/launcher bytes and
+retired log remain unknown. Restored manifests are not lossless recovery; quarantined
+120-file reconciliation remains unused. Ancestor owner supplies original artifacts
+or explicit specific replacement authority. No speculative reinstall/reset/delete;
+use isolated explicit tooling. No resource release or cleanup is asserted here.
+
+## Handoff and continuing scope
+
+This usable draft identifies requirements and unfilled evidence; it is not the
+final frozen release receipt. G integrates exact reviewed documentation preserving
+shared updates (especially pending A1/A6 guide/API/map changes), then existing
+owners complete their rows and root freezes final candidate/evidence. Never replace
+newer shared guidance wholesale with this G23-based patch. No whole-document cleanup
+is a prerequisite. After finite gates and submitted corrections pass, prepare exact
+version1.0 handoff/quickstart/demo/limitations and residual ownership. Broader
+read-only scope and unsubmitted nonblocking optimization work continue afterward.

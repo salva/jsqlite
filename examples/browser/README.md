@@ -25,7 +25,32 @@ root, including the complete `dist/` tree. Do not use `file://`. Choose Album /
 Track join or the type discriminator and click Run. SQL is editable; only the
 captured queries have expected results. The failed-open button deliberately
 requests an absent local file. Errors and operation/finalize/close diagnostics
-are visible. Every run acquires a fresh connection and destroys its handles.
+are visible. Every smoke run acquires a fresh connection and destroys its handles. The
+CATALOG controls instead keep each prepared handle across reset/clear/rebind runs
+within one owned connection; all handles finalize before that connection closes.
+Choose small/larger, then normal, deliberate zero-work-cap, or already-cancelled
+step. Each controlled failure is followed by reset and a full successful execution
+on the same handle; a subsequent normal button run demonstrates continued app use.
+SQL, parameters, full positional metadata and independent typed results remain
+visible in the CATALOG expected panel. REAL cells use exact IEEE754 bits in that
+panel. See [CATALOG reproduction and boundaries](catalog/README.md).
+
+The separate [inspection/interchange panel](inspection/README.md) offers both
+bounded scales in all three encodings: physical sqlite_schema, seven metadata
+modules, composite WITHOUT ROWID keys, generated/STRICT columns and exact
+mixed/overflow values. Normal/cap/preaborted-step runs use the same prepared
+lifecycle helper without changing catalog controls. Native expected disk and
+resident-memory database_list filenames remain explicitly distinct. Preabort
+coverage is not a midwork cancellation claim; global R4midwork stays open.
+
+The APPLICATION REPORT panel adds bounded employee/sales reporting: nullable
+manager/sales foreign keys, self aliases, NOCASE grouping/order, exact >2^53 IDs,
+grouped HAVING, correlated EXISTS, materialized ordinary CTE ORDER/LIMIT and
+indexed-versus-scan controls. All six scale/encoding inputs have independent
+native typed answers, five metadata fields and prepare errors. See
+[report reproduction](report/README.md). The browser cancellation button is
+preaborted; a separate deterministic public-API child-progress regression exists,
+not a global R4 cancellation/termination guarantee.
 
 `query.js` uses only public named `open`/`JSQLiteError`, prepare/step, indexed
 metadata/column access, finalize and close. Rows are positional, not keyed by

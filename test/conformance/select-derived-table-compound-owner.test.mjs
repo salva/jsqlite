@@ -2,6 +2,41 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import ts from 'typescript';
+import {stripTypeScriptTypes} from 'node:module';
+import {SelectProgramBuilder,emitSelectDestination} from '../../src/internal/select-program.ts';
+
+// Bound observations to the actual operation owners, not another producer's text.
+function commonBreakOwners(source){
+ const parsed=ts.createSourceFile('vdbe.ts',source,ts.ScriptTarget.Latest,true);
+ const body=name=>{
+  const node=parsed.statements.find(node=>ts.isFunctionDeclaration(node)&&node.name?.text===name&&node.body);
+  assert.ok(node,`missing implementation ${name}`);return node.getText(parsed);
+ };
+ const scan=body('compileInnerTableSelect'),derived=body('compileDerivedProducer');
+ const start=derived.indexOf('}else if(unionProducer||groupedAllProducer){');
+ assert.ok(start>=0);
+ const compound=derived.slice(start,derived.indexOf('}else if(scalarProducer)',start));
+ assert.match(compound,/compileInnerTableSelect\(armSelect,plan[^\n]*\{builder,ops,parameters,destination:dest,compoundLimit:\{registers:limit,stops\}/);
+ assert.ok(compound.indexOf('const limit=computeLimitRegisters(')>=0);
+ assert.ok(compound.indexOf('const limit=computeLimitRegisters(')<compound.indexOf('for(const arm of child.arms)'));
+ assert.match(compound,/const end=ops.length;endJumps.push\(end\);ops.push\(\{code:'EndCoroutine'/);
+ assert.match(compound,/for\(const stop of stops\)\(ops\[stop\] as \{p2:number\}\).p2=end/);
+ assert.match(scan,/createSelectDelivery\(builder,\{\s*first:resultStart,count:expanded.result.length,destination:owner\?\.destination\?\?\{kind:'output'\},limit,\s*compoundStops:owner\?\.compoundLimit\?\.stops/);
+ assert.match(scan,/delivery.innerLoop\(\)/);
+ assert.match(scan,/if\(limit&&!owner\?\.compoundLimit\)\(ops\[limit.ifZero\]/);
+ const create=Function('emitSelectDestination',`${stripTypeScriptTypes(body('createSelectDelivery'))};return createSelectDelivery`)(emitSelectDestination);
+ // Execute the real helper/builder for both shared and local stop ownership.
+ for(const shared of [true,false]){
+  const builder=new SelectProgramBuilder(),stops=[];
+  const delivery=create(builder,{first:1,count:1,destination:{kind:'output'},limit:{count:2,capacity:3},...(shared?{compoundStops:stops}:{})});
+  delivery.innerLoop();const end=delivery.finish();const ops=builder.finish();
+  assert.deepEqual(ops.map(op=>op.code),['ResultRow','DecrJumpZero']);
+  assert.equal(ops[1].p1,2);assert.equal(ops[1].p2,shared?0:end);
+  assert.deepEqual(stops,shared?[1]:[]);
+  assert.deepEqual([...delivery.producerStops],shared?[]:[1]);
+ }
+}
+
 
 // Syntax-owned merge: adjacent retained FULL replay (select.c 0488) is
 // independent. Audit direct edges, including nested closures and callbacks,
@@ -155,8 +190,15 @@ test('aggregate ALL HAVING preserves semantic arm identity and destination owner
 
 test('physical compound DISTINCT filters each arm before destination and limits',()=>{
  const source=fs.readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');
- const begin=source.indexOf('  const scan=(item:typeof resolved[number]',source.indexOf('function compileSimpleTableCompound('));
- const branch=source.slice(begin,source.indexOf('  if(select.hasOrderBy)',begin));
+ const scan=source.indexOf('  const scan=(item:typeof resolved[number]',source.indexOf('function compileSimpleTableCompound('));
+ assert.ok(scan>=0);
+ // Recursive and joined producers delegate projection/DISTINCT to their
+ // own scan owners. Inspect only the ordinary physical scan here, not an
+ // earlier delegated callback's emitResult in the same enclosing function.
+ const begin=source.indexOf("if(item.table.kind!=='table')",scan);
+ const end=source.indexOf('  if(select.hasOrderBy)',begin);
+ assert.ok(begin>scan&&end>begin);
+ const branch=source.slice(begin,end);
  assert.match(branch,/item.arm.hasDistinct\?builder.cursor\(\):undefined/);
  // DISTINCT compares resolved projected values, not the source column when
  // the projection carries COLLATE or is an expression.
@@ -191,10 +233,15 @@ test('grouped ALL owns per-arm GROUP carrier and common exhaustion',()=>{
 
 test('mixed grouped ALL ordinary arm uses parent producer and common break',()=>{
  const source=fs.readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');
- assert.match(source,/compileInnerTableSelect\(armSelect,plan.*destination:dest,compoundLimit:\{registers:limit,stops\}/);
- assert.match(source,/if\(owner\?\.compoundLimit\)\{owner.compoundLimit.stops.push\(ops.length\);ops.push\(\{code:'DecrJumpZero'/);
- assert.match(source,/builder.jump\(destinationExit,\{code:'DecrJumpZero'/);
- assert.match(source,/if\(limit&&!owner\?\.compoundLimit\)\(ops\[limit.ifZero\]/);
+ commonBreakOwners(source);
+ // In-memory negatives retain production bytes and prove responsibility checks.
+ for(const [before,after] of [
+  ['compoundStops:owner?.compoundLimit?.stops','compoundStops:undefined'],
+  ['if(row.compoundStops){','if(false){'],
+ ]){
+  assert.ok(source.includes(before),`mutation target ${before}`);
+  assert.throws(()=>commonBreakOwners(source.replace(before,after)),assert.AssertionError);
+ }
 });
 
 test('grouped compound descriptor production resolves rightmost arm carriers',()=>{
@@ -267,7 +314,7 @@ test('comparison default does not mask right implicit collation or inherit throu
 test('scalar NEEDCOLL producer and constant consumer share first available argument contract',()=>{
  const source=fs.readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');
  assert.match(source,/flags.includes\('need-collation'\)/);
- assert.match(source,/for\(const arg of args\)\{const named=expressionCollation\(arg\);if\(named!==undefined\)return named/);
+ assert.match(source,/for\(const arg of args\)\{const named=expressionCollation\(arg\);if\(named!==undefined\)return requireCollation\(named\)/);
  assert.match(source,/functionArgumentCollation\(expression.name,expression.args\)/);
  assert.match(source,/functionArgumentCollation\(e.name,e.args\)/);
 });

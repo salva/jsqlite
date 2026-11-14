@@ -1,0 +1,356 @@
+{
+  "sourceId": "2026-07-24 19:02:57 bf7c7f30031888f4e796e429ab3978879485813aaca6f641c7b33e4e09459bcc",
+  "compileOptions": {
+    "ENABLE_MATH_FUNCTIONS": true,
+    "ENABLE_COLUMN_METADATA": true
+  },
+  "librarySha256": "ff7977483b0c50a8d3c3af2b4969c804343aa79d1c7a418c243886e04e72736c",
+  "pairs": [
+    {
+      "base": "1",
+      "exponent": "1e999",
+      "expected": {
+        "type": "real",
+        "bits": "3ff0000000000000"
+      }
+    },
+    {
+      "base": "1",
+      "exponent": "-1e999",
+      "expected": {
+        "type": "real",
+        "bits": "3ff0000000000000"
+      }
+    },
+    {
+      "base": "1",
+      "exponent": "0",
+      "expected": {
+        "type": "real",
+        "bits": "3ff0000000000000"
+      }
+    },
+    {
+      "base": "1",
+      "exponent": "2",
+      "expected": {
+        "type": "real",
+        "bits": "3ff0000000000000"
+      }
+    },
+    {
+      "base": "1",
+      "exponent": "3",
+      "expected": {
+        "type": "real",
+        "bits": "3ff0000000000000"
+      }
+    },
+    {
+      "base": "1",
+      "exponent": "0.5",
+      "expected": {
+        "type": "real",
+        "bits": "3ff0000000000000"
+      }
+    },
+    {
+      "base": "-1",
+      "exponent": "1e999",
+      "expected": {
+        "type": "real",
+        "bits": "3ff0000000000000"
+      }
+    },
+    {
+      "base": "-1",
+      "exponent": "-1e999",
+      "expected": {
+        "type": "real",
+        "bits": "3ff0000000000000"
+      }
+    },
+    {
+      "base": "-1",
+      "exponent": "0",
+      "expected": {
+        "type": "real",
+        "bits": "3ff0000000000000"
+      }
+    },
+    {
+      "base": "-1",
+      "exponent": "2",
+      "expected": {
+        "type": "real",
+        "bits": "3ff0000000000000"
+      }
+    },
+    {
+      "base": "-1",
+      "exponent": "3",
+      "expected": {
+        "type": "real",
+        "bits": "bff0000000000000"
+      }
+    },
+    {
+      "base": "-1",
+      "exponent": "0.5",
+      "expected": {
+        "type": "null"
+      }
+    },
+    {
+      "base": "0.0",
+      "exponent": "1e999",
+      "expected": {
+        "type": "real",
+        "bits": "0000000000000000"
+      }
+    },
+    {
+      "base": "0.0",
+      "exponent": "-1e999",
+      "expected": {
+        "type": "real",
+        "bits": "7ff0000000000000"
+      }
+    },
+    {
+      "base": "0.0",
+      "exponent": "0",
+      "expected": {
+        "type": "real",
+        "bits": "3ff0000000000000"
+      }
+    },
+    {
+      "base": "0.0",
+      "exponent": "2",
+      "expected": {
+        "type": "real",
+        "bits": "0000000000000000"
+      }
+    },
+    {
+      "base": "0.0",
+      "exponent": "3",
+      "expected": {
+        "type": "real",
+        "bits": "0000000000000000"
+      }
+    },
+    {
+      "base": "0.0",
+      "exponent": "0.5",
+      "expected": {
+        "type": "real",
+        "bits": "0000000000000000"
+      }
+    },
+    {
+      "base": "-0.0",
+      "exponent": "1e999",
+      "expected": {
+        "type": "real",
+        "bits": "0000000000000000"
+      }
+    },
+    {
+      "base": "-0.0",
+      "exponent": "-1e999",
+      "expected": {
+        "type": "real",
+        "bits": "7ff0000000000000"
+      }
+    },
+    {
+      "base": "-0.0",
+      "exponent": "0",
+      "expected": {
+        "type": "real",
+        "bits": "3ff0000000000000"
+      }
+    },
+    {
+      "base": "-0.0",
+      "exponent": "2",
+      "expected": {
+        "type": "real",
+        "bits": "0000000000000000"
+      }
+    },
+    {
+      "base": "-0.0",
+      "exponent": "3",
+      "expected": {
+        "type": "real",
+        "bits": "8000000000000000"
+      }
+    },
+    {
+      "base": "-0.0",
+      "exponent": "0.5",
+      "expected": {
+        "type": "real",
+        "bits": "0000000000000000"
+      }
+    },
+    {
+      "base": "1e999",
+      "exponent": "1e999",
+      "expected": {
+        "type": "real",
+        "bits": "7ff0000000000000"
+      }
+    },
+    {
+      "base": "1e999",
+      "exponent": "-1e999",
+      "expected": {
+        "type": "real",
+        "bits": "0000000000000000"
+      }
+    },
+    {
+      "base": "1e999",
+      "exponent": "0",
+      "expected": {
+        "type": "real",
+        "bits": "3ff0000000000000"
+      }
+    },
+    {
+      "base": "1e999",
+      "exponent": "2",
+      "expected": {
+        "type": "real",
+        "bits": "7ff0000000000000"
+      }
+    },
+    {
+      "base": "1e999",
+      "exponent": "3",
+      "expected": {
+        "type": "real",
+        "bits": "7ff0000000000000"
+      }
+    },
+    {
+      "base": "1e999",
+      "exponent": "0.5",
+      "expected": {
+        "type": "real",
+        "bits": "7ff0000000000000"
+      }
+    },
+    {
+      "base": "-1e999",
+      "exponent": "1e999",
+      "expected": {
+        "type": "real",
+        "bits": "7ff0000000000000"
+      }
+    },
+    {
+      "base": "-1e999",
+      "exponent": "-1e999",
+      "expected": {
+        "type": "real",
+        "bits": "0000000000000000"
+      }
+    },
+    {
+      "base": "-1e999",
+      "exponent": "0",
+      "expected": {
+        "type": "real",
+        "bits": "3ff0000000000000"
+      }
+    },
+    {
+      "base": "-1e999",
+      "exponent": "2",
+      "expected": {
+        "type": "real",
+        "bits": "7ff0000000000000"
+      }
+    },
+    {
+      "base": "-1e999",
+      "exponent": "3",
+      "expected": {
+        "type": "real",
+        "bits": "fff0000000000000"
+      }
+    },
+    {
+      "base": "-1e999",
+      "exponent": "0.5",
+      "expected": {
+        "type": "real",
+        "bits": "7ff0000000000000"
+      }
+    },
+    {
+      "base": "'1.0'",
+      "exponent": "1e999",
+      "expected": {
+        "type": "real",
+        "bits": "3ff0000000000000"
+      }
+    },
+    {
+      "base": "'-1e0'",
+      "exponent": "-1e999",
+      "expected": {
+        "type": "real",
+        "bits": "3ff0000000000000"
+      }
+    },
+    {
+      "base": "NULL",
+      "exponent": "2",
+      "expected": {
+        "type": "null"
+      }
+    },
+    {
+      "base": "'1x'",
+      "exponent": "2",
+      "expected": {
+        "type": "null"
+      }
+    },
+    {
+      "base": "x'31'",
+      "exponent": "2",
+      "expected": {
+        "type": "null"
+      }
+    },
+    {
+      "base": "2",
+      "exponent": "NULL",
+      "expected": {
+        "type": "null"
+      }
+    },
+    {
+      "base": "2",
+      "exponent": "'2.0'",
+      "expected": {
+        "type": "real",
+        "bits": "4010000000000000"
+      }
+    },
+    {
+      "base": "2",
+      "exponent": "'2x'",
+      "expected": {
+        "type": "null"
+      }
+    }
+  ]
+}

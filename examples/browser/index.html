@@ -20,5 +20,19 @@ No C, WASM, native engine or query server at runtime. All assets and database by
 <p id="status" role="status">Loading local expectations…</p>
 <h2>Expected ordered typed results (pinned native SQLite)</h2><pre id="expected"></pre>
 <h2>Actual positional metadata, typed rows, errors and cleanup</h2><pre id="actual">Not run yet.</pre>
+<h2>Parameterized CATALOG batch</h2>
+<select id="catalog-scale"><option>small</option><option>larger</option></select>
+<button id="catalog-run">Run catalog</button><button id="catalog-cap">Deliberate work cap then reuse</button><button id="catalog-cancel">Cancelled step then reuse</button>
+<pre id="catalog-expected">Loading catalog expectations…</pre><pre id="catalog-actual"></pre>
+<h2>Physical INSPECTION / typed interchange</h2>
+<p>Both finite scales in UTF-8, UTF-16le and UTF-16be; SQL, bindings, native expectations and actual metadata/typed bytes below. Cancellation control is preaborted at step entry, not proof of midwork cancellation.</p>
+<select id="inspection-scale"></select>
+<button id="inspection-run" disabled>Run inspection</button><button id="inspection-cap" disabled>Work cap then same-handle reuse</button><button id="inspection-cancel" disabled>Preaborted step then same-handle reuse</button>
+<pre id="inspection-expected"></pre><pre id="inspection-actual"></pre>
+<h2>APPLICATION REPORT</h2>
+<p>Physical employees and sales: nullable managers, self aliases, NOCASE teams, exact integer IDs, HAVING, correlated EXISTS and ordinary CTE ORDER/LIMIT. Native expectations include every typed cell and five positional metadata fields. All three encodings; preabort is not midwork cancellation.</p>
+<select id="report-scale"></select>
+<button id="report-run" disabled>Run report</button><button id="report-cap" disabled>Work cap then same-handle reuse</button><button id="report-cancel" disabled>Preaborted step then same-handle reuse</button>
+<pre id="report-expected"></pre><pre id="report-actual"></pre>
 <script type="module" src="app.js"></script>
 </html>
