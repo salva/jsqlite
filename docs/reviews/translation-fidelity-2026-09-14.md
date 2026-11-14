@@ -1,3 +1,11 @@
+A21/API-06 contract clarification candidate: public binding passes no MemLimits;
+maxResultBytes remains result-only. The unspecified source/translated binding
+ceiling promise is replaced by an explicit synchronous allocation/input-budget
+limitation, not native LIMIT_LENGTH parity. Bounded three-encoding reset/clear
+and copy tests plus [source adjudication](../research/a21-binding-budget.md)
+support the clarification; independent acceptance is pending. No unrelated
+finding or release gate is closed.
+
 A16/API-05 numeric columnBlob (G42+A15-based author correction): the public
 caller now uses existing Mem.stringify UTF8 for numeric values rather than JS
 String, and copies resident TEXT/BLOB bytes without changing row value/type.

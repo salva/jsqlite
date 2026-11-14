@@ -1,5 +1,12 @@
 # SQLite source map
 
+- `vdbeapi.c:bindText` / `vdbemem.c:sqlite3VdbeMemSetStr` →
+  `vdbe.ts:bind` / `mem.ts:memFromPublic`: owned parameter bytes and connection
+  encoding, but public caller supplies no MemLimits (unlike native connection
+  SQLITE_LIMIT_LENGTH). maxResultBytes is result-only. Tests:
+  `test/a21-contract.py`, `test/select/a21-binding-budget.test.mjs`;
+  [A21 source/contract adjudication](research/a21-binding-budget.md).
+
 - `vdbeapi.c:sqlite3_column_blob`/`sqlite3_value_blob` numeric fallback to
   `sqlite3_value_text` and `vdbemem.c:sqlite3VdbeMemStringify` → existing
   `Mem.stringify`, called by `vdbe.ts:columnBlob`. Resident TEXT/BLOB bytes are

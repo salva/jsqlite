@@ -1,5 +1,15 @@
 # SQLite-to-TypeScript translation guide
 
+## Public binding budget
+
+Public bind uses owned Mem values but passes no MemLimits. There is no configured
+binding byte ceiling; maxResultBytes is result-only, not an admission budget.
+Synchronous encoding/copying precedes step controls. This differs from native
+bindText/SetStr's connection SQLITE_LIMIT_LENGTH: an explicit limitation, not an
+algorithm substitution or input-safety parity claim. The API documents this
+boundary; [A21 evidence](research/a21-binding-budget.md) maps source ownership,
+limit timing and bounded lifecycle/copy regressions.
+
 ## Public columnBlob conversion
 
 `VdbeStatement.columnBlob` preserves resident TEXT/BLOB bytes and returns a copy;

@@ -93,11 +93,20 @@ scalar, then follows `src/vdbeapi.c:bindText`/`sqlite3_bind_text`: the Mem value
 enters as copied UTF-8 and is translated immediately to the connection database
 encoding (UTF-8, UTF-16le, or UTF-16be) by the SQLite-derived UTF routines. Embedded
 NUL is ordinary data because the adapter always supplies an explicit byte length;
-it does not terminate the value. Byte limits account for both the complete source
-UTF-8 byte length and the translated logical byte length (excluding any terminator),
-and failure is `limit`. UTF-16 lengths are bytes, not JS code units. This rule is
-tested across all three database encodings; it does not use WHATWG replacement
-semantics.
+it does not terminate the value. UTF-16 lengths are bytes, not JS code units;
+encoding does not use WHATWG replacement semantics.
+
+Binding currently has **no configurable byte ceiling**. `maxResultBytes` limits
+scalar results, not bound inputs: an eight-byte parameter can produce an INTEGER
+length with `maxResultBytes: 1`. Binding is synchronous: TEXT validation/encoding
+and owned byte copies, and BLOB copying, occur before step-time work,
+cancellation and result checks. These controls do not bound binding allocation
+or time. Applications must bound parameter sizes before `bind`; host OOM is not
+a recoverability guarantee. Unlike native `SQLITE_LIMIT_LENGTH`, the current API
+supplies no binding length option. Internal Mem operations can check source UTF-8
+and translated logical lengths when given a limit, but public binding supplies
+none. This is an explicit input-budget limitation, not native length-limit
+parity; configured file, SQL, execution and result controls remain unchanged.
 
 Inputs are copied when bound. Every returned BLOB is a fresh copy owned by the
 caller; strings and scalar values are JS values. Thus subsequent conversion, step,
