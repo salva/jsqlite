@@ -25,7 +25,15 @@ root, including the complete `dist/` tree. Do not use `file://`. Choose Album /
 Track join or the type discriminator and click Run. SQL is editable; only the
 captured queries have expected results. The failed-open button deliberately
 requests an absent local file. Errors and operation/finalize/close diagnostics
-are visible. Every run acquires a fresh connection and destroys its handles.
+are visible. Every smoke run acquires a fresh connection and destroys its handles. The
+CATALOG controls instead keep each prepared handle across reset/clear/rebind runs
+within one owned connection; all handles finalize before that connection closes.
+Choose small/larger, then normal, deliberate zero-work-cap, or already-cancelled
+step. Each controlled failure is followed by reset and a full successful execution
+on the same handle; a subsequent normal button run demonstrates continued app use.
+SQL, parameters, full positional metadata and independent typed results remain
+visible in the CATALOG expected panel. REAL cells use exact IEEE754 bits in that
+panel. See [CATALOG reproduction and boundaries](catalog/README.md).
 
 `query.js` uses only public named `open`/`JSQLiteError`, prepare/step, indexed
 metadata/column access, finalize and close. Rows are positional, not keyed by

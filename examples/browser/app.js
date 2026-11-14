@@ -1,3 +1,4 @@
+import { catalog } from './catalog.js';
 import { execute, describe } from './query.js';
 const $ = id => document.getElementById(id);
 const controls = [$('run'), $('bad-open'), $('example')];
@@ -34,3 +35,26 @@ try {
   controls.forEach(c => c.disabled = false);
   $('status').textContent = 'Ready. Run a visible query.';
 } catch (error) { $('status').textContent = describe(error); }
+
+const catalogEvidence = await fetch(new URL('catalog/expected.json', import.meta.url)).then(r => {
+  if (!r.ok) throw new Error(`Catalog expectations HTTP ${r.status}`);
+  return r.json();
+});
+function selectedCatalog() { return catalogEvidence.scales.find(s => s.id === $('catalog-scale').value); }
+function showCatalog() { $('catalog-expected').textContent = JSON.stringify(selectedCatalog(), null, 2); }
+$('catalog-scale').addEventListener('change', showCatalog); showCatalog();
+for (const [id, mode] of [['catalog-run', 'normal'], ['catalog-cap', 'cap'], ['catalog-cancel', 'cancel']]) {
+  $(id).addEventListener('click', async () => {
+    const buttons = ['catalog-run', 'catalog-cap', 'catalog-cancel', 'catalog-scale'].map($);
+    buttons.forEach(b => b.disabled = true);
+    try {
+      const scale = selectedCatalog(), controller = new AbortController();
+      if (mode === 'cancel') controller.abort('deliberate catalog cancellation');
+      const result = await catalog(scale, { mode, signal: controller.signal });
+      const expected = scale.cases.map(({ id, metadata, runs }) => ({ id, metadata, runs }));
+      const pass = !result.error && JSON.stringify(result.cases) === JSON.stringify(expected);
+      $('catalog-actual').textContent = JSON.stringify({ pass, ...result }, null, 2);
+    } catch (error) { $('catalog-actual').textContent = describe(error); }
+    finally { buttons.forEach(b => b.disabled = false); }
+  });
+}

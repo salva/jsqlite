@@ -20,5 +20,9 @@ No C, WASM, native engine or query server at runtime. All assets and database by
 <p id="status" role="status">Loading local expectations…</p>
 <h2>Expected ordered typed results (pinned native SQLite)</h2><pre id="expected"></pre>
 <h2>Actual positional metadata, typed rows, errors and cleanup</h2><pre id="actual">Not run yet.</pre>
+<h2>Parameterized CATALOG batch</h2>
+<select id="catalog-scale"><option>small</option><option>larger</option></select>
+<button id="catalog-run">Run catalog</button><button id="catalog-cap">Deliberate work cap then reuse</button><button id="catalog-cancel">Cancelled step then reuse</button>
+<pre id="catalog-expected">Loading catalog expectations…</pre><pre id="catalog-actual"></pre>
 <script type="module" src="app.js"></script>
 </html>

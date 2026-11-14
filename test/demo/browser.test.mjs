@@ -58,6 +58,32 @@ try {
   assert.equal(actual.error.stage, 'operation'); assert.match(actual.error.message, /overflow/);
   assert.equal(actual.events.at(-1), 'closed'); assert.match(actual.events.at(-2), /finalize/);
   console.log('PASS step error stays primary/finalize destroys/close');
+  for (const scale of ['small', 'larger']) {
+    await page.waitForFunction(() => document.querySelector('#catalog-expected').textContent.startsWith('{'));
+    await page.selectOption('#catalog-scale', scale);
+    for (const id of ['catalog-run', 'catalog-cap', 'catalog-cancel', 'catalog-run']) {
+      await page.click(`#${id}`);
+      await page.waitForFunction(() => !document.querySelector('#catalog-run').disabled);
+      const result = JSON.parse(await page.textContent('#catalog-actual'));
+      assert.equal(result.pass, true, JSON.stringify(result));
+      const native = JSON.parse(fs.readFileSync(path.join(root, 'examples/browser/catalog/expected.json'))).scales.find(s => s.id === scale);
+      assert.equal(crypto.createHash('sha256').update(fs.readFileSync(path.join(root, 'examples/browser/catalog', native.fixture))).digest('hex'), native.sha256);
+      assert.deepEqual(result.cases, native.cases.map(({ id, metadata, runs }) => ({ id, metadata, runs })));
+      const duplicates = result.cases.find(c => c.id === 'duplicates');
+      assert.equal(duplicates.runs[0].rows.length, 2);
+      assert.deepEqual(duplicates.runs[0].rows[0][0], duplicates.runs[0].rows[1][0]);
+      assert.equal(duplicates.metadata[0].name, duplicates.metadata[1].name);
+      assert.notDeepEqual(duplicates.runs[0].rows[0][2], duplicates.runs[0].rows[1][2]);
+      assert.equal(duplicates.runs[1].rows.length, 0);
+      assert.equal(result.events.at(-1), 'closed');
+      assert.equal(result.events.filter(e => e === 'finalized').length, 3);
+      if (id !== 'catalog-run') {
+        assert.equal(result.events.filter(e => e === `control:${id === 'catalog-cap' ? 'limit' : 'cancelled'}`).length, 11);
+        assert.equal(result.events.filter(e => e === 'reset-after-error').length, 11);
+      }
+      console.log('PASS catalog', scale, id, result.durationMs, 'ms');
+    }
+  }
   const precedence = await page.evaluate(async () => {
     const { execute } = await import('./query.js');
     const calls=[];
