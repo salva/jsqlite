@@ -348,7 +348,14 @@ without closing the diagnostic schema. [Ownership/source and pinned-path evidenc
 
 `vdbe.c:OP_MakeRecord` retains live input registers while producing output →
 `where-plan-analysis.test.mjs` descriptor input/filter/scratch/record accounting,
-original-cap negatives and below/exact replacement controls. Native
+original-cap negatives and below/exact replacement controls. These internal
+programs use the current UTF8-byte `String8` producer, which converts to database
+encoding before MakeRecord; they do not assume the removed JS-string `String`
+opcode or charge a second encoding conversion. Nonnumeric TEXT with numeric
+P4 affinity separately exercises actual scan scratch and release-before-filter
+replacement. Packed publication is checked after all input fields are replaced,
+including TEXT/BLOB content and identity on reset/replay. See
+[finite M-1 adjudication](research/m1-descriptor-vm.md). Native
 `where.c:wherePathSatisfiesOrderBy` partial matched-prefix return → joined-order
 outer-prefix positive, inner-only and collation-mismatch negatives in that file.
 `without-rowid-joined.test.mjs` separates zero-quota input rejection from measured

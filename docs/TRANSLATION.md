@@ -1023,9 +1023,13 @@ borrowed/static bytes retain their producer owner, move transfers ownership, and
 numeric replacement/reset/error/halt/finalize refund owned backing. MakeRecord's
 conditional conversion allowance is additional conservative scratch, retained
 through packed admission; it does not replace register backing. Descriptor VM
-admission controls likewise retain live String/Blob inputs alongside filter and
-packed output: `where-plan-analysis.test.mjs` preserves original caps as negative
-controls and tests exact/below output and replacement boundaries. Joined WR
+admission controls likewise retain live String8/Blob inputs alongside filter and
+packed output. String8 converts UTF8 program bytes before packing; already-encoded
+TEXT needs no second MakeRecord conversion allowance. Numeric P4 affinity on
+nonnumeric TEXT still admits scan scratch. `where-plan-analysis.test.mjs` preserves
+original caps as negatives, tests exact/below output and replacement boundaries,
+and proves packed TEXT/BLOB independence after replacing input registers. See
+[finite M-1 source adjudication](research/m1-descriptor-vm.md). Joined WR
 quota controls distinguish original-zero input rejection from H−1 first-step
 rejection after selected access (no row publication), and exact-H native typed
 rows/all five metadata on reset/replay. H remains a TS ownership measurement,

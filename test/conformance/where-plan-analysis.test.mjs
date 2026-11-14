@@ -366,7 +366,7 @@ test('descriptor MakeRecord covering payload admission fails before FilterAdd an
   const d=wherePlanning.automaticIndexDescriptor(candidate,clause,0n,new Set([s.blob]),encoding,plan);
   assert.deepEqual(d.fields,[s.a,s.b,s.blob,null]);assert.equal(d.bloom,true);
   const ops=[
-   {code:'FilterInit',p1:8,bytes:10000},{code:'String',p1:'é',p2:1},{code:'Integer',p1:1n,p2:2},
+   {code:'FilterInit',p1:8,bytes:10000},{code:'String8',p1:new TextEncoder().encode('é'),p2:1},{code:'Integer',p1:1n,p2:2},
    {code:'Blob',p1:new Uint8Array(6000),p2:3},{code:'Integer',p1:7n,p2:4},
    {code:'Integer',p1:0n,p2:7},{code:'Filter',p1:8,p2:8,p3:1,p4:2},{code:'Halt'},
    {code:'ResultRow',p1:7,p2:1},
@@ -386,9 +386,9 @@ test('descriptor MakeRecord covering payload admission fails before FilterAdd an
    await assert.rejects(original.step(),e=>e===primary);
    assert.throws(()=>original.reset(),e=>e===primary);
   }finally{original.finalize();}
-  // Native MakeRecord retains live input registers. String('é') owns two
-  // UTF-8 bytes and Blob owns 6000; admit precisely those before probing
-  // packed-output rejection (conversion scratch is separately charged).
+  // Native MakeRecord retains live input registers. String8('é') already
+  // owns two database-encoded bytes; Blob owns6000. No MakeRecord conversion
+  // scratch is needed for this producer (vdbe.c String8 converts before use).
   const failed=owner(10128+6002),survivor=owner(1000000);
   try{
    assert.equal(await survivor.step(),'row');assert.equal(survivor.column(0),0n);
@@ -417,7 +417,7 @@ test('descriptor MakeRecord exact admission separates conversion scratch and ret
   const candidate=wherePlanning.automaticIndexCandidates(plan.sources[1],1,clause,context)[0];
   const d=wherePlanning.automaticIndexDescriptor(candidate,clause,0n,new Set([s.blob]),encoding,plan);
   assert.deepEqual(d.fields,[s.a,s.b,s.blob,null]);
-  const fields=['é',1n,new Uint8Array(6000),7n].map(v=>memFromPublic(v,'utf-8'));
+  const fields=['é',1n,new Uint8Array(6000),7n].map(v=>memFromPublic(v,encoding));
   let scratch,charge;
   try{
    scratch=fields.reduce((n,v)=>n+v.recordConversionBytes(undefined,encoding),0);
@@ -425,23 +425,23 @@ test('descriptor MakeRecord exact admission separates conversion scratch and ret
    // Four serial types, one is a 2-byte varint; header6, é2, 1 is
    // zero payload, BLOB6000, rowid7 is one byte =>6009 bytes.
    assert.equal(charge,6073);assert.equal(packRecord(fields,encoding).length,6009);
-   assert.equal(scratch,encoding==='utf-8'?0:72);
+   assert.equal(scratch,0,'String8 has already converted the live input to database encoding');
   }finally{fields.forEach(v=>v.release());}
   // Preserve both pre-register-accounting threshold formulas as negatives.
   for(const oldCap of [10128+scratch+charge,10128+charge*2]){
    const vm=new VdbeStatement({encoding,registers:9,parameters:[],columns:[],maxWorkUnits:100000,maxResultBytes:10000,privateStateLimits:{maxEntries:10,maxKeyBytes:10000,maxBytes:oldCap},ops:[
-    {code:'FilterInit',p1:8,bytes:10000},{code:'String',p1:'é',p2:1},
+    {code:'FilterInit',p1:8,bytes:10000},{code:'String8',p1:new TextEncoder().encode('é'),p2:1},
     {code:'Blob',p1:new Uint8Array(6000),p2:3},{code:'Integer',p1:1n,p2:2},{code:'Integer',p1:7n,p2:4},
     {code:'MakeRecord',p1:1,p2:4,p3:5},{code:'MakeRecord',p1:1,p2:4,p3:5},{code:'Halt'}]},()=>{},()=>()=>{},()=>{});
    try{let primary;await assert.rejects(vm.step(),e=>{primary=e;return e.kind==='limit'});assert.throws(()=>vm.reset(),e=>e===primary);}finally{vm.finalize();}
   }
   // Same-output replacement allocates a new immutable byte array; unlike
   // native reusable Mem.zMalloc, old/new packed owners coexist until publish.
-  // String and Blob retain 6002 input bytes alongside both packed outputs.
+  // String8 and Blob retain6002 input bytes alongside both packed outputs.
   const inputBytes=6002;
   const replacementThreshold=10128+inputBytes+charge*2;
   for(const delta of [-1,0]){
-   const ops=[{code:'FilterInit',p1:8,bytes:10000},{code:'String',p1:'é',p2:1},
+   const ops=[{code:'FilterInit',p1:8,bytes:10000},{code:'String8',p1:new TextEncoder().encode('é'),p2:1},
     {code:'Integer',p1:1n,p2:2},{code:'Blob',p1:new Uint8Array(6000),p2:3},{code:'Integer',p1:7n,p2:4},
     {code:'MakeRecord',p1:1,p2:4,p3:5},{code:'ResultRow',p1:4,p2:1},
     {code:'Integer',p1:9n,p2:4},{code:'MakeRecord',p1:1,p2:4,p3:5},
@@ -450,25 +450,43 @@ test('descriptor MakeRecord exact admission separates conversion scratch and ret
    const vm=new VdbeStatement({encoding,registers:9,parameters:[],columns:[{name:'identity'}],maxWorkUnits:100000,maxResultBytes:10000,privateStateLimits:{maxEntries:10,maxKeyBytes:10000,maxBytes:replacementThreshold+delta},ops},()=>{},()=>()=>{},()=>{});
    try{for(let run=0;run<2;run++){
     assert.equal(await vm.step(),'row');assert.equal(vm.column(0),7n);
+    const first=vm.privateAccounting();
+    assert.equal(first.memBytes,inputBytes);assert.equal(first.recordBytes,charge);
+    assert.equal(first.scratchBytes,0);assert.equal(first.ownedBytes,10128+inputBytes+charge);
     if(delta<0){let primary;await assert.rejects(vm.step(),e=>{primary=e;return e.kind==='limit'});await assert.rejects(vm.step(),e=>e===primary);assert.throws(()=>vm.reset(),e=>e===primary);}
-    else{assert.equal(await vm.step(),'row');assert.equal(vm.column(0),9n);assert.equal(await vm.step(),'done');if(!run)vm.reset();}
+    else{assert.equal(await vm.step(),'row');assert.equal(vm.column(0),9n);
+     const replaced=vm.privateAccounting();assert.equal(replaced.recordBytes,charge);
+     assert.equal(replaced.recordHighwaterBytes,charge*2);assert.equal(replaced.memBytes,inputBytes);
+     assert.equal(await vm.step(),'done');if(!run)vm.reset();}
+    const ended=vm.privateAccounting();assert.equal(ended.ownedBytes,0);
+    assert.equal(ended.chargedBytes,ended.refundedBytes);
    }}finally{vm.finalize();}
   }
   t.diagnostic(`${encoding}: same-output replacement threshold ${replacementThreshold}`);
-  const threshold=10128+inputBytes+scratch+charge;t.diagnostic(`${encoding}: threshold ${threshold}, scratch ${scratch}, retained ${charge}`);
+   // Exercise actual conversion scratch independently of String8's no-op
+   // packing: numeric affinity scans nonnumeric TEXT then retains it.
+   const text=memFromPublic('é',encoding);
+   let numericScratch;try{numericScratch=text.recordConversionBytes('numeric',encoding);}finally{text.release();}
+   assert.equal(numericScratch,72);
+   const threshold=10128+inputBytes+numericScratch+charge;t.diagnostic(`${encoding}: threshold ${threshold}, scratch ${numericScratch}, retained ${charge}`);
   for(const delta of [-1,0]){
-   const ops=[{code:'FilterInit',p1:8,bytes:10000},{code:'String',p1:'é',p2:1},
+   const ops=[{code:'FilterInit',p1:8,bytes:10000},{code:'String8',p1:new TextEncoder().encode('é'),p2:1},
     {code:'Integer',p1:1n,p2:2},{code:'Blob',p1:new Uint8Array(6000),p2:3},{code:'Integer',p1:7n,p2:4},
-    {code:'MakeRecord',p1:1,p2:4,p3:5},
-    // Spend released scratch on replacement filter while record stays live.
-    {code:'FilterInit',p1:8,bytes:10000+scratch},{code:'FilterAdd',p1:8,p3:1,p4:2},
+    {code:'MakeRecord',p1:1,p2:4,p3:5,p4Affinity:['numeric']},
+    // Spend released scan scratch on replacement filter while record stays live.
+    {code:'FilterInit',p1:8,bytes:10000+numericScratch},{code:'FilterAdd',p1:8,p3:1,p4:2},
     {code:'Integer',p1:0n,p2:7},{code:'Filter',p1:8,p2:12,p3:1,p4:2},
     {code:'ResultRow',p1:7,p2:1},{code:'Halt'},
     {code:'Integer',p1:1n,p2:7},{code:'ResultRow',p1:7,p2:1},{code:'Halt'}];
    const vm=new VdbeStatement({encoding,registers:9,parameters:[],columns:[{name:'absent'}],maxWorkUnits:100000,maxResultBytes:10000,privateStateLimits:{maxEntries:10,maxKeyBytes:10000,maxBytes:threshold+delta},ops},()=>{},()=>()=>{},()=>{});
    try{for(let run=0;run<2;run++){
     if(delta<0){let primary;await assert.rejects(vm.step(),e=>{primary=e;return e.kind==='limit'});assert.throws(()=>vm.reset(),e=>e===primary);}
-    else{assert.equal(await vm.step(),'row');assert.equal(vm.column(0),0n);assert.equal(await vm.step(),'done');if(!run)vm.reset();}
+    else{assert.equal(await vm.step(),'row');assert.equal(vm.column(0),0n);
+     const packed=vm.privateAccounting();assert.equal(packed.recordBytes,charge);
+     assert.equal(packed.scratchBytes,0);assert.equal(packed.scratchHighwaterBytes,numericScratch);
+     assert.equal(packed.memBytes,inputBytes);
+     assert.equal(await vm.step(),'done');if(!run)vm.reset();}
+    const ended=vm.privateAccounting();assert.equal(ended.ownedBytes,0);assert.equal(ended.chargedBytes,ended.refundedBytes);
    }}finally{vm.finalize();}
   }
  }
@@ -484,11 +502,11 @@ test('descriptor packed replacement publication reaches inserted identity and co
   assert.deepEqual(d.fields,[s.a,s.b,s.blob,null]);
   const payload=new Uint8Array(6100);for(let i=0;i<payload.length;i++)payload[i]=(i*37+11)&255;
   const ops=[{code:'OpenEphemeral',p1:0,keyInfo:d.keyInfo},
-   {code:'String',p1:'old',p2:1},{code:'Integer',p1:1n,p2:2},{code:'Blob',p1:new Uint8Array(6000),p2:3},{code:'Integer',p1:7n,p2:4},
+   {code:'String8',p1:new TextEncoder().encode('old'),p2:1},{code:'Integer',p1:1n,p2:2},{code:'Blob',p1:new Uint8Array(6000),p2:3},{code:'Integer',p1:7n,p2:4},
    {code:'MakeRecord',p1:1,p2:4,p3:5},
-   {code:'String',p1:'éΩ',p2:1},{code:'Integer',p1:2n,p2:2},{code:'Blob',p1:payload,p2:3},{code:'Integer',p1:9n,p2:4},
+   {code:'String8',p1:new TextEncoder().encode('éΩ'),p2:1},{code:'Integer',p1:2n,p2:2},{code:'Blob',p1:payload,p2:3},{code:'Integer',p1:9n,p2:4},
    {code:'MakeRecord',p1:1,p2:4,p3:5},
-   {code:'String',p1:'later',p2:1},{code:'Integer',p1:99n,p2:2},{code:'Blob',p1:new Uint8Array(1),p2:3},{code:'Integer',p1:11n,p2:4},
+   {code:'String8',p1:new TextEncoder().encode('later'),p2:1},{code:'Integer',p1:99n,p2:2},{code:'Blob',p1:new Uint8Array(1),p2:3},{code:'Integer',p1:11n,p2:4},
    {code:'IdxInsert',p1:0,p2:5,consumeRecord:true},
    {code:'Rewind',p1:0,p2:23},
    {code:'Column',p1:0,p2:6,p3:0},{code:'Column',p1:1,p2:7,p3:0},{code:'Column',p1:2,p2:8,p3:0},{code:'Column',p1:3,p2:9,p3:0},
