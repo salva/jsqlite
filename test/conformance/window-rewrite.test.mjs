@@ -35,6 +35,71 @@ const table = Object.freeze({
 const schema = {tables: new Map([['t1', table]])};
 const resolve = (sql) => expandAndResolveSelect(parseSql(sql).statement, schema);
 
+test('RANGE validation precedes special-window FILTER rejection',()=>{
+ for(const [frame,error] of [
+  ['RANGE BETWEEN 1 PRECEDING AND CURRENT ROW','RANGE with offset PRECEDING/FOLLOWING requires one ORDER BY expression'],
+  ['ROWS BETWEEN 1 PRECEDING AND CURRENT ROW','FILTER clause may only be used with aggregate window functions'],
+ ])assert.throws(()=>resolve(`SELECT row_number() FILTER (WHERE 1) OVER (${frame})`),e=>e.message===error);
+});
+test('RANGE offset arity validates before builtin frame replacement',()=>{
+ for(const call of ['row_number()','rank()','cume_dist()']){
+  assert.throws(()=>resolve(`SELECT ${call} OVER (RANGE BETWEEN 1 PRECEDING AND CURRENT ROW)`),e=>e.message==='RANGE with offset PRECEDING/FOLLOWING requires one ORDER BY expression');
+ }
+});
+test('built-in frame replacement clears offsets and exclusion at resolver owner',()=>{
+ for(const [call,type,start,end] of [
+  ['row_number()','rows','unbounded','current'],
+  ['dense_rank()','range','unbounded','current'],
+  ['rank()','range','unbounded','current'],
+  ['percent_rank()','groups','current','unbounded'],
+  ['cume_dist()','groups','following','unbounded'],
+  ['ntile(2)','rows','current','unbounded'],
+  ['lead(a)','rows','unbounded','unbounded'],
+  ['lag(a)','rows','unbounded','current'],
+ ]){
+  const frame=resolve(`SELECT ${call} OVER (ORDER BY a ROWS BETWEEN 2 PRECEDING AND 3 FOLLOWING EXCLUDE CURRENT ROW) FROM t1`).windows[0].frame;
+  assert.deepEqual([frame.type,frame.start.kind,frame.end.kind,frame.exclusion],[type,start,end,null],call);
+  assert.equal(frame.end.expr,null,call);
+  if(call==='cume_dist()')assert.deepEqual(frame.start.expr.tokens.map(t=>[t.kind,t.text]),[['integer','1']]);
+  else assert.equal(frame.start.expr,null,call);
+ }
+ const aggregate=resolve('SELECT sum(a) OVER (ORDER BY a ROWS BETWEEN 2 PRECEDING AND 3 FOLLOWING EXCLUDE CURRENT ROW) FROM t1').windows[0].frame;
+ assert.equal(aggregate.start.kind,'preceding');
+ assert.equal(aggregate.end.kind,'following');
+ assert.ok(aggregate.start.expr);
+ assert.ok(aggregate.end.expr);
+ assert.notEqual(aggregate.exclusion,null);
+});
+
+// resolve.c1350ff walks partition/order/filter, not frame offsets.
+// Native proc-9f2534e50bda prepares names but rejects at step.
+test('window grouping compares linked columns rather than qualified spelling', () => {
+ const same=resolve('SELECT sum(a) OVER (PARTITION BY a),sum(a) OVER (PARTITION BY t1.a) FROM t1');
+ assert.equal(same.windows.length,2);
+ assert.equal(same.windows[0].compatibleGroup,same.windows[1].compatibleGroup);
+ const sameOrder=resolve('SELECT sum(a) OVER (ORDER BY a),sum(a) OVER (ORDER BY t1.a) FROM t1');
+ assert.equal(sameOrder.windows[0].compatibleGroup,sameOrder.windows[1].compatibleGroup);
+ const distinctOrder=resolve('SELECT sum(x.a) OVER (ORDER BY x.a),sum(y.a) OVER (ORDER BY y.a) FROM t1 x,t1 y');
+ assert.notEqual(distinctOrder.windows[0].compatibleGroup,distinctOrder.windows[1].compatibleGroup);
+ const reversed=resolve('SELECT sum(a) OVER (PARTITION BY a,b),sum(a) OVER (PARTITION BY b,a) FROM t1');
+ assert.notEqual(reversed.windows[0].compatibleGroup,reversed.windows[1].compatibleGroup);
+ const layered=vdbe.sqlite3WindowRewrite(sameOrder);
+ assert.equal(layered.layers.length,1);
+ const different=resolve('SELECT sum(x.a) OVER (PARTITION BY x.a),sum(y.a) OVER (PARTITION BY y.a) FROM t1 x,t1 y');
+ assert.notEqual(different.windows[0].compatibleGroup,different.windows[1].compatibleGroup);
+});
+test('window frame names are not ordinary NameContext column references', () => {
+  for(const offset of ['missing','a']) {
+    const resolved=resolve(`SELECT sum(1) OVER (ROWS ${offset} PRECEDING) FROM t1`);
+    assert.ok(compileWindow(resolved,'utf-8'));
+  }
+  for(const clause of ['PARTITION BY missing','ORDER BY missing'])
+    assert.throws(()=>resolve(`SELECT sum(1) OVER (${clause}) FROM t1`),
+      error=>error.message==='no such column: missing');
+  assert.throws(()=>resolve('SELECT sum(1) FILTER (WHERE missing) OVER () FROM t1'),
+    error=>error.message==='no such column: missing');
+});
+
 // Pinned SQLite 3.53.4 window.c:sqlite3WindowRewrite is the required handoff
 // between the resolved Window graph and ordinary SELECT/coroutine lowering.
 test('Window lifting honors linked scalar min overload classification', () => {
@@ -55,6 +120,43 @@ test('physical window input retains only rewritten terminals, not module-row sna
   const columns=compilation.program.ops.filter(op=>op.code==='Column');
   assert.ok(columns.length>0);
   assert.ok(columns.every(op=>op.p1===0),'unused b must not be materialized by sourceRow handoff');
+});
+
+test('window compatibility compares effective DESC and BIGNULL flags',()=>{
+ for(const [left,right,same] of [
+  ['ASC','ASC NULLS FIRST',true],['DESC','DESC NULLS LAST',true],
+  ['ASC','ASC NULLS LAST',false],['DESC','DESC NULLS FIRST',false],
+  ['ASC NULLS LAST','DESC NULLS FIRST',false],
+ ]){
+  const resolved=resolve(`SELECT sum(a) OVER (ORDER BY a ${left}), avg(a) OVER (ORDER BY a ${right}) FROM t1`);
+  assert.equal(resolved.windows[0].compatibleGroup===resolved.windows[1].compatibleGroup,same,`${left} versus ${right}`);
+  assert.equal(vdbe.sqlite3WindowRewrite(resolved).layers.length,same?1:2);
+ }
+});
+
+test('window chaining preserves inherited and locally supplied sort terms',()=>{
+ for(const [base,derived] of [
+  ['ORDER BY a DESC NULLS FIRST','w'],
+  ['', 'w ORDER BY a DESC NULLS FIRST'],
+ ]){
+  const resolved=resolve(`SELECT sum(a) OVER (${derived}) FROM t1 WINDOW w AS (${base})`);
+  const term=resolved.windows[0].orderTerms[0];
+  assert.equal(term.descending,true);
+  assert.equal(term.nulls,'first');
+ }
+ for(const [base,derived,message] of [
+  ['ORDER BY a','w PARTITION BY b','cannot override PARTITION clause of window: w'],
+  ['ORDER BY a','w ORDER BY b','cannot override ORDER BY clause of window: w'],
+  ['ROWS UNBOUNDED PRECEDING','w','cannot override frame specification of window: w'],
+ ])assert.throws(()=>resolve(`SELECT sum(a) OVER (${derived}) FROM t1 WINDOW w AS (${base})`),e=>e.message===message);
+});
+
+test('named window lookup follows prepended definition list order',()=>{
+ for(const name of ['w','W']){
+  const resolved=resolve(`SELECT sum(a) OVER ${name} FROM t1 WINDOW w AS (ORDER BY a), ${name} AS (ORDER BY a DESC)`);
+  assert.equal(resolved.windows.length,1);
+  assert.equal(resolved.windows[0].orderTerms[0].descending,true);
+ }
 });
 
 test('rewrite shares compatible windows and nests incompatible windows in source order', () => {
@@ -202,6 +304,14 @@ test('rewrite repairs only aggregate depth that crosses the inserted producer la
     'SELECT row_number() OVER (), (SELECT sum(local.a) FROM t1 AS local) FROM t1',
   )).layers[0]?.aggregateDepthRepairs ?? [];
   assert.deepEqual(local, [], 'a nested aggregate over a local cursor must not cross the generated layer');
+
+  const grandchild = resolve('SELECT row_number() OVER (), (SELECT (SELECT sum(a))) FROM t1');
+  assert.deepEqual([...grandchild.nested[0].nested[0].aggregateUses.values()], [2]);
+  const repairs = vdbe.sqlite3WindowRewrite(grandchild).layers[0].aggregateDepthRepairs;
+  assert.deepEqual(repairs.map(repair=>[repair.selectDepth,repair.aggregateDepthBefore,repair.aggregateDepthAfter]), [[2,2,3]]);
+  const localGrandchild = resolve('SELECT row_number() OVER (), (SELECT (SELECT sum(local.a) FROM t1 AS local)) FROM t1');
+  assert.deepEqual([...localGrandchild.nested[0].nested[0].aggregateUses.values()], [0]);
+  assert.deepEqual(vdbe.sqlite3WindowRewrite(localGrandchild).layers[0].aggregateDepthRepairs, []);
 });
 
 
@@ -359,7 +469,7 @@ test('window cache MakeRecord/NewRowid/Insert execute through budgeted ephemeral
   const limits = {...vdbe.DEFAULT_PRIVATE_STATE_LIMITS, maxEntries: 1, maxKeyBytes: 32, maxBytes: cap};
   const program = {ops: [
     {code: 'OpenEphemeral', p1: 1, keyInfo: new (await import('../../src/internal/comparison.ts')).KeyInfo({encoding: 'utf-8', totalFieldCount: 2, keyFieldCount: 0, terms: []})},
-    {code: 'Integer', p1: 7n, p2: 1}, {code: 'String', p1: 'abc', p2: 2},
+    {code: 'Integer', p1: 7n, p2: 1}, {code: 'String8', p1: new TextEncoder().encode('abc'), p2: 2},
     {code: 'MakeRecord', p1: 1, p2: 2, p3: 3}, {code: 'NewRowid', p1: 1, p2: 4},
     {code: 'Insert', p1: 1, p2: 3, p3: 4},
     {code: 'EphemeralRewind', p1: 1, p2: 10}, {code: 'EphemeralData', p1: 1, p2: 5, count: 2},
@@ -1429,4 +1539,27 @@ test('window AggValue is non-destructive and reset/finalize tear aggregate conte
   const {Mem}=await import('../../src/internal/mem.ts');const setNull=Mem.prototype.setNull;let aggregateReleases=0;Mem.prototype.setNull=function(...args){if(this.aggregateState())aggregateReleases++;return setNull.apply(this,args)};
   const backend=await startFixtureServer(fixtures);let db,statement;try{db=await openFixture(new Request(`http://127.0.0.1:${backend.port}/fixture/${backend.token}/subquery-utf8`));statement=db.prepare('SELECT sum(a) OVER (ORDER BY a ROWS BETWEEN 1 PRECEDING AND CURRENT ROW), count(a) OVER (ORDER BY a ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM t1').statement;assert.equal(await statement.step(),'row');assert.deepEqual([statement.column(0),statement.column(1)],[1n,1n]);assert.equal(aggregateReleases,0,'AggValue must not destroy contexts at row yield');statement.reset();assert.equal(aggregateReleases,2);while(await statement.step()==='row'){assert.equal(aggregateReleases,2,'each AggValue row yield preserves both rebuilt contexts');}assert.equal(aggregateReleases,4,'vdbeaux.c sqlite3VdbeHalt releases contexts at done');statement.finalize();statement=undefined;assert.equal(aggregateReleases,4,'finalize after halt does not release contexts twice');
   }finally{Mem.prototype.setNull=setNull;try{statement?.finalize()}catch{}try{db?.closeDeferred()}catch{}await closeTestServer(backend.server)}
+});
+
+test('WindowAlloc preserves zero offset production and rejects boundary-type order',()=>{
+ for(const type of ['ROWS','RANGE','GROUPS'])for(const literal of ['0','+0','-0','0_0']){
+  const resolved=resolve(`SELECT sum(a) OVER (ORDER BY a ${type} BETWEEN ${literal} PRECEDING AND ${literal} FOLLOWING) FROM t1`);
+  const win=vdbe.sqlite3WindowRewrite(resolved).layers[0].windows[0].window;
+  assert.equal(win.frame.start.kind,'preceding');assert.equal(win.frame.end.kind,'following');
+  assert.ok(win.frame.start.expr.reduction);assert.ok(win.frame.end.expr.reduction);
+ }
+ for(const bounds of ['CURRENT ROW AND 0 PRECEDING','0 FOLLOWING AND CURRENT ROW','0 FOLLOWING AND 0 PRECEDING']){
+  assert.throws(()=>resolve(`SELECT sum(a) OVER (ROWS BETWEEN ${bounds}) FROM t1`),/unsupported frame specification/);
+ }
+});
+test('window ExprList sort flags are per-term semantic carriers through named inheritance',()=>{
+ for(const clause of ['OVER (ORDER BY a ASC NULLS LAST,b DESC NULLS FIRST)','OVER w FROM t1 WINDOW w AS (ORDER BY a ASC NULLS LAST,b DESC NULLS FIRST)','OVER (w) FROM t1 WINDOW w AS (ORDER BY a ASC NULLS LAST,b DESC NULLS FIRST)','OVER w2 FROM t1 WINDOW w AS (ORDER BY a ASC NULLS LAST,b DESC NULLS FIRST),w2 AS (w)']){
+ const sql=`SELECT sum(a) ${clause}`+(clause.includes('FROM')?'':' FROM t1');const resolved=resolve(sql),graph=vdbe.sqlite3WindowRewrite(resolved);
+ assert.deepEqual(resolved.windows[0].orderTerms.map(t=>[t.descending,t.nulls]),[[false,'last'],[true,'first']]);assert.deepEqual(graph.layers[0].producerOrderBy.map(t=>[t.descending,t.nulls]),[[false,'last'],[true,'first']]);
+ }
+ const resolved=resolve('SELECT sum(a) OVER (ORDER BY b),sum(a) OVER (ORDER BY b DESC),sum(a) OVER (ORDER BY b NULLS LAST) FROM t1');assert.equal(new Set(resolved.windows.map(w=>w.compatibleGroup)).size,3,'ExprList sortFlags differ, so scans must not share');
+});
+
+test('window sharing compares normalized DESC BIGNULL flags, not NULL spelling',()=>{
+ const r=resolve('SELECT sum(a) OVER (ORDER BY b),count(a) OVER (ORDER BY b ASC NULLS FIRST),sum(a) OVER (ORDER BY b DESC),count(a) OVER (ORDER BY b DESC NULLS LAST) FROM t1');assert.equal(r.windows[0].compatibleGroup,r.windows[1].compatibleGroup);assert.equal(r.windows[2].compatibleGroup,r.windows[3].compatibleGroup);assert.notEqual(r.windows[0].compatibleGroup,r.windows[2].compatibleGroup);
 });

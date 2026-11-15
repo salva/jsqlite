@@ -9,6 +9,18 @@ function statement(fail=false){return new VdbeStatement({encoding:'utf-8',regist
  {code:'Goto',p2:4},{code:'Column',p1:0,p2:0,p3:9},{code:'ResultRow',p1:0,p2:1},{code:'Halt'}
 ]},()=>{},()=>()=>{},()=>{});}
 
+test('Once skips only within an execution and reset rearms it',async()=>{
+ const st=new VdbeStatement({encoding:'utf-8',registers:1,parameters:[],columns:[{name:'v'}],maxWorkUnits:10000,maxResultBytes:10000,privateStateLimits:{maxEntries:100,maxKeyBytes:1000,maxBytes:100000},ops:[
+  {code:'Once',p1:1,p2:2},{code:'Integer',p1:7n,p2:0},
+  {code:'ResultRow',p1:0,p2:1},{code:'Integer',p1:9n,p2:0},{code:'Goto',p2:0}
+ ]},()=>{},()=>()=>{},()=>{});
+ try{for(let pass=0;pass<2;pass++){
+  assert.equal(await st.step(),'row');assert.equal(st.columnType(0),'integer');assert.equal(st.column(0),7n);
+  assert.equal(await st.step(),'row');assert.equal(st.column(0),9n);
+  st.reset();assert.equal(st.privateAccounting().onceActive,false);assert.equal(st.privateAccounting().ownedBytes,0);
+ }}finally{st.finalize();}
+});
+
 test('Once completion is distinct from OpenAutoindex and covering observation detects source reads',async()=>{
  const good=statement();try{
   assert.equal(await good.step(),'row');const snapshot=good.privateAccounting();

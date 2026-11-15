@@ -1001,6 +1001,14 @@ bounded checks is not by itself independent review acceptance. Sequential overfl
 copy/error order and bounded committed input verification are covered separately
 in the [d evidence inventory](research/card-s-h/d-diagnosis/README.md).
 
+Input limitation: the three `c-red/*-progress.md` targets immediately above
+are absent from the authenticated exact-G55 export. Their retained descriptions
+are historical attributions, not independently revalidated commands or fresh
+acceptance. The complete source text and layer identities remain in
+[merge provenance](research/merge-provenance/g56-doc-layers.md). No claim here
+requires inventing those artifacts or expanding this bounded reconciliation into
+whole-corpus recovery.
+
 
 ### INNER destination stabilization
 
@@ -1065,3 +1073,20 @@ not conformance allocations.
 Same-operator UNION/UNION ALL consumers admit recursive INNER/CROSS/LEFT arms and physical arms through the existing full-row compound merge. One lazy Once-guarded retained recursive producer supplies independent OpenDup readers; Queue/Current retains body controls while the compound owner retains outer ORDER/LIMIT, arity and full-row duplicate semantics. Leftmost setup-expression collation is independent of rightmost metadata provenance. Materialization charges the full requested producer before its first row; this is not streaming or native work/allocation parity. Mixed operators, grouped/window/derived arms and additional recursive declarations remain temporary gaps in this route; RIGHT/FULL and physical producer-term joins remain outside this slice.
 
 `test/conformance/recursive-cte-compound.test.mjs` and [source comparison and finite native/public evidence](research/recursive-join/compound-evidence.md) cover this boundary, without additional upstream assertion credit.
+
+## Reconciliation provenance
+
+Complete pre-reconciliation text, staged/work deltas and exact layer identities are preserved in the [G56 historical archive](research/merge-provenance/g56-doc-layers.md). Historical statements do not override current contracts. Proposal adoption and root dirty-intent disposition remain separate.
+
+## Oracle identity check
+
+The executable accepts the literal pinned SourceID, not a manifest pathname:
+
+```sh
+SOURCE_ID=$(python3 -c 'import json; print(json.load(open("reference/sqlite/manifest.json"))["sqliteSourceId"])')
+"$SAIVAGE_CARD_WORK_ROOT/oracle-build/build/sqlite-oracle" --self-check "$SOURCE_ID"
+```
+
+This checks the already-built development oracle; build instructions remain in
+[oracle.md](oracle.md). Execution evidence belongs in the proposal disposition,
+not a new compatibility numerator.

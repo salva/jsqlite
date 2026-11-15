@@ -6,11 +6,21 @@ in linked revision-bound evidence, not duplicated in every current document.
 """
 from pathlib import Path
 import re
+import argparse
 
 root = Path(__file__).resolve().parents[2]
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--reference-root', type=Path,
+                    help='read-only evidence fallback for a proposed-doc overlay; current contracts always come from this tree')
+args = parser.parse_args()
+
+def evidence_path(path):
+    local = root / path
+    return local if local.is_file() or args.reference_root is None else args.reference_root / path
+
 contracts = {
     'docs/TRANSLATION.md': [
-        'pending input/end-peer ownership', 'EOF-before-inverse and deletion before Next',
+        'pending input/end-peer ownership', 'EOF precedes inverse and deletion precedes Next',
         'typed Mem int64/overflow', 'Compatible cache-required value/EXCLUDE routes remain retained',
         'shared sourceRow handoff defaults to complete payload/identity snapshots for ordinary AggInfo consumers',
         "Only the window caller requests `sourceRowPolicy: 'modules'`",
@@ -65,10 +75,10 @@ for path, markers in contracts.items():
         links = re.findall(r'\]\(([^)\s]*window-owner-correction\.md)\)', text)
         assert links, (path, 'missing owner evidence link')
         for link in links:
-            assert (root / path).parent.joinpath(link).is_file(), (path, link)
+            assert evidence_path(path).parent.joinpath(link).is_file() or (args.reference_root is not None and (args.reference_root / path).parent.joinpath(link).is_file()), (path, link)
 
 # Preserve corrected boundaries and historical provenance at their evidence owner.
-evidence = (root / 'docs/research/card-s-i/window-owner-correction.md').read_text()
+evidence = evidence_path('docs/research/card-s-i/window-owner-correction.md').read_text()
 check_contract(evidence, [
     'live String register3 + packed record71 + logical row11 =85;84 rejects,85 succeeds',
     '358 reject;359,360 succeed', 'not native allocator parity or a universal minimum',

@@ -12,7 +12,7 @@ test(`numeric text consumption then Filter/packed failure and reset ${encoding}/
    {code:'OpenEphemeral',p1:0,keyInfo:info,p4KeyInfo:info},
    {code:'FilterInit',p1:7,bytes:10000},
    typeof value==='bigint'?{code:'Integer',p1:value,p2:1}:{code:'Real',p1:value,p2:1},
-   {code:'String',p1:'',p2:5},{code:'Binary',op:'||',p1:1,p2:5,p3:6},
+   {code:'String8',p1:new Uint8Array(),p2:5},{code:'Binary',op:'||',p1:1,p2:5,p3:6},
    {code:'Integer',p1:9n,p2:2},
    {code:'MakeRecord',p1:1,p2:2,p3:3,p4Affinity:['blob','blob']},
    {code:'FilterAdd',p1:7,p3:1,p4:1},{code:'IdxInsert',p1:0,p2:3,keyStart:1,keyCount:1},

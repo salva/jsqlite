@@ -30,7 +30,7 @@ function load(value,register){
  if(value===null)return {code:'Null',p2:register};
  return typeof value==='bigint'?{code:'Integer',p1:value,p2:register}:
   typeof value==='number'?{code:'Real',p1:value,p2:register}:
-  typeof value==='string'?{code:'String',p1:value,p2:register}:
+  typeof value==='string'?{code:'String8',p1:new TextEncoder().encode(value),p2:register}:
   {code:'Blob',p1:value,p2:register};
 }
 for(const encoding of ['utf-8','utf-16le','utf-16be'])for(const c of cases)

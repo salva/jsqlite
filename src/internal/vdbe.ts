@@ -1,7 +1,7 @@
 import {codeIntegerValue,decOrHexToI64} from './integer-literal.ts';
 import {spliceResolvedFirstSource} from './select-substitute.ts';
 import {metadataColumnDeclaredType,metadataSource,metadataHiddenColumns,METADATA_MODULE_COLUMNS,type MetadataValue} from './pragma.ts';
-import {chooseJsonTableIndex,jsonTableConstraints,planJsonTableConstraints} from './json-table-plan.ts';
+import {chooseJsonTableIndex} from './json-table-plan.ts';
 import {PrivateKeyVmCursor} from './private-key-vm.ts';
 import {beginInVectorLoop} from './where-in-loop.ts';
 import {dispatchPrivateInCursor} from './private-in-dispatch.ts';
@@ -36,7 +36,7 @@ import { decodeRecord, CursorRecord, RawRecordReader, RecordFormatError } from "
 import { BtreeFormatError, BtreeLimitError, type BtreeDatabase, type IndexCursor, type TableCursor, type TableScanCursor } from "./btree.ts";
 import type { PhysicalIndex, SchemaGraph, TableNode, ViewNode } from "./schema.ts";
 import type { DatabaseEncoding } from "./record.ts";
-import { type ResolvedAggregatePhaseCarrier, transientColumnNames as uniqueTransientColumnNames, expandAndResolveSelect, NameResolutionError, resolvedCompoundAffinity, bindTransientProducer, transientDeclaredType, resolvedExpressionDeclaredType, resolvedExpressionMetadata, resolvedCompoundCollation, resolvedExpressionAffinity, resolvedExpressionCollation } from "./resolve.ts";
+import { type ResolvedAggregatePhaseCarrier, transientColumnNames as uniqueTransientColumnNames, expandAndResolveSelect, NameResolutionError, resolvedCompoundAffinity, bindTransientProducer, transientDeclaredType, resolvedExpressionDeclaredType, resolvedCompoundCollation, resolvedExpressionAffinity, resolvedExpressionCollation } from "./resolve.ts";
 import { sqliteAsciiFold, sqliteIdentifierEqual } from "./sqlite-case.ts";
 import type { LemonValue } from "./lemon-runtime.ts";
 import type { SqlToken } from "./tokenize.ts";
@@ -49,7 +49,7 @@ import {sqliteFormat,sqliteRound} from "./printf.ts";
 import {evaluateDateTime, invalidDateTimeClock, acquireDateTimeClock, defaultDateTimeEnvironment, LocalTimeUnavailableError, type DateTimeEnvironment} from "./date-time.ts";
 import { sqlitePatternCompare, validateLikeEscape } from "./pattern.ts";
 import {evaluateMathFunction,isMathFunction} from "./math.ts";
-import { appendJsonStringBytes, jsonAggregateBlob, jsonAggregateValueBytes, appendJsonAggregateBlob, withJsonAggregateLabel, jsonArrayLength, jsonInspectAsync, jsonEditAsync, jsonArrow, jsonConstruct, openJsonTableCursor, jsonEdit, jsonErrorPosition, jsonErrorPositionAsync, jsonExtractAsync, jsonExtract, jsonNodeFromSqlValue, jsonPatch, jsonPretty, jsonQuote, jsonTextResult, jsonType, jsonValid, jsonValidAsync, jsonbExtract, jsonbMemResult, jsonbResult, parseJsonMem, renderJson, JSON_EACH_COLUMNS, JSON_TABLE_COLUMNS, type JsonNode, type JsonTableCursor } from "./json.ts";
+import { appendJsonStringBytes, jsonAggregateBlob, jsonAggregateValueBytes, appendJsonAggregateBlob, withJsonAggregateLabel, jsonArrayLength, jsonInspectAsync, jsonEditAsync, jsonArrow, jsonConstruct, openJsonTableCursor, jsonEdit, jsonErrorPosition, jsonErrorPositionAsync, jsonExtractAsync, jsonExtract, jsonPatch, jsonPretty, jsonQuote, jsonTextResult, jsonType, jsonValid, jsonValidAsync, jsonbExtract, jsonbMemResult, parseJsonMem, JSON_EACH_COLUMNS, JSON_TABLE_COLUMNS, type JsonNode, type JsonTableCursor } from "./json.ts";
 
 import {sqlite3WindowRewrite, type WindowRewriteGraph} from "./window-rewrite.ts";
 // vdbe.c OP_Affinity/OP_TypeCheck REAL post-applyAffinity branch. Keep
@@ -9661,12 +9661,15 @@ function evaluateFunction(name:string,a:Mem[],encoding:DatabaseEncoding,coll:"bi
  if(name==="sqlite_compileoption_get"){const index=Number(a[0]!.integerValue());return index>=0&&index<SQLITE_COMPILE_OPTIONS.length?scalarText(SQLITE_COMPILE_OPTIONS[index]!):out}
  if(name==="sqlite_compileoption_used"){const query=asText(a[0]!,encoding).toUpperCase();out.setInt64(SQLITE_COMPILE_OPTIONS.some(option=>option.toUpperCase()===query||option.split("=")[0]!.toUpperCase()===query)?1n:0n);return out}
  if(name==="like"||name==="glob"){
-  if(a.some(x=>x.initialStorageClass==="null"))return out;
   const textValue=(value:Mem):string=>{if(value.initialStorageClass!=="blob")return asText(value,encoding);const copy=new Mem();copy.setText(value.blobValue(),encoding);return copy.textValue()};
-  const pattern=textValue(a[0]!),candidate=textValue(a[1]!);
+  // likeFunc checks pattern size and ESCAPE before NULL propagation.
+  const pattern=a[0]!.initialStorageClass==="null"?"":textValue(a[0]!);
   // Pinned default SQLITE_LIMIT_LIKE_PATTERN_LENGTH.
   if(new TextEncoder().encode(pattern).byteLength>50000)throw new JSQLiteError("sqlite","LIKE or GLOB pattern too complex",{code:1});
+  if(name==="like"&&a.length===3&&a[2]!.initialStorageClass==="null")return out;
   const escape=name==="like"&&a.length===3?validateLikeEscape(textValue(a[2]!)):null;
+  if(a[0]!.initialStorageClass==="null"||a[1]!.initialStorageClass==="null")return out;
+  const candidate=textValue(a[1]!);
   out.setInt64(sqlitePatternCompare(pattern,candidate,name,escape,control)?1n:0n);return out;
  }
  if(name==="substring")name="substr";
@@ -10713,7 +10716,7 @@ export class VdbeStatement implements Statement {
             this.#indexCursors.get(op.p1)?.clearPosition();
             break;
           }
-          case "Column": {const cursorNumber=op.p3??0,packed=this.#privateKeys.get(cursorNumber);if(packed){await packed.column(op.p1,this.#registers[op.p2]!,this.#privateControl(options,limit,started));if(op.affinity){this.#registers[op.p2]!.applyAffinity(op.affinity,this.#program.encoding);if(op.affinity==='real')this.#registers[op.p2]!.cast('real',this.#program.encoding);}break;}const privateCursor=this.#privateCursors.get(cursorNumber);if(privateCursor?.kind==='ephemeral-index'){if(privateCursor.nullRow)this.#registers[op.p2]!.setNull();else this.#registers[op.p2]!.copyFrom(privateCursor.data()[op.p1]!);if(op.affinity){this.#registers[op.p2]!.applyAffinity(op.affinity,this.#program.encoding);if(op.affinity==='real')this.#registers[op.p2]!.cast('real',this.#program.encoding);}break;}const pending=this.#deferredRowids.get(cursorNumber);if(pending!==undefined){let table=this.#tableSeekCursors.get(cursorNumber);if(!table){const root=this.#cursorRoots.get(cursorNumber);if(root===undefined)throw new JSQLiteError("internal","deferred seek on unopened table cursor");table=this.#program.database!.tableCursor(root);this.#tableSeekCursors.set(cursorNumber,table);}this.#privateAccounting={...this.#privateAccounting,tableSeeks:this.#privateAccounting.tableSeeks+1};if(!table.seek(pending,"ge"))throw new BtreeFormatError("secondary rowid does not reference a table row");this.#loadTableSeekRecord(cursorNumber,table);this.#deferredRowids.delete(cursorNumber);}const record=this.#records.get(cursorNumber),field=record?.field(op.p1);if(record&&field===undefined&&op.defaultMem){this.#registers[op.p2]!.copyFrom(op.defaultMem);}else{const raw=field??{storageClass:"null" as const},borrowed=memFromRawRecord(raw,this.#borrow);this.#registers[op.p2]!.copyFrom(borrowed);borrowed.release();} if(op.inProbe&&this.#registers[op.p2]!.initialStorageClass!=='null')this.#privateAccounting={...this.#privateAccounting,inProbes:this.#privateAccounting.inProbes+1}; if(op.affinity){this.#registers[op.p2]!.applyAffinity(op.affinity,this.#program.encoding);if(op.affinity==="real")this.#registers[op.p2]!.cast("real",this.#program.encoding);} break; }
+          case "Column": {const cursorNumber=op.p3??0,packed=this.#privateKeys.get(cursorNumber);if(packed){await packed.column(op.p1,this.#registers[op.p2]!,this.#privateControl(options,limit,started));if(op.affinity){this.#registers[op.p2]!.applyAffinity(op.affinity,this.#program.encoding);if(op.affinity==='real')this.#registers[op.p2]!.cast('real',this.#program.encoding);}break;}const privateCursor=this.#privateCursors.get(cursorNumber);if(privateCursor?.kind==='ephemeral-index'){if(privateCursor.nullRow)this.#registers[op.p2]!.setNull();else {const field=privateCursor.data()[op.p1];if(field)this.#registers[op.p2]!.copyFrom(field);else if(op.defaultMem)this.#registers[op.p2]!.copyFrom(op.defaultMem);else this.#registers[op.p2]!.setNull();}if(op.affinity){this.#registers[op.p2]!.applyAffinity(op.affinity,this.#program.encoding);if(op.affinity==='real')this.#registers[op.p2]!.cast('real',this.#program.encoding);}break;}const pending=this.#deferredRowids.get(cursorNumber);if(pending!==undefined){let table=this.#tableSeekCursors.get(cursorNumber);if(!table){const root=this.#cursorRoots.get(cursorNumber);if(root===undefined)throw new JSQLiteError("internal","deferred seek on unopened table cursor");table=this.#program.database!.tableCursor(root);this.#tableSeekCursors.set(cursorNumber,table);}this.#privateAccounting={...this.#privateAccounting,tableSeeks:this.#privateAccounting.tableSeeks+1};if(!table.seek(pending,"ge"))throw new BtreeFormatError("secondary rowid does not reference a table row");this.#loadTableSeekRecord(cursorNumber,table);this.#deferredRowids.delete(cursorNumber);}const record=this.#records.get(cursorNumber),field=record?.field(op.p1);if(record&&field===undefined&&op.defaultMem){this.#registers[op.p2]!.copyFrom(op.defaultMem);}else{const raw=field??{storageClass:"null" as const},borrowed=memFromRawRecord(raw,this.#borrow);this.#registers[op.p2]!.copyFrom(borrowed);borrowed.release();} if(op.inProbe&&this.#registers[op.p2]!.initialStorageClass!=='null')this.#privateAccounting={...this.#privateAccounting,inProbes:this.#privateAccounting.inProbes+1}; if(op.affinity){this.#registers[op.p2]!.applyAffinity(op.affinity,this.#program.encoding);if(op.affinity==="real")this.#registers[op.p2]!.cast("real",this.#program.encoding);} break; }
           case "IfNullRow": {const privateCursor=this.#privateCursors.get(op.p1);if(privateCursor?.kind==='ephemeral-index'?privateCursor.nullRow:!this.#records.has(op.p1)&&!this.#deferredRowids.has(op.p1)){this.#registers[op.p3]!.setNull();this.#pc=op.p2;}break;}
           // vdbe.c OP_TypeCheck P3>=2: one STRICT virtual column on reads.
           case "TypeCheck": {

@@ -19,6 +19,8 @@ const cases=[
  ['WITH RECURSIVE q(x) AS(VALUES(NULL) UNION ALL SELECT x FROM q LIMIT 1) SELECT q.x FROM q LEFT JOIN t ON t.x=q.x UNION ALL SELECT x FROM q ORDER BY 1',[[null],[null]]],
  ['WITH RECURSIVE q(x) AS(VALUES(\'a\' COLLATE NOCASE),(\'A\'),(\'b\') UNION ALL SELECT x FROM q LIMIT 3) SELECT q.x FROM q LEFT JOIN t ON 0 UNION SELECT x FROM q ORDER BY 1', [['a'],['b']]],
  [prefix+arm+' UNION ALL SELECT x FROM q LIMIT 0',[]],
+ // Retain schema/database for the physical setup producer and independent readers.
+ ['WITH RECURSIVE q(x) AS(SELECT x FROM t WHERE x=1 UNION ALL SELECT x+1 FROM q WHERE x<3) SELECT q.x FROM q JOIN t ON t.x=q.x UNION ALL SELECT x FROM q ORDER BY 1',[[1n],[1n],[2n],[2n],[3n],[3n]]],
 ];
 for(const encoding of ['UTF-8','UTF-16le','UTF-16be'])test(`recursive compound retained arms ${encoding}`,{timeout:60000},async()=>{
  const old=globalThis.fetch;globalThis.fetch=async()=>new Response(fs.readFileSync(new URL(`../fixtures/recursive-join/${encoding}-corrected.sqlite`,import.meta.url)));let db;

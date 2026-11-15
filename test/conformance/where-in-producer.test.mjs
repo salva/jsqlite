@@ -9,6 +9,27 @@ import {compileScalarSelect,VdbeStatement} from '../../src/internal/vdbe.ts';
 import {SelectProgramBuilder,emitSelectDestination} from '../../src/internal/select-program.ts';
 import {KeyInfo} from '../../src/internal/comparison.ts';
 import {beginInLoop,finishInLoops} from '../../src/internal/where-in-loop.ts';
+test('WHERE term publishes the original correlated SELECT carrier and prerequisite independently of parameters',()=>{
+ const resolved=expandAndResolveSelect(parseSql('SELECT o.x FROM (SELECT ?1 AS x) AS o WHERE o.x IN (SELECT o.x WHERE ?2)').statement,{tables:new Map(),views:new Map()});
+ const term=analyzeWhere(resolved).clause.terms.find(term=>term.inSelectRhs);
+ assert.ok(term);
+ assert.equal(term.operator,'in');
+ assert.equal(term.prereqRight,1n);
+ assert.equal(term.variableSelect,true);
+ const carrier=term.inSelectRhs;
+ assert.equal(carrier.prereq,term.prereqRight);
+ assert.equal(carrier.correlated,true);
+ assert.equal(carrier.resolved.source,carrier.select);
+ assert.ok(resolved.nested.includes(carrier.resolved),'carrier must refer to resolver-owned child, not a reparse');
+ assert.deepEqual(carrier.parameterOccurrences.map(token=>token.text),['?2']);
+ assert.deepEqual(carrier.parameterOccurrences.map(token=>token.startByte),[69],'original SQL byte offset survives term publication');
+ const builder=new SelectProgramBuilder();
+ const info=new KeyInfo({encoding:'utf-8',totalFieldCount:1,keyFieldCount:1,terms:[{}]});
+ let child;
+ emitSelectedInRhs(builder,carrier,info,'blob',resolved=>{child=resolved;});
+ assert.equal(child,carrier.resolved);
+ assert.equal(builder.ops.some(op=>op.code==='Once'),false,'actual analyzed correlation suppresses Once');
+});
 function rhs(sql){
  const resolved=expandAndResolveSelect(parseSql(sql).statement,{objects:[]});
  const carrier=analyzeWhere(resolved).clause.terms.find(t=>t.inSelectRhs)?.inSelectRhs;

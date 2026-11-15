@@ -24,7 +24,7 @@ function check(op,want){
 }
 test('instruction address visitation preserves every family, sentinels, ordering and first throw',()=>{
  for(const code of p2){check({code,p2:0},[0]);check({code,p2:7},[7]);}
- check({code:'MustBeInt',p2:0},[]);check({code:'MustBeInt',p2:7},[7]);
+ check({code:'MustBeInt'},[]);check({code:'MustBeInt',p2:0},[]);check({code:'MustBeInt',p2:7},[7]);
  check({code:'CompareJump',less:9,equal:0,greater:4},[9,0,4]);
  check({code:'InitCoroutine',p2:0,p3:0},[0]);check({code:'InitCoroutine',p2:8,p3:3},[8,3]);
  for(const code of ['Yield','EndCoroutine']){check({code,p2:0},[]);check({code,p2:8},[8]);}

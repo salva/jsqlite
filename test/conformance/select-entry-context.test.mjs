@@ -4,6 +4,139 @@ import test from 'node:test';
 import ts from 'typescript';
 import {open,JSQLiteError} from '../../src/index.ts';
 
+// Native-first proc-c8092dc98217 (two occurrences), proc-763d167b1a0e (admitted single occurrence).
+for(const encoding of ['UTF-8','UTF-16le','UTF-16be'])test(`module CASE demand retains error order ${encoding}`,async()=>{
+ const bytes=fs.readFileSync(new URL(`../fixtures/cte-module-owner/${encoding}-corrected.sqlite`,import.meta.url));
+ const prior=globalThis.fetch;let db;
+ try{globalThis.fetch=async()=>new Response(bytes);db=await open('https://fixture.invalid/module-demand');}finally{globalThis.fetch=prior;}
+ try{for(const offset of [0,1]){
+  const s=db.prepare(`SELECT CASE WHEN a.key=0 THEN a.value ELSE json('broken') END FROM json_each('["kept","unused"]') AS a LIMIT 1 OFFSET ${offset}`).statement;
+  try{for(let run=0;run<2;run++){
+   if(offset===0){assert.equal(await s.step(),'row');assert.equal(s.columnType(0),'text');assert.equal(s.column(0),'kept');assert.equal(await s.step(),'done');}
+   else await assert.rejects(s.step(),error=>error.kind==='sqlite'&&error.code===1&&error.message==='malformed JSON');
+   if(offset)assert.throws(()=>s.reset(),error=>error.kind==='sqlite'&&error.message==='malformed JSON');else s.reset();
+  }}finally{s.finalize();}
+ }}finally{db.close();}
+});
+
+test('public result diagnostics come from linked resolver, not window prewalk',async()=>{
+ const generation=JSON.parse(fs.readFileSync(new URL('../fixtures/CURRENT.json',import.meta.url))).generationId;
+ const bytes=fs.readFileSync(new URL(`../fixtures/generations/${generation}/generated/empty.db`,import.meta.url));
+ const original=globalThis.fetch;let db;
+ try{globalThis.fetch=async()=>new Response(bytes);db=await open('https://fixture.invalid/empty');}finally{globalThis.fetch=original;}
+ try{
+  for(const probability of ['1.','(1.)','1_0e-1']){const s=db.prepare(`SELECT likelihood(1,${probability})`).statement;try{assert.equal(await s.step(),'row');assert.equal(await s.step(),'done');}finally{s.finalize();}}
+  for(const [sql,message] of [
+   ['SELECT sum(1) AS a HAVING sum(a)','misuse of aliased aggregate a'],
+   ['SELECT row_number() OVER () AS w ORDER BY sum(w)','misuse of aliased window function w'],
+   ['SELECT sum(1) AS a HAVING sum(a)+unknown_function()','no such function: unknown_function'],
+   ['SELECT sum(1) AS a WHERE a','misuse of aggregate: sum()'],
+   ['SELECT missing_left IN (SELECT missing_right)','no such column: missing_right'],
+   ['SELECT missing_left IN (SELECT 1,2)','no such column: missing_left'],
+   ['SELECT (1,2) IN (SELECT missing_right)','no such column: missing_right'],
+   ['SELECT 1 IN (SELECT 1,2)','sub-select returns 2 columns - expected 1'],
+  ])assert.throws(()=>db.prepare(sql),e=>e instanceof JSQLiteError&&e.kind==='sqlite'&&e.code===1&&e.message===message,sql);
+  for(const expression of ['missing + row_number()','row_number() + missing'])assert.throws(()=>db.prepare(`SELECT ${expression}`),e=>e instanceof JSQLiteError&&e.kind==='sqlite'&&e.code===1&&e.message==='no such column: missing');
+  for(const [expression,message] of [
+   ['likelihood(1,2.0 ORDER BY missing)','ORDER BY may not be used with non-aggregate likelihood()'],
+   ['likelihood(1,2.0) FILTER (WHERE 1)','FILTER may not be used with non-aggregate likelihood()'],
+   ['likelihood(missing,2.0 ORDER BY 1)','no such column: missing'],
+   ['likelihood(1,2.0 ORDER BY 1) OVER ()','ORDER BY may not be used with non-aggregate likelihood()'],
+   ['LiKeLiHoOd(1,2.0)','second argument to LiKeLiHoOd() must be a constant between 0.0 and 1.0'],
+   ['"Likelihood"(1,2.0)','second argument to Likelihood() must be a constant between 0.0 and 1.0'],
+   ['[LIKELIHOOD](1,2.0)','second argument to LIKELIHOOD() must be a constant between 0.0 and 1.0'],
+   ['`Likelihood`(1,2.0)','second argument to Likelihood() must be a constant between 0.0 and 1.0'],
+   ['likelihood(1,+1.)','second argument to likelihood() must be a constant between 0.0 and 1.0'],
+   ['likelihood(1,1)','second argument to likelihood() must be a constant between 0.0 and 1.0'],
+   ['likelihood(1,(0.5 COLLATE binary))','second argument to likelihood() must be a constant between 0.0 and 1.0'],
+   ['likelihood(missing,2.0)','no such column: missing'],
+   ['likelihood(1,2.0)+unknown_function()','no such function: unknown_function'],
+   ['likelihood(unknown_function(),2.0)','no such function: unknown_function'],
+   ['likelihood(1,2.0)','second argument to likelihood() must be a constant between 0.0 and 1.0'],
+   ['abs(1 ORDER BY missing) FILTER (WHERE 1)','FILTER may not be used with non-aggregate abs()'],
+   ['abs(1,2 ORDER BY missing) OVER ()','ORDER BY may not be used with non-aggregate abs()'],
+   ['abs(1,2) OVER ()','abs() may not be used as a window function'],
+   ['abs(missing,2) OVER ()','no such column: missing'],
+   ['sum(DISTINCT missing,1)','no such column: missing'],
+   ['group_concat(DISTINCT missing,1)','no such column: missing'],
+   ['group_concat(DISTINCT 1,2)+unknown_function()','no such function: unknown_function'],
+   ['sum(DISTINCT 1,2)','wrong number of arguments to function sum()'],
+   ['group_concat(DISTINCT 1,2)','DISTINCT aggregates must have exactly one argument'],
+   ['sum(1,2 ORDER BY missing)','wrong number of arguments to function sum()'],
+   ['abs(1 ORDER BY missing) OVER ()','ORDER BY may not be used with non-aggregate abs()'],
+   ['row_number(1 ORDER BY missing)','wrong number of arguments to function row_number()'],
+   ['row_number(ORDER BY missing)','misuse of window function row_number()'],
+   ['sum(sum(1 ORDER BY missing)+unknown_function())','no such function: unknown_function'],
+   ['abs(1 ORDER BY missing)','ORDER BY may not be used with non-aggregate abs()'],
+   ['unknown_function(1 ORDER BY missing)','no such function: unknown_function'],
+   ['sum(sum(1 ORDER BY missing))','misuse of aggregate function sum()'],
+   ['abs(missing_arg ORDER BY missing_order)','no such column: missing_arg'],
+   ['sum(missing_arg ORDER BY missing_order)','no such column: missing_order'],
+   ['sum(missing_arg ORDER BY unknown_function())','no such function: unknown_function'],
+   ['sum(1 ORDER BY missing_order)+unknown_function()','no such function: unknown_function'],
+   ['sum(1 ORDER BY missing_order,unknown_function())','no such column: missing_order'],
+   ['sum(1) OVER (PARTITION BY missing_left ORDER BY missing_right)','no such column: missing_right'],
+   ['sum(1) OVER (PARTITION BY missing ORDER BY unknown_function())','no such function: unknown_function'],
+   ['sum(1) FILTER (WHERE missing_filter) OVER (PARTITION BY missing_partition ORDER BY missing_order)','no such column: missing_filter'],
+   ['sum(1) FILTER (WHERE missing)+unknown_function()','no such function: unknown_function'],
+   ['sum(1) OVER (ORDER BY missing)+unknown_function()','no such function: unknown_function'],
+   ['sum(1) OVER (PARTITION BY missing)+sum(1,2)','wrong number of arguments to function sum()'],
+   ['sum(1) FILTER (WHERE missing+unknown_function())','no such column: missing'],
+   ['sum(missing)+unknown_function()','no such function: unknown_function'],
+   ['abs(missing)+unknown_function()','no such function: unknown_function'],
+   ['sum(missing)+sum(1,2)','wrong number of arguments to function sum()'],
+   ['abs(missing + unknown_function())','no such column: missing'],
+   ['sum(unknown_function()+missing)','no such column: missing'],
+   ['sum(sum(1) FILTER (WHERE missing) OVER ())','misuse of window function sum()'],
+   ['sum(sum(1) FILTER (WHERE unknown_function()) OVER ())','misuse of window function sum()'],
+   ['sum(sum(1) OVER (ORDER BY missing))','misuse of window function sum()'],
+   ['sum(row_number() FILTER (WHERE missing) OVER ())','misuse of window function row_number()'],
+   ['sum(1) FILTER (WHERE sum(1) + unknown_function())','no such function: unknown_function'],
+   ['sum(1) FILTER (WHERE unknown_function() + sum(1))','misuse of aggregate function sum()'],
+   ['sum(1) FILTER (WHERE sum(1) + missing)','no such column: missing'],
+   ['sum(sum(1) + missing)','no such column: missing'],
+   ['sum(sum(1) + unknown_function())','no such function: unknown_function'],
+   ['sum(unknown_function() + sum(1))','misuse of aggregate function sum()'],
+   ['sum(abs(sum(1)))','misuse of aggregate function sum()'],
+   ['row_number() FILTER (WHERE missing) OVER ()','no such column: missing'],
+   ['row_number() FILTER (WHERE row_number() OVER () + unknown_function()) OVER ()','FILTER clause may only be used with aggregate window functions'],
+   ['row_number() FILTER (WHERE 1) OVER (ORDER BY missing)','no such column: missing'],
+   ['row_number(unknown_function()) FILTER (WHERE missing) OVER ()','no such function: unknown_function'],
+   ['abs(1) FILTER (WHERE missing) OVER ()','abs() may not be used as a window function'],
+   ['sum(unknown_function()) OVER (ORDER BY missing)','no such function: unknown_function'],
+   ['sum(row_number() OVER ()) OVER (ORDER BY missing)','misuse of window function row_number()'],
+   ['sum(unknown_function()) FILTER (WHERE missing) OVER ()','no such column: missing'],
+   ['sum(1) FILTER (WHERE row_number() OVER () + unknown_function()) OVER ()','no such function: unknown_function'],
+   ['sum(1) OVER (ORDER BY row_number() OVER () + unknown_function())','no such function: unknown_function'],
+   ['sum(row_number() OVER () + missing)','no such column: missing'],
+   ['sum(row_number() OVER () + unknown_function())','no such function: unknown_function'],
+   ['sum(unknown_function() + row_number() OVER ())','misuse of window function row_number()'],
+   ['sum(abs(1) OVER ())','abs() may not be used as a window function'],
+   ['sum(abs(missing) OVER ())','no such column: missing'],
+   ['abs(unknown_function()) OVER ()','no such function: unknown_function'],
+   ['abs(row_number()) OVER ()','misuse of window function row_number()'],
+   ['unknown_function(abs(1) OVER ())','abs() may not be used as a window function'],
+   ['abs(1,2) OVER ()','abs() may not be used as a window function'],
+   ['unknown_function() OVER ()','no such function: unknown_function'],
+   ['abs(1) OVER () + missing','no such column: missing'],
+   ['abs(1) OVER ()','abs() may not be used as a window function'],
+   ['abs(missing) OVER ()','no such column: missing'],
+   ['row_number(missing)','no such column: missing'],
+   ['row_number(1)','wrong number of arguments to function row_number()'],
+   ['lag(missing)','no such column: missing'],
+   ['row_number() + unknown_function()','no such function: unknown_function'],
+   ['unknown_function() + row_number()','misuse of window function row_number()'],
+   ['row_number() + rank(1)','wrong number of arguments to function rank()'],
+   ['rank(1) + row_number()','misuse of window function row_number()'],
+  ])assert.throws(()=>db.prepare(`SELECT ${expression}`),e=>e instanceof JSQLiteError&&e.kind==='sqlite'&&e.code===1&&e.message===message);
+  for(const [frame,message] of [
+   ['RANGE BETWEEN 1 PRECEDING AND CURRENT ROW','RANGE with offset PRECEDING/FOLLOWING requires one ORDER BY expression'],
+   ['ROWS BETWEEN 1 PRECEDING AND CURRENT ROW','FILTER clause may only be used with aggregate window functions'],
+  ])assert.throws(()=>db.prepare(`SELECT row_number() FILTER (WHERE 1) OVER (${frame})`),e=>e instanceof JSQLiteError&&e.kind==='sqlite'&&e.code===1&&e.message===message);
+  assert.throws(()=>db.prepare('SELECT row_number()'),e=>e instanceof JSQLiteError&&e.kind==='sqlite'&&e.message==='misuse of window function row_number()');
+ }finally{db.close();}
+});
+
 // Native 3.53.4 source-ID checked before migration: entry-r1/native.py.
 test('compound entry preserves per-arm classification, types and atomic errors',async()=>{
  const generation=JSON.parse(fs.readFileSync(new URL('../fixtures/CURRENT.json',import.meta.url))).generationId;
@@ -371,4 +504,278 @@ test('ordinary physical output owns drain and scan continuation before publicati
  assert.doesNotMatch(body,/ops\.splice\(sortAt,0,\.\.\.tail\)/);
  assert.doesNotMatch(body,/ops\.splice\(adjusted\+1/);
  assert.doesNotMatch(body,/let scanContinue=-1/);
+});
+
+// selectInnerLoop SRT_Exists omits EList evaluation, not name resolution.
+for(const encoding of ['utf8','utf16le','utf16be'])test(`no-FROM EXISTS keeps LIMIT admission separate from projection (${encoding})`,async()=>{
+ const generation=JSON.parse(fs.readFileSync(new URL('../fixtures/CURRENT.json',import.meta.url))).generationId;
+ const bytes=fs.readFileSync(new URL(`../fixtures/generations/${generation}/generated/subquery-${encoding}.db`,import.meta.url));
+ const original=globalThis.fetch;let db;
+ try{globalThis.fetch=async()=>new Response(bytes);db=await open('https://fixture.invalid/subquery');}finally{globalThis.fetch=original;}
+ try{
+  assert.throws(()=>db.prepare('SELECT EXISTS(SELECT missing LIMIT 0)'),e=>e instanceof JSQLiteError&&e.code===1&&e.message==='no such column: missing');
+  for(const [limit,offset,expected] of [[0,0,0n],[1,0,1n],[-1,0,1n],[1,1,0n]]){
+   const s=db.prepare(`SELECT EXISTS(SELECT json('broken') LIMIT ${limit} OFFSET ${offset}) AS hit`).statement;
+   try{for(let pass=0;pass<2;pass++){
+    assert.equal(await s.step(),'row');assert.equal(s.columnType(0),'integer');assert.equal(s.column(0),expected);
+    assert.equal(await s.step(),'done');if(pass===0)s.reset();
+   }}finally{s.finalize();}
+  }
+  // A suppressed EList does not suppress name resolution of LIMIT.
+  assert.throws(()=>db.prepare("SELECT EXISTS(SELECT json('broken') LIMIT missing)"),e=>e instanceof JSQLiteError&&e.code===1&&e.message==='no such column: missing');
+ }finally{db.close();}
+});
+
+// expr.c:sqlite3CodeSubselect initializes the result on each execution;
+// its scalar LIMIT is X<>0 with OFFSET retained, not a cached prepare value.
+for(const encoding of ['utf8','utf16le','utf16be'])test(`parameterized no-FROM subquery results reinitialize after reset (${encoding})`,async()=>{
+ const generation=JSON.parse(fs.readFileSync(new URL('../fixtures/CURRENT.json',import.meta.url))).generationId;
+ const bytes=fs.readFileSync(new URL(`../fixtures/generations/${generation}/generated/subquery-${encoding}.db`,import.meta.url));
+ const original=globalThis.fetch;let db;
+ try{globalThis.fetch=async()=>new Response(bytes);db=await open('https://fixture.invalid/subquery');}finally{globalThis.fetch=original;}
+ try{
+  const s=db.prepare('SELECT (SELECT ?1 LIMIT ?2 OFFSET ?3) AS value, EXISTS(SELECT json(\'broken\') LIMIT ?2 OFFSET ?3) AS hit').statement;
+  try{
+   for(const [value,limit,offset,type,expected,hit] of [
+    [17n,1n,0n,'integer',17n,1n],
+    [23n,0n,0n,'null',null,0n],
+    [1.5,-2n,0n,'real',1.5,1n],
+    ['hidden',1n,1n,'null',null,0n],
+    ['restored',1n,0n,'text','restored',1n],
+   ]){
+    s.bind(1,value);s.bind(2,limit);s.bind(3,offset);
+    assert.equal(await s.step(),'row');assert.equal(s.columnType(0),type);assert.equal(s.column(0),expected);
+    assert.equal(s.columnType(1),'integer');assert.equal(s.column(1),hit);assert.equal(await s.step(),'done');s.reset();
+   }
+  }finally{s.finalize();}
+ }finally{db.close();}
+});
+
+// select.c computeLimitRegisters: OFFSET retains MustBeInt even when a
+// scalar/Exists LIMIT is normalized to X<>0 by sqlite3CodeSubselect.
+for(const encoding of ['utf8','utf16le','utf16be'])test(`subquery OFFSET mismatch resets before valid rebind (${encoding})`,async()=>{
+ const generation=JSON.parse(fs.readFileSync(new URL('../fixtures/CURRENT.json',import.meta.url))).generationId;
+ const bytes=fs.readFileSync(new URL(`../fixtures/generations/${generation}/generated/subquery-${encoding}.db`,import.meta.url));
+ const original=globalThis.fetch;let db;
+ try{globalThis.fetch=async()=>new Response(bytes);db=await open('https://fixture.invalid/subquery');}finally{globalThis.fetch=original;}
+ try{
+  for(const exists of [false,true]){
+   const s=db.prepare(exists?"SELECT EXISTS(SELECT json('broken') LIMIT 1 OFFSET ?1)":"SELECT (SELECT 41 LIMIT 1 OFFSET ?1)").statement;
+   try{
+    for(const invalid of [1.5,'not-an-integer',null]){
+     s.bind(1,invalid);let saved;
+     await assert.rejects(()=>s.step(),e=>{saved=e;return e instanceof JSQLiteError&&e.kind==='sqlite'&&e.code===20&&e.message==='datatype mismatch';});
+     assert.throws(()=>s.reset(),e=>e===saved);
+     // Integral numeric TEXT must pass the same Mem affinity path, not
+     // leave the prior error or subquery result cached across reset.
+     s.bind(1,'0');assert.equal(await s.step(),'row');
+     assert.equal(s.columnType(0),'integer');assert.equal(s.column(0),exists?1n:41n);
+     assert.equal(await s.step(),'done');s.reset();
+     s.bind(1,1n);assert.equal(await s.step(),'row');
+     assert.equal(s.columnType(0),exists?'integer':'null');assert.equal(s.column(0),exists?0n:null);
+     assert.equal(await s.step(),'done');s.reset();
+    }
+   }finally{s.finalize();}
+  }
+ }finally{db.close();}
+});
+
+// json.c:jsonEachFilter distinguishes a missing/SQL-NULL root (no rows)
+// from an existing array containing JSON null (one SQL-NULL row).
+for(const encoding of ['utf8','utf16le','utf16be'])test(`linked JSON root rebind preserves empty versus NULL destinations in ${encoding}`,async()=>{
+ const generation=JSON.parse(fs.readFileSync(new URL('../fixtures/CURRENT.json',import.meta.url))).generationId;
+ const bytes=fs.readFileSync(new URL(`../fixtures/generations/${generation}/generated/subquery-${encoding}.db`,import.meta.url));
+ const original=globalThis.fetch;let db;
+ try{globalThis.fetch=async()=>new Response(bytes);db=await open('https://fixture.invalid/subquery');}finally{globalThis.fetch=original;}
+ try{
+  const s=db.prepare(`SELECT
+   (SELECT value FROM json_each(?1,?2)),
+   EXISTS(SELECT json('broken') FROM json_each(?1,?2)),
+   7 IN (SELECT value FROM json_each(?1,?2))`).statement;
+  try{
+   for(let cycle=0;cycle<2;cycle++)for(const [root,values,types] of [
+    ['$.a',[7n,1n,1n],['integer','integer','integer']],
+    ['$.missing',[null,0n,0n],['null','integer','integer']],
+    ['$.b',[null,1n,null],['null','integer','null']],
+    [null,[null,0n,0n],['null','integer','integer']],
+    ['$.a',[7n,1n,1n],['integer','integer','integer']],
+   ]){
+    s.bind(1,'{"a":[7],"b":[null]}');s.bind(2,root);
+    assert.equal(await s.step(),'row');
+    for(let i=0;i<3;i++){assert.equal(s.columnType(i),types[i]);assert.equal(s.column(i),values[i]);}
+    assert.equal(await s.step(),'done');s.reset();
+   }
+  }finally{s.finalize();}
+ }finally{db.close();}
+});
+
+// jsonEachBestIndex omits only selected hidden equalities; other equalities
+// and visible predicates must survive physical input/root selection as residuals.
+for(const encoding of ['utf8','utf16le','utf16be'])test(`linked JSON narrowing retains contradictory hidden residuals in ${encoding}`,async()=>{
+ const generation=JSON.parse(fs.readFileSync(new URL('../fixtures/CURRENT.json',import.meta.url))).generationId;
+ const bytes=fs.readFileSync(new URL(`../fixtures/generations/${generation}/generated/subquery-${encoding}.db`,import.meta.url));
+ const original=globalThis.fetch;let db;
+ try{globalThis.fetch=async()=>new Response(bytes);db=await open('https://fixture.invalid/subquery');}finally{globalThis.fetch=original;}
+ try{
+  const s=db.prepare(`SELECT EXISTS(SELECT json('broken') FROM json_each(?1,?2)
+   WHERE json=?3 AND root=?4 AND value=?5)`).statement;
+  try{
+   const input='{"a":[7],"b":[8]}';
+   for(let cycle=0;cycle<2;cycle++)for(const [otherJson,otherRoot,value,expected] of [
+    [input,'$.a',7n,1n],
+    [input,'$.b',8n,0n],
+    ['{"a":[7]}','$.a',7n,0n],
+    [input,'$.a',8n,0n],
+    [input,null,7n,0n],
+    [input,'$.a',7n,1n],
+   ]){
+    for(const [i,v] of [input,'$.a',otherJson,otherRoot,value].entries())s.bind(i+1,v);
+    assert.equal(await s.step(),'row');assert.equal(s.columnType(0),'integer');assert.equal(s.column(0),expected);
+    assert.equal(await s.step(),'done');s.reset();
+   }
+  }finally{s.finalize();}
+ }finally{db.close();}
+});
+
+// jsonEachFilter parses input before testing a NULL root. EXISTS skips its
+// projection, not source admission; reset must recover the same statement.
+for(const encoding of ['utf8','utf16le','utf16be'])test(`linked JSON malformed input precedes NULL root in ${encoding}`,async()=>{
+ const generation=JSON.parse(fs.readFileSync(new URL('../fixtures/CURRENT.json',import.meta.url))).generationId;
+ const bytes=fs.readFileSync(new URL(`../fixtures/generations/${generation}/generated/subquery-${encoding}.db`,import.meta.url));
+ const original=globalThis.fetch;let db;
+ try{globalThis.fetch=async()=>new Response(bytes);db=await open('https://fixture.invalid/subquery');}finally{globalThis.fetch=original;}
+ try{
+  const s=db.prepare(`SELECT EXISTS(SELECT json('broken') FROM json_each(?1,?2))`).statement;
+  try{
+   for(let cycle=0;cycle<2;cycle++){
+    s.bind(1,'broken');s.bind(2,null);let saved;
+    await assert.rejects(()=>s.step(),e=>{saved=e;return e instanceof JSQLiteError&&e.kind==='sqlite'&&e.code===1&&e.message==='malformed JSON';});
+    assert.throws(()=>s.reset(),e=>e===saved);
+    for(const [root,expected] of [[null,0n],['$',1n]]){
+     s.bind(1,'[7]');s.bind(2,root);
+     assert.equal(await s.step(),'row');assert.equal(s.columnType(0),'integer');assert.equal(s.column(0),expected);
+     assert.equal(await s.step(),'done');s.reset();
+    }
+   }
+  }finally{s.finalize();}
+ }finally{db.close();}
+});
+
+// jsonEachFilter returns for SQL NULL input before validating root syntax;
+// non-NULL input parses first, then validates the path (even under EXISTS).
+for(const encoding of ['utf8','utf16le','utf16be'])test(`linked JSON input admission orders invalid root errors in ${encoding}`,async()=>{
+ const generation=JSON.parse(fs.readFileSync(new URL('../fixtures/CURRENT.json',import.meta.url))).generationId;
+ const bytes=fs.readFileSync(new URL(`../fixtures/generations/${generation}/generated/subquery-${encoding}.db`,import.meta.url));
+ const original=globalThis.fetch;let db;
+ try{globalThis.fetch=async()=>new Response(bytes);db=await open('https://fixture.invalid/subquery');}finally{globalThis.fetch=original;}
+ try{
+  const s=db.prepare(`SELECT EXISTS(SELECT json('broken') FROM json_each(?1,?2))`).statement;
+  try{
+   for(let cycle=0;cycle<2;cycle++){
+    for(const [input,root,expected] of [[null,'bad-root',0n],['broken','bad-root','malformed JSON'],['[7]','bad-root',"bad JSON path: 'bad-root'"],['[7]','$',1n],[null,'bad-root',0n]]){
+     s.bind(1,input);s.bind(2,root);
+     if(typeof expected==='string'){
+      let saved;
+      await assert.rejects(()=>s.step(),e=>{saved=e;return e instanceof JSQLiteError&&e.kind==='sqlite'&&e.code===1&&e.message===expected;});
+      assert.throws(()=>s.reset(),e=>e===saved);
+     }else{
+      assert.equal(await s.step(),'row');assert.equal(s.columnType(0),'integer');assert.equal(s.column(0),expected);
+      assert.equal(await s.step(),'done');s.reset();
+     }
+    }
+   }
+  }finally{s.finalize();}
+ }finally{db.close();}
+});
+
+// select.c computeLimitRegisters jumps around the source for zero count;
+// OFFSET suppresses rows only after Filter, so it cannot suppress parse errors.
+for(const encoding of ['utf8','utf16le','utf16be'])test(`linked JSON LIMIT zero bypasses Filter but OFFSET does not in ${encoding}`,async()=>{
+ const generation=JSON.parse(fs.readFileSync(new URL('../fixtures/CURRENT.json',import.meta.url))).generationId;
+ const bytes=fs.readFileSync(new URL(`../fixtures/generations/${generation}/generated/subquery-${encoding}.db`,import.meta.url));
+ const original=globalThis.fetch;let db;
+ try{globalThis.fetch=async()=>new Response(bytes);db=await open('https://fixture.invalid/subquery');}finally{globalThis.fetch=original;}
+ try{
+  const s=db.prepare(`SELECT EXISTS(SELECT json('broken') FROM json_each(?1) LIMIT ?2 OFFSET ?3)`).statement;
+  try{
+   for(let cycle=0;cycle<2;cycle++){
+    for(const [input,limit,offset,expected] of [
+     ['broken',0n,0n,0n],
+     ['broken',1n,100n,'error'],
+     ['[7]',1n,1n,0n],
+     ['[7]',1n,0n,1n],
+     ['broken',0n,0n,0n],
+    ]){
+     s.bind(1,input);s.bind(2,limit);s.bind(3,offset);
+     if(expected==='error'){
+      let saved;
+      await assert.rejects(s.step(),e=>{saved=e;return e instanceof JSQLiteError&&e.kind==='sqlite'&&e.code===1&&e.message==='malformed JSON';});
+      assert.throws(()=>s.reset(),e=>e===saved);
+     }else{
+      assert.equal(await s.step(),'row');assert.equal(s.columnType(0),'integer');assert.equal(s.column(0),expected);
+      assert.equal(await s.step(),'done');s.reset();
+     }
+    }
+   }
+  }finally{s.finalize();}
+ }finally{db.close();}
+});
+
+// selectInnerLoop elides only Exists EList, not WHERE evaluation. In
+// particular, a false/NULL predicate must not publish Exists=1, and a
+// predicate error must survive reset even though the projection is elided.
+for(const encoding of ['utf8','utf16le','utf16be'])test(`linked JSON EXISTS predicate errors survive projection elision in ${encoding}`,async()=>{
+ const generation=JSON.parse(fs.readFileSync(new URL('../fixtures/CURRENT.json',import.meta.url))).generationId;
+ const bytes=fs.readFileSync(new URL(`../fixtures/generations/${generation}/generated/subquery-${encoding}.db`,import.meta.url));
+ const original=globalThis.fetch;let db;
+ try{globalThis.fetch=async()=>new Response(bytes);db=await open('https://fixture.invalid/subquery');}finally{globalThis.fetch=original;}
+ try{
+  const s=db.prepare(`SELECT EXISTS(SELECT json('broken projection') FROM json_each(?1) WHERE json(value) = '7')`).statement;
+  try{
+   for(let cycle=0;cycle<2;cycle++){
+    for(const [input,expected] of [['["broken"]','error'],['[7]',1n],['[8]',0n],['[null]',0n],['[]',0n],['[7]',1n]]){
+     s.bind(1,input);
+     if(expected==='error'){
+      let saved;
+      await assert.rejects(()=>s.step(),e=>{
+       saved=e;return e instanceof JSQLiteError&&e.kind==='sqlite'&&e.code===1&&e.message==='malformed JSON';
+      });
+      assert.throws(()=>s.reset(),e=>e===saved);
+     }else{
+      assert.equal(await s.step(),'row');assert.equal(s.columnType(0),'integer');assert.equal(s.column(0),expected);
+      assert.equal(await s.step(),'done');s.reset();
+     }
+    }
+   }
+  }finally{s.finalize();}
+ }finally{db.close();}
+});
+
+// EP_VarSelect must recompute and initialize Exists for each positioned
+// parent row, not merely once per reset. Nonmatching rows follow a true
+// result in the same execution; NULL entries cannot manufacture a match.
+for(const encoding of ['utf8','utf16le','utf16be'])test(`correlated JSON EXISTS reinitializes between parent rows in ${encoding}`,async()=>{
+ const generation=JSON.parse(fs.readFileSync(new URL('../fixtures/CURRENT.json',import.meta.url))).generationId;
+ const bytes=fs.readFileSync(new URL(`../fixtures/generations/${generation}/generated/subquery-${encoding}.db`,import.meta.url));
+ const original=globalThis.fetch;let db;
+ try{globalThis.fetch=async()=>new Response(bytes);db=await open('https://fixture.invalid/subquery');}finally{globalThis.fetch=original;}
+ try{
+  const s=db.prepare(`SELECT o.a FROM t1 AS o WHERE EXISTS(SELECT json('broken projection') FROM json_each(?1) AS i WHERE i.value=o.a)`).statement;
+  try{
+   for(let cycle=0;cycle<2;cycle++){
+    for(const [input,expected] of [
+     ['[1,null,5]',[1n,5n]],
+     ['[3,null,7]',[3n,7n]],
+     ['[]',[]],
+    ]){
+     s.bind(1,input);
+     for(let row=0;row<expected.length;row++){
+      assert.equal(await s.step(),'row');
+      assert.equal(s.columnType(0),'integer');assert.equal(s.column(0),expected[row]);
+     }
+     assert.equal(await s.step(),'done');s.reset();
+    }
+   }
+  }finally{s.finalize();}
+ }finally{db.close();}
 });

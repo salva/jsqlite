@@ -6,10 +6,10 @@ function statement(ops,columns=['value']){return new VdbeStatement({encoding:'ut
 function packedSurvivor(){
  const keyInfo=new KeyInfo({encoding:'utf-8',totalFieldCount:3,keyFieldCount:2,terms:[{collation:'nocase'},{},{}]});
  const ops=[{code:'OpenEphemeral',p1:0,keyInfo,p4KeyInfo:keyInfo}];
- for(let i=79;i>=0;i--)ops.push({code:'String',p1:i%2?'B':'b',p2:1},
+ for(let i=79;i>=0;i--)ops.push({code:'String8',p1:new TextEncoder().encode(i%2?'B':'b'),p2:1},
   {code:'Integer',p1:BigInt(i),p2:2},{code:'Blob',p1:new Uint8Array(180),p2:3},
   {code:'MakeRecord',p1:1,p2:3,p3:4},{code:'IdxInsert',p1:0,p2:4,keyStart:1,keyCount:2});
- ops.push({code:'String',p1:'b',p2:1});
+ ops.push({code:'String8',p1:new TextEncoder().encode('b'),p2:1});
  const common={p1:0,keys:[1],affinities:['blob'],keyInfo};
  const seek=ops.length;ops.push({code:'IndexSeekPrefix',...common,p2:0});
  const loop=ops.length;ops.push({code:'IndexPrefixEnd',...common,p2:0},

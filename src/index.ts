@@ -4,7 +4,6 @@ import { aggregateShapeSupported, rejectDistinctWindowFunctions, selectHasAggreg
 import { compilePragma, pragmaNeedsSchema, setMetadataDatabases } from "./internal/pragma.ts";
 import type {Program} from "./internal/vdbe.ts";
 import { compileSelect } from "./internal/select-compiler.ts";
-import { rejectBareBuiltinWindowFunctions } from "./internal/resolve.ts";
 import { SchemaFormatError, loadSchemaGraph, sourceFreeSchemaGraph } from "./internal/schema.ts";
 import { btreeFromConnection } from "./internal/btree.ts";
 import { selectGraphContainsWith, selectGraphNeedsSchema } from "./internal/admission.ts";
@@ -202,7 +201,6 @@ class OpenConnection implements Connection, StorageOwnerCarrier {
       }else{
         const recursiveOwner = recursiveCteOwner(parsed.statement);
         const selected = recursiveOwner===null ? (lowerOrdinaryCtes(parsed.statement) ?? parsed.statement) : parsed.statement;
-        try{rejectBareBuiltinWindowFunctions(selected)}catch(error){if(error instanceof Error)failure("sqlite",error.message,{code:1});throw error;}
         if(selectHasWindow(selected)) rejectDistinctWindowFunctions(selected);
         if (recursiveOwner===null && selectGraphContainsWith(selected, schema)) {
           failure("unsupported", "common table expressions are not implemented", { unsupportedClassification: "temporary" });

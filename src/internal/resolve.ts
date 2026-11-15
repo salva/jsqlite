@@ -27,7 +27,13 @@ export function transientColumnNames(names:readonly string[]):readonly string[]{
  const used=new Set<string>(),result:string[]=[];
  for(const original of names){
   let name=original,counter=0;
-  while(used.has(sqliteAsciiFold(name)))name=`${name.replace(/:\d*$/, '')}:${++counter}`;
+  while(used.has(sqliteAsciiFold(name))){
+   counter=(counter+1)>>>0;
+   name=`${name.replace(/:\d*$/, '')}:${counter}`;
+   // select.c randomizes after constructing :4; only a subsequent
+   // collision consumes the randomized seed. Uint32 preserves C wrap.
+   if(counter>3)counter=globalThis.crypto.getRandomValues(new Uint32Array(1))[0]!;
+  }
   used.add(sqliteAsciiFold(name));result.push(name);
  }
  return Object.freeze(result);
@@ -100,6 +106,10 @@ export function expressionStructurallyEqual(left:ExprNode,right:ExprNode,sources
    const literal=(node:ExprReduction):string|null=>{const token=node.children.length===1&&node.children[0]?.kind==='reduction'&&node.children[0].children.length===1&&node.children[0].children[0]?.kind==='terminal'?node.children[0].children[0].value:null;return token?.kind==='string'?token.text.slice(1,-1).replaceAll("''","'"):null;};
    return aLeaf!==null?aLeaf===literal(b):bLeaf===literal(a);
   }
+  // expr.c:sqlite3ExprCompare refuses EP_xIsSelect even for identical
+  // subquery syntax. Do not merge independent SELECT execution identities.
+  const ownsSelect=(node:ExprReduction)=>node.children.some(child=>child.kind==='reduction'&&child.signature.startsWith('select ::='));
+  if(ownsSelect(a)||ownsSelect(b))return false;
   const nullTest=(node:ExprReduction):{operand:ExprReduction;negative:boolean}|null=>{
    if(node.signature==='expr ::= expr ISNULL|NOTNULL'||node.signature==='expr ::= expr NOT NULL'){const operand=node.children.find((value):value is ExprReduction=>value.kind==='reduction'&&value.signature.startsWith('expr ::='));const terminals=node.children.filter(value=>value.kind==='terminal');return operand&&terminals.length?{operand,negative:node.signature==='expr ::= expr NOT NULL'||terminals.some(value=>value.kind==='terminal'&&sqliteAsciiFold(value.value.text)==='notnull')}:null;}
    if(node.signature==='expr ::= expr IS expr'||node.signature==='expr ::= expr IS NOT expr'){const operands=node.children.filter((value):value is ExprReduction=>value.kind==='reduction'&&value.signature.startsWith('expr ::='));const rhs=operands[1];if(rhs&&rhs.children.some(value=>value.kind==='reduction'&&value.children.some(child=>child.kind==='terminal'&&sqliteAsciiFold(child.value.text)==='null')))return{operand:operands[0]!,negative:node.signature.includes(' IS NOT ')};}
@@ -112,6 +122,7 @@ export function expressionStructurallyEqual(left:ExprNode,right:ExprNode,sources
   const negated=(node:ExprReduction):{node:ExprReduction;negative:boolean}=>{if(node.signature==='expr ::= NOT expr'){const child=node.children.find((value):value is ExprReduction=>value.kind==='reduction'&&value.signature.startsWith('expr ::='));return child?{node:unwrap(child),negative:true}:{node,negative:false};}return{node,negative:false};};
   const aneg=negated(a),bneg=negated(b),predicate=(node:ExprReduction)=>node.children.some(value=>value.kind==='reduction'&&(value.signature==='in_op ::= NOT IN'||value.signature==='between_op ::= NOT BETWEEN'));
   const predicateSignature=(node:ExprReduction)=>node.signature;
+  if(ownsSelect(aneg.node)||ownsSelect(bneg.node))return false;
   if(aneg.negative||bneg.negative||predicate(aneg.node)||predicate(bneg.node)){
    const av=aneg.negative!==predicate(aneg.node),bv=bneg.negative!==predicate(bneg.node),as=predicateSignature(aneg.node),bs=predicateSignature(bneg.node);
    if(as===bs&&av===bv){const ar=aneg.node.children.filter((value):value is ExprReduction=>value.kind==='reduction'),br=bneg.node.children.filter((value):value is ExprReduction=>value.kind==='reduction');return ar.length===br.length&&ar.every((value,index)=>compare(value,br[index]!));}
@@ -183,6 +194,16 @@ function firstAggregateName(expression:ExprNode):string|null{
   // resolve.c: aggregate argument checks belong to this NameContext; a SELECT
   // establishes its own aggregate ownership and resolves independently.
   if(node.signature.startsWith('select ::='))return null;
+  // Match the arity-selected owner before naming an aggregate diagnostic.
+  // Scalar min/max wrappers must not steal their argument aggregate's name.
+  if(node.signature.startsWith('expr ::= ID|INDEXED|JOIN_KW LP')){
+   const head=node.children[0];
+   const name=head?.kind==='terminal'&&head.value?sqliteAsciiFold(identifier(head.value.text)):'';
+   if((name==='min'||name==='max')&&functionArgumentCount(node)!==1){
+    for(const child of node.children){const found=visit(child);if(found)return found;}
+    return null;
+   }
+  }
   if(node.signature.startsWith('expr ::= ID|INDEXED|JOIN_KW LP')){const token=node.children.find(child=>child.kind==='terminal')?.value;if(token&&aggregates.has(sqliteAsciiFold(identifier(token.text))))return identifier(token.text);}
   for(const child of node.children){const found=visit(child);if(found)return found;}return null;
  };
@@ -218,7 +239,9 @@ function hasAggregate(expression:ExprNode):boolean{
     if((sqliteIdentifierEqual(name,'min')||sqliteIdentifierEqual(name,'max'))){
      const exprList=node.children.find(child=>child.kind==='reduction'&&child.signature.startsWith('exprlist ::='));
      const count=(part:import('./lemon-runtime.ts').LemonValue<import('./tokenize.ts').SqlToken>):number=>part.kind==='reduction'&&part.signature==='nexprlist ::= nexprlist COMMA expr'?count(part.children[0]!)+1:part.kind==='reduction'&&part.signature==='nexprlist ::= expr'?1:part.kind==='reduction'?Math.max(0,...part.children.map(count)):0;
-     if(exprList&&count(exprList)!==1)return false;
+     // Scalar min/max still walk arguments: a nested aggregate retains its
+     // own resolver classification (resolve.c resolveExprStep child walk).
+     if(exprList&&count(exprList)!==1)return node.children.some(visit);
     }
     return true;
    }
@@ -353,24 +376,32 @@ function reductionWidth(node:ExprReduction):number {
 }
 function resolveAgainstSources(expression:ExprNode,sources:readonly ResolvedSource[],aliases:readonly ExprNode[]=[],rejectAliasAggregate=false,rejectAggregateFunctions=false,rejectWindowFunctions=false,selectWindowNames:readonly string[]=[],windowDefinitions:readonly WindowDefinitionNode[]=[],context:NameContext={sources,pNext:null,columnUses:[],nRef:0},resolveNested?:(select:SelectNode,expectedWidth?:number|null)=>number):void{
  const linkedWidths=new Map<ExprReduction,number>();
+ // resolveExprStep records window misuse in nNcErr but continues the walk.
+ // A later aborting name error owns the diagnostic; never publish this carrier
+ // if traversal completed with a recorded error.
+ let recordedFunctionError:NameResolutionError|undefined;
+ let argumentWindowDepth=0;
+ let argumentAggregateDepth=0;
  const tokens=(node:import('./lemon-runtime.ts').LemonValue<import('./tokenize.ts').SqlToken>):import('./tokenize.ts').SqlToken[]=>node.kind==='terminal'?(node.value?[node.value]:[]):node.children.flatMap(tokens);
  const walk=(node:import('./lemon-runtime.ts').LemonValue<import('./tokenize.ts').SqlToken>,consumerWidth:number|null=1):void=>{
   if(node.kind==='terminal')return;
   // A generated scalar SELECT owns a new NameContext. Never resolve its leaves
   // in the parent frame (resolveSelectStep descends with pNext instead).
   if(node.signature==='expr ::= LP select RP'||node.signature==='expr ::= EXISTS LP select RP'||node.signature==='expr ::= expr in_op LP select RP'){
-   // resolveExprStep resolves the left operand of TK_IN in the current
-   // NameContext before descending into the SELECT's child NameContext.
-   if(node.signature==='expr ::= expr in_op LP select RP'){
-    const left=node.children.find((child):child is ExprReduction=>child.kind==='reduction'&&child.signature.startsWith('expr ::='));
-    if(left)walk(left,null);
-   }
+   // resolve.c resolves x.pSelect in the callback before walker.c pLeft.
+   // Consumer width admission must wait until that LHS has been linked.
    const selectReduction=node.children.find((child):child is ExprReduction=>child.kind==='reduction'&&child.signature.startsWith('select ::='));
    const nested=selectReduction?.semantic;
    if(nested&&typeof nested==='object'&&'kind' in nested&&nested.kind==='select'){
     const left=node.children.find((child):child is ExprReduction=>child.kind==='reduction'&&child.signature.startsWith('expr ::='));
-    const expected=node.signature==='expr ::= expr in_op LP select RP'&&left?(linkedWidths.get(left)??reductionWidth(left)):node.signature==='expr ::= EXISTS LP select RP'?null:consumerWidth;
+    const isIn=node.signature==='expr ::= expr in_op LP select RP';
+    const expected=isIn||node.signature==='expr ::= EXISTS LP select RP'?null:consumerWidth;
     const width=resolveNested?.(nested as SelectNode,expected);
+    if(isIn&&left){
+     walk(left,null);
+     const leftWidth=linkedWidths.get(left)??reductionWidth(left);
+     if(width!==undefined&&width!==leftWidth)throw new NameResolutionError(`sub-select returns ${width} columns - expected ${leftWidth}`);
+    }
     if(width!==undefined)linkedWidths.set(node,width);
    }
    return;
@@ -399,8 +430,8 @@ function resolveAgainstSources(expression:ExprNode,sources:readonly ResolvedSour
    if(over?.kind==='reduction'&&over.signature==='over_clause ::= OVER nm'){const nameToken=tokens(over).at(-1),name=nameToken?identifier(nameToken.text):'';if(!selectWindowNames.some(candidate=>sqliteIdentifierEqual(candidate,name)))throw new NameResolutionError(`no such window: ${name}`);}
    if(over&&ownerDistinct)throw new NameResolutionError('DISTINCT is not supported for window functions');
    const ownerArityValid=ownerCount!==null?(['row_number','rank','dense_rank','percent_rank','cume_dist'].includes(ownerName)?ownerCount===0:ownerName==='ntile'?ownerCount===1:['lag','lead'].includes(ownerName)?ownerCount>=1&&ownerCount<=3:['first_value','last_value'].includes(ownerName)?ownerCount===1:ownerName==='nth_value'?ownerCount===2:true):true;
-   if(filter&&over&&ownerToken&&ownerArityValid&&['row_number','rank','dense_rank','percent_rank','cume_dist','random','sqlite_version','changes','total_changes','last_insert_rowid','ntile','lag','lead','first_value','last_value','nth_value'].includes(ownerName)){const nested=firstWindowName({kind:'tokens',tokens:[],reduction:filter});if(nested)throw new NameResolutionError(`misuse of window function ${nested}()`);walk(filter);throw new NameResolutionError('FILTER clause may only be used with aggregate window functions');}
-   node.children.filter(child=>child!==filterOver).forEach(child=>walk(child));
+   // Function lookup diagnostics are recorded before argument traversal,
+   // matching resolveExprStep; aborting argument names still supersede them.
    const token=node.children.find(child=>child.kind==='terminal')?.value,count=functionArgumentCount(node);
    // resolve.c / callback.c: descriptor-owned scalar lookup supplies name and
    // arity policy. min/max at one argument select the exact aggregate overload;
@@ -408,23 +439,51 @@ function resolveAgainstSources(expression:ExprNode,sources:readonly ResolvedSour
    // ahead of deferred unknown-name/arity diagnostics and retain token spelling.
    const scalarDefinition=token?builtinFunction(sqliteAsciiFold(identifier(token.text))):undefined;
    const exactMinMaxAggregate=token&&count===1&&['min','max'].includes(sqliteAsciiFold(identifier(token.text)));
-   if(token&&count!==null){const name=sqliteAsciiFold(identifier(token.text)),star=node.signature.includes(' STAR RP'),valid=scalarDefinition&&!exactMinMaxAggregate?builtinFunctionAccepts(scalarDefinition,count):name==='count'?count<=1:name==='group_concat'?count===1||count===2:name==='string_agg'?count===2:['avg','sum','total'].includes(name)?count===1:['min','max'].includes(name)?count>=1:name==='median'?count===1:['percentile','percentile_cont','percentile_disc'].includes(name)?count===2:['json_group_array','jsonb_group_array'].includes(name)?count===1:['json_group_object','jsonb_group_object','median','percentile','percentile_cont','percentile_disc'].includes(name)?count===2:['row_number','rank','dense_rank','percent_rank','cume_dist'].includes(name)?count===0:name==='ntile'?count===1:['lag','lead'].includes(name)?count>=1&&count<=3:['first_value','last_value'].includes(name)?count===1:name==='nth_value'?count===2:['json_parse','sqlite_offset'].includes(name)?count===1:name==='load_extension'?count===1||count===2:true;if(!valid)throw new NameResolutionError(`wrong number of arguments to function ${identifier(token.text)}()`);const distinct=node.children.some(child=>child.kind==='reduction'&&child.signature==='distinct ::= DISTINCT'),aggregate=['avg','count','group_concat','string_agg','sum','total','json_group_array','jsonb_group_array','json_group_object','jsonb_group_object','median','percentile','percentile_cont','percentile_disc'].includes(name)||(['min','max'].includes(name)&&count===1);if(aggregate&&distinct&&count!==1)throw new NameResolutionError('DISTINCT aggregates must have exactly one argument');}
+   let exactFunctionArity=true;
+   if(token&&count!==null){const name=sqliteAsciiFold(identifier(token.text)),star=node.signature.includes(' STAR RP'),valid=scalarDefinition&&!exactMinMaxAggregate?builtinFunctionAccepts(scalarDefinition,count):name==='count'?count<=1:name==='group_concat'?count===1||count===2:name==='string_agg'?count===2:['avg','sum','total'].includes(name)?count===1:['min','max'].includes(name)?count>=1:name==='median'?count===1:['percentile','percentile_cont','percentile_disc'].includes(name)?count===2:['json_group_array','jsonb_group_array'].includes(name)?count===1:['json_group_object','jsonb_group_object','median','percentile','percentile_cont','percentile_disc'].includes(name)?count===2:['row_number','rank','dense_rank','percent_rank','cume_dist'].includes(name)?count===0:name==='ntile'?count===1:['lag','lead'].includes(name)?count>=1&&count<=3:['first_value','last_value'].includes(name)?count===1:name==='nth_value'?count===2:['json_parse','sqlite_offset'].includes(name)?count===1:name==='load_extension'?count===1||count===2:true;exactFunctionArity=valid;if(!valid)recordedFunctionError=new NameResolutionError(`wrong number of arguments to function ${identifier(token.text)}()`);}
    // window.c:sqlite3WindowFunctions registers these with SQLITE_FUNC_WINDOW.
    // Unlike ordinary aggregates, they have no scalar form when OVER is absent.
-   if(!over&&ownerToken&&ownerCount!==null&&['row_number','rank','dense_rank','percent_rank','cume_dist','ntile','lag','lead','first_value','last_value','nth_value'].includes(ownerName))throw new NameResolutionError(`misuse of window function ${identifier(ownerToken.text)}()`);
-   if(rejectAggregateFunctions&&!over&&hasAggregate({kind:'tokens',tokens:[],reduction:node})&&token)throw new NameResolutionError(`misuse of aggregate function ${identifier(token.text)}()`);
-   if(ownerName==='likelihood'&&ownerCount===2){let argumentList=node.children.find(child=>child.kind==='reduction'&&child.signature.startsWith('exprlist ::='));if(argumentList?.kind==='reduction'&&argumentList.signature==='exprlist ::= nexprlist')argumentList=argumentList.children[0];const allArguments:(typeof argumentList)[]=[];const collectArguments=(part:typeof argumentList):void=>{if(part?.kind!=='reduction')return;if(part.signature.includes('::= nexprlist COMMA')){collectArguments(part.children[0]);allArguments.push(part.children.at(-1));}else allArguments.push(part.children.find(child=>child.kind==='reduction'&&child.signature.startsWith('expr ::=')));};collectArguments(argumentList);const second=allArguments[1],literal=second?tokens(second).map(item=>item.text).join(''):'';let unwrapped=literal;while(unwrapped.startsWith('(')&&unwrapped.endsWith(')'))unwrapped=unwrapped.slice(1,-1);const probability=/^(?:\d+\.\d+|\.\d+|\d+(?:\.\d+)?[eE][+-]?\d+)$/.test(unwrapped)?Number(unwrapped):NaN;if(!Number.isFinite(probability)||probability<0||probability>1)throw new NameResolutionError('second argument to likelihood() must be a constant between 0.0 and 1.0');}
-   if(token&&count!==null){const name=sqliteAsciiFold(identifier(token.text)),known=['avg','count','group_concat','string_agg','sum','total','load_extension','json_parse','json_group_array','jsonb_group_array','json_group_object','jsonb_group_object','median','percentile','percentile_cont','percentile_disc','sqlite_offset','row_number','rank','dense_rank','percent_rank','cume_dist','ntile','lag','lead','first_value','last_value','nth_value'].includes(name)||scalarDefinition!==undefined;if(!known)throw new NameResolutionError(`no such function: ${identifier(token.text)}`);}
-   if(token&&count!==null){const name=sqliteAsciiFold(identifier(token.text)),aggregate=['avg','count','group_concat','string_agg','sum','total','json_group_array','jsonb_group_array','json_group_object','jsonb_group_object','median','percentile','percentile_cont','percentile_disc'].includes(name)||(['min','max'].includes(name)&&count===1),argumentsNode=node.children.find(child=>child.kind==='reduction'&&child.signature.startsWith('exprlist ::='));const nested=aggregate&&!over&&argumentsNode?firstAggregateName({kind:'tokens',tokens:[],reduction:argumentsNode}):null;if(nested)throw new NameResolutionError(`misuse of aggregate function ${nested}()`);}
-   if(over&&token&&rejectWindowFunctions)throw new NameResolutionError(`misuse of window function ${identifier(token.text)}()`);
-   if(over&&token&&count!==null){const name=sqliteAsciiFold(identifier(token.text)),window=(!scalarDefinition||exactMinMaxAggregate)&&['row_number','rank','dense_rank','percent_rank','cume_dist','ntile','lag','lead','first_value','last_value','nth_value','avg','count','group_concat','string_agg','sum','total','min','max','json_group_array','jsonb_group_array','json_group_object','jsonb_group_object','median','percentile','percentile_cont','percentile_disc'].includes(name);if(!window)throw new NameResolutionError(`${identifier(token.text)}() may not be used as a window function`);}
-   if(over&&firstWindowName({kind:'tokens',tokens:[],reduction:over}))throw new NameResolutionError(`misuse of window function ${firstWindowName({kind:'tokens',tokens:[],reduction:over})}()`);
-   if(over)resolveAgainstSources({kind:'tokens',tokens:[],reduction:over},sources,[],false,false,rejectWindowFunctions,selectWindowNames,windowDefinitions,context,resolveNested);
-   const argumentsNode=node.children.find(child=>child.kind==='reduction'&&child.signature.startsWith('exprlist ::='));
-   if(argumentsNode&&(over||((!scalarDefinition||exactMinMaxAggregate)&&hasAggregate({kind:'tokens',tokens:[],reduction:node})))&&firstWindowName({kind:'tokens',tokens:[],reduction:argumentsNode}))throw new NameResolutionError(`misuse of window function ${firstWindowName({kind:'tokens',tokens:[],reduction:argumentsNode})}()`);
-   if(filter&&firstWindowName({kind:'tokens',tokens:[],reduction:filter}))throw new NameResolutionError(`misuse of window function ${firstWindowName({kind:'tokens',tokens:[],reduction:filter})}()`);
-   if(filter)walk(filter);
-   if(filter&&!over){const nested=firstAggregateName({kind:'tokens',tokens:[],reduction:filter});if(nested)throw new NameResolutionError(`misuse of aggregate function ${nested}()`);}
+   if(!over&&ownerArityValid&&ownerToken&&ownerCount!==null&&['row_number','rank','dense_rank','percent_rank','cume_dist','ntile','lag','lead','first_value','last_value','nth_value'].includes(ownerName))recordedFunctionError=new NameResolutionError(`misuse of window function ${identifier(ownerToken.text)}()`);
+   if(ownerName==='likelihood'&&ownerCount===2){let argumentList=node.children.find(child=>child.kind==='reduction'&&child.signature.startsWith('exprlist ::='));if(argumentList?.kind==='reduction'&&argumentList.signature==='exprlist ::= nexprlist')argumentList=argumentList.children[0];const allArguments:(typeof argumentList)[]=[];const collectArguments=(part:typeof argumentList):void=>{if(part?.kind!=='reduction')return;if(part.signature.includes('::= nexprlist COMMA')){collectArguments(part.children[0]);allArguments.push(part.children.at(-1));}else allArguments.push(part.children.find(child=>child.kind==='reduction'&&child.signature.startsWith('expr ::=')));};collectArguments(argumentList);const second=allArguments[1];let probabilityNode=second;while(probabilityNode?.kind==='reduction'&&probabilityNode.signature==='expr ::= LP expr RP')probabilityNode=probabilityNode.children[1];const probabilityTokens=probabilityNode?tokens(probabilityNode):[],probabilityToken=probabilityTokens.length===1&&probabilityTokens[0]?.kind==='float'?probabilityTokens[0]:undefined,probability=probabilityToken?Number(probabilityToken.text.replaceAll('_','')):NaN;if(!Number.isFinite(probability)||probability<0||probability>1)recordedFunctionError=new NameResolutionError(`second argument to ${identifier(ownerToken!.text)}() must be a constant between 0.0 and 1.0`);}
+   const probabilityDiagnostic=ownerName==='likelihood'&&ownerCount===2?recordedFunctionError:undefined;
+   let functionKnown=false;
+   if(token&&count!==null){const name=sqliteAsciiFold(identifier(token.text)),known=['avg','count','group_concat','string_agg','sum','total','load_extension','json_parse','json_group_array','jsonb_group_array','json_group_object','jsonb_group_object','median','percentile','percentile_cont','percentile_disc','sqlite_offset','row_number','rank','dense_rank','percent_rank','cume_dist','ntile','lag','lead','first_value','last_value','nth_value'].includes(name)||scalarDefinition!==undefined;functionKnown=known;if(!known)recordedFunctionError=new NameResolutionError(`no such function: ${identifier(token.text)}`);}
+   // resolve.c checks a found descriptor's xValue before descending arguments.
+   if(over&&token&&count!==null&&functionKnown){const name=sqliteAsciiFold(identifier(token.text)),window=(!scalarDefinition||exactMinMaxAggregate)&&['row_number','rank','dense_rank','percent_rank','cume_dist','ntile','lag','lead','first_value','last_value','nth_value','avg','count','group_concat','string_agg','sum','total','min','max','json_group_array','jsonb_group_array','json_group_object','jsonb_group_object','median','percentile','percentile_cont','percentile_disc'].includes(name);if(!window)recordedFunctionError=new NameResolutionError(`${identifier(token.text)}() may not be used as a window function`);}
+   const aggregateOwner=exactFunctionArity&&(!scalarDefinition||exactMinMaxAggregate)&&hasAggregate({kind:'tokens',tokens:[],reduction:node});
+   const windowCapable=over&&functionKnown&&exactFunctionArity&&(!scalarDefinition||exactMinMaxAggregate)&&['row_number','rank','dense_rank','percent_rank','cume_dist','ntile','lag','lead','first_value','last_value','nth_value','avg','count','group_concat','string_agg','sum','total','min','max','json_group_array','jsonb_group_array','json_group_object','jsonb_group_object','median','percentile','percentile_cont','percentile_disc'].includes(ownerName);
+   const windowMisuse=Boolean(windowCapable&&(rejectWindowFunctions||argumentWindowDepth>0));
+   if(windowMisuse&&token)recordedFunctionError=new NameResolutionError(`misuse of window function ${identifier(token.text)}()`);
+   const aggregateMisuse=aggregateOwner&&!over&&(rejectAggregateFunctions||argumentAggregateDepth>0);
+   if(aggregateMisuse&&token)recordedFunctionError=new NameResolutionError(`misuse of aggregate function ${identifier(token.text)}()`);
+   const restrictArgumentWindows=(aggregateOwner||windowCapable)&&!aggregateMisuse&&!windowMisuse;
+   const restrictArgumentAggregates=aggregateOwner&&!over&&!aggregateMisuse;
+   if(restrictArgumentWindows)argumentWindowDepth++;
+   if(restrictArgumentAggregates)argumentAggregateDepth++;
+   const argumentOrder=node.signature.includes(' ORDER BY ')?node.children.find(child=>child.kind==='reduction'&&child.signature.startsWith('sortlist ::=')):undefined;
+   // resolve.c1313: only the surviving aggregate classification owns ORDER.
+   // Record scalar misuse before arguments; aborting argument names supersede it.
+   if(filter&&!over&&functionKnown&&exactFunctionArity&&!aggregateOwner&&(!recordedFunctionError||recordedFunctionError===probabilityDiagnostic)&&token)recordedFunctionError=new NameResolutionError(`FILTER may not be used with non-aggregate ${identifier(token.text)}()`);
+   if(argumentOrder&&functionKnown&&(exactFunctionArity||Boolean(over&&scalarDefinition))&&!aggregateOwner&&!windowCapable&&(!recordedFunctionError||recordedFunctionError===probabilityDiagnostic||Boolean(over&&scalarDefinition))&&token)recordedFunctionError=new NameResolutionError(`ORDER BY may not be used with non-aggregate ${identifier(token.text)}()`);
+   try{node.children.filter(child=>child!==filterOver&&child!==argumentOrder).forEach(child=>walk(child));}catch(error){if(!(error instanceof NameResolutionError))throw error;recordedFunctionError=error;}finally{if(restrictArgumentWindows)argumentWindowDepth--;if(restrictArgumentAggregates)argumentAggregateDepth--;}
+   // resolve.c1335-1338: aggregate ORDER has its own ignored abort return.
+   if(argumentOrder&&(aggregateOwner||windowCapable)&&!aggregateMisuse&&!windowMisuse){
+    if(restrictArgumentWindows)argumentWindowDepth++;
+    if(restrictArgumentAggregates)argumentAggregateDepth++;
+    try{walk(argumentOrder);}catch(error){if(!(error instanceof NameResolutionError))throw error;recordedFunctionError=error;}finally{if(restrictArgumentWindows)argumentWindowDepth--;if(restrictArgumentAggregates)argumentAggregateDepth--;}
+   }
+   // resolve.c1340: prior argument errors skip partition/order, but FILTER
+   // still walks on the error path (1359). Keep the same diagnostic carrier.
+   if(over&&!recordedFunctionError){argumentWindowDepth++;try{walk(over);}catch(error){if(!(error instanceof NameResolutionError))throw error;recordedFunctionError=error;}finally{argumentWindowDepth--;}}
+   const builtinFilterError=filter&&over&&!recordedFunctionError&&['row_number','rank','dense_rank','percent_rank','cume_dist','ntile','lag','lead','first_value','last_value','nth_value'].includes(ownerName)?new NameResolutionError('FILTER clause may only be used with aggregate window functions'):undefined;
+   const specialWindow=['row_number','rank','dense_rank','percent_rank','cume_dist','ntile','lag','lead','first_value','last_value','nth_value'].includes(ownerName);
+   let filterAborted=false;
+   if(filter&&(aggregateOwner||windowCapable)&&!aggregateMisuse&&!windowMisuse&&!(specialWindow&&recordedFunctionError)){
+    argumentWindowDepth++;
+    if(restrictArgumentAggregates)argumentAggregateDepth++;
+    try{walk(filter);}catch(error){if(!(error instanceof NameResolutionError))throw error;recordedFunctionError=error;filterAborted=true;}finally{argumentWindowDepth--;if(restrictArgumentAggregates)argumentAggregateDepth--;}
+   }
+   if(builtinFilterError&&!filterAborted)recordedFunctionError=builtinFilterError;
    // resolve.c1356: arguments determine the nearest referenced SrcList.
    // Publish depth on the function, not on its independently bound columns.
    if(!over&&token&&count!==null){
@@ -438,7 +497,15 @@ function resolveAgainstSources(expression:ExprNode,sources:readonly ResolvedSour
      context.aggregateUses?.set(node,owner?depth:0);
     }
    }
-   if(filter&&token&&count!==null){const name=sqliteAsciiFold(identifier(token.text)),aggregate=['avg','count','group_concat','string_agg','sum','total','json_group_array','jsonb_group_array','json_group_object','jsonb_group_object','median','percentile','percentile_cont','percentile_disc'].includes(name)||(['min','max'].includes(name)&&count===1);if(over&&!aggregate)throw new NameResolutionError('FILTER clause may only be used with aggregate window functions');if(!over&&!aggregate)throw new NameResolutionError(`FILTER may not be used with non-aggregate ${identifier(token.text)}()`);}
+   if(filter&&!recordedFunctionError&&token&&count!==null){const name=sqliteAsciiFold(identifier(token.text)),aggregate=['avg','count','group_concat','string_agg','sum','total','json_group_array','jsonb_group_array','json_group_object','jsonb_group_object','median','percentile','percentile_cont','percentile_disc'].includes(name)||(['min','max'].includes(name)&&count===1);if(over&&!aggregate)throw new NameResolutionError('FILTER clause may only be used with aggregate window functions');if(!over&&!aggregate)throw new NameResolutionError(`FILTER may not be used with non-aggregate ${identifier(token.text)}()`);}
+   return;
+  }
+  // resolve.c1348-1350 walks partition and order lists separately, ignoring
+  // each abort return. Do not let a partition abort suppress the order list.
+  if(node.signature.startsWith('window ::=')){
+   for(const child of node.children){
+    try{walk(child);}catch(error){if(!(error instanceof NameResolutionError))throw error;recordedFunctionError=error;}
+   }
    return;
   }
   // expr.c AddCollateToken annotates; comparator consumers validate availability.
@@ -449,7 +516,7 @@ function resolveAgainstSources(expression:ExprNode,sources:readonly ResolvedSour
  // lookupName's literal fallback must follow result-alias lookup, as in
  // resolve.c. A null direct match has not produced any column provenance.
  if(!match&&aliases.some(item=>item.alias&&sqliteIdentifierEqual(item.alias,identifier(tokens[0]!.text))))throw new NameResolutionError(`no such column: ${identifier(tokens[0]!.text)}`);
- }catch(error){if(!(error instanceof NameResolutionError)||!error.message.startsWith('no such column: '))throw error;const name=identifier(tokens[0]!.text),matches=aliases.filter(item=>item.alias&&sqliteIdentifierEqual(item.alias,name));if(!matches[0])throw error;if(rejectAliasAggregate){const aggregate=firstAggregateName(matches[0]);if(aggregate)throw new NameResolutionError(`misuse of aggregate: ${aggregate}()`);}if(rejectWindowFunctions&&firstWindowName(matches[0]))throw new NameResolutionError(`misuse of aliased window function ${name}`);if(matches[0].reduction)context.aliasUses?.set(node,matches[0].reduction as ExprReduction);resolveAgainstSources(matches[0],sources,[],rejectAliasAggregate,rejectAggregateFunctions,rejectWindowFunctions,selectWindowNames,windowDefinitions,context,resolveNested);}return;}}
+ }catch(error){if(!(error instanceof NameResolutionError)||!error.message.startsWith('no such column: '))throw error;const name=identifier(tokens[0]!.text),matches=aliases.filter(item=>item.alias&&sqliteIdentifierEqual(item.alias,name));if(!matches[0])throw error;if(rejectAliasAggregate){const aggregate=firstAggregateName(matches[0]);if(aggregate)throw new NameResolutionError(`misuse of aggregate: ${aggregate}()`);}if(argumentAggregateDepth>0&&firstAggregateName(matches[0])){const error=new NameResolutionError(`misuse of aliased aggregate ${name}`);throw error;}if((rejectWindowFunctions||argumentWindowDepth>0)&&firstWindowName(matches[0])){const error=new NameResolutionError(`misuse of aliased window function ${name}`);throw error;}if(matches[0].reduction)context.aliasUses?.set(node,matches[0].reduction as ExprReduction);resolveAgainstSources(matches[0],sources,[],rejectAliasAggregate,rejectAggregateFunctions,rejectWindowFunctions,selectWindowNames,windowDefinitions,context,resolveNested);}return;}}
   // expr.c codeVectorCompare consumes all fields of a SELECT operand;
   // scalar callers retain expected1 and EXISTS ignores its unused EList.
   const vectorComparison=/^expr ::= expr (?:EQ|NE|LT|LE|GT|GE|IS|IS NOT|LT\|GT\|GE\|LE|EQ\|NE) expr$/.test(node.signature);
@@ -457,23 +524,9 @@ function resolveAgainstSources(expression:ExprNode,sources:readonly ResolvedSour
   for(const child of node.children)walk(child,node.signature==='expr ::= LP expr RP'?consumerWidth:vectorComparison||vectorBetween?null:1);
  };
  if(expression.reduction)walk(expression.reduction);
+ if(recordedFunctionError)throw recordedFunctionError;
 }
 const builtinWindowArity:Readonly<Record<string,readonly number[]>>=Object.freeze({row_number:[0],dense_rank:[0],rank:[0],percent_rank:[0],cume_dist:[0],ntile:[1],last_value:[1],nth_value:[2],first_value:[1],lead:[1,2,3],lag:[1,2,3]});
-function bareBuiltinWindowName(expression:ExprNode):string|null{
- const visit=(node:import('./lemon-runtime.ts').LemonValue<import('./tokenize.ts').SqlToken>):string|null=>{
-  if(node.kind!=='reduction')return null;
-  if(node.signature.startsWith('expr ::= ID|INDEXED|JOIN_KW LP')){
-   const terminal=node.children.find((child):child is Extract<typeof child,{kind:'terminal'}>=>child.kind==='terminal'&&!!child.value),token=terminal?.value,count=functionArgumentCount(node);
-   if(token&&count!==null){const name=sqliteAsciiFold(identifier(token.text)),arities=builtinWindowArity[name],hasOver=node.children.some(child=>child.kind==='reduction'&&child.signature.startsWith('filter_over ::=')&&child.children.some(part=>part.kind==='reduction'&&part.signature.startsWith('over_clause ::=')));if(arities?.includes(count)&&!hasOver)return identifier(token.text);}
-  }
-  for(const child of node.children){const found=visit(child);if(found)return found;}return null;
- };
- return expression.reduction?visit(expression.reduction):null;
-}
-export function rejectBareBuiltinWindowFunctions(select:SelectNode):void{
- const expressions=[...select.result,...select.groupBy,...select.orderBy.map(term=>term.expr),...(select.where?[select.where]:[]),...(select.having?[select.having]:[]),...(select.limit?[select.limit]:[]),...(select.offset?[select.offset]:[])];
- for(const expression of expressions){const name=bareBuiltinWindowName(expression);if(name)throw new NameResolutionError(`misuse of window function ${name}()`);}
-}
 const aggregateWindowNames=new Set(['avg','count','group_concat','string_agg','sum','total','min','max','json_group_array','jsonb_group_array','json_group_object','jsonb_group_object','median','percentile','percentile_cont','percentile_disc']);
 function resolvedWindowDefinitions(select:SelectNode):readonly ResolvedWindowDefinition[]{
  const out:ResolvedWindowDefinition[]=[];
@@ -512,7 +565,6 @@ function collectResolvedWindows(select:SelectNode,definitions:readonly ResolvedW
     const functionName=sqliteAsciiFold(identifier(token.text)),argumentCount=functionArgumentCount(node)??0;
     const allowed=builtinWindowArity[functionName];if(allowed&&!allowed.includes(argumentCount))throw new NameResolutionError(`wrong number of arguments to function ${identifier(token.text)}()`);
     const filterReduction=filterOver?.kind==='reduction'?filterOver.children.find(child=>child.kind==='reduction'&&child.signature.startsWith('filter_clause ::=')):undefined;
-    if(filterReduction&&allowed)throw new NameResolutionError('FILTER clause may only be used with aggregate window functions');
     let definitionName:string|null=null,partitionBy:readonly ExprNode[]=Object.freeze([]),orderBy:readonly ExprNode[]=Object.freeze([]),orderTerms:readonly OrderTermNode[]=Object.freeze([]),frame:WindowFrameNode;
     if(over.signature==='over_clause ::= OVER nm'){
      const nameToken=nodeTokens(over).at(-1)!;definitionName=identifier(nameToken.text);const definition=[...definitions].reverse().find(value=>sqliteIdentifierEqual(value.name,definitionName!));if(!definition)throw new NameResolutionError(`no such window: ${definitionName}`);({partitionBy,orderBy,orderTerms,frame}=definition);
@@ -525,8 +577,9 @@ function collectResolvedWindows(select:SelectNode,definitions:readonly ResolvedW
      if(definition){if(ownPart.length)throw new NameResolutionError(`cannot override PARTITION clause of window: ${base}`);if(definition.orderBy.length&&ownOrder.length)throw new NameResolutionError(`cannot override ORDER BY clause of window: ${base}`);if(!definition.frame.implicit)throw new NameResolutionError(`cannot override frame specification of window: ${base}`);partitionBy=definition.partitionBy;orderBy=definition.orderBy.length?definition.orderBy:ownOrder;orderTerms=definition.orderBy.length?definition.orderTerms:ownTerms;}else{partitionBy=ownPart;orderBy=ownOrder;orderTerms=ownTerms;}
      frame=windowFrame(window);
     }
+    if(frame!.type==='range'&&(frame!.start.expr||frame!.end.expr)&&orderBy.length!==1)throw new NameResolutionError('RANGE with offset PRECEDING/FOLLOWING requires one ORDER BY expression');
+    if(filterReduction&&allowed)throw new NameResolutionError('FILTER clause may only be used with aggregate window functions');
     frame=frameForBuiltin(functionName,frame!);
-    if(frame.type==='range'&&(frame.start.expr||frame.end.expr)&&orderBy.length!==1)throw new NameResolutionError('RANGE with offset PRECEDING/FOLLOWING requires one ORDER BY expression');
     found.push({functionName,argumentCount,owner:Object.freeze({kind:'tokens' as const,tokens:Object.freeze(nodeTokens(node)),reduction:node}),filter:filterReduction?Object.freeze({kind:'tokens',tokens:Object.freeze(nodeTokens(filterReduction)),reduction:filterReduction}):null,definitionName,partitionBy,orderBy,orderTerms,frame});
    }
   }
@@ -677,7 +730,7 @@ export function expandAndResolveSelect(select:SelectNode,schema:ResolutionSchema
  const scanWindowReferences=(node:import('./lemon-runtime.ts').LemonValue<import('./tokenize.ts').SqlToken>):void=>{if(node.kind==='terminal')return;if(node.signature==='over_clause ::= OVER nm'){const token=node.children.flatMap(child=>child.kind==='reduction'?child.children:[]).find(child=>child.kind==='terminal'&&child.value);if(token?.kind==='terminal'&&token.value)activateWindow(identifier(token.value.text));}else if(node.signature==='over_clause ::= OVER LP window RP'){const window=node.children.find(child=>child.kind==='reduction'&&child.signature.startsWith('window ::='));if(window?.kind==='reduction'&&window.signature.startsWith('window ::= nm')){const token=window.children.flatMap(child=>child.kind==='reduction'?child.children:[]).find(child=>child.kind==='terminal'&&child.value);if(token?.kind==='terminal'&&token.value)activateWindow(identifier(token.value.text));}}node.children.forEach(scanWindowReferences);};
  for(const expression of [...select.result,...select.groupBy,...select.orderBy.map(term=>term.expr),...(select.where?[select.where]:[]),...(select.having?[select.having]:[])])if(expression.reduction)scanWindowReferences(expression.reduction);
  for(const definition of activeWindowDefinitions){for(const expression of definition.partitionBy){const nested=firstWindowName(expression);if(nested)throw new NameResolutionError(`misuse of window function ${nested}()`);resolveAgainstSources(expression,sources,[],false,false,false,select.windowNames,select.windowDefinitions,context,resolveNested);}for(const expression of definition.orderBy){const nested=firstWindowName(expression);if(nested)throw new NameResolutionError(`misuse of window function ${nested}()`);resolveAgainstSources(expression,sources,[],false,false,false,select.windowNames,select.windowDefinitions,context,resolveNested);}}
- for(const expression of select.result){const tokens=expression.tokens,star=tokens.length===1&&tokens[0]!.text==='*',qualifiedStar=tokens.length===3&&tokens[1]!.text==='.'&&tokens[2]!.text==='*';if(star||qualifiedStar){const qualifier=qualifiedStar?identifier(tokens[0]!.text):null,selected=qualifier===null?sources:sources.filter(s=>sqliteIdentifierEqual(s.alias??s.table.name,qualifier));if(!selected.length)throw new NameResolutionError(`no such table: ${qualifier}`);for(const source of selected)source.table.columns.forEach((column,columnIndex)=>{if(column.hidden)return;if(qualifier===null&&source.using?.some(name=>sqliteIdentifierEqual(name,column.name)))return;const participates=sources.slice(1).some(rhs=>rhs.joinFromLeft.right&&rhs.using?.some(name=>sqliteIdentifierEqual(name,column.name)));if(participates){const match=direct({kind:'tokens',tokens:Object.freeze([{...tokens[0]!,text:column.name,kind:'id' as const}])},sources);if(match){output.push(result(expression,match.resolved,column.name,match.mergedSources));return;}}output.push(result(expression,{source,columnIndex:columnIndex===integerPrimaryKeyIndex(source.table)?-1:columnIndex,name:column.name},column.name));});continue;}const bareWindow=bareBuiltinWindowName(expression);if(bareWindow)throw new NameResolutionError(`misuse of window function ${bareWindow}()`);const match=lookupName(expression,context,context,expression.reduction as ExprReduction|undefined);if(!match)resolveAgainstSources(expression,sources,[],false,false,false,select.windowNames,select.windowDefinitions,context,resolveNested);const resolved=match?.resolved??null,name=expression.alias??(resolved&&resultMetadataIsColumn(expression)?resolvedResultColumnName(resolved):null)??expression.sourceText??tokens.map(t=>t.text).join(' ');output.push(result(expression,resolved,name,match?.mergedSources??null));}
+ for(const expression of select.result){const tokens=expression.tokens,star=tokens.length===1&&tokens[0]!.text==='*',qualifiedStar=tokens.length===3&&tokens[1]!.text==='.'&&tokens[2]!.text==='*';if(star||qualifiedStar){const qualifier=qualifiedStar?identifier(tokens[0]!.text):null,selected=qualifier===null?sources:sources.filter(s=>sqliteIdentifierEqual(s.alias??s.table.name,qualifier));if(!selected.length)throw new NameResolutionError(`no such table: ${qualifier}`);for(const source of selected)source.table.columns.forEach((column,columnIndex)=>{if(column.hidden)return;if(qualifier===null&&source.using?.some(name=>sqliteIdentifierEqual(name,column.name)))return;const participates=sources.slice(1).some(rhs=>rhs.joinFromLeft.right&&rhs.using?.some(name=>sqliteIdentifierEqual(name,column.name)));if(participates){const match=direct({kind:'tokens',tokens:Object.freeze([{...tokens[0]!,text:column.name,kind:'id' as const}])},sources);if(match){output.push(result(expression,match.resolved,column.name,match.mergedSources));return;}}output.push(result(expression,{source,columnIndex:columnIndex===integerPrimaryKeyIndex(source.table)?-1:columnIndex,name:column.name},column.name));});continue;}const match=lookupName(expression,context,context,expression.reduction as ExprReduction|undefined);if(!match)resolveAgainstSources(expression,sources,[],false,false,false,select.windowNames,select.windowDefinitions,context,resolveNested);const resolved=match?.resolved??null,name=expression.alias??(resolved&&resultMetadataIsColumn(expression)?resolvedResultColumnName(resolved):null)??expression.sourceText??tokens.map(t=>t.text).join(' ');output.push(result(expression,resolved,name,match?.mergedSources??null));}
  if(select.having){if(!select.groupBy.length&&!select.result.some(hasAggregate))throw new NameResolutionError('HAVING clause on a non-aggregate query');resolveAgainstSources(select.having,sources,select.result,false,false,true,select.windowNames,select.windowDefinitions,context,resolveNested);}
  // resolve.c retains NC_AllowAgg after aggregate result/GROUP classification.
  // A WHERE aggregate without AggInfo then fails at expr.c codegen, not here.
@@ -744,7 +797,10 @@ export function expandAndResolveSelect(select:SelectNode,schema:ResolutionSchema
   if(select.hasCompound){const collationAt=expression.tokens.map(token=>sqliteAsciiFold(token.text)).lastIndexOf('collate');if(collationAt>=0&&expression.tokens[collationAt+1]){const value=identifier(expression.tokens[collationAt+1]!.text);if(!['binary','nocase','rtrim'].some(item=>sqliteIdentifierEqual(item,value)))throw new NameResolutionError(`no such collation sequence: ${value}`,257);}const name=bareName(expression)??collatedBareName(expression),matchesAlias=name!==null&&select.arms.some(arm=>arm.result.some(item=>item.alias&&sqliteIdentifierEqual(item.alias,name))),matchesExpression=select.arms.some(arm=>arm.result.some(item=>expressionStructurallyEqual(item,expression,arm.from.items)));if(!matchesAlias&&!matchesExpression){const n=i+1,suffix=n%100>=11&&n%100<=13?'th':n%10===1?'st':n%10===2?'nd':n%10===3?'rd':'th';throw new NameResolutionError(`${n}${suffix} ORDER BY term does not match any column in the result set`);}}
   else resolveAgainstSources(expression,sources,select.result,false,false,false,select.windowNames,select.windowDefinitions,context,resolveNested);
   const aggregate=hasAggregate(expression)?firstAggregateName(expression):null;
-  if(aggregate&&!select.groupBy.length&&!select.result.some(hasAggregate))throw new NameResolutionError(`misuse of aggregate: ${aggregate}()`);
+  // expr.c reports unbound AggInfo only when SELECT demands a sort key.
+  // where.c:6945 satisfies all ORDER terms for a zero-source constant row;
+  // select.c:8310 drops that demand (compileScalarSelect likewise emits none).
+  if(aggregate&&sources.length>0&&!select.groupBy.length&&!select.result.some(hasAggregate))throw new NameResolutionError(`misuse of aggregate: ${aggregate}()`);
  }
  const resolvedWindowGraph=collectResolvedWindows(select,windowDefinitions,columnUses);
  const plan:ResolvedSelect=Object.freeze({...(schema instanceof SchemaGraph?{metadataSchema:schema}:{}),aggregateUses:context.aggregateUses!,aliasUses:context.aliasUses!,orderResultColumns:Object.freeze(orderResultColumns),source:select,sources,result:Object.freeze(output),correlated:context.nRef>0,nested:Object.freeze(nested),columnUses:Object.freeze(columnUses),windowDefinitions,windows:resolvedWindowGraph.windows,multipleWindowPartitions:resolvedWindowGraph.multiple});

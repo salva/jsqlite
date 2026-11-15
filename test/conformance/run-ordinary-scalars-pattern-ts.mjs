@@ -70,6 +70,12 @@ try{
           }
         }finally{statement.finalize();}
       }
+      // likeFunc validates pattern/ESCAPE before checking NULL operands.
+      for(const sql of ["SELECT like('x',NULL,'ab')", "SELECT like(NULL,'x','ab')"]){
+        await assert.rejects(async()=>scalar(db,sql),e=>e.kind==='sqlite'&&e.code===1&&e.message==='ESCAPE expression must be a single character');boundaries++;
+      }
+      await assert.rejects(async()=>scalar(db,'SELECT like(?1,NULL)',['x'.repeat(50001)]),e=>e.kind==='sqlite'&&e.code===1&&e.message==='LIKE or GLOB pattern too complex');boundaries++;
+      assert.equal(await scalar(db,"SELECT like('x',NULL,NULL)"),null);boundaries++;
       // Source-shaped patternCompare boundaries through the public Fetch API.
       assert.equal(await scalar(db,"SELECT 'abcd' GLOB 'a[b-d][^x]d'"),1n);boundaries++;
       assert.equal(await scalar(db,"SELECT 'a%b' LIKE 'a!%b' ESCAPE '!'"),1n);boundaries++;

@@ -64,6 +64,7 @@ reviewed G25 A7 are incorporated; this does not adopt the earlier separate autho
 window output or close the SQLF packet. Exact identities, current applicability
 gaps and outstanding obligations are in the ledger and linked intake evidence.
 
+<a id="functional-first-beta-view"></a>
 ## Continuing functional prioritization
 
 This is a development prioritization view, **not publication or a compatibility
@@ -198,3 +199,7 @@ At meaningful milestones, recheck the official stable release. Adopt any new
 baseline deliberately with source, tests, and oracle updated together, not through
 silent floating downloads. Keep stages practical: API first, an initial test
 pipeline second, then repeated tests-before-translation cycles.
+
+## G56 original-layer provenance
+
+[Preserved original-input evidence](research/merge-provenance/g56-doc-layers.md) retains superseded staged and working intent. Historical sequences and predictions are not competing current requirements or new compatibility credit. Root staged-intent adoption/disposal remains owner-controlled.
