@@ -56,6 +56,12 @@ Index prefix GE/LE must retain before/after equal-interior separator bias.
 `vdbemem.c`, `utf.c`, KeyInfo/UnpackedRecord → Mem, UTF and record comparison:
 encoding, collation, direction and NULL order are consumer-owned.
 
+- `btree.c` moveToRoot/moveToChild, First/Last, TableMoveto, Next/Previous
+  → `btree.ts` tablePage/tableBoundary/tablePosition/tableMove and TableCursor:
+  active ancestry, binary probes and selected-path child validation; VDBE
+  Rewind/Last/Seek/Next/Prev retain the same cursor consumer surface.
+  `test/storage/table-active-path.test.mjs`, `btree-reader.test.mjs` and
+  [R3-DE-1 correction](research/card-d-d-table-movement.md).
 - `test/storage/record-primitives.test.mjs` and
   [primitive consolidation](research/wr-matched-evidence.md#persistent-primitive-consolidation--author-decisions).
 - [Prefix boundary source repair](research/card-s-f-or/verification.md#multi-page-prefix-seek-boundary-repair).

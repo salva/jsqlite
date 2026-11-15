@@ -9,6 +9,13 @@ original applicability; none is a fresh execution.
 
 ## Current dispositions and open obligations
 
+- R3-DE-1 found TableCursor Last and seek→movement eagerly read unrelated
+  subtrees despite valid-file matrix passes. The storage-owner correction replaces
+  descriptor materialization with selected ancestry and rejects empty nonroot
+  children. Historical synthetic sparse acceptance was not native-valid.
+  [Correction/evidence](../research/card-d-d-table-movement.md); independent
+  affected acceptance remains outstanding, not implied by author checks.
+
 - Selected-IN scalar/vector, correlated rebuild and bounded direct RHS-index
   reuse exist in G55's shared producer/loop and `compileSelectedInRhs` consumers.
   Former blanket absence claims are superseded, not global planner acceptance;

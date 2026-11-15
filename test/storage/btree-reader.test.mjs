@@ -236,27 +236,12 @@ test("interior and leaf index entries traverse in order in both directions and s
   assert.deepEqual(reverse, [...tuples].reverse());
 });
 
-test("sparse multi-level table seek crosses a child boundary without materializing the tree", async (t) => {
+test("empty nonroot table pages are corrupt, not sparse fallback roots", async () => {
+  // Historical synthetic sparseMultilevelTable has zero-cell interior root2
+  // and children4/5. btree.c moveToRoot/moveToChild reject this shape.
   const image = sparseMultilevelTable(await bytes());
-  const expectations = [
-    [10n, "ge", true, 10n], [10n, "le", true, 10n],
-    [15n, "ge", false, 20n], [15n, "le", false, 10n],
-    [20n, "ge", true, 20n], [20n, "le", true, 20n],
-    [9n, "le", false, null], [21n, "ge", false, null],
-  ];
-  for (const [key, bias, exact, rowid] of expectations) {
-    const cursor = openBtreeDatabase(image).tableCursor(2);
-    assert.equal(cursor.seek(key, bias), exact, `${key} ${bias}`);
-    assert.equal(cursor.valid, rowid !== null, `${key} ${bias} validity`);
-    if (rowid !== null) assert.equal(cursor.rowid, rowid, `${key} ${bias} rowid`);
-  }
-
-  await t.test("fallback path still enforces depth and corruption", () => {
-    const limited = openBtreeDatabase(image, { maxBtreeDepth: 2 }).tableCursor(2);
-    assert.throws(() => limited.seek(15n, "le"), /maxBtreeDepth/);
-    const broken = openBtreeDatabase(corruptPageType(image, 6)).tableCursor(2);
-    assert.throws(() => broken.seek(15n, "le"), BtreeFormatError);
-  });
+  for (const [key, bias] of [[10n,"ge"],[15n,"le"],[20n,"ge"]])
+    assert.throws(() => openBtreeDatabase(image).tableCursor(2).seek(key,bias), BtreeFormatError);
 });
 
 test("table and index seek descend only through the selected pages", async (t) => {

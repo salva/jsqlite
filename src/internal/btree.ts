@@ -22,6 +22,7 @@ export interface BtreeLimits { readonly maxBtreeDepth?: number; readonly maxOver
 interface Page { number: number; bytes: Uint8Array; type: number; cells: number[]; rightChild: number | null; }
 interface PayloadCell { payloadLength: number; local: Uint8Array; overflowPage: number | null; pageNumber: number; cellOffset: number; }
 interface TableEntry extends PayloadCell { rowid: bigint; }
+interface TablePosition { page: Page; entry: TableEntry; cellIndex: number; ancestors: readonly IndexAncestor[]; }
 interface IndexEntry extends PayloadCell {}
 interface IndexAncestor { pageNumber: number; childIndex: number; page: Page; }
 interface IndexPosition {
@@ -142,73 +143,74 @@ export class BtreeDatabase {
     if (base.overflowPage !== null && (base.overflowPage < 2 || base.overflowPage > this.pageCount)) corrupt("invalid overflow page");
     return rowid === undefined ? base : { ...base, rowid };
   }
-  readTable(root: number): TableEntry[] {
-    const output: TableEntry[] = []; const path = new Set<number>();
-    const visit = (pgno: number, depth: number): void => {
-      if (depth >= this.maxBtreeDepth) throw new BtreeLimitError("maxBtreeDepth");
-      if (path.has(pgno)) corrupt("b-tree cycle"); path.add(pgno);
-      const page = this.page(pgno, [0x05, 0x0d]);
-      if (page.type === 0x0d) {
-        for (const offset of page.cells) output.push(this.#payloadCell(page, offset, true) as TableEntry);
-      } else {
-        for (const offset of page.cells) {
-          if (offset + 4 > this.usableSize) corrupt("truncated table interior cell");
-          visit(be32(page.bytes, offset), depth + 1);
+  /** Table BtCursor retains page/cell and ancestry, never a whole-tree list. */
+  tableBoundary(root: number, last: boolean, ancestors: readonly IndexAncestor[] = []): TablePosition | null {
+    const page = this.tablePage(root, ancestors);
+    if (page.type === 0x0d) return page.cells.length ? this.tableAt(page, last ? page.cells.length - 1 : 0, ancestors) : null;
+    const childIndex = last ? page.cells.length : 0;
+    return this.tableBoundary(this.tableChild(page, childIndex), last, [...ancestors, {pageNumber: page.number, childIndex, page}]);
+  }
+  private tablePage(pgno: number, ancestors: readonly IndexAncestor[]): Page {
+    this.assertOpen();
+    if (ancestors.length >= this.maxBtreeDepth) throw new BtreeLimitError("maxBtreeDepth");
+    if (ancestors.some(a => a.pageNumber === pgno)) corrupt("b-tree cycle");
+    const page = this.page(pgno, [0x05, 0x0d]);
+    // moveToChild rejects empty children; moveToRoot permits page-1's virtual root.
+    if (!page.cells.length && (ancestors.length || (page.type === 0x05 && pgno !== 1))) corrupt("empty table child");
+    return page;
+  }
+  private tableChild(page: Page, index: number): number {
+    return index < page.cells.length ? be32(page.bytes, page.cells[index]!) : page.rightChild!;
+  }
+  private tableAt(page: Page, cellIndex: number, ancestors: readonly IndexAncestor[]): TablePosition {
+    return {page, cellIndex, ancestors, entry: this.#payloadCell(page, page.cells[cellIndex]!, true) as TableEntry};
+  }
+  tableMove(position: TablePosition, reverse: boolean): TablePosition | null {
+    this.assertOpen();
+    const adjacent = position.cellIndex + (reverse ? -1 : 1);
+    if (adjacent >= 0 && adjacent < position.page.cells.length) return this.tableAt(position.page, adjacent, position.ancestors);
+    for (let depth = position.ancestors.length - 1; depth >= 0; depth--) {
+      const parent = position.ancestors[depth]!;
+      const childIndex = parent.childIndex + (reverse ? -1 : 1);
+      if (childIndex >= 0 && childIndex <= parent.page.cells.length)
+        return this.tableBoundary(this.tableChild(parent.page, childIndex), reverse,
+          [...position.ancestors.slice(0, depth), {...parent, childIndex}]);
+    }
+    return null;
+  }
+  tablePosition(root: number, key: bigint, bias: "ge" | "le"): {position: TablePosition | null; exact: boolean} {
+    let ancestors: readonly IndexAncestor[] = [], pgno = root;
+    for (;;) {
+      const page = this.tablePage(pgno, ancestors);
+      let lo = 0, hi = page.cells.length;
+      // sqlite3BtreeTableMoveto binary-searches separators/leaf keys.
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1, offset = page.cells[mid]!;
+        let rowid: bigint;
+        if (page.type === 0x0d) rowid = this.tableAt(page, mid, ancestors).entry.rowid;
+        else {
+          try { rowid = BigInt.asIntN(64, decodeVarint(page.bytes, offset + 4, this.usableSize).value); }
+          catch { return corrupt("truncated table interior key"); }
         }
-        visit(page.rightChild!, depth + 1);
+        if (rowid < key) lo = mid + 1; else hi = mid;
       }
-      path.delete(pgno);
-    };
-    visit(root, 0);
-    for (let i = 1; i < output.length; i++) if (output[i - 1]!.rowid >= output[i]!.rowid) corrupt("unordered table b-tree");
-    return output;
+      if (page.type === 0x05) {
+        ancestors = [...ancestors, {pageNumber: page.number, childIndex: lo, page}];
+        pgno = this.tableChild(page, lo); continue;
+      }
+      if (!page.cells.length) return {position: null, exact: false};
+      const position = this.tableAt(page, Math.min(lo, page.cells.length - 1), ancestors);
+      const exact = position.entry.rowid === key;
+      // Consumers request GE/LE instead of Moveto's comparison sign. Adjust
+      // the returned leaf using native movement and the retained ancestry.
+      if (bias === "ge" && position.entry.rowid < key) return {position: this.tableMove(position, false), exact};
+      if (bias === "le" && position.entry.rowid > key) return {position: this.tableMove(position, true), exact};
+      return {position, exact};
+    }
   }
   tableSeek(root: number, key: bigint, bias: "ge" | "le"): { entry: TableEntry | null; exact: boolean } {
-    const maximum = (pgno: number, depth: number, path: Set<number>): TableEntry => {
-      if (depth >= this.maxBtreeDepth) throw new BtreeLimitError("maxBtreeDepth");
-      if (path.has(pgno)) corrupt("b-tree cycle");
-      path.add(pgno);
-      try {
-        const page = this.page(pgno, [0x05, 0x0d]);
-        if (page.type === 0x0d) {
-          if (page.cells.length === 0) return corrupt("empty table leaf");
-          return this.#payloadCell(page, page.cells.at(-1)!, true) as TableEntry;
-        }
-        return maximum(page.rightChild!, depth + 1, path);
-      } finally { path.delete(pgno); }
-    };
-    const descend = (pgno: number, depth: number, path: Set<number>): { entry: TableEntry | null; exact: boolean } => {
-      if (depth >= this.maxBtreeDepth) throw new BtreeLimitError("maxBtreeDepth");
-      if (path.has(pgno)) corrupt("b-tree cycle");
-      path.add(pgno);
-      try {
-        const page = this.page(pgno, [0x05, 0x0d]);
-        if (page.type === 0x0d) {
-          const entries = page.cells.map((offset) => this.#payloadCell(page, offset, true) as TableEntry);
-          let lo = 0, hi = entries.length;
-          while (lo < hi) { const mid = (lo + hi) >>> 1; if (entries[mid]!.rowid < key) lo = mid + 1; else hi = mid; }
-          const exact = lo < entries.length && entries[lo]!.rowid === key;
-          const index = bias === "ge" ? lo : exact ? lo : lo - 1;
-          return { entry: index >= 0 && index < entries.length ? entries[index]! : null, exact };
-        }
-        let childIndex = page.cells.length;
-        for (let i = 0; i < page.cells.length; i++) {
-          const offset = page.cells[i]!;
-          if (offset + 4 > this.usableSize) corrupt("truncated table interior cell");
-          let separator;
-          try { separator = decodeVarint(page.bytes, offset + 4, this.usableSize); }
-          catch { return corrupt("truncated table interior key"); }
-          if (BigInt.asIntN(64, separator.value) >= key) { childIndex = i; break; }
-        }
-        const child = childIndex < page.cells.length
-          ? be32(page.bytes, page.cells[childIndex]!) : page.rightChild!;
-        const nested = descend(child, depth + 1, path);
-        if (nested.entry !== null || bias === "ge" || childIndex === 0) return nested;
-        const preceding = be32(page.bytes, page.cells[childIndex - 1]!);
-        return { entry: maximum(preceding, depth + 1, path), exact: false };
-      } finally { path.delete(pgno); }
-    };
-    return descend(root, 0, new Set());
+    const result = this.tablePosition(root, key, bias);
+    return {entry: result.position?.entry ?? null, exact: result.exact};
   }
   indexSeek(root: number, compareCurrentToTarget: (payload: Uint8Array) => number, bias: "ge" | "le", current: IndexPosition | null = null, exactMatch = false):
     { position: IndexPosition | null; exact: boolean } {
@@ -420,13 +422,26 @@ class CursorBase<T extends PayloadCell> {
 }
 export class TableCursor extends CursorBase<TableEntry> {
   readonly #root: number;
-  constructor(database: BtreeDatabase, root: number) { super(database, () => database.readTable(root)); this.#root = root; }
+  #tablePosition: TablePosition | null = null;
+  constructor(database: BtreeDatabase, root: number) { super(database, () => []); this.#root = root; }
+  #set(position: TablePosition | null): boolean {
+    this.#tablePosition = position; this.setSeekEntry(position?.entry ?? null); this.generation++; return position !== null;
+  }
+  #run(action: () => TablePosition | null): boolean {
+    // A failed read cannot leave a stale decoded row or borrowed payload live.
+    this.database.assertOpen();
+    try { return this.#set(action()); } catch (error) { this.#set(null); throw error; }
+  }
+  override clearPosition(): void { this.#set(null); }
+  override first(): boolean { return this.#run(() => this.database.tableBoundary(this.#root, false)); }
+  override last(): boolean { return this.#run(() => this.database.tableBoundary(this.#root, true)); }
+  override next(): boolean { return this.#run(() => this.#tablePosition ? this.database.tableMove(this.#tablePosition, false) : null); }
+  override previous(): boolean { return this.#run(() => this.#tablePosition ? this.database.tableMove(this.#tablePosition, true) : null); }
   get rowid(): bigint { return this.entry().rowid; }
   seek(key: bigint, bias: "ge" | "le"): boolean {
-    const result = this.database.tableSeek(this.#root, key, bias);
-    this.setSeekEntry(result.entry);
-    this.generation++;
-    return result.exact;
+    let exact = false;
+    this.#run(() => { const result = this.database.tablePosition(this.#root, key, bias); exact = result.exact; return result.position; });
+    return exact;
   }
 }
 export class TableScanCursor {

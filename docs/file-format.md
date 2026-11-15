@@ -24,9 +24,9 @@ Because the complete file is resident, Pager/PCache translation is currently a
 checked read-only view over one copied byte array, not asynchronous page I/O, a
 reference-counted cache, or a journaling cache. `ImmutableStorage.read()`/`page()`
 return subarray borrows and reject access after owner close. `BtreeDatabase`
-retains only the root when opening a cursor. Seek descends selected pages and
-retains one positioned cell descriptor; first/last/next/previous defer complete
-ordered traversal until movement requires it. Payload assembly is
+retains the root number when opening a cursor. Seek and first/last descend selected
+pages; table/index movement retains active page/cell ancestry and climbs/descends
+only the adjacent path, without whole-tree descriptor materialization. Payload assembly is
 an owned copy, while its explicit cursor borrow accessor checks both cursor
 movement generation and owner liveness. No `PageRef`, reader reference count,
 parsed-page eviction, or statement-dependent close mechanism is implemented, so
@@ -41,9 +41,10 @@ The internal known-root reader is now implemented in `src/internal/btree.ts` for
 format-3 table/index interior and leaf pages. It validates page type/range, cell
 count and pointer/content bounds, right-child pointers and touched cell extent.
 Tree reads enforce `maxBtreeDepth` and active-path cycle detection. Cursor
-construction retains only the root. Seek visits selected pages and retains one
-positioned descriptor; complete ordered descriptor traversal is deferred until
-first/last/next/previous movement requires it. Movement changes
+construction retains the root number. Seek and boundary positioning retain the
+selected page/cell plus ancestry; next/previous use that stack across leaf boundaries.
+Table moveToChild rejects empty or wrong-kind children, with the page-1 virtual-root
+exception owned by root descent. Movement changes
 an explicit generation, invalidating cursor borrows, while `payload()` returns an
 owned copy. Index interior records occur between their left and following subtree,
 unlike table interior separator keys. Table and caller-supplied index comparators

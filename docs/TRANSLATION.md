@@ -116,7 +116,12 @@ immutability or mutate-and-restore detection.
 
 `pager.c`, `btree.c`, `vdbeaux.c`, `vdbemem.c`, `utf.c` map to storage, btree,
 record, Mem and UTF owners. Bounded immutable bytes replace dirty-page journals
-and write locks, not read traversal algorithms. Validate pages, records and
+and write locks, not read traversal algorithms. Table first/last and seek retain
+page/cell ancestry; next/previous climb then descend only the adjacent path.
+Table child descent rejects empty/wrong-kind pages; page-1's virtual root is a
+root-only exception. No whole-tree descriptor loading remains in TableCursor.
+[Table movement correction and bounded evidence](research/card-d-d-table-movement.md).
+Validate pages, records and
 overflow chains. Next/Prev invalidate demand records and rowid at EOF as well as
 successful movement. OP_Column's terminal header consumption check applies when
 the reached header ends; it does not eagerly parse unused fields. Generic record
