@@ -1,0 +1,1110 @@
+{
+  "sourceId": "2026-07-24 19:02:57 bf7c7f30031888f4e796e429ab3978879485813aaca6f641c7b33e4e09459bcc",
+  "generation": "g-fee22cf861600cad6529c65e4a6561aeedca2a0405e64643575b7752aa9d2fd0",
+  "variants": [
+    {
+      "fixture": "storage-p1024-utf16be.db",
+      "sha256": "15703663e701414e7c45fc885148f8434baeac1f73da006f0496645ff2a832d4",
+      "cases": [
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values NOT INDEXED ORDER BY id",
+          "count": 2003,
+          "sha256": "e9639214855657e3d2ca602d974d614f00587e8b973f7c2d48f3660cad92f6f7"
+        },
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values NOT INDEXED ORDER BY id DESC",
+          "count": 2003,
+          "sha256": "5ae19a6f950a37881006bd9dccf3535b9f04c2e6f034036e46cae250c9c4d172"
+        },
+        {
+          "sql": "SELECT k,id FROM storage_values INDEXED BY storage_k ORDER BY k,id",
+          "count": 2003,
+          "sha256": "35079d6945d18c2d29bc886ceb13de8962e945725d0ed45ceab9b3a55eaaf418"
+        },
+        {
+          "sql": "SELECT k,id FROM storage_values INDEXED BY storage_k ORDER BY k DESC,id DESC",
+          "count": 2003,
+          "sha256": "d862bf63458162f4d4e36a78ee30562b8eae4ae4f9b732367839db86cd2aa540"
+        },
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values WHERE k='overflow'",
+          "count": 1,
+          "sha256": "abb193ddbdd0fe0e839fd3f8a35fbdbc9451b2ccde639612a8ec976b4d900d63"
+        },
+        {
+          "sql": "SELECT id,i FROM storage_values WHERE id IN (-9223372036854775808,9223372036854775807) ORDER BY id",
+          "count": 2,
+          "sha256": "cef4ffd2386d9ffee95270ddcfedf7b310ff2d4a2395ffab1840b4bf6472bf8b"
+        },
+        {
+          "sql": "SELECT type,name,tbl_name,rootpage,sql FROM sqlite_schema ORDER BY rowid",
+          "count": 2,
+          "sha256": "fc1a6245d3a31022dc736c6f20d3ff8833d087267d98100e3db7cded9254a042"
+        },
+        {
+          "sql": "SELECT id,k FROM storage_values INDEXED BY storage_k WHERE k>='key-000999' AND k<'key-001003' ORDER BY k,id",
+          "count": 4,
+          "sha256": "ccf0d49cfd8ec68fc0a1b6b27c1f64d497c5a399735c03ff856feb19f3cecb68"
+        }
+      ]
+    },
+    {
+      "fixture": "storage-p1024-utf16le.db",
+      "sha256": "7d1ed23a2da277024f03d81c0ac09d930de57ec5a918a824e39f447b4ee2e64b",
+      "cases": [
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values NOT INDEXED ORDER BY id",
+          "count": 2003,
+          "sha256": "e9639214855657e3d2ca602d974d614f00587e8b973f7c2d48f3660cad92f6f7"
+        },
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values NOT INDEXED ORDER BY id DESC",
+          "count": 2003,
+          "sha256": "5ae19a6f950a37881006bd9dccf3535b9f04c2e6f034036e46cae250c9c4d172"
+        },
+        {
+          "sql": "SELECT k,id FROM storage_values INDEXED BY storage_k ORDER BY k,id",
+          "count": 2003,
+          "sha256": "35079d6945d18c2d29bc886ceb13de8962e945725d0ed45ceab9b3a55eaaf418"
+        },
+        {
+          "sql": "SELECT k,id FROM storage_values INDEXED BY storage_k ORDER BY k DESC,id DESC",
+          "count": 2003,
+          "sha256": "d862bf63458162f4d4e36a78ee30562b8eae4ae4f9b732367839db86cd2aa540"
+        },
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values WHERE k='overflow'",
+          "count": 1,
+          "sha256": "abb193ddbdd0fe0e839fd3f8a35fbdbc9451b2ccde639612a8ec976b4d900d63"
+        },
+        {
+          "sql": "SELECT id,i FROM storage_values WHERE id IN (-9223372036854775808,9223372036854775807) ORDER BY id",
+          "count": 2,
+          "sha256": "cef4ffd2386d9ffee95270ddcfedf7b310ff2d4a2395ffab1840b4bf6472bf8b"
+        },
+        {
+          "sql": "SELECT type,name,tbl_name,rootpage,sql FROM sqlite_schema ORDER BY rowid",
+          "count": 2,
+          "sha256": "fc1a6245d3a31022dc736c6f20d3ff8833d087267d98100e3db7cded9254a042"
+        },
+        {
+          "sql": "SELECT id,k FROM storage_values INDEXED BY storage_k WHERE k>='key-000999' AND k<'key-001003' ORDER BY k,id",
+          "count": 4,
+          "sha256": "ccf0d49cfd8ec68fc0a1b6b27c1f64d497c5a399735c03ff856feb19f3cecb68"
+        }
+      ]
+    },
+    {
+      "fixture": "storage-p1024.db",
+      "sha256": "6958fbbbdcfaeb5b885d9874eff3d43101616a798eb90141b667faf1a69b2734",
+      "cases": [
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values NOT INDEXED ORDER BY id",
+          "count": 2003,
+          "sha256": "e9639214855657e3d2ca602d974d614f00587e8b973f7c2d48f3660cad92f6f7"
+        },
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values NOT INDEXED ORDER BY id DESC",
+          "count": 2003,
+          "sha256": "5ae19a6f950a37881006bd9dccf3535b9f04c2e6f034036e46cae250c9c4d172"
+        },
+        {
+          "sql": "SELECT k,id FROM storage_values INDEXED BY storage_k ORDER BY k,id",
+          "count": 2003,
+          "sha256": "35079d6945d18c2d29bc886ceb13de8962e945725d0ed45ceab9b3a55eaaf418"
+        },
+        {
+          "sql": "SELECT k,id FROM storage_values INDEXED BY storage_k ORDER BY k DESC,id DESC",
+          "count": 2003,
+          "sha256": "d862bf63458162f4d4e36a78ee30562b8eae4ae4f9b732367839db86cd2aa540"
+        },
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values WHERE k='overflow'",
+          "count": 1,
+          "sha256": "abb193ddbdd0fe0e839fd3f8a35fbdbc9451b2ccde639612a8ec976b4d900d63"
+        },
+        {
+          "sql": "SELECT id,i FROM storage_values WHERE id IN (-9223372036854775808,9223372036854775807) ORDER BY id",
+          "count": 2,
+          "sha256": "cef4ffd2386d9ffee95270ddcfedf7b310ff2d4a2395ffab1840b4bf6472bf8b"
+        },
+        {
+          "sql": "SELECT type,name,tbl_name,rootpage,sql FROM sqlite_schema ORDER BY rowid",
+          "count": 2,
+          "sha256": "fc1a6245d3a31022dc736c6f20d3ff8833d087267d98100e3db7cded9254a042"
+        },
+        {
+          "sql": "SELECT id,k FROM storage_values INDEXED BY storage_k WHERE k>='key-000999' AND k<'key-001003' ORDER BY k,id",
+          "count": 4,
+          "sha256": "ccf0d49cfd8ec68fc0a1b6b27c1f64d497c5a399735c03ff856feb19f3cecb68"
+        }
+      ]
+    },
+    {
+      "fixture": "storage-p16384-utf16be.db",
+      "sha256": "d1538613d56f151eebc89a4af5c6da88e9bed0067f18a08fc901e0fde2bafb2f",
+      "cases": [
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values NOT INDEXED ORDER BY id",
+          "count": 2003,
+          "sha256": "60825b3f6095c402da01e6a3ba3b337fa718c4cacb74c9788b84a143f3be7171"
+        },
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values NOT INDEXED ORDER BY id DESC",
+          "count": 2003,
+          "sha256": "945dcc20b17e8d54b65ec6754eb5a0ec61259164b292c8a0a58e04d631dfe730"
+        },
+        {
+          "sql": "SELECT k,id FROM storage_values INDEXED BY storage_k ORDER BY k,id",
+          "count": 2003,
+          "sha256": "35079d6945d18c2d29bc886ceb13de8962e945725d0ed45ceab9b3a55eaaf418"
+        },
+        {
+          "sql": "SELECT k,id FROM storage_values INDEXED BY storage_k ORDER BY k DESC,id DESC",
+          "count": 2003,
+          "sha256": "d862bf63458162f4d4e36a78ee30562b8eae4ae4f9b732367839db86cd2aa540"
+        },
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values WHERE k='overflow'",
+          "count": 1,
+          "sha256": "5897b41acf9e281968f71fa4e241b47f5137d2648a494c4a68c8a633aad858d7"
+        },
+        {
+          "sql": "SELECT id,i FROM storage_values WHERE id IN (-9223372036854775808,9223372036854775807) ORDER BY id",
+          "count": 2,
+          "sha256": "cef4ffd2386d9ffee95270ddcfedf7b310ff2d4a2395ffab1840b4bf6472bf8b"
+        },
+        {
+          "sql": "SELECT type,name,tbl_name,rootpage,sql FROM sqlite_schema ORDER BY rowid",
+          "count": 2,
+          "sha256": "fc1a6245d3a31022dc736c6f20d3ff8833d087267d98100e3db7cded9254a042"
+        },
+        {
+          "sql": "SELECT id,k FROM storage_values INDEXED BY storage_k WHERE k>='key-000999' AND k<'key-001003' ORDER BY k,id",
+          "count": 4,
+          "sha256": "ccf0d49cfd8ec68fc0a1b6b27c1f64d497c5a399735c03ff856feb19f3cecb68"
+        }
+      ]
+    },
+    {
+      "fixture": "storage-p16384-utf16le.db",
+      "sha256": "f28f956cb05fb5f1f792d0ea41dfe6afee60812906dc5e195ccde230d9acd96d",
+      "cases": [
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values NOT INDEXED ORDER BY id",
+          "count": 2003,
+          "sha256": "60825b3f6095c402da01e6a3ba3b337fa718c4cacb74c9788b84a143f3be7171"
+        },
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values NOT INDEXED ORDER BY id DESC",
+          "count": 2003,
+          "sha256": "945dcc20b17e8d54b65ec6754eb5a0ec61259164b292c8a0a58e04d631dfe730"
+        },
+        {
+          "sql": "SELECT k,id FROM storage_values INDEXED BY storage_k ORDER BY k,id",
+          "count": 2003,
+          "sha256": "35079d6945d18c2d29bc886ceb13de8962e945725d0ed45ceab9b3a55eaaf418"
+        },
+        {
+          "sql": "SELECT k,id FROM storage_values INDEXED BY storage_k ORDER BY k DESC,id DESC",
+          "count": 2003,
+          "sha256": "d862bf63458162f4d4e36a78ee30562b8eae4ae4f9b732367839db86cd2aa540"
+        },
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values WHERE k='overflow'",
+          "count": 1,
+          "sha256": "5897b41acf9e281968f71fa4e241b47f5137d2648a494c4a68c8a633aad858d7"
+        },
+        {
+          "sql": "SELECT id,i FROM storage_values WHERE id IN (-9223372036854775808,9223372036854775807) ORDER BY id",
+          "count": 2,
+          "sha256": "cef4ffd2386d9ffee95270ddcfedf7b310ff2d4a2395ffab1840b4bf6472bf8b"
+        },
+        {
+          "sql": "SELECT type,name,tbl_name,rootpage,sql FROM sqlite_schema ORDER BY rowid",
+          "count": 2,
+          "sha256": "fc1a6245d3a31022dc736c6f20d3ff8833d087267d98100e3db7cded9254a042"
+        },
+        {
+          "sql": "SELECT id,k FROM storage_values INDEXED BY storage_k WHERE k>='key-000999' AND k<'key-001003' ORDER BY k,id",
+          "count": 4,
+          "sha256": "ccf0d49cfd8ec68fc0a1b6b27c1f64d497c5a399735c03ff856feb19f3cecb68"
+        }
+      ]
+    },
+    {
+      "fixture": "storage-p16384.db",
+      "sha256": "f0fd73181ef4f490ad23b003ce52d4071b7574dee1b7f816221ec08b2e062a14",
+      "cases": [
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values NOT INDEXED ORDER BY id",
+          "count": 2003,
+          "sha256": "60825b3f6095c402da01e6a3ba3b337fa718c4cacb74c9788b84a143f3be7171"
+        },
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values NOT INDEXED ORDER BY id DESC",
+          "count": 2003,
+          "sha256": "945dcc20b17e8d54b65ec6754eb5a0ec61259164b292c8a0a58e04d631dfe730"
+        },
+        {
+          "sql": "SELECT k,id FROM storage_values INDEXED BY storage_k ORDER BY k,id",
+          "count": 2003,
+          "sha256": "35079d6945d18c2d29bc886ceb13de8962e945725d0ed45ceab9b3a55eaaf418"
+        },
+        {
+          "sql": "SELECT k,id FROM storage_values INDEXED BY storage_k ORDER BY k DESC,id DESC",
+          "count": 2003,
+          "sha256": "d862bf63458162f4d4e36a78ee30562b8eae4ae4f9b732367839db86cd2aa540"
+        },
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values WHERE k='overflow'",
+          "count": 1,
+          "sha256": "5897b41acf9e281968f71fa4e241b47f5137d2648a494c4a68c8a633aad858d7"
+        },
+        {
+          "sql": "SELECT id,i FROM storage_values WHERE id IN (-9223372036854775808,9223372036854775807) ORDER BY id",
+          "count": 2,
+          "sha256": "cef4ffd2386d9ffee95270ddcfedf7b310ff2d4a2395ffab1840b4bf6472bf8b"
+        },
+        {
+          "sql": "SELECT type,name,tbl_name,rootpage,sql FROM sqlite_schema ORDER BY rowid",
+          "count": 2,
+          "sha256": "fc1a6245d3a31022dc736c6f20d3ff8833d087267d98100e3db7cded9254a042"
+        },
+        {
+          "sql": "SELECT id,k FROM storage_values INDEXED BY storage_k WHERE k>='key-000999' AND k<'key-001003' ORDER BY k,id",
+          "count": 4,
+          "sha256": "ccf0d49cfd8ec68fc0a1b6b27c1f64d497c5a399735c03ff856feb19f3cecb68"
+        }
+      ]
+    },
+    {
+      "fixture": "storage-p2048-utf16be.db",
+      "sha256": "0fe1dc886cd1a4cd43d1c596b1db3cf57f3f534f39bf8493888da6147d552111",
+      "cases": [
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values NOT INDEXED ORDER BY id",
+          "count": 2003,
+          "sha256": "63cce96dbebd0b44a13ab40cec8a24ab6917587cd25423f67397e240f292ab70"
+        },
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values NOT INDEXED ORDER BY id DESC",
+          "count": 2003,
+          "sha256": "ae54166f2d70d969aa1dc5b3f740910dbee0d3d7b2a3936ffac575b4520cd188"
+        },
+        {
+          "sql": "SELECT k,id FROM storage_values INDEXED BY storage_k ORDER BY k,id",
+          "count": 2003,
+          "sha256": "35079d6945d18c2d29bc886ceb13de8962e945725d0ed45ceab9b3a55eaaf418"
+        },
+        {
+          "sql": "SELECT k,id FROM storage_values INDEXED BY storage_k ORDER BY k DESC,id DESC",
+          "count": 2003,
+          "sha256": "d862bf63458162f4d4e36a78ee30562b8eae4ae4f9b732367839db86cd2aa540"
+        },
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values WHERE k='overflow'",
+          "count": 1,
+          "sha256": "524014e52250c898e6bf59f0608a4b9807124dbe590d04c1e6631024192e6db3"
+        },
+        {
+          "sql": "SELECT id,i FROM storage_values WHERE id IN (-9223372036854775808,9223372036854775807) ORDER BY id",
+          "count": 2,
+          "sha256": "cef4ffd2386d9ffee95270ddcfedf7b310ff2d4a2395ffab1840b4bf6472bf8b"
+        },
+        {
+          "sql": "SELECT type,name,tbl_name,rootpage,sql FROM sqlite_schema ORDER BY rowid",
+          "count": 2,
+          "sha256": "fc1a6245d3a31022dc736c6f20d3ff8833d087267d98100e3db7cded9254a042"
+        },
+        {
+          "sql": "SELECT id,k FROM storage_values INDEXED BY storage_k WHERE k>='key-000999' AND k<'key-001003' ORDER BY k,id",
+          "count": 4,
+          "sha256": "ccf0d49cfd8ec68fc0a1b6b27c1f64d497c5a399735c03ff856feb19f3cecb68"
+        }
+      ]
+    },
+    {
+      "fixture": "storage-p2048-utf16le.db",
+      "sha256": "217cc566f35de8b9d5669d5614ea36b96e8acc4308c250e4df6e528580e20064",
+      "cases": [
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values NOT INDEXED ORDER BY id",
+          "count": 2003,
+          "sha256": "63cce96dbebd0b44a13ab40cec8a24ab6917587cd25423f67397e240f292ab70"
+        },
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values NOT INDEXED ORDER BY id DESC",
+          "count": 2003,
+          "sha256": "ae54166f2d70d969aa1dc5b3f740910dbee0d3d7b2a3936ffac575b4520cd188"
+        },
+        {
+          "sql": "SELECT k,id FROM storage_values INDEXED BY storage_k ORDER BY k,id",
+          "count": 2003,
+          "sha256": "35079d6945d18c2d29bc886ceb13de8962e945725d0ed45ceab9b3a55eaaf418"
+        },
+        {
+          "sql": "SELECT k,id FROM storage_values INDEXED BY storage_k ORDER BY k DESC,id DESC",
+          "count": 2003,
+          "sha256": "d862bf63458162f4d4e36a78ee30562b8eae4ae4f9b732367839db86cd2aa540"
+        },
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values WHERE k='overflow'",
+          "count": 1,
+          "sha256": "524014e52250c898e6bf59f0608a4b9807124dbe590d04c1e6631024192e6db3"
+        },
+        {
+          "sql": "SELECT id,i FROM storage_values WHERE id IN (-9223372036854775808,9223372036854775807) ORDER BY id",
+          "count": 2,
+          "sha256": "cef4ffd2386d9ffee95270ddcfedf7b310ff2d4a2395ffab1840b4bf6472bf8b"
+        },
+        {
+          "sql": "SELECT type,name,tbl_name,rootpage,sql FROM sqlite_schema ORDER BY rowid",
+          "count": 2,
+          "sha256": "fc1a6245d3a31022dc736c6f20d3ff8833d087267d98100e3db7cded9254a042"
+        },
+        {
+          "sql": "SELECT id,k FROM storage_values INDEXED BY storage_k WHERE k>='key-000999' AND k<'key-001003' ORDER BY k,id",
+          "count": 4,
+          "sha256": "ccf0d49cfd8ec68fc0a1b6b27c1f64d497c5a399735c03ff856feb19f3cecb68"
+        }
+      ]
+    },
+    {
+      "fixture": "storage-p2048.db",
+      "sha256": "3d6dbfeb077bd10a067258e62123a64ff78925f6f6538d4ee44641be84b459ad",
+      "cases": [
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values NOT INDEXED ORDER BY id",
+          "count": 2003,
+          "sha256": "63cce96dbebd0b44a13ab40cec8a24ab6917587cd25423f67397e240f292ab70"
+        },
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values NOT INDEXED ORDER BY id DESC",
+          "count": 2003,
+          "sha256": "ae54166f2d70d969aa1dc5b3f740910dbee0d3d7b2a3936ffac575b4520cd188"
+        },
+        {
+          "sql": "SELECT k,id FROM storage_values INDEXED BY storage_k ORDER BY k,id",
+          "count": 2003,
+          "sha256": "35079d6945d18c2d29bc886ceb13de8962e945725d0ed45ceab9b3a55eaaf418"
+        },
+        {
+          "sql": "SELECT k,id FROM storage_values INDEXED BY storage_k ORDER BY k DESC,id DESC",
+          "count": 2003,
+          "sha256": "d862bf63458162f4d4e36a78ee30562b8eae4ae4f9b732367839db86cd2aa540"
+        },
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values WHERE k='overflow'",
+          "count": 1,
+          "sha256": "524014e52250c898e6bf59f0608a4b9807124dbe590d04c1e6631024192e6db3"
+        },
+        {
+          "sql": "SELECT id,i FROM storage_values WHERE id IN (-9223372036854775808,9223372036854775807) ORDER BY id",
+          "count": 2,
+          "sha256": "cef4ffd2386d9ffee95270ddcfedf7b310ff2d4a2395ffab1840b4bf6472bf8b"
+        },
+        {
+          "sql": "SELECT type,name,tbl_name,rootpage,sql FROM sqlite_schema ORDER BY rowid",
+          "count": 2,
+          "sha256": "fc1a6245d3a31022dc736c6f20d3ff8833d087267d98100e3db7cded9254a042"
+        },
+        {
+          "sql": "SELECT id,k FROM storage_values INDEXED BY storage_k WHERE k>='key-000999' AND k<'key-001003' ORDER BY k,id",
+          "count": 4,
+          "sha256": "ccf0d49cfd8ec68fc0a1b6b27c1f64d497c5a399735c03ff856feb19f3cecb68"
+        }
+      ]
+    },
+    {
+      "fixture": "storage-p32768-utf16be.db",
+      "sha256": "e04b1d796c16401fa207fc34cd14a70b2ab8dc258937a151ef5ddba7018589fe",
+      "cases": [
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values NOT INDEXED ORDER BY id",
+          "count": 2003,
+          "sha256": "012f51b3d8a76716c0bc545ea365c6b1b1edc4a92229105102650cf047ac2ac7"
+        },
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values NOT INDEXED ORDER BY id DESC",
+          "count": 2003,
+          "sha256": "2cc7f58dc9b56b802a3b3fc2b2bcf5a579c5bc273507f4af0aab0b4f6f231d63"
+        },
+        {
+          "sql": "SELECT k,id FROM storage_values INDEXED BY storage_k ORDER BY k,id",
+          "count": 2003,
+          "sha256": "35079d6945d18c2d29bc886ceb13de8962e945725d0ed45ceab9b3a55eaaf418"
+        },
+        {
+          "sql": "SELECT k,id FROM storage_values INDEXED BY storage_k ORDER BY k DESC,id DESC",
+          "count": 2003,
+          "sha256": "d862bf63458162f4d4e36a78ee30562b8eae4ae4f9b732367839db86cd2aa540"
+        },
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values WHERE k='overflow'",
+          "count": 1,
+          "sha256": "334e74c2223fdb3d79f5d3b42dc617450dc31b074db3e48d6208bb05add4f471"
+        },
+        {
+          "sql": "SELECT id,i FROM storage_values WHERE id IN (-9223372036854775808,9223372036854775807) ORDER BY id",
+          "count": 2,
+          "sha256": "cef4ffd2386d9ffee95270ddcfedf7b310ff2d4a2395ffab1840b4bf6472bf8b"
+        },
+        {
+          "sql": "SELECT type,name,tbl_name,rootpage,sql FROM sqlite_schema ORDER BY rowid",
+          "count": 2,
+          "sha256": "fc1a6245d3a31022dc736c6f20d3ff8833d087267d98100e3db7cded9254a042"
+        },
+        {
+          "sql": "SELECT id,k FROM storage_values INDEXED BY storage_k WHERE k>='key-000999' AND k<'key-001003' ORDER BY k,id",
+          "count": 4,
+          "sha256": "ccf0d49cfd8ec68fc0a1b6b27c1f64d497c5a399735c03ff856feb19f3cecb68"
+        }
+      ]
+    },
+    {
+      "fixture": "storage-p32768-utf16le.db",
+      "sha256": "33fa8e42b68b2127adef461128d57c3d73d0911ffa6eb783041722e99d3ad2eb",
+      "cases": [
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values NOT INDEXED ORDER BY id",
+          "count": 2003,
+          "sha256": "012f51b3d8a76716c0bc545ea365c6b1b1edc4a92229105102650cf047ac2ac7"
+        },
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values NOT INDEXED ORDER BY id DESC",
+          "count": 2003,
+          "sha256": "2cc7f58dc9b56b802a3b3fc2b2bcf5a579c5bc273507f4af0aab0b4f6f231d63"
+        },
+        {
+          "sql": "SELECT k,id FROM storage_values INDEXED BY storage_k ORDER BY k,id",
+          "count": 2003,
+          "sha256": "35079d6945d18c2d29bc886ceb13de8962e945725d0ed45ceab9b3a55eaaf418"
+        },
+        {
+          "sql": "SELECT k,id FROM storage_values INDEXED BY storage_k ORDER BY k DESC,id DESC",
+          "count": 2003,
+          "sha256": "d862bf63458162f4d4e36a78ee30562b8eae4ae4f9b732367839db86cd2aa540"
+        },
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values WHERE k='overflow'",
+          "count": 1,
+          "sha256": "334e74c2223fdb3d79f5d3b42dc617450dc31b074db3e48d6208bb05add4f471"
+        },
+        {
+          "sql": "SELECT id,i FROM storage_values WHERE id IN (-9223372036854775808,9223372036854775807) ORDER BY id",
+          "count": 2,
+          "sha256": "cef4ffd2386d9ffee95270ddcfedf7b310ff2d4a2395ffab1840b4bf6472bf8b"
+        },
+        {
+          "sql": "SELECT type,name,tbl_name,rootpage,sql FROM sqlite_schema ORDER BY rowid",
+          "count": 2,
+          "sha256": "fc1a6245d3a31022dc736c6f20d3ff8833d087267d98100e3db7cded9254a042"
+        },
+        {
+          "sql": "SELECT id,k FROM storage_values INDEXED BY storage_k WHERE k>='key-000999' AND k<'key-001003' ORDER BY k,id",
+          "count": 4,
+          "sha256": "ccf0d49cfd8ec68fc0a1b6b27c1f64d497c5a399735c03ff856feb19f3cecb68"
+        }
+      ]
+    },
+    {
+      "fixture": "storage-p32768.db",
+      "sha256": "4cd1116bc211b616b40c1df7fc0d1afb17c8f5ca4343dd0d7a60f7e945a48f87",
+      "cases": [
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values NOT INDEXED ORDER BY id",
+          "count": 2003,
+          "sha256": "012f51b3d8a76716c0bc545ea365c6b1b1edc4a92229105102650cf047ac2ac7"
+        },
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values NOT INDEXED ORDER BY id DESC",
+          "count": 2003,
+          "sha256": "2cc7f58dc9b56b802a3b3fc2b2bcf5a579c5bc273507f4af0aab0b4f6f231d63"
+        },
+        {
+          "sql": "SELECT k,id FROM storage_values INDEXED BY storage_k ORDER BY k,id",
+          "count": 2003,
+          "sha256": "35079d6945d18c2d29bc886ceb13de8962e945725d0ed45ceab9b3a55eaaf418"
+        },
+        {
+          "sql": "SELECT k,id FROM storage_values INDEXED BY storage_k ORDER BY k DESC,id DESC",
+          "count": 2003,
+          "sha256": "d862bf63458162f4d4e36a78ee30562b8eae4ae4f9b732367839db86cd2aa540"
+        },
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values WHERE k='overflow'",
+          "count": 1,
+          "sha256": "334e74c2223fdb3d79f5d3b42dc617450dc31b074db3e48d6208bb05add4f471"
+        },
+        {
+          "sql": "SELECT id,i FROM storage_values WHERE id IN (-9223372036854775808,9223372036854775807) ORDER BY id",
+          "count": 2,
+          "sha256": "cef4ffd2386d9ffee95270ddcfedf7b310ff2d4a2395ffab1840b4bf6472bf8b"
+        },
+        {
+          "sql": "SELECT type,name,tbl_name,rootpage,sql FROM sqlite_schema ORDER BY rowid",
+          "count": 2,
+          "sha256": "fc1a6245d3a31022dc736c6f20d3ff8833d087267d98100e3db7cded9254a042"
+        },
+        {
+          "sql": "SELECT id,k FROM storage_values INDEXED BY storage_k WHERE k>='key-000999' AND k<'key-001003' ORDER BY k,id",
+          "count": 4,
+          "sha256": "ccf0d49cfd8ec68fc0a1b6b27c1f64d497c5a399735c03ff856feb19f3cecb68"
+        }
+      ]
+    },
+    {
+      "fixture": "storage-p4096-utf16be.db",
+      "sha256": "d48f65788e111855730ab4b8fa36e18a3f19ba4762d4da654bd16896ad65e56d",
+      "cases": [
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values NOT INDEXED ORDER BY id",
+          "count": 2003,
+          "sha256": "6ec8c7c7d2d0a2b1878f6fc6544a1c91220996ea5a53d841153dddc1e29789c4"
+        },
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values NOT INDEXED ORDER BY id DESC",
+          "count": 2003,
+          "sha256": "ff243adefc916b203ec7a882f7d3300e0b7f676315c7933c85be9fa6bfe744c4"
+        },
+        {
+          "sql": "SELECT k,id FROM storage_values INDEXED BY storage_k ORDER BY k,id",
+          "count": 2003,
+          "sha256": "35079d6945d18c2d29bc886ceb13de8962e945725d0ed45ceab9b3a55eaaf418"
+        },
+        {
+          "sql": "SELECT k,id FROM storage_values INDEXED BY storage_k ORDER BY k DESC,id DESC",
+          "count": 2003,
+          "sha256": "d862bf63458162f4d4e36a78ee30562b8eae4ae4f9b732367839db86cd2aa540"
+        },
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values WHERE k='overflow'",
+          "count": 1,
+          "sha256": "b31e53d8e1ac7411d420f33e3f1f5ef374c6ad14818844cb9c0ce9781d27a1ff"
+        },
+        {
+          "sql": "SELECT id,i FROM storage_values WHERE id IN (-9223372036854775808,9223372036854775807) ORDER BY id",
+          "count": 2,
+          "sha256": "cef4ffd2386d9ffee95270ddcfedf7b310ff2d4a2395ffab1840b4bf6472bf8b"
+        },
+        {
+          "sql": "SELECT type,name,tbl_name,rootpage,sql FROM sqlite_schema ORDER BY rowid",
+          "count": 2,
+          "sha256": "fc1a6245d3a31022dc736c6f20d3ff8833d087267d98100e3db7cded9254a042"
+        },
+        {
+          "sql": "SELECT id,k FROM storage_values INDEXED BY storage_k WHERE k>='key-000999' AND k<'key-001003' ORDER BY k,id",
+          "count": 4,
+          "sha256": "ccf0d49cfd8ec68fc0a1b6b27c1f64d497c5a399735c03ff856feb19f3cecb68"
+        }
+      ]
+    },
+    {
+      "fixture": "storage-p4096-utf16le.db",
+      "sha256": "731d139a92d34b8909a5a6418b028ab4f7d9ca114d6d55e44d5dbf66d4bffb3e",
+      "cases": [
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values NOT INDEXED ORDER BY id",
+          "count": 2003,
+          "sha256": "6ec8c7c7d2d0a2b1878f6fc6544a1c91220996ea5a53d841153dddc1e29789c4"
+        },
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values NOT INDEXED ORDER BY id DESC",
+          "count": 2003,
+          "sha256": "ff243adefc916b203ec7a882f7d3300e0b7f676315c7933c85be9fa6bfe744c4"
+        },
+        {
+          "sql": "SELECT k,id FROM storage_values INDEXED BY storage_k ORDER BY k,id",
+          "count": 2003,
+          "sha256": "35079d6945d18c2d29bc886ceb13de8962e945725d0ed45ceab9b3a55eaaf418"
+        },
+        {
+          "sql": "SELECT k,id FROM storage_values INDEXED BY storage_k ORDER BY k DESC,id DESC",
+          "count": 2003,
+          "sha256": "d862bf63458162f4d4e36a78ee30562b8eae4ae4f9b732367839db86cd2aa540"
+        },
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values WHERE k='overflow'",
+          "count": 1,
+          "sha256": "b31e53d8e1ac7411d420f33e3f1f5ef374c6ad14818844cb9c0ce9781d27a1ff"
+        },
+        {
+          "sql": "SELECT id,i FROM storage_values WHERE id IN (-9223372036854775808,9223372036854775807) ORDER BY id",
+          "count": 2,
+          "sha256": "cef4ffd2386d9ffee95270ddcfedf7b310ff2d4a2395ffab1840b4bf6472bf8b"
+        },
+        {
+          "sql": "SELECT type,name,tbl_name,rootpage,sql FROM sqlite_schema ORDER BY rowid",
+          "count": 2,
+          "sha256": "fc1a6245d3a31022dc736c6f20d3ff8833d087267d98100e3db7cded9254a042"
+        },
+        {
+          "sql": "SELECT id,k FROM storage_values INDEXED BY storage_k WHERE k>='key-000999' AND k<'key-001003' ORDER BY k,id",
+          "count": 4,
+          "sha256": "ccf0d49cfd8ec68fc0a1b6b27c1f64d497c5a399735c03ff856feb19f3cecb68"
+        }
+      ]
+    },
+    {
+      "fixture": "storage-p4096.db",
+      "sha256": "3cdc53b8de52dc3f0ca055d2b87f7c318df4cd58fe61cd6393c610d9132ff0ec",
+      "cases": [
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values NOT INDEXED ORDER BY id",
+          "count": 2003,
+          "sha256": "6ec8c7c7d2d0a2b1878f6fc6544a1c91220996ea5a53d841153dddc1e29789c4"
+        },
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values NOT INDEXED ORDER BY id DESC",
+          "count": 2003,
+          "sha256": "ff243adefc916b203ec7a882f7d3300e0b7f676315c7933c85be9fa6bfe744c4"
+        },
+        {
+          "sql": "SELECT k,id FROM storage_values INDEXED BY storage_k ORDER BY k,id",
+          "count": 2003,
+          "sha256": "35079d6945d18c2d29bc886ceb13de8962e945725d0ed45ceab9b3a55eaaf418"
+        },
+        {
+          "sql": "SELECT k,id FROM storage_values INDEXED BY storage_k ORDER BY k DESC,id DESC",
+          "count": 2003,
+          "sha256": "d862bf63458162f4d4e36a78ee30562b8eae4ae4f9b732367839db86cd2aa540"
+        },
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values WHERE k='overflow'",
+          "count": 1,
+          "sha256": "b31e53d8e1ac7411d420f33e3f1f5ef374c6ad14818844cb9c0ce9781d27a1ff"
+        },
+        {
+          "sql": "SELECT id,i FROM storage_values WHERE id IN (-9223372036854775808,9223372036854775807) ORDER BY id",
+          "count": 2,
+          "sha256": "cef4ffd2386d9ffee95270ddcfedf7b310ff2d4a2395ffab1840b4bf6472bf8b"
+        },
+        {
+          "sql": "SELECT type,name,tbl_name,rootpage,sql FROM sqlite_schema ORDER BY rowid",
+          "count": 2,
+          "sha256": "fc1a6245d3a31022dc736c6f20d3ff8833d087267d98100e3db7cded9254a042"
+        },
+        {
+          "sql": "SELECT id,k FROM storage_values INDEXED BY storage_k WHERE k>='key-000999' AND k<'key-001003' ORDER BY k,id",
+          "count": 4,
+          "sha256": "ccf0d49cfd8ec68fc0a1b6b27c1f64d497c5a399735c03ff856feb19f3cecb68"
+        }
+      ]
+    },
+    {
+      "fixture": "storage-p512-utf16be.db",
+      "sha256": "592f22307f1296a7d9ff2341ea1b5d2ad0e158fd6a18c2c9df01f8c561291b8a",
+      "cases": [
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values NOT INDEXED ORDER BY id",
+          "count": 2003,
+          "sha256": "4814db87516fedea3b41134dc78adea27010ad3f10d0d2a7e19bcc3c5848e54b"
+        },
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values NOT INDEXED ORDER BY id DESC",
+          "count": 2003,
+          "sha256": "cad9cb5e7fbc3b78ad1586d9f0fb34b0b1008562e1b6470abc163619b7e8b939"
+        },
+        {
+          "sql": "SELECT k,id FROM storage_values INDEXED BY storage_k ORDER BY k,id",
+          "count": 2003,
+          "sha256": "35079d6945d18c2d29bc886ceb13de8962e945725d0ed45ceab9b3a55eaaf418"
+        },
+        {
+          "sql": "SELECT k,id FROM storage_values INDEXED BY storage_k ORDER BY k DESC,id DESC",
+          "count": 2003,
+          "sha256": "d862bf63458162f4d4e36a78ee30562b8eae4ae4f9b732367839db86cd2aa540"
+        },
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values WHERE k='overflow'",
+          "count": 1,
+          "sha256": "d303da6631d3c9ba1043a75b3ef7933253dec147c2034ef3c9ea2a2238c5b834"
+        },
+        {
+          "sql": "SELECT id,i FROM storage_values WHERE id IN (-9223372036854775808,9223372036854775807) ORDER BY id",
+          "count": 2,
+          "sha256": "cef4ffd2386d9ffee95270ddcfedf7b310ff2d4a2395ffab1840b4bf6472bf8b"
+        },
+        {
+          "sql": "SELECT type,name,tbl_name,rootpage,sql FROM sqlite_schema ORDER BY rowid",
+          "count": 2,
+          "sha256": "fc1a6245d3a31022dc736c6f20d3ff8833d087267d98100e3db7cded9254a042"
+        },
+        {
+          "sql": "SELECT id,k FROM storage_values INDEXED BY storage_k WHERE k>='key-000999' AND k<'key-001003' ORDER BY k,id",
+          "count": 4,
+          "sha256": "ccf0d49cfd8ec68fc0a1b6b27c1f64d497c5a399735c03ff856feb19f3cecb68"
+        }
+      ]
+    },
+    {
+      "fixture": "storage-p512-utf16le.db",
+      "sha256": "5b847f08fa3eea4735f4994aa05a4c0f9fc14e3469dfaeadec9547ee172200ea",
+      "cases": [
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values NOT INDEXED ORDER BY id",
+          "count": 2003,
+          "sha256": "4814db87516fedea3b41134dc78adea27010ad3f10d0d2a7e19bcc3c5848e54b"
+        },
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values NOT INDEXED ORDER BY id DESC",
+          "count": 2003,
+          "sha256": "cad9cb5e7fbc3b78ad1586d9f0fb34b0b1008562e1b6470abc163619b7e8b939"
+        },
+        {
+          "sql": "SELECT k,id FROM storage_values INDEXED BY storage_k ORDER BY k,id",
+          "count": 2003,
+          "sha256": "35079d6945d18c2d29bc886ceb13de8962e945725d0ed45ceab9b3a55eaaf418"
+        },
+        {
+          "sql": "SELECT k,id FROM storage_values INDEXED BY storage_k ORDER BY k DESC,id DESC",
+          "count": 2003,
+          "sha256": "d862bf63458162f4d4e36a78ee30562b8eae4ae4f9b732367839db86cd2aa540"
+        },
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values WHERE k='overflow'",
+          "count": 1,
+          "sha256": "d303da6631d3c9ba1043a75b3ef7933253dec147c2034ef3c9ea2a2238c5b834"
+        },
+        {
+          "sql": "SELECT id,i FROM storage_values WHERE id IN (-9223372036854775808,9223372036854775807) ORDER BY id",
+          "count": 2,
+          "sha256": "cef4ffd2386d9ffee95270ddcfedf7b310ff2d4a2395ffab1840b4bf6472bf8b"
+        },
+        {
+          "sql": "SELECT type,name,tbl_name,rootpage,sql FROM sqlite_schema ORDER BY rowid",
+          "count": 2,
+          "sha256": "fc1a6245d3a31022dc736c6f20d3ff8833d087267d98100e3db7cded9254a042"
+        },
+        {
+          "sql": "SELECT id,k FROM storage_values INDEXED BY storage_k WHERE k>='key-000999' AND k<'key-001003' ORDER BY k,id",
+          "count": 4,
+          "sha256": "ccf0d49cfd8ec68fc0a1b6b27c1f64d497c5a399735c03ff856feb19f3cecb68"
+        }
+      ]
+    },
+    {
+      "fixture": "storage-p512.db",
+      "sha256": "e39d3d3ce7065d0e0ee15ab1229a2614351375b3a49606c3695119ad323640d8",
+      "cases": [
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values NOT INDEXED ORDER BY id",
+          "count": 2003,
+          "sha256": "4814db87516fedea3b41134dc78adea27010ad3f10d0d2a7e19bcc3c5848e54b"
+        },
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values NOT INDEXED ORDER BY id DESC",
+          "count": 2003,
+          "sha256": "cad9cb5e7fbc3b78ad1586d9f0fb34b0b1008562e1b6470abc163619b7e8b939"
+        },
+        {
+          "sql": "SELECT k,id FROM storage_values INDEXED BY storage_k ORDER BY k,id",
+          "count": 2003,
+          "sha256": "35079d6945d18c2d29bc886ceb13de8962e945725d0ed45ceab9b3a55eaaf418"
+        },
+        {
+          "sql": "SELECT k,id FROM storage_values INDEXED BY storage_k ORDER BY k DESC,id DESC",
+          "count": 2003,
+          "sha256": "d862bf63458162f4d4e36a78ee30562b8eae4ae4f9b732367839db86cd2aa540"
+        },
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values WHERE k='overflow'",
+          "count": 1,
+          "sha256": "d303da6631d3c9ba1043a75b3ef7933253dec147c2034ef3c9ea2a2238c5b834"
+        },
+        {
+          "sql": "SELECT id,i FROM storage_values WHERE id IN (-9223372036854775808,9223372036854775807) ORDER BY id",
+          "count": 2,
+          "sha256": "cef4ffd2386d9ffee95270ddcfedf7b310ff2d4a2395ffab1840b4bf6472bf8b"
+        },
+        {
+          "sql": "SELECT type,name,tbl_name,rootpage,sql FROM sqlite_schema ORDER BY rowid",
+          "count": 2,
+          "sha256": "fc1a6245d3a31022dc736c6f20d3ff8833d087267d98100e3db7cded9254a042"
+        },
+        {
+          "sql": "SELECT id,k FROM storage_values INDEXED BY storage_k WHERE k>='key-000999' AND k<'key-001003' ORDER BY k,id",
+          "count": 4,
+          "sha256": "ccf0d49cfd8ec68fc0a1b6b27c1f64d497c5a399735c03ff856feb19f3cecb68"
+        }
+      ]
+    },
+    {
+      "fixture": "storage-p65536-utf16be.db",
+      "sha256": "eab90e3f1650c73a02994ffcc5ecb06995afef04d6556e003022e2bfd760e310",
+      "cases": [
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values NOT INDEXED ORDER BY id",
+          "count": 2003,
+          "sha256": "fb1f84c32b4d7dd07c6958ebae2e6423dc9837c7367a0020e0b8c3de99aac7e4"
+        },
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values NOT INDEXED ORDER BY id DESC",
+          "count": 2003,
+          "sha256": "f296216ccc9fafaff149cf874bbc5a21dc8fade8e5243da728c0aac093d91cf3"
+        },
+        {
+          "sql": "SELECT k,id FROM storage_values INDEXED BY storage_k ORDER BY k,id",
+          "count": 2003,
+          "sha256": "35079d6945d18c2d29bc886ceb13de8962e945725d0ed45ceab9b3a55eaaf418"
+        },
+        {
+          "sql": "SELECT k,id FROM storage_values INDEXED BY storage_k ORDER BY k DESC,id DESC",
+          "count": 2003,
+          "sha256": "d862bf63458162f4d4e36a78ee30562b8eae4ae4f9b732367839db86cd2aa540"
+        },
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values WHERE k='overflow'",
+          "count": 1,
+          "sha256": "b4192f4dba9709952c1a95f01ef9be3ca9d590cb5dec72d25f010527895c7a78"
+        },
+        {
+          "sql": "SELECT id,i FROM storage_values WHERE id IN (-9223372036854775808,9223372036854775807) ORDER BY id",
+          "count": 2,
+          "sha256": "cef4ffd2386d9ffee95270ddcfedf7b310ff2d4a2395ffab1840b4bf6472bf8b"
+        },
+        {
+          "sql": "SELECT type,name,tbl_name,rootpage,sql FROM sqlite_schema ORDER BY rowid",
+          "count": 2,
+          "sha256": "fc1a6245d3a31022dc736c6f20d3ff8833d087267d98100e3db7cded9254a042"
+        },
+        {
+          "sql": "SELECT id,k FROM storage_values INDEXED BY storage_k WHERE k>='key-000999' AND k<'key-001003' ORDER BY k,id",
+          "count": 4,
+          "sha256": "ccf0d49cfd8ec68fc0a1b6b27c1f64d497c5a399735c03ff856feb19f3cecb68"
+        }
+      ]
+    },
+    {
+      "fixture": "storage-p65536-utf16le.db",
+      "sha256": "a2d9a62f82de87979aea0d5e9c5831bafc4b150611c39d4931c0ca3efa941dbb",
+      "cases": [
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values NOT INDEXED ORDER BY id",
+          "count": 2003,
+          "sha256": "fb1f84c32b4d7dd07c6958ebae2e6423dc9837c7367a0020e0b8c3de99aac7e4"
+        },
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values NOT INDEXED ORDER BY id DESC",
+          "count": 2003,
+          "sha256": "f296216ccc9fafaff149cf874bbc5a21dc8fade8e5243da728c0aac093d91cf3"
+        },
+        {
+          "sql": "SELECT k,id FROM storage_values INDEXED BY storage_k ORDER BY k,id",
+          "count": 2003,
+          "sha256": "35079d6945d18c2d29bc886ceb13de8962e945725d0ed45ceab9b3a55eaaf418"
+        },
+        {
+          "sql": "SELECT k,id FROM storage_values INDEXED BY storage_k ORDER BY k DESC,id DESC",
+          "count": 2003,
+          "sha256": "d862bf63458162f4d4e36a78ee30562b8eae4ae4f9b732367839db86cd2aa540"
+        },
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values WHERE k='overflow'",
+          "count": 1,
+          "sha256": "b4192f4dba9709952c1a95f01ef9be3ca9d590cb5dec72d25f010527895c7a78"
+        },
+        {
+          "sql": "SELECT id,i FROM storage_values WHERE id IN (-9223372036854775808,9223372036854775807) ORDER BY id",
+          "count": 2,
+          "sha256": "cef4ffd2386d9ffee95270ddcfedf7b310ff2d4a2395ffab1840b4bf6472bf8b"
+        },
+        {
+          "sql": "SELECT type,name,tbl_name,rootpage,sql FROM sqlite_schema ORDER BY rowid",
+          "count": 2,
+          "sha256": "fc1a6245d3a31022dc736c6f20d3ff8833d087267d98100e3db7cded9254a042"
+        },
+        {
+          "sql": "SELECT id,k FROM storage_values INDEXED BY storage_k WHERE k>='key-000999' AND k<'key-001003' ORDER BY k,id",
+          "count": 4,
+          "sha256": "ccf0d49cfd8ec68fc0a1b6b27c1f64d497c5a399735c03ff856feb19f3cecb68"
+        }
+      ]
+    },
+    {
+      "fixture": "storage-p65536.db",
+      "sha256": "7552e845fa0e2518bc4f431ed5cdc109fb021eab7f7b2fcf40b15128174aeba9",
+      "cases": [
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values NOT INDEXED ORDER BY id",
+          "count": 2003,
+          "sha256": "fb1f84c32b4d7dd07c6958ebae2e6423dc9837c7367a0020e0b8c3de99aac7e4"
+        },
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values NOT INDEXED ORDER BY id DESC",
+          "count": 2003,
+          "sha256": "f296216ccc9fafaff149cf874bbc5a21dc8fade8e5243da728c0aac093d91cf3"
+        },
+        {
+          "sql": "SELECT k,id FROM storage_values INDEXED BY storage_k ORDER BY k,id",
+          "count": 2003,
+          "sha256": "35079d6945d18c2d29bc886ceb13de8962e945725d0ed45ceab9b3a55eaaf418"
+        },
+        {
+          "sql": "SELECT k,id FROM storage_values INDEXED BY storage_k ORDER BY k DESC,id DESC",
+          "count": 2003,
+          "sha256": "d862bf63458162f4d4e36a78ee30562b8eae4ae4f9b732367839db86cd2aa540"
+        },
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values WHERE k='overflow'",
+          "count": 1,
+          "sha256": "b4192f4dba9709952c1a95f01ef9be3ca9d590cb5dec72d25f010527895c7a78"
+        },
+        {
+          "sql": "SELECT id,i FROM storage_values WHERE id IN (-9223372036854775808,9223372036854775807) ORDER BY id",
+          "count": 2,
+          "sha256": "cef4ffd2386d9ffee95270ddcfedf7b310ff2d4a2395ffab1840b4bf6472bf8b"
+        },
+        {
+          "sql": "SELECT type,name,tbl_name,rootpage,sql FROM sqlite_schema ORDER BY rowid",
+          "count": 2,
+          "sha256": "fc1a6245d3a31022dc736c6f20d3ff8833d087267d98100e3db7cded9254a042"
+        },
+        {
+          "sql": "SELECT id,k FROM storage_values INDEXED BY storage_k WHERE k>='key-000999' AND k<'key-001003' ORDER BY k,id",
+          "count": 4,
+          "sha256": "ccf0d49cfd8ec68fc0a1b6b27c1f64d497c5a399735c03ff856feb19f3cecb68"
+        }
+      ]
+    },
+    {
+      "fixture": "storage-p8192-utf16be.db",
+      "sha256": "499ce647849c81b7845ad5cb8b81b16997bda671cb58014877035d9fd733185a",
+      "cases": [
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values NOT INDEXED ORDER BY id",
+          "count": 2003,
+          "sha256": "8b2c0dbbfc7e012495e775f3107118cd5780ee8acd1a5a1906825978385bf119"
+        },
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values NOT INDEXED ORDER BY id DESC",
+          "count": 2003,
+          "sha256": "cfad969bec22d149a9fac156fa222767862fe6a74f68f3cae3fe69852be76900"
+        },
+        {
+          "sql": "SELECT k,id FROM storage_values INDEXED BY storage_k ORDER BY k,id",
+          "count": 2003,
+          "sha256": "35079d6945d18c2d29bc886ceb13de8962e945725d0ed45ceab9b3a55eaaf418"
+        },
+        {
+          "sql": "SELECT k,id FROM storage_values INDEXED BY storage_k ORDER BY k DESC,id DESC",
+          "count": 2003,
+          "sha256": "d862bf63458162f4d4e36a78ee30562b8eae4ae4f9b732367839db86cd2aa540"
+        },
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values WHERE k='overflow'",
+          "count": 1,
+          "sha256": "24003c8c994d6a6a7ceb42fdc2b50d42cad5fcab426d7a942340a760c7f82475"
+        },
+        {
+          "sql": "SELECT id,i FROM storage_values WHERE id IN (-9223372036854775808,9223372036854775807) ORDER BY id",
+          "count": 2,
+          "sha256": "cef4ffd2386d9ffee95270ddcfedf7b310ff2d4a2395ffab1840b4bf6472bf8b"
+        },
+        {
+          "sql": "SELECT type,name,tbl_name,rootpage,sql FROM sqlite_schema ORDER BY rowid",
+          "count": 2,
+          "sha256": "fc1a6245d3a31022dc736c6f20d3ff8833d087267d98100e3db7cded9254a042"
+        },
+        {
+          "sql": "SELECT id,k FROM storage_values INDEXED BY storage_k WHERE k>='key-000999' AND k<'key-001003' ORDER BY k,id",
+          "count": 4,
+          "sha256": "ccf0d49cfd8ec68fc0a1b6b27c1f64d497c5a399735c03ff856feb19f3cecb68"
+        }
+      ]
+    },
+    {
+      "fixture": "storage-p8192-utf16le.db",
+      "sha256": "2de4ddfa39176c16ae4e8bf67a72b5bf52bd2d0fb5ca2c255986970616566ba7",
+      "cases": [
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values NOT INDEXED ORDER BY id",
+          "count": 2003,
+          "sha256": "8b2c0dbbfc7e012495e775f3107118cd5780ee8acd1a5a1906825978385bf119"
+        },
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values NOT INDEXED ORDER BY id DESC",
+          "count": 2003,
+          "sha256": "cfad969bec22d149a9fac156fa222767862fe6a74f68f3cae3fe69852be76900"
+        },
+        {
+          "sql": "SELECT k,id FROM storage_values INDEXED BY storage_k ORDER BY k,id",
+          "count": 2003,
+          "sha256": "35079d6945d18c2d29bc886ceb13de8962e945725d0ed45ceab9b3a55eaaf418"
+        },
+        {
+          "sql": "SELECT k,id FROM storage_values INDEXED BY storage_k ORDER BY k DESC,id DESC",
+          "count": 2003,
+          "sha256": "d862bf63458162f4d4e36a78ee30562b8eae4ae4f9b732367839db86cd2aa540"
+        },
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values WHERE k='overflow'",
+          "count": 1,
+          "sha256": "24003c8c994d6a6a7ceb42fdc2b50d42cad5fcab426d7a942340a760c7f82475"
+        },
+        {
+          "sql": "SELECT id,i FROM storage_values WHERE id IN (-9223372036854775808,9223372036854775807) ORDER BY id",
+          "count": 2,
+          "sha256": "cef4ffd2386d9ffee95270ddcfedf7b310ff2d4a2395ffab1840b4bf6472bf8b"
+        },
+        {
+          "sql": "SELECT type,name,tbl_name,rootpage,sql FROM sqlite_schema ORDER BY rowid",
+          "count": 2,
+          "sha256": "fc1a6245d3a31022dc736c6f20d3ff8833d087267d98100e3db7cded9254a042"
+        },
+        {
+          "sql": "SELECT id,k FROM storage_values INDEXED BY storage_k WHERE k>='key-000999' AND k<'key-001003' ORDER BY k,id",
+          "count": 4,
+          "sha256": "ccf0d49cfd8ec68fc0a1b6b27c1f64d497c5a399735c03ff856feb19f3cecb68"
+        }
+      ]
+    },
+    {
+      "fixture": "storage-p8192.db",
+      "sha256": "b80ddf83112a788e80a822fbb6e943de5a0fd8d879716b47166cd15b386a7095",
+      "cases": [
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values NOT INDEXED ORDER BY id",
+          "count": 2003,
+          "sha256": "8b2c0dbbfc7e012495e775f3107118cd5780ee8acd1a5a1906825978385bf119"
+        },
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values NOT INDEXED ORDER BY id DESC",
+          "count": 2003,
+          "sha256": "cfad969bec22d149a9fac156fa222767862fe6a74f68f3cae3fe69852be76900"
+        },
+        {
+          "sql": "SELECT k,id FROM storage_values INDEXED BY storage_k ORDER BY k,id",
+          "count": 2003,
+          "sha256": "35079d6945d18c2d29bc886ceb13de8962e945725d0ed45ceab9b3a55eaaf418"
+        },
+        {
+          "sql": "SELECT k,id FROM storage_values INDEXED BY storage_k ORDER BY k DESC,id DESC",
+          "count": 2003,
+          "sha256": "d862bf63458162f4d4e36a78ee30562b8eae4ae4f9b732367839db86cd2aa540"
+        },
+        {
+          "sql": "SELECT id,i,r,t,b,k FROM storage_values WHERE k='overflow'",
+          "count": 1,
+          "sha256": "24003c8c994d6a6a7ceb42fdc2b50d42cad5fcab426d7a942340a760c7f82475"
+        },
+        {
+          "sql": "SELECT id,i FROM storage_values WHERE id IN (-9223372036854775808,9223372036854775807) ORDER BY id",
+          "count": 2,
+          "sha256": "cef4ffd2386d9ffee95270ddcfedf7b310ff2d4a2395ffab1840b4bf6472bf8b"
+        },
+        {
+          "sql": "SELECT type,name,tbl_name,rootpage,sql FROM sqlite_schema ORDER BY rowid",
+          "count": 2,
+          "sha256": "fc1a6245d3a31022dc736c6f20d3ff8833d087267d98100e3db7cded9254a042"
+        },
+        {
+          "sql": "SELECT id,k FROM storage_values INDEXED BY storage_k WHERE k>='key-000999' AND k<'key-001003' ORDER BY k,id",
+          "count": 4,
+          "sha256": "ccf0d49cfd8ec68fc0a1b6b27c1f64d497c5a399735c03ff856feb19f3cecb68"
+        }
+      ]
+    }
+  ]
+}

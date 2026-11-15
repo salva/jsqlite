@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import {open} from '../../src/index.ts';
-const capture=JSON.parse(fs.readFileSync(new URL('../../docs/research/card-d-d-r3-native.json',import.meta.url)));
+const capture=JSON.parse(fs.readFileSync(process.env.R3_NATIVE_CAPTURE || new URL('../../docs/research/card-d-d-r3-native.json',import.meta.url)));
 const pin=JSON.parse(fs.readFileSync(new URL('../../reference/sqlite/manifest.json',import.meta.url)));
 assert.equal(capture.sourceId,pin.sqliteSourceId);
-assert.equal(capture.variants.length,10);
+assert.equal(capture.variants.length,process.env.R3_FIXTURE_ROOT?24:10);
 function cell(v){
  if(v===null)return {type:'null'};
  if(typeof v==='bigint')return {type:'integer',value:String(v)};
@@ -15,7 +15,7 @@ function cell(v){
  assert(v instanceof Uint8Array);return {type:'blob',hex:Buffer.from(v).toString('hex')};
 }
 for(const variant of capture.variants)test(`R3 public traversal/payload ${variant.fixture}`,async()=>{
- const bytes=fs.readFileSync(new URL(`../fixtures/generations/${capture.generation}/generated/${variant.fixture}`,import.meta.url));
+ const bytes=fs.readFileSync(process.env.R3_FIXTURE_ROOT ? `${process.env.R3_FIXTURE_ROOT}/${variant.fixture}` : new URL(`../fixtures/generations/${capture.generation}/generated/${variant.fixture}`,import.meta.url));
  assert.equal(crypto.createHash('sha256').update(bytes).digest('hex'),variant.sha256);
  const old=globalThis.fetch;let db;
  try{globalThis.fetch=async()=>new Response(bytes);db=await open('https://fixture.invalid/r3');}
