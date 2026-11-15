@@ -1,5 +1,11 @@
 # Original nullable WR RIGHT: production-owner adjudication
 
+> Historical K-a diagnostic on the exact input below, not current runtime or
+> release qualification. Its negative access-path finding and original gate
+> timeout remain evidence; neither is superseded merely by retaining this file
+> in a newer integration. Current contracts belong to
+> [the guide](../TRANSLATION.md) and [release ledger](../RELEASE-1.0.md).
+
 Diagnostic architecture addendum for [[card:card-k-a]], not runtime acceptance. Full preceding [s49](record:///status.md?card=card-s&v=49) and [c30](record:///status.md?card=card-s-c&v=30) were read.
 
 ## Decision and scope

@@ -1,0 +1,2451 @@
+{
+  "sourceId": "2026-07-24 19:02:57 bf7c7f30031888f4e796e429ab3978879485813aaca6f641c7b33e4e09459bcc",
+  "inputSha256": "7651ba378ac2fcd0dfc3c66fb101f7a7eed3ba39a612ec642b96e20702061f15",
+  "generatorSha256": "be7af5204d3f4a54e03192d99a024c0ab8f80438a916154bdf9e50405be5d508",
+  "scales": [
+    {
+      "id": "small",
+      "fixture": "small.sqlite",
+      "bytes": 28672,
+      "sha256": "f6d8a2476f08c2ff4e037fbf5f4a379122f250a74b7b299d928c59a16fdc3a93",
+      "cases": [
+        {
+          "id": "browse",
+          "sql": "SELECT a.AlbumId,a.Title,t.TrackId,t.Name,t.Milliseconds,t.UnitPrice FROM Album a JOIN Track t ON t.AlbumId=a.AlbumId WHERE a.ArtistId=?1 AND a.AlbumId>=?2 ORDER BY t.Name,a.AlbumId,t.TrackId LIMIT ?3 OFFSET ?4",
+          "metadata": [
+            {
+              "name": "AlbumId",
+              "declaredType": "INTEGER",
+              "database": "main",
+              "table": "Album",
+              "origin": "AlbumId"
+            },
+            {
+              "name": "Title",
+              "declaredType": "TEXT",
+              "database": "main",
+              "table": "Album",
+              "origin": "Title"
+            },
+            {
+              "name": "TrackId",
+              "declaredType": "INTEGER",
+              "database": "main",
+              "table": "Track",
+              "origin": "TrackId"
+            },
+            {
+              "name": "Name",
+              "declaredType": "TEXT",
+              "database": "main",
+              "table": "Track",
+              "origin": "Name"
+            },
+            {
+              "name": "Milliseconds",
+              "declaredType": "INTEGER",
+              "database": "main",
+              "table": "Track",
+              "origin": "Milliseconds"
+            },
+            {
+              "name": "UnitPrice",
+              "declaredType": "NUMERIC",
+              "database": "main",
+              "table": "Track",
+              "origin": "UnitPrice"
+            }
+          ],
+          "runs": [
+            {
+              "bindings": [
+                1,
+                1,
+                8,
+                0
+              ],
+              "rows": [
+                [
+                  {
+                    "type": "integer",
+                    "value": "4"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "4c657420546865726520426520526f636b"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "18"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "42616420426f7920426f6f676965"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "267728"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fefae147ae147ae"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "1"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "466f722054686f73652041626f757420546f20526f636b2057652053616c75746520596f75"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "12"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "427265616b696e67205468652052756c6573"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "263288"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fefae147ae147ae"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "1"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "466f722054686f73652041626f757420546f20526f636b2057652053616c75746520596f75"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "11"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "432e4f2e442e"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "199836"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fefae147ae147ae"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "4"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "4c657420546865726520426520526f636b"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "16"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "446f672045617420446f67"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "215196"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fefae147ae147ae"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "1"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "466f722054686f73652041626f757420546f20526f636b2057652053616c75746520596f75"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "999991"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "4475706c696361746520636174616c6f67206e616d65"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "12345"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fefae147ae147ae"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "1"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "466f722054686f73652041626f757420546f20526f636b2057652053616c75746520596f75"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "999992"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "4475706c696361746520636174616c6f67206e616d65"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "23456"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fffd70a3d70a3d7"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "1"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "466f722054686f73652041626f757420546f20526f636b2057652053616c75746520596f75"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "10"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "4576696c2057616c6b73"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "263497"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fefae147ae147ae"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "1"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "466f722054686f73652041626f757420546f20526f636b2057652053616c75746520596f75"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "1"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "466f722054686f73652041626f757420546f20526f636b202857652053616c75746520596f7529"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "343719"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fefae147ae147ae"
+                  }
+                ]
+              ]
+            },
+            {
+              "bindings": [
+                1,
+                1,
+                8,
+                8
+              ],
+              "rows": [
+                [
+                  {
+                    "type": "integer",
+                    "value": "4"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "4c657420546865726520426520526f636b"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "15"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "476f20446f776e"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "331180"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fefae147ae147ae"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "4"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "4c657420546865726520426520526f636b"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "21"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "48656c6c2041696e277420412042616420506c61636520546f204265"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "254380"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fefae147ae147ae"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "1"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "466f722054686f73652041626f757420546f20526f636b2057652053616c75746520596f75"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "8"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "496e6a656374205468652056656e6f6d"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "210834"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fefae147ae147ae"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "4"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "4c657420546865726520426520526f636b"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "17"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "4c657420546865726520426520526f636b"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "366654"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fefae147ae147ae"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "1"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "466f722054686f73652041626f757420546f20526f636b2057652053616c75746520596f75"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "7"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "4c6574277320476574204974205570"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "233926"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fefae147ae147ae"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "1"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "466f722054686f73652041626f757420546f20526f636b2057652053616c75746520596f75"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "13"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "4e69676874204f6620546865204c6f6e67204b6e69766573"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "205688"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fefae147ae147ae"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "4"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "4c657420546865726520426520526f636b"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "20"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "4f766572646f7365"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "369319"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fefae147ae147ae"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "4"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "4c657420546865726520426520526f636b"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "19"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "50726f626c656d204368696c64"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "325041"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fefae147ae147ae"
+                  }
+                ]
+              ]
+            },
+            {
+              "bindings": [
+                2,
+                1,
+                8,
+                0
+              ],
+              "rows": [
+                [
+                  {
+                    "type": "integer",
+                    "value": "2"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "42616c6c7320746f207468652057616c6c"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "2"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "42616c6c7320746f207468652057616c6c"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "342562"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fefae147ae147ae"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "3"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "526573746c65737320616e642057696c64"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "3"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "46617374204173206120536861726b"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "230619"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fefae147ae147ae"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "3"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "526573746c65737320616e642057696c64"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "5"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "5072696e63657373206f6620746865204461776e"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "375418"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fefae147ae147ae"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "3"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "526573746c65737320616e642057696c64"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "4"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "526573746c65737320616e642057696c64"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "252051"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fefae147ae147ae"
+                  }
+                ]
+              ]
+            },
+            {
+              "bindings": [
+                -1,
+                1,
+                8,
+                0
+              ],
+              "rows": []
+            },
+            {
+              "bindings": [
+                1,
+                1,
+                8,
+                0
+              ],
+              "rows": [
+                [
+                  {
+                    "type": "integer",
+                    "value": "4"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "4c657420546865726520426520526f636b"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "18"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "42616420426f7920426f6f676965"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "267728"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fefae147ae147ae"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "1"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "466f722054686f73652041626f757420546f20526f636b2057652053616c75746520596f75"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "12"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "427265616b696e67205468652052756c6573"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "263288"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fefae147ae147ae"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "1"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "466f722054686f73652041626f757420546f20526f636b2057652053616c75746520596f75"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "11"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "432e4f2e442e"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "199836"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fefae147ae147ae"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "4"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "4c657420546865726520426520526f636b"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "16"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "446f672045617420446f67"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "215196"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fefae147ae147ae"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "1"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "466f722054686f73652041626f757420546f20526f636b2057652053616c75746520596f75"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "999991"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "4475706c696361746520636174616c6f67206e616d65"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "12345"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fefae147ae147ae"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "1"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "466f722054686f73652041626f757420546f20526f636b2057652053616c75746520596f75"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "999992"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "4475706c696361746520636174616c6f67206e616d65"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "23456"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fffd70a3d70a3d7"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "1"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "466f722054686f73652041626f757420546f20526f636b2057652053616c75746520596f75"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "10"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "4576696c2057616c6b73"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "263497"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fefae147ae147ae"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "1"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "466f722054686f73652041626f757420546f20526f636b2057652053616c75746520596f75"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "1"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "466f722054686f73652041626f757420546f20526f636b202857652053616c75746520596f7529"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "343719"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fefae147ae147ae"
+                  }
+                ]
+              ]
+            }
+          ]
+        },
+        {
+          "id": "summary",
+          "sql": "SELECT a.AlbumId,a.Title,count(t.TrackId) AS tracks,sum(t.Milliseconds) AS duration FROM Album a LEFT JOIN Track t ON t.AlbumId=a.AlbumId WHERE a.AlbumId BETWEEN ?1 AND ?2 GROUP BY a.AlbumId,a.Title ORDER BY a.AlbumId",
+          "metadata": [
+            {
+              "name": "AlbumId",
+              "declaredType": "INTEGER",
+              "database": "main",
+              "table": "Album",
+              "origin": "AlbumId"
+            },
+            {
+              "name": "Title",
+              "declaredType": "TEXT",
+              "database": "main",
+              "table": "Album",
+              "origin": "Title"
+            },
+            {
+              "name": "tracks",
+              "declaredType": null,
+              "database": null,
+              "table": null,
+              "origin": null
+            },
+            {
+              "name": "duration",
+              "declaredType": null,
+              "database": null,
+              "table": null,
+              "origin": null
+            }
+          ],
+          "runs": [
+            {
+              "bindings": [
+                1,
+                5
+              ],
+              "rows": [
+                [
+                  {
+                    "type": "integer",
+                    "value": "1"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "466f722054686f73652041626f757420546f20526f636b2057652053616c75746520596f75"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "12"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "2436216"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "2"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "42616c6c7320746f207468652057616c6c"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "1"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "342562"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "3"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "526573746c65737320616e642057696c64"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "3"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "858088"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "4"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "4c657420546865726520426520526f636b"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "8"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "2453259"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "5"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "426967204f6e6573"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "15"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "4411709"
+                  }
+                ]
+              ]
+            },
+            {
+              "bindings": [
+                999999,
+                999999
+              ],
+              "rows": [
+                [
+                  {
+                    "type": "integer",
+                    "value": "999999"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "556e6d61746368656420616c62756d"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "0"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              ]
+            },
+            {
+              "bindings": [
+                1,
+                5
+              ],
+              "rows": [
+                [
+                  {
+                    "type": "integer",
+                    "value": "1"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "466f722054686f73652041626f757420546f20526f636b2057652053616c75746520596f75"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "12"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "2436216"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "2"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "42616c6c7320746f207468652057616c6c"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "1"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "342562"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "3"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "526573746c65737320616e642057696c64"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "3"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "858088"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "4"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "4c657420546865726520426520526f636b"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "8"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "2453259"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "5"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "426967204f6e6573"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "15"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "4411709"
+                  }
+                ]
+              ]
+            }
+          ]
+        },
+        {
+          "id": "duplicates",
+          "sql": "SELECT t.Name AS name,t.Name AS name,t.Milliseconds,t.UnitPrice FROM Track t WHERE t.AlbumId=?1 AND t.TrackId>=999991 ORDER BY t.Name,t.TrackId LIMIT 8",
+          "metadata": [
+            {
+              "name": "name",
+              "declaredType": "TEXT",
+              "database": "main",
+              "table": "Track",
+              "origin": "Name"
+            },
+            {
+              "name": "name",
+              "declaredType": "TEXT",
+              "database": "main",
+              "table": "Track",
+              "origin": "Name"
+            },
+            {
+              "name": "Milliseconds",
+              "declaredType": "INTEGER",
+              "database": "main",
+              "table": "Track",
+              "origin": "Milliseconds"
+            },
+            {
+              "name": "UnitPrice",
+              "declaredType": "NUMERIC",
+              "database": "main",
+              "table": "Track",
+              "origin": "UnitPrice"
+            }
+          ],
+          "runs": [
+            {
+              "bindings": [
+                1
+              ],
+              "rows": [
+                [
+                  {
+                    "type": "text",
+                    "utf8Hex": "4475706c696361746520636174616c6f67206e616d65"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "4475706c696361746520636174616c6f67206e616d65"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "12345"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fefae147ae147ae"
+                  }
+                ],
+                [
+                  {
+                    "type": "text",
+                    "utf8Hex": "4475706c696361746520636174616c6f67206e616d65"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "4475706c696361746520636174616c6f67206e616d65"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "23456"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fffd70a3d70a3d7"
+                  }
+                ]
+              ]
+            },
+            {
+              "bindings": [
+                -1
+              ],
+              "rows": []
+            },
+            {
+              "bindings": [
+                1
+              ],
+              "rows": [
+                [
+                  {
+                    "type": "text",
+                    "utf8Hex": "4475706c696361746520636174616c6f67206e616d65"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "4475706c696361746520636174616c6f67206e616d65"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "12345"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fefae147ae147ae"
+                  }
+                ],
+                [
+                  {
+                    "type": "text",
+                    "utf8Hex": "4475706c696361746520636174616c6f67206e616d65"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "4475706c696361746520636174616c6f67206e616d65"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "23456"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fffd70a3d70a3d7"
+                  }
+                ]
+              ]
+            }
+          ]
+        }
+      ],
+      "albumRows": 21,
+      "trackRows": 206
+    },
+    {
+      "id": "larger",
+      "fixture": "larger.sqlite",
+      "bytes": 225280,
+      "sha256": "4db1f5cbd092d49a22516f9599cb3b991386f60dab55b231c9f8a2f24e3ecdeb",
+      "cases": [
+        {
+          "id": "browse",
+          "sql": "SELECT a.AlbumId,a.Title,t.TrackId,t.Name,t.Milliseconds,t.UnitPrice FROM Album a JOIN Track t ON t.AlbumId=a.AlbumId WHERE a.ArtistId=?1 AND a.AlbumId>=?2 ORDER BY t.Name,a.AlbumId,t.TrackId LIMIT ?3 OFFSET ?4",
+          "metadata": [
+            {
+              "name": "AlbumId",
+              "declaredType": "INTEGER",
+              "database": "main",
+              "table": "Album",
+              "origin": "AlbumId"
+            },
+            {
+              "name": "Title",
+              "declaredType": "TEXT",
+              "database": "main",
+              "table": "Album",
+              "origin": "Title"
+            },
+            {
+              "name": "TrackId",
+              "declaredType": "INTEGER",
+              "database": "main",
+              "table": "Track",
+              "origin": "TrackId"
+            },
+            {
+              "name": "Name",
+              "declaredType": "TEXT",
+              "database": "main",
+              "table": "Track",
+              "origin": "Name"
+            },
+            {
+              "name": "Milliseconds",
+              "declaredType": "INTEGER",
+              "database": "main",
+              "table": "Track",
+              "origin": "Milliseconds"
+            },
+            {
+              "name": "UnitPrice",
+              "declaredType": "NUMERIC",
+              "database": "main",
+              "table": "Track",
+              "origin": "UnitPrice"
+            }
+          ],
+          "runs": [
+            {
+              "bindings": [
+                1,
+                1,
+                8,
+                0
+              ],
+              "rows": [
+                [
+                  {
+                    "type": "integer",
+                    "value": "4"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "4c657420546865726520426520526f636b"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "18"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "42616420426f7920426f6f676965"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "267728"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fefae147ae147ae"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "1"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "466f722054686f73652041626f757420546f20526f636b2057652053616c75746520596f75"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "12"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "427265616b696e67205468652052756c6573"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "263288"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fefae147ae147ae"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "1"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "466f722054686f73652041626f757420546f20526f636b2057652053616c75746520596f75"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "11"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "432e4f2e442e"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "199836"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fefae147ae147ae"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "4"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "4c657420546865726520426520526f636b"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "16"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "446f672045617420446f67"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "215196"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fefae147ae147ae"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "1"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "466f722054686f73652041626f757420546f20526f636b2057652053616c75746520596f75"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "999991"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "4475706c696361746520636174616c6f67206e616d65"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "12345"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fefae147ae147ae"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "1"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "466f722054686f73652041626f757420546f20526f636b2057652053616c75746520596f75"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "999992"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "4475706c696361746520636174616c6f67206e616d65"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "23456"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fffd70a3d70a3d7"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "1"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "466f722054686f73652041626f757420546f20526f636b2057652053616c75746520596f75"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "10"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "4576696c2057616c6b73"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "263497"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fefae147ae147ae"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "1"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "466f722054686f73652041626f757420546f20526f636b2057652053616c75746520596f75"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "1"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "466f722054686f73652041626f757420546f20526f636b202857652053616c75746520596f7529"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "343719"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fefae147ae147ae"
+                  }
+                ]
+              ]
+            },
+            {
+              "bindings": [
+                1,
+                1,
+                8,
+                8
+              ],
+              "rows": [
+                [
+                  {
+                    "type": "integer",
+                    "value": "4"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "4c657420546865726520426520526f636b"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "15"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "476f20446f776e"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "331180"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fefae147ae147ae"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "4"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "4c657420546865726520426520526f636b"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "21"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "48656c6c2041696e277420412042616420506c61636520546f204265"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "254380"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fefae147ae147ae"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "1"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "466f722054686f73652041626f757420546f20526f636b2057652053616c75746520596f75"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "8"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "496e6a656374205468652056656e6f6d"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "210834"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fefae147ae147ae"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "4"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "4c657420546865726520426520526f636b"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "17"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "4c657420546865726520426520526f636b"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "366654"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fefae147ae147ae"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "1"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "466f722054686f73652041626f757420546f20526f636b2057652053616c75746520596f75"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "7"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "4c6574277320476574204974205570"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "233926"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fefae147ae147ae"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "1"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "466f722054686f73652041626f757420546f20526f636b2057652053616c75746520596f75"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "13"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "4e69676874204f6620546865204c6f6e67204b6e69766573"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "205688"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fefae147ae147ae"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "4"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "4c657420546865726520426520526f636b"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "20"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "4f766572646f7365"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "369319"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fefae147ae147ae"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "4"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "4c657420546865726520426520526f636b"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "19"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "50726f626c656d204368696c64"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "325041"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fefae147ae147ae"
+                  }
+                ]
+              ]
+            },
+            {
+              "bindings": [
+                2,
+                1,
+                8,
+                0
+              ],
+              "rows": [
+                [
+                  {
+                    "type": "integer",
+                    "value": "2"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "42616c6c7320746f207468652057616c6c"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "2"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "42616c6c7320746f207468652057616c6c"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "342562"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fefae147ae147ae"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "3"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "526573746c65737320616e642057696c64"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "3"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "46617374204173206120536861726b"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "230619"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fefae147ae147ae"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "3"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "526573746c65737320616e642057696c64"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "5"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "5072696e63657373206f6620746865204461776e"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "375418"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fefae147ae147ae"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "3"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "526573746c65737320616e642057696c64"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "4"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "526573746c65737320616e642057696c64"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "252051"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fefae147ae147ae"
+                  }
+                ]
+              ]
+            },
+            {
+              "bindings": [
+                -1,
+                1,
+                8,
+                0
+              ],
+              "rows": []
+            },
+            {
+              "bindings": [
+                1,
+                1,
+                8,
+                0
+              ],
+              "rows": [
+                [
+                  {
+                    "type": "integer",
+                    "value": "4"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "4c657420546865726520426520526f636b"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "18"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "42616420426f7920426f6f676965"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "267728"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fefae147ae147ae"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "1"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "466f722054686f73652041626f757420546f20526f636b2057652053616c75746520596f75"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "12"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "427265616b696e67205468652052756c6573"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "263288"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fefae147ae147ae"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "1"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "466f722054686f73652041626f757420546f20526f636b2057652053616c75746520596f75"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "11"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "432e4f2e442e"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "199836"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fefae147ae147ae"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "4"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "4c657420546865726520426520526f636b"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "16"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "446f672045617420446f67"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "215196"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fefae147ae147ae"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "1"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "466f722054686f73652041626f757420546f20526f636b2057652053616c75746520596f75"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "999991"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "4475706c696361746520636174616c6f67206e616d65"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "12345"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fefae147ae147ae"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "1"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "466f722054686f73652041626f757420546f20526f636b2057652053616c75746520596f75"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "999992"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "4475706c696361746520636174616c6f67206e616d65"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "23456"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fffd70a3d70a3d7"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "1"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "466f722054686f73652041626f757420546f20526f636b2057652053616c75746520596f75"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "10"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "4576696c2057616c6b73"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "263497"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fefae147ae147ae"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "1"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "466f722054686f73652041626f757420546f20526f636b2057652053616c75746520596f75"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "1"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "466f722054686f73652041626f757420546f20526f636b202857652053616c75746520596f7529"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "343719"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fefae147ae147ae"
+                  }
+                ]
+              ]
+            }
+          ]
+        },
+        {
+          "id": "summary",
+          "sql": "SELECT a.AlbumId,a.Title,count(t.TrackId) AS tracks,sum(t.Milliseconds) AS duration FROM Album a LEFT JOIN Track t ON t.AlbumId=a.AlbumId WHERE a.AlbumId BETWEEN ?1 AND ?2 GROUP BY a.AlbumId,a.Title ORDER BY a.AlbumId",
+          "metadata": [
+            {
+              "name": "AlbumId",
+              "declaredType": "INTEGER",
+              "database": "main",
+              "table": "Album",
+              "origin": "AlbumId"
+            },
+            {
+              "name": "Title",
+              "declaredType": "TEXT",
+              "database": "main",
+              "table": "Album",
+              "origin": "Title"
+            },
+            {
+              "name": "tracks",
+              "declaredType": null,
+              "database": null,
+              "table": null,
+              "origin": null
+            },
+            {
+              "name": "duration",
+              "declaredType": null,
+              "database": null,
+              "table": null,
+              "origin": null
+            }
+          ],
+          "runs": [
+            {
+              "bindings": [
+                1,
+                5
+              ],
+              "rows": [
+                [
+                  {
+                    "type": "integer",
+                    "value": "1"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "466f722054686f73652041626f757420546f20526f636b2057652053616c75746520596f75"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "12"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "2436216"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "2"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "42616c6c7320746f207468652057616c6c"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "1"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "342562"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "3"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "526573746c65737320616e642057696c64"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "3"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "858088"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "4"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "4c657420546865726520426520526f636b"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "8"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "2453259"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "5"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "426967204f6e6573"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "15"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "4411709"
+                  }
+                ]
+              ]
+            },
+            {
+              "bindings": [
+                999999,
+                999999
+              ],
+              "rows": [
+                [
+                  {
+                    "type": "integer",
+                    "value": "999999"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "556e6d61746368656420616c62756d"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "0"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              ]
+            },
+            {
+              "bindings": [
+                1,
+                5
+              ],
+              "rows": [
+                [
+                  {
+                    "type": "integer",
+                    "value": "1"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "466f722054686f73652041626f757420546f20526f636b2057652053616c75746520596f75"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "12"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "2436216"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "2"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "42616c6c7320746f207468652057616c6c"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "1"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "342562"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "3"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "526573746c65737320616e642057696c64"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "3"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "858088"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "4"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "4c657420546865726520426520526f636b"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "8"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "2453259"
+                  }
+                ],
+                [
+                  {
+                    "type": "integer",
+                    "value": "5"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "426967204f6e6573"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "15"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "4411709"
+                  }
+                ]
+              ]
+            }
+          ]
+        },
+        {
+          "id": "duplicates",
+          "sql": "SELECT t.Name AS name,t.Name AS name,t.Milliseconds,t.UnitPrice FROM Track t WHERE t.AlbumId=?1 AND t.TrackId>=999991 ORDER BY t.Name,t.TrackId LIMIT 8",
+          "metadata": [
+            {
+              "name": "name",
+              "declaredType": "TEXT",
+              "database": "main",
+              "table": "Track",
+              "origin": "Name"
+            },
+            {
+              "name": "name",
+              "declaredType": "TEXT",
+              "database": "main",
+              "table": "Track",
+              "origin": "Name"
+            },
+            {
+              "name": "Milliseconds",
+              "declaredType": "INTEGER",
+              "database": "main",
+              "table": "Track",
+              "origin": "Milliseconds"
+            },
+            {
+              "name": "UnitPrice",
+              "declaredType": "NUMERIC",
+              "database": "main",
+              "table": "Track",
+              "origin": "UnitPrice"
+            }
+          ],
+          "runs": [
+            {
+              "bindings": [
+                1
+              ],
+              "rows": [
+                [
+                  {
+                    "type": "text",
+                    "utf8Hex": "4475706c696361746520636174616c6f67206e616d65"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "4475706c696361746520636174616c6f67206e616d65"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "12345"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fefae147ae147ae"
+                  }
+                ],
+                [
+                  {
+                    "type": "text",
+                    "utf8Hex": "4475706c696361746520636174616c6f67206e616d65"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "4475706c696361746520636174616c6f67206e616d65"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "23456"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fffd70a3d70a3d7"
+                  }
+                ]
+              ]
+            },
+            {
+              "bindings": [
+                -1
+              ],
+              "rows": []
+            },
+            {
+              "bindings": [
+                1
+              ],
+              "rows": [
+                [
+                  {
+                    "type": "text",
+                    "utf8Hex": "4475706c696361746520636174616c6f67206e616d65"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "4475706c696361746520636174616c6f67206e616d65"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "12345"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fefae147ae147ae"
+                  }
+                ],
+                [
+                  {
+                    "type": "text",
+                    "utf8Hex": "4475706c696361746520636174616c6f67206e616d65"
+                  },
+                  {
+                    "type": "text",
+                    "utf8Hex": "4475706c696361746520636174616c6f67206e616d65"
+                  },
+                  {
+                    "type": "integer",
+                    "value": "23456"
+                  },
+                  {
+                    "type": "real",
+                    "ieee754be": "3fffd70a3d70a3d7"
+                  }
+                ]
+              ]
+            }
+          ]
+        }
+      ],
+      "albumRows": 348,
+      "trackRows": 3505
+    }
+  ]
+}

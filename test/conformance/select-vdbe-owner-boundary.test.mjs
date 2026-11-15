@@ -51,7 +51,11 @@ test('mixed ordinary ALL owns compound LIMIT in enclosing destination producer',
 test('supported grouped window source emits on enclosing builder instead of sourceProgram copying',()=>{
  const windowOwner=source.slice(source.indexOf('function compileWindowSelectLowering('),source.indexOf('export function compileRecursiveCteSelect('));
  assert.doesNotMatch(windowOwner,/return compileAggregateSelect\(producer,schema,database,Number.MAX_SAFE_INTEGER,maxWorkUnits,maxResultBytes,privateStateLimits\);/,'grouped window builds completed AggInfo Program before source coroutine');
- const grouped=windowOwner.slice(windowOwner.indexOf('  }else if(groupedProducer){'),windowOwner.indexOf('  }else if(recursiveProducer){'));
+ // Anchor enclosing branches: groupedProducer also has a nested recursive input.
+ const groupedStart=windowOwner.indexOf('\n  }else if(groupedProducer){');
+ const groupedEnd=windowOwner.indexOf('\n  }else if(recursiveProducer){',groupedStart);
+ assert.ok(groupedStart>=0&&groupedEnd>groupedStart,'enclosing grouped window branch boundaries');
+ const grouped=windowOwner.slice(groupedStart,groupedEnd);
  assert.match(grouped,/destination:\{kind:'coroutine',register:sourceCoroutine,first:groupedPayload\}/);
  assert.match(grouped,/builder.registers=registers/);
  assert.match(grouped,/registers=builder.registers/);
@@ -123,17 +127,25 @@ test('window lowering preserves compound owner before rewriting its first arm',(
  assert.ok(lower.indexOf('if(resolved.source.hasCompound)throw')<lower.indexOf('const rewrite=sqlite3WindowRewrite(resolved,owner?.builder)'));
 });
 
-test('window compound arms share allocation, parameters, destination and explicit exit',()=>{
+test('window owners share allocation, parameters, destination and explicit exit',()=>{
  assert.match(source,/const parameters:ParameterBuilder=owner\?\.parameters\?\?/);
  assert.match(source,/compileWindowSelectLowering\(expanded,[^\n]*builder,parameters,destination/);
  assert.match(source,/if\(owner\)\{[\s\S]*?owner\.builder\.registers=Math\.max\(owner\.builder\.registers,registers\);[\s\S]*?\(ops\[ownerExit\] as \{p2:number\}\)\.p2=ops\.length/);
- assert.match(source,/ends:number\[\]=compilation.ownerExit/);
+ // select.c tag-select-0488: the enclosing caller supplies the continuation
+ // before child emission, rather than discovering numeric exits afterwards.
+ const retained=derived.slice(derived.indexOf('// select.c tag-select-0488 materializes'),derived.indexOf('const payloadBinding:'));
+ assert.match(retained,/compileWindowSelectLowering\([^\n]*builder,exitLabel:drainLabel/);
+ assert.match(retained,/parameters:owner.parameters/);
+ assert.match(retained,/destination:\{kind:'sorter',cursor:spool,keyCount:0\}/);
+ assert.match(retained,/builder\.mark\(setupLabel\)/);
+ assert.match(retained,/builder\.jump\(entryLabel/);
+ assert.match(retained,/builder\.mark\(drainLabel\)/);
 });
 
 test('ordinary derived flatten production is shared by descriptor and compound arm callers',()=>{
- assert.match(source,/as SelectNode\)\)\.map\(flattenOrdinaryDerived\)/);
- assert.match(source,/function compoundArmColumns[^\n]*\{\n  arm=flattenOrdinaryDerived\(arm\)/);
- assert.match(source,/const flattened=flattenOrdinaryDerived\(select\)/);
+ assert.match(source,/as SelectNode\)\)\.map\(arm=>flattenOrdinaryDerived\(arm,schema\)\)/);
+ assert.match(source,/function compoundArmColumns[^\n]*\{\n  arm=flattenOrdinaryDerived\(arm,schema\)/);
+ assert.match(source,/const flattened=flattenOrdinaryDerived\(select,schema\)/);
 });
 
 test('parser never erases single-source renamed projection solely for absent alias',()=>{
@@ -148,7 +160,10 @@ test('retained derived compound arms call existing shared destination before sch
 
 test('retained physical source feeds window payload without a finished child splice',()=>{
  const window=source.slice(source.indexOf('export function compileWindowSelectLowering('),source.indexOf('export function programOpcodeNames('));
- const branch=window.slice(window.indexOf('if(owner?.retainedSource){'),window.indexOf('}else if(groupedProducer){'));
+ const retainedStart=window.indexOf('\n  if(owner?.retainedSource&&!groupedProducer){');
+ const retainedEnd=window.indexOf('\n  }else if(groupedProducer){',retainedStart);
+ assert.ok(retainedStart>=0&&retainedEnd>retainedStart,'enclosing retained non-grouped window branch boundaries');
+ const branch=window.slice(retainedStart,retainedEnd);
  assert.match(branch,/const destination:SelectDest=\{kind:'coroutine'/);
  assert.match(branch,/compileInnerTableSelect\([\s\S]*\{builder,ops,parameters,destination\}/);
  assert.match(branch,/compileTableCompoundProducer\([\s\S]*\{builder,parameters,destination\}/);
@@ -188,7 +203,7 @@ test('recursive aggregate and zero-source count consume source destinations befo
  assert.match(count,/aggregate-expression/);
  assert.doesNotMatch(recursive,/aggregate-expression|OpenRead/);
  assert.match(recursive,/prepareRecursiveSource\(select,owner,schema\)/);
- assert.match(recursive,/compileRecursiveCteSelect\([\s\S]*true,\{builder,parameters,destination:\{kind:'coroutine',register:coroutine,first\}\}/);
+ assert.match(recursive,/compileRecursiveCteSelect\([\s\S]*true,\{builder,parameters,destination:\{kind:'coroutine',register:coroutine,first\},schema,database\}\)/);
  assert.match(recursive,/EndCoroutine[\s\S]*Yield[\s\S]*consume\(\)/);
  assert.match(recursive,/compileAggregateSelect\([\s\S]*\{builder,ops,parameters,linkedPlan,input,destination:shared\?\.destination/);
  assert.match(recursive,/parameters:Object\.freeze\(parameters\.names/);

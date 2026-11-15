@@ -2,6 +2,85 @@
 
 This document records bounded evidence; it is not a claim of whole-SQLite compatibility. The product scope is [`SPEC.md`](SPEC.md), sequencing is [`PLAN.md`](PLAN.md), the pinned source identity is [`reference/sqlite/manifest.json`](../reference/sqlite/manifest.json), and protocol/fixture rules are in [`oracle.md`](oracle.md). Counts below always state their denominator. Excluded and local/no-credit companions do not become upstream passes.
 
+## Bounded LIKE/GLOB prefix evidence
+
+`like-prefix-composite{,-red}.test.mjs` and the independent
+`cases/like-prefix-composite-native.json` extend this to scalar equality prefixes:
+32 physical/SQL direction and empty-pass cases plus nine scalar/control cases and
+six independent native binding runs per encoding. Public execution compares
+ordered typed rows and five metadata fields twice/reset, same-handle rebind/clear,
+unforced bounded work versus NOT INDEXED, and first/second seek cancellation and
+fault cleanup with an independent survivor. The generator's `--composite` mode
+materializes the added column before capture; omitted trailing ALTER-default
+column decoding is a separately observed prerequisite, not covered by these
+fixtures. Revision-bound evidence and remaining acceptance: [[card:card-s-c-d-n]].
+
+`like-prefix-native-red.test.mjs` compares manifest-pinned native typed rows and
+five metadata fields for 14 queries per encoding, twice/reset, plus bound-pattern
+runs on one TS handle with rebind/clear. Independent native bound runs were
+separately prepared, not a native same-handle lifecycle capture. Unforced and
+forced LIKE/GLOB prefixes require positive selected seeks and <50 index advances;
+NOT INDEXED requires >=500 table advances. Escape, incomplete wildcard,
+no-prefix, collation mismatch, numeric safety, Unicode and LEFT ON controls are
+included. Selected/offpath corrupt-root and post-row cancel/timeout/work-limit
+controls check cleanup/reset and independent live-statement survival across all
+three encodings. The latter post-row controls do not establish interruption
+inside a range seek or the second pass. `like-prefix-branches.test.mjs` adds
+32 native-FIRST SQL controls per encoding: LIKE/GLOB, physical ASC/DESC,
+forward/reverse SQL order, and mixed, TEXT-only, BLOB-only and empty ranges.
+It compares ordered typed rows/five metadata fields twice/reset, requires both
+selected seeks even on empty passes, and injects cancellation/fault after actual
+first/second seek positioning with sticky error, cleanup, retry and independent
+survivor checks. Receipt: `cases/like-prefix-branches-native.json`, produced by
+`capture-like-prefix.py` with the oracle library argument followed by `--branches`.
+Primitive tests also cover byte bounds and both String8 counter directions.
+No new upstream-suite credit or broad optimizer parity is claimed.
+Receipt: `test/conformance/cases/like-prefix-native.json`; current boundary:
+[guide](TRANSLATION.md#bounded-likeglob-prefix-ranges); revision-bound commands
+and remaining acceptance: [[card:card-s-c-d-n]].
+
+## Joined ORDER caller boundary
+
+`joined-order-boundary.test.mjs` compares two finite SQL controls against
+manifest-checked native typed ordered rows and five metadata fields, all three
+encodings and two executions/reset. The unchanged advanced-index `m` fixtures
+supply a nonunique nullable outer prefix (partial1 of2, sorter required) and a
+represented outer-rowid/inner-key full2 no-sort positive. Selected index work and
+actual sorter counters supplement planner proof assertions. The exact positive
+partial-as-full caller mutation must fail public ordered rows; this is not new
+upstream-suite credit or proof of broader ORDER shapes. Producer:
+`capture-joined-order-boundary.py`; corpus: `cases/joined-order-boundary-native.json`.
+Revision-bound commands, identities and sensitivity: [[card:card-s-c-d-e]] status.
+
+## MakeRecord internal accounting observer
+
+`record-insert-overlap-review.test.mjs` preserves original81/82 workload/cap
+controls (now rejection with register backing), adding84 rejection and85/86
+success. It independently observes register3/packed71/logical11, sticky error,
+reset/retry and full refunds. `ephemeral-insert-admission.test.mjs` checks
+reserve-before-MemCopy, partial-copy/checkpoint rollback, all text encodings and
+copied lifetime/close cleanup. Zero-tail controls delegate to real blob production:
+key/entry/total rejection never expands or copies,33-byte success is exact,
+owned/borrowed inputs detach, huge validated lengths reject without allocation,
+and partial-copy/checkpoint rollback preserves a live duplicate position/sequence.
+These are local safety/accounting companions,
+not native allocator equivalence or new upstream credit. Exact revision-bound
+commands and qualifications: [[card:card-f-a-b]] status.
+
+`test/value/record-pack.test.mjs` retains the original147/148 inputs but corrects
+the pre-register-ownership148 success expectation: UTF16 packing requires154
+logical admitted units (scratch76 + register6 + record72). All encodings,
+category transitions,153/154/155 boundaries, reset/error identity and independent
+survivor are local accounting companions, not native oracle credit.
+`makerecord-controls.test.mjs` adds deterministic admitted conversion/record
+cancel/deadline controls across encodings with saved-error identity, refund,
+reset/reuse, independent paused survivor and skipped zero-quota path. These
+exercise actual VM control checks; they do not claim intra-conversion/native
+interrupt timing parity. Existing
+Mem production/borrow/copy tests retain their own source/safety distinctions.
+Exact delivery checks and independent acceptance still needed are recorded in
+[[card:card-f-a-b]] status; no whole integration/browser acceptance follows.
+
 ## Source and evidence boundaries
 
 All upstream references below are against SQLite **3.53.4**, source ID `2026-07-24 19:02:57 bf7c7f30031888f4e796e429ab3978879485813aaca6f641c7b33e4e09459bcc`. [`SQLITE_SOURCE_MAP.md`](SQLITE_SOURCE_MAP.md) maps the relevant C routines and Tcl tests. Native code, generated databases, fixture serving, and the oracle are development evidence only; the shipped runtime does not use native SQLite as a backend.
@@ -12,6 +91,20 @@ There are three intentionally separate kinds of evidence:
 2. **No-credit companions**: repository assertions for transport fidelity, adaptation, or safety. They are useful regressions but never increase the upstream numerator.
 3. **TypeScript/runtime evidence**: only operations actually reached through the public adapter or a clearly labelled internal storage/parser test. A mapped-but-unreached SQL assertion receives zero TS credit.
 
+
+## Persistent cursor and selected-IN consolidation (author evidence)
+
+The current [WR evidence and source decisions](research/wr-matched-evidence.md#persistent-primitive-consolidation--author-decisions)
+cover exact membership, independent cursor positions, probe-demand payload parsing,
+Column terminal-header rejection and movement/EOF cache invalidation. Generic
+unpack trailing bytes remain a distinct contract. LEFT IN continuation controls
+cover both directions, vector NULL guards and EARLYOUT's affinity-sensitive target.
+These internal source-owner controls are no-credit companions, not new upstream
+SQL assertions. Existing selected IN/range and WR/OR public native fixtures retain
+their denominators and forced/unforced access witnesses; passing them does not
+establish optimizer parity or entire-delta independent acceptance. Exact candidate
+commands/results, failed prerequisites and original HTTP-gate variability are in
+[[card:card-s-c-d-e]] [status](record:///status.md?card=card-s-c-d-e).
 
 ## Window functions tests-before-port gate ([[card:card-o-a-b]])
 
@@ -330,6 +423,18 @@ and successful later connection admission. These are no-credit resource/lifecycl
 companions: they do not change the relational 18-case accounting or the compound
 gate's 22 declared/attempted/passed/credited cases.
 
+### Mixed JSON RIGHT/FULL bounded evidence
+
+`json-right-full.test.mjs` compares 408 pinned native SQL/encoding pairs via public
+typed cells, five metadata fields and two reset passes, with ordered assertions
+where ORDER BY is specified. A further 24 native error cases retain prepare versus
+step/reset/finalize distinctions. USING/NATURAL and CASE-after-NULL-prefix
+reevaluation supplement the original cases. All four JSON modules,
+TEXT/JSONB, both physical/module directions, duplicates, empty/NULL, ON/WHERE,
+independent aliases and bounded correlated arguments are represented. Entry
+budget failures, reset/rebind and post-unmatched cancellation are separate tests,
+not exact internal phase-failure proof. See [source, commands and remaining gaps](research/recursive-join/json-right-full-evidence.md).
+
 ### Historical RIGHT/FULL bounded gate (2026-09-17; superseded below)
 
 `test/conformance/multisource-right-full.test.mjs` compares 7/13 RIGHT/FULL-bearing
@@ -563,6 +668,10 @@ and result storage class. `capture-math.py` pins source/profile and
 uses only the public API and requires **23/23** TS credit (69/69 observations).
 Finite transcendental payloads are observations of this host libm, not a claim that
 all supported hosts return identical last bits.
+A separate A20 regression captures 44 pow boundary pairs / both aliases through
+132 three-encoding public observations with reset, binding, all five metadata
+fields and arity controls. It adds no selected upstream-corpus credit to 23/69.
+[Reproduction, bounded adaptation and commands](research/a20-pow.md).
 
 ## Date/time selected accounting
 
@@ -644,7 +753,12 @@ Negative controls establish base-only execution, so they do not earn positive
 selected-access credit even though their rows and counters pass. Review-derived
 NULL/rebind and corruption probes reinforce the boundary, but are not frozen
 native recaptures or extra credit. This bounded selected-access eligibility does
-not establish general optimizer parity or credit joined selected-IN (still gated).
+not establish general optimizer parity or add joined selected-IN credit. Admitted
+joined selected-IN now executes through the shared selected-loop/producer path;
+its separate native/public and lifecycle evidence is mapped in
+[the translation guide](TRANSLATION.md) and
+[the delivery evidence](research/selected-select-in-delivery.md), outside this
+frozen 30-pair denominator.
 The frozen `partial-implied` access label is `deferred-unused`, not `covering`:
 pinned SQLite emits lazy `OP_DeferredSeek`, but no table record is read and the
 observable `tableSeeks`/`tableNext` contract remains exactly zero.
@@ -822,7 +936,9 @@ Internal execution evidence is not parent independent fidelity acceptance.
 ### Reopened R1/R2/R3 delivery correction
 Singleton RIGHT/FULL admission is a historical milestone, not the current gate.
 Represented repeated execution is implemented pending independent acceptance;
-WITHOUT ROWID composite match keys, ordered physical-derived compositions and
+WITHOUT ROWID complete PK tracking is now represented (see
+[corrective evidence](research/recursive-join/wr-right-full-evidence.md));
+ordered physical-derived compositions and
 currently declined aggregate/correlation neighbors remain typed temporary
 unsupported. R2 adds distinct store/common-budget simultaneous ownership proof
 using the native-FIRST aggregate case in all encodings; not native allocation
@@ -855,7 +971,12 @@ Focused315 and independent d22 checks are finite selected evidence, not an origi
 ### Bounded STAT4 consumer verification
 
 Loading and bounded equality/prefix/literal-IN/scalar-range/HIGHTRUTH consumers
-are delivered. The [mapped consuming review](research/card-s-h/d-diagnosis/MAPPED_REVIEW.md)
+are delivered, including invalid-prefix scalar range sample counts and close-bound
+fallback through `stat4-skipscan.ts`. `skiprange-*.test.mjs` in the same research
+family adds all-encoding selected execution, malformed/scalar extraction and
+midloop failure/retry controls; `numeric-production.test.mjs` checks the canonical
+numeric semantic producer shared by costing and VM lowering. These are finite
+assertions, not general optimizer or parameter-plan parity. The [mapped consuming review](research/card-s-h/d-diagnosis/MAPPED_REVIEW.md)
 connects producers, caller restoration, cleanup and finite independent committed
 evidence. Exact selected Index/PhysicalIndex controls complement public typed
 rows/metadata/reset/error and qualitative cursor-work assertions; observed schema
@@ -879,6 +1000,14 @@ committed candidate integration checks are documented separately in
 bounded checks is not by itself independent review acceptance. Sequential overflow
 copy/error order and bounded committed input verification are covered separately
 in the [d evidence inventory](research/card-s-h/d-diagnosis/README.md).
+
+Input limitation: the three `c-red/*-progress.md` targets immediately above
+are absent from the authenticated exact-G55 export. Their retained descriptions
+are historical attributions, not independently revalidated commands or fresh
+acceptance. The complete source text and layer identities remain in
+[merge provenance](research/merge-provenance/g56-doc-layers.md). No claim here
+requires inventing those artifacts or expanding this bounded reconciliation into
+whole-corpus recovery.
 
 
 ### INNER destination stabilization
@@ -906,9 +1035,13 @@ bind/reset and operation controls are covered by `recursive-cte-join.test.mjs`.
 See [source comparison and exact evidence](research/recursive-join/README.md).
 Admission regressions in `cte-admission.test.mjs` preserve represented derived
 inner-join and distinct multiple-recursive routes; these are separate from the
-physical-join specialization. This does not close SQL outer joins, repeated
-references to one recursive declaration, broader nested WITH composition,
-unrepresented joined compound/window inputs or original225/release obligations.
+physical-join specialization. Retained recursive readers additionally support
+RIGHT/FULL on either side: [132 native/public typed and metadata comparisons](research/recursive-join/right-full-evidence.md)
+include duplicates, empty recursive input, ON/WHERE, aggregate, two RHS aliases,
+and independent downstream readers, each reset twice. Mixed value input covers
+INTEGER/REAL/NULL/empty TEXT/BLOB. This does not close broader nested WITH
+composition, unrepresented joined compound/window inputs or
+original225/release obligations. No additional upstream assertion credit is claimed.
 
 
 ## Direct JSON Window input
@@ -934,3 +1067,26 @@ exact declared/attempted/pass/credited allocations. Relational18 remains3
 attempted/pass,15 unattempted,2 upstream credits; native width probes are not
 additional upstream credits. Caller162 and focused59 are regression denominators,
 not conformance allocations.
+
+## Bounded recursive JOIN-arm compounds
+
+Same-operator UNION/UNION ALL consumers admit recursive INNER/CROSS/LEFT arms and physical arms through the existing full-row compound merge. One lazy Once-guarded retained recursive producer supplies independent OpenDup readers; Queue/Current retains body controls while the compound owner retains outer ORDER/LIMIT, arity and full-row duplicate semantics. Leftmost setup-expression collation is independent of rightmost metadata provenance. Materialization charges the full requested producer before its first row; this is not streaming or native work/allocation parity. Mixed operators, grouped/window/derived arms and additional recursive declarations remain temporary gaps in this route; RIGHT/FULL and physical producer-term joins remain outside this slice.
+
+`test/conformance/recursive-cte-compound.test.mjs` and [source comparison and finite native/public evidence](research/recursive-join/compound-evidence.md) cover this boundary, without additional upstream assertion credit.
+
+## Reconciliation provenance
+
+Complete pre-reconciliation text, staged/work deltas and exact layer identities are preserved in the [G56 historical archive](research/merge-provenance/g56-doc-layers.md). Historical statements do not override current contracts. Proposal adoption and root dirty-intent disposition remain separate.
+
+## Oracle identity check
+
+The executable accepts the literal pinned SourceID, not a manifest pathname:
+
+```sh
+SOURCE_ID=$(python3 -c 'import json; print(json.load(open("reference/sqlite/manifest.json"))["sqliteSourceId"])')
+"$SAIVAGE_CARD_WORK_ROOT/oracle-build/build/sqlite-oracle" --self-check "$SOURCE_ID"
+```
+
+This checks the already-built development oracle; build instructions remain in
+[oracle.md](oracle.md). Execution evidence belongs in the proposal disposition,
+not a new compatibility numerator.

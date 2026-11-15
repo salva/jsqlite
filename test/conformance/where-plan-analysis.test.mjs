@@ -1,13 +1,708 @@
 import test from 'node:test';import assert from 'node:assert/strict';
+import {substituteResolvedColumns,qualifyResolvedSource,spliceResolvedFirstSource} from '../../src/internal/select-substitute.ts';
 import * as wherePlanning from '../../src/internal/where-plan.ts';
 import {parseSql} from '../../src/internal/parse.ts';import {expandAndResolveSelect} from '../../src/internal/resolve.ts';
 import {analyzeWhere,rightJoinResidual,btreeLoops,sourceBit,wherePathSolver,wherePathChoiceWidth,logEstAdd,planWhere,ROWID_NEEDED,WherePlanningUnsupportedError} from '../../src/internal/where-plan.ts';
+import {PrivateBlobkeyPages,PrivateBlobkeyCursor} from '../../src/internal/private-blobkey-pages.ts';
+import {PrivateKeyVmCursor} from '../../src/internal/private-key-vm.ts';
+import {PrivateStateByteBudget} from '../../src/internal/private-state.ts';
+import {PrivateBloomFilter} from '../../src/internal/private-bloom.ts';
+import {VdbeStatement} from '../../src/internal/vdbe.ts';
+import {Mem,memFromPublic} from '../../src/internal/mem.ts';
+import {packRecord,recordSize} from '../../src/internal/record-pack.ts';
 import {physicalIndex,columnTypeEstimate,sqliteLogEst} from '../../src/internal/schema.ts';
 const col=(name,type,extra={})=>Object.freeze({name,declaredType:type,affinity:type==='TEXT'?'text':type==='REAL'?'real':type==='BLOB'?'blob':'integer',szEst:columnTypeEstimate(type).szEst,defaultExpr:null,generatedExpr:null,defaultIndex:null,notNull:false,primaryKeyPosition:null,unique:false,collation:null,generatedStorage:null,checks:[],...extra});
 // Synthetic schema carries build.c/schema.ts default estimates, not ad-hoc planner costs.
 // sqlite3DefaultRowEst: nRowLogEst=200, equality prefixes33/32; row widths use szEst.
 function schema(encoding='utf-8',withoutRowid=false,aNotNull=false){const id=col('id','INTEGER',{primaryKeyPosition:1}),a=col('a','TEXT',{collation:'NOCASE',notNull:aNotNull}),b=col('b','REAL'),blob=col('blob','BLOB');const t={nRowLogEst:200,hasStat1:false,integerPrimaryKey:withoutRowid?null:id,szTabRow:sqliteLogEst(BigInt(([id,a,b,blob].reduce((n,c)=>n+c.szEst,0)+(withoutRowid?0:1))*4)),kind:'table',name:'t',tableName:'t',rootPage:2,sql:'',columns:Object.freeze([id,a,b,blob]),indexes:[],withoutRowid,primaryKey:Object.freeze([id]),storageKey:Object.freeze([]),checks:Object.freeze([]),foreignKeys:Object.freeze([]),referencedBy:Object.freeze([])};const i={rowLogEst:Object.freeze([200,33,32]),szIdxRow:sqliteLogEst(BigInt((a.szEst+b.szEst+id.szEst)*4)),hasStat1:false,unordered:false,noSkipScan:false,kind:'index',name:'i_ab',tableName:'t',rootPage:3,sql:'',table:t,terms:Object.freeze([{column:a,expression:null,expressionSql:null,descending:false,collation:'NOCASE',nulls:null},{column:b,expression:null,expressionSql:null,descending:true,collation:null,nulls:null}].map(Object.freeze)),unique:false,origin:'create',physical:null};i.physical=physicalIndex(i,encoding);const iblob={...i,rowLogEst:Object.freeze([200,33]),szIdxRow:sqliteLogEst(BigInt((blob.szEst+id.szEst)*4)),name:'i_blob',rootPage:4,terms:Object.freeze([Object.freeze({column:blob,expression:null,expressionSql:null,descending:false,collation:null,nulls:null})]),physical:null};iblob.physical=physicalIndex(iblob,encoding);t.indexes.push(i,iblob);Object.freeze(t.indexes);return {tables:new Map([['t',t]]),t,i,iblob,id,a,b,blob};}
+test('automatic partial-build predicates use the source-owned table-constant walker',()=>{
+ for(const encoding of ['utf-8','utf-16le','utf-16be']){
+  const s=schema(encoding);
+  const cases=[
+   ['SELECT o.id FROM t o WHERE o.b>0',0,true],
+   ['SELECT o.id FROM t o WHERE abs(o.b)>0',0,true],
+   ['SELECT o.id FROM t o WHERE sqlite_version()>o.a',0,true],
+   ['SELECT o.id FROM t o WHERE random()>o.b',0,false],
+   ['SELECT o.id FROM t o WHERE (SELECT 1)>o.b',0,false],
+   ['SELECT o.id FROM t o CROSS JOIN t u WHERE u.b>o.b',0,false],
+   ['SELECT o.id FROM t o LEFT JOIN t u ON u.b>0 WHERE u.b>1',1,false],
+   ['SELECT o.id FROM t o LEFT JOIN t u ON u.b>0',1,true],
+   ['SELECT o.id FROM t o LEFT JOIN t u ON u.b>0',0,false],
+   ['SELECT o.id FROM t o RIGHT JOIN t u ON o.b>0',0,false],
+   ['SELECT abs(o.b) AS v FROM t o WHERE v>0',0,true],
+  ];
+  for(const [sql,ordinal,expected] of cases){
+   const plan=resolve(sql,s),terms=analyzeWhere(plan,true).clause.terms;
+   const owning=sql.includes('WHERE')?terms.find(term=>!term.virtual&&term.origin.kind==='where'):terms.find(term=>!term.virtual);
+   assert.equal(wherePlanning.automaticIndexBuildPredicate(owning,plan,ordinal),expected,`${encoding}: ${sql}`);
+   assert.equal(wherePlanning.automaticIndexBuildPredicate({...owning,virtual:true},plan,ordinal),false);
+  }
+  const plan=resolve('SELECT o.id,u.id FROM t o JOIN t u ON u.b=o.b WHERE u.id>0 AND random()>u.b',s);
+  const clause=analyzeWhere(plan).clause,source=plan.sources[1];
+  const context={enabled:true,orOptimization:false,rightJoinDrain:false,orSubclause:false,correlated:false,recursive:false,ephemeral:false,costMultiplier:0n,sourcePrereq:0n};
+  const candidate=wherePlanning.automaticIndexCandidates(source,1,clause,context)[0];
+  const descriptor=wherePlanning.automaticIndexDescriptor(candidate,clause,0n,new Set(),encoding,plan);
+  assert.equal(descriptor.buildPredicates.length,1);
+  assert.ok(Object.isFrozen(descriptor.buildPredicates));
+  assert.equal(wherePlanning.automaticIndexDescriptor(candidate,clause,0n,new Set(),encoding).buildPredicates.length,0);
+ }
+});
+
+test('automatic ready commuted duplicates retain first eligible key provenance',()=>{
+ for(const encoding of ['utf-8','utf-16le','utf-16be'])for(const predicate of ['o.b=u.b AND u.b=v.b','u.b=o.b AND v.b=u.b']){
+  const s=schema(encoding),plan=resolve(`SELECT u.id FROM t o CROSS JOIN t u CROSS JOIN t v WHERE ${predicate}`,s);
+  const clause=analyzeWhere(plan).clause,source=plan.sources[1];
+  const context={enabled:true,orOptimization:false,rightJoinDrain:false,orSubclause:false,correlated:false,recursive:false,ephemeral:false,costMultiplier:0n,sourcePrereq:0n};
+  const candidates=wherePlanning.automaticIndexCandidates(source,1,clause,context);
+  assert.equal(candidates.length,2);
+  const ready=candidates.find(c=>(c.prereq&sourceBit(2))===0n),blocked=candidates.find(c=>(c.prereq&sourceBit(2))!==0n);
+  assert.ok(ready);assert.ok(blocked);
+  assert.equal(wherePlanning.automaticIndexDescriptor(blocked,clause,sourceBit(2),new Set(),encoding,plan),null);
+  for(const notReady of [sourceBit(2),0n]){
+   const d=wherePlanning.automaticIndexDescriptor(ready,clause,notReady,new Set([s.id]),encoding,plan);
+   assert.equal(d.keys.length,1);
+   const first=clause.terms.find(t=>wherePlanning.termCanDriveAutomaticIndex(t,source,1,notReady|sourceBit(1)));
+   assert.equal(d.keys[0].term,first);
+   assert.equal(d.prereq,ready.prereq|first.prereqRight);
+   assert.equal(d.keys[0].column,s.b);assert.equal(d.keys[0].affinity,'real');
+   assert.ok(Object.isFrozen(d.keys));assert.ok(Object.isFrozen(d.keys[0]));
+  }
+ }
+});
+
+test('automatic conflicting collations follow first ready term through commutation',()=>{
+ for(const encoding of ['utf-8','utf-16le','utf-16be'])for(const reversed of [false,true]){
+  const s=schema(encoding);
+  const predicate=reversed?'v.b COLLATE RTRIM=u.b AND o.b COLLATE NOCASE=u.b':'u.b=v.b COLLATE RTRIM AND u.b=o.b COLLATE NOCASE';
+  const plan=resolve(`SELECT u.id FROM t o CROSS JOIN t u CROSS JOIN t v WHERE ${predicate}`,s);
+  const clause=analyzeWhere(plan).clause,source=plan.sources[1];
+  const context={enabled:true,orOptimization:false,rightJoinDrain:false,orSubclause:false,correlated:false,recursive:false,ephemeral:false,costMultiplier:0n,sourcePrereq:0n};
+  const candidates=wherePlanning.automaticIndexCandidates(source,1,clause,context);
+  const ready=candidates.find(c=>(c.prereq&sourceBit(2))===0n);assert.ok(ready);
+  for(const [notReady,expected] of [[sourceBit(2),'nocase'],[0n,'rtrim']]){
+   const d=wherePlanning.automaticIndexDescriptor(ready,clause,notReady,new Set(),encoding,plan);
+   assert.equal(d.keys.length,1);assert.equal(d.keys[0].collation,expected);
+   assert.equal(d.keyInfo.terms[0].collation,expected);
+  }
+ }
+});
+
+test('automatic high WR coverage follows resolved references not implicit PK alone',()=>{
+ for(const encoding of ['utf-8','utf-16le','utf-16be']){
+  const s=schema(encoding,true);
+  const columns=Object.freeze(Array.from({length:66},(_,i)=>col(`c${i}`,'INTEGER')));
+  s.t.columns=columns;s.t.primaryKey=Object.freeze([columns[65]]);s.t.indexes=[];
+  for(const [suffix,high] of [['',false],[' WHERE abs(u.c64)>0',true],[' WHERE 0<abs(u.c64)',true],[' WHERE abs(o.c64)>0',false]]){
+   const plan=resolve(`SELECT count(*) FROM t o CROSS JOIN t u ON u.c1=o.c0${suffix}`,s);
+   const clause=analyzeWhere(plan).clause,source=plan.sources[1];
+   const context={enabled:true,orOptimization:false,rightJoinDrain:false,orSubclause:false,correlated:false,recursive:false,ephemeral:false,costMultiplier:0n,sourcePrereq:0n};
+   const candidate=wherePlanning.automaticIndexCandidates(source,1,clause,context)[0];
+   const d=wherePlanning.automaticIndexDescriptor(candidate,clause,0n,new Set(),encoding,plan);
+   assert.deepEqual(d.fields,high?[columns[1],columns[63],columns[64],columns[65]]:[columns[1]],suffix);
+   assert.equal(d.keyInfo.totalFieldCount,high?4:1);
+  }
+ }
+});
+
+test('automatic generated references expand colUsed for stored and virtual columns',()=>{
+ for(const encoding of ['utf-8','utf-16le','utf-16be'])for(const storage of ['stored','virtual'])for(const count of [4,66]){
+  const s=schema(encoding,true);
+  const expression=resolve('SELECT 1',s).result[0].expression;
+  const columns=Object.freeze(Array.from({length:count},(_,i)=>Object.freeze({...col(`c${i}`,'INTEGER'),...(i===2?{generatedExpr:expression,generatedStorage:storage}:{})})));
+  s.t.columns=columns;s.t.primaryKey=Object.freeze([columns[count-1]]);s.t.indexes=[];
+  for(const [suffix,expand] of [['',false],[' WHERE abs(u.c2)>0',true],[' WHERE abs(o.c2)>0',false]]){
+   const plan=resolve(`SELECT count(*) FROM t o CROSS JOIN t u ON u.c1=o.c0${suffix}`,s);
+   const clause=analyzeWhere(plan).clause,source=plan.sources[1];
+   const context={enabled:true,orOptimization:false,rightJoinDrain:false,orSubclause:false,correlated:false,recursive:false,ephemeral:false,costMultiplier:0n,sourcePrereq:0n};
+   const candidate=wherePlanning.automaticIndexCandidates(source,1,clause,context)[0];
+   const d=wherePlanning.automaticIndexDescriptor(candidate,clause,0n,new Set(),encoding,plan);
+   const expected=expand?[columns[1],...columns.filter((_,i)=>i!==1)]:count>=64?[columns[1]]:[columns[1],columns[count-1]];
+   assert.deepEqual(d.fields,expected,`${storage}/${count}/${suffix}`);
+   assert.equal(d.keyInfo.totalFieldCount,expected.length);
+  }
+ }
+});
+
+test('automatic generated driving keys retain collation affinity and high-key alias provenance',()=>{
+ for(const encoding of ['utf-8','utf-16le','utf-16be'])for(const storage of ['stored','virtual'])for(const at of [2,63])for(const reverse of [false,true]){
+  const s=schema(encoding,true),expression=resolve('SELECT 1',s).result[0].expression;
+  const columns=Object.freeze(Array.from({length:66},(_,i)=>Object.freeze({...col(`c${i}`,'TEXT',{collation:'NOCASE'}),...(i===at?{generatedExpr:expression,generatedStorage:storage}:{})})));
+  s.t.columns=columns;s.t.primaryKey=Object.freeze([columns[65]]);s.t.indexes=[];
+  const eq=reverse?`o.c0=u.c${at} COLLATE RTRIM`:`u.c${at} COLLATE RTRIM=o.c0`;
+  const plan=resolve(`SELECT count(*) FROM t o CROSS JOIN t u ON ${eq} AND u.c64=o.c1`,s);
+  const clause=analyzeWhere(plan).clause,source=plan.sources[1];
+  const context={enabled:true,orOptimization:false,rightJoinDrain:false,orSubclause:false,correlated:false,recursive:false,ephemeral:false,costMultiplier:0n,sourcePrereq:0n};
+  const candidate=wherePlanning.automaticIndexCandidates(source,1,clause,context)[0];
+  assert.ok(candidate);
+  const d=wherePlanning.automaticIndexDescriptor(candidate,clause,0n,new Set(),encoding,plan);
+  // Native commuted virtual terms follow original terms in the clause.
+  const indices=reverse?(at===63?[64]:[64,2]):(at===63?[63]:[2,64]);
+  assert.deepEqual(d.keys.map(k=>k.columnIndex),indices);
+  const generatedKey=d.keys.find(k=>k.columnIndex===at);
+  if(generatedKey){assert.equal(generatedKey.collation,'rtrim');assert.equal(generatedKey.affinity,'text');}
+  assert.equal(d.keys[0].term.left.source,source);assert.equal(d.prereq,1n);
+  const expected=[...indices.map(i=>columns[i]),...columns.filter((_,i)=>i>=63||!indices.includes(i))];
+  assert.deepEqual(d.fields,expected);assert.equal(d.keyInfo.totalFieldCount,expected.length);
+  assert.equal(d.bloom,false);
+ }
+});
+
+test('generated USING references keep covering ownership separate from build safety',()=>{
+ for(const encoding of ['utf-8','utf-16le','utf-16be'])for(const join of ['INNER','LEFT','RIGHT','FULL']){
+  const s=schema(encoding,true),expression=resolve('SELECT 1',s).result[0].expression;
+  const columns=Object.freeze(Array.from({length:66},(_,i)=>Object.freeze({...col(`c${i}`,'INTEGER'),...(i===2?{generatedExpr:expression,generatedStorage:'stored'}:{})})));
+  s.t.columns=columns;s.t.primaryKey=Object.freeze([columns[65]]);s.t.indexes=[];
+  const plan=resolve(`SELECT c2 FROM t o ${join} JOIN t u USING(c1,c2) WHERE abs(c2)>0`,s);
+  const clause=analyzeWhere(plan,{includeRightTerms:true}).clause;
+  const use=plan.columnUses.find(use=>use.expression===plan.result[0].expression.reduction);
+  assert.ok(use);
+  const owners=(use.mergedSources??[use]).map(ref=>plan.sources.indexOf(ref.source));
+  assert.deepEqual(owners,join==='FULL'?[0,1]:join==='RIGHT'?[1]:[0]);
+  const residual=clause.terms.find(term=>!term.virtual&&term.origin.kind==='where');
+  assert.ok(residual,JSON.stringify({join,terms:clause.terms.map(t=>[t.origin,t.virtual])}));
+  // FULL's coalesce is not table-constant; RIGHT's drain-side restrictions
+  // and LEFT nullable-side restrictions are independent of covering bits.
+  assert.equal(wherePlanning.automaticIndexBuildPredicate(residual,plan,0),join==='INNER'||join==='LEFT');
+  assert.equal(wherePlanning.automaticIndexBuildPredicate(residual,plan,1),join==='RIGHT');
+ }
+});
+
+test('automatic rowid aliases use one identity tail not a duplicate IPK payload',()=>{
+ for(const encoding of ['utf-8','utf-16le','utf-16be'])for(const name of ['id','rowid','_rowid_','oid'])for(const explicit of [false,true]){
+  const s=schema(encoding);s.t.indexes=[];
+  const plan=resolve(`SELECT u.${name} FROM t o CROSS JOIN t u ON u.b=o.b`,s);
+  const clause=analyzeWhere(plan).clause,source=plan.sources[1];
+  assert.equal(plan.columnUses.find(use=>use.expression===plan.result[0].expression.reduction).columnIndex,-1);
+  const context={enabled:true,orOptimization:false,rightJoinDrain:false,orSubclause:false,correlated:false,recursive:false,ephemeral:false,costMultiplier:0n,sourcePrereq:0n};
+  const candidate=wherePlanning.automaticIndexCandidates(source,1,clause,context)[0];
+  const d=wherePlanning.automaticIndexDescriptor(candidate,clause,0n,new Set(explicit?[s.id]:[]),encoding,plan);
+  assert.deepEqual(d.fields,[s.b,null]);assert.equal(d.keyInfo.totalFieldCount,2);
+ }
+});
+
+test('automatic generated ALLBITS retains IPK payload independently of rowid tail',()=>{
+ for(const encoding of ['utf-8','utf-16le','utf-16be'])for(const storage of ['stored','virtual'])for(const width of [4,66])for(const generated of [false,true]){
+  const s=schema(encoding),expression=resolve('SELECT 1',s).result[0].expression;
+  const columns=Object.freeze(Array.from({length:width},(_,i)=>Object.freeze({...col(`c${i}`,'INTEGER'),...(i===2?{generatedExpr:expression,generatedStorage:storage}:{}),...(i===0?{primaryKeyPosition:1}:{})})));
+  s.t.columns=columns;s.t.primaryKey=Object.freeze([columns[0]]);s.t.integerPrimaryKey=columns[0];s.t.indexes=[];
+  const plan=resolve(`SELECT u.c0 FROM t o CROSS JOIN t u ON u.c1=o.c1${generated?' WHERE abs(u.c2)>0':''}`,s);
+  const clause=analyzeWhere(plan).clause,source=plan.sources[1];
+  const context={enabled:true,orOptimization:false,rightJoinDrain:false,orSubclause:false,correlated:false,recursive:false,ephemeral:false,costMultiplier:0n,sourcePrereq:0n};
+  const candidate=wherePlanning.automaticIndexCandidates(source,1,clause,context)[0];
+  const d=wherePlanning.automaticIndexDescriptor(candidate,clause,0n,new Set([columns[0]]),encoding,plan);
+  assert.deepEqual(d.fields,generated?[columns[1],...columns.filter((_,i)=>i!==1),null]:[columns[1],null]);
+  assert.equal(d.keyInfo.totalFieldCount,generated?width+1:2);
+ }
+});
+
+test('automatic rowid equality cannot drive keys even beside ordinary equality or hints',()=>{
+ for(const encoding of ['utf-8','utf-16le','utf-16be'])for(const name of ['id','rowid','_rowid_','oid'])for(const reverse of [false,true])for(const hint of ['', ' NOT INDEXED',' INDEXED BY i_ab']){
+  const s=schema(encoding);
+  const eq=reverse?`o.id=u.${name}`:`u.${name}=o.id`;
+  const context={enabled:true,orOptimization:false,rightJoinDrain:false,orSubclause:false,correlated:false,recursive:false,ephemeral:false,costMultiplier:0n,sourcePrereq:0n};
+  for(const ordinary of [false,true]){
+   const plan=resolve(`SELECT u.${name} FROM t o CROSS JOIN t u${hint} ON ${eq}${ordinary?' AND u.b=o.b':''}`,s);
+   const clause=analyzeWhere(plan).clause,source=plan.sources[1];
+   const candidates=wherePlanning.automaticIndexCandidates(source,1,clause,context);
+   assert.equal(candidates.length,hint||!ordinary?0:1);
+   if(candidates.length){
+    assert.equal(candidates[0].seed.left.columnIndex,2);
+    const d=wherePlanning.automaticIndexDescriptor(candidates[0],clause,0n,new Set([s.id]),encoding,plan);
+    assert.deepEqual(d.keys.map(key=>key.columnIndex),[2]);assert.deepEqual(d.fields,[s.b,null]);
+   }
+  }
+ }
+});
+
+test('generated IPK descriptor composes with packed prefix edges and identity reads',async()=>{
+ const control={async checkpoint(){}};
+ for(const encoding of ['utf-8','utf-16le','utf-16be'])for(const storage of ['stored','virtual']){
+  const s=schema(encoding),expression=resolve('SELECT 1',s).result[0].expression;
+  const columns=Object.freeze(Array.from({length:4},(_,i)=>col(`c${i}`,'INTEGER',i===2?{generatedExpr:expression,generatedStorage:storage}:i===0?{primaryKeyPosition:1}:{})));
+  s.t.columns=columns;s.t.primaryKey=Object.freeze([columns[0]]);s.t.integerPrimaryKey=columns[0];s.t.indexes=[];
+  const plan=resolve('SELECT u.c0 FROM t o CROSS JOIN t u ON u.c1=o.c1 WHERE abs(u.c2)>0',s),clause=analyzeWhere(plan).clause;
+  const context={enabled:true,orOptimization:false,rightJoinDrain:false,orSubclause:false,correlated:false,recursive:false,ephemeral:false,costMultiplier:0n,sourcePrereq:0n};
+  const candidate=wherePlanning.automaticIndexCandidates(plan.sources[1],1,clause,context)[0];
+  const d=wherePlanning.automaticIndexDescriptor(candidate,clause,0n,new Set([columns[0]]),encoding,plan);
+  assert.deepEqual(d.fields,[columns[1],columns[0],columns[2],columns[3],null]);
+  for(let reset=0;reset<2;reset++){
+   const limits={maxEntries:200,maxKeyBytes:10000,maxBytes:1000000},budget=new PrivateStateByteBudget(limits.maxBytes);
+   const arena=await PrivateBlobkeyPages.open(budget,control,()=>{},limits),vm=new PrivateKeyVmCursor(arena,new PrivateBlobkeyCursor(arena,d.keyInfo,limits),d.keyInfo);
+   const key=new Mem(),out=new Mem();key.setInt64(2n);
+   try{
+    // Record serial-type1 in each field; IPK payload and identity tail agree.
+    // Three groups make GT/LT exercise neighbors rather than just EOF.
+    for(let id=2;id<122;id++){const prefix=id<12?1:id<112?2:3;await vm.insert(Uint8Array.from([6,1,1,1,1,1,prefix,id,1,7,id]),control);}
+    for(const [op,id] of [['SeekGE',12],['SeekGT',112],['SeekLE',111],['SeekLT',11]]){
+     assert.equal(await vm.seekBound([key],op,control),true);
+     for(const field of [1,4]){await vm.column(field,out,control);assert.equal(out.integerValue(),BigInt(id));}
+    }
+    assert.equal(await vm.seekBound([key],'SeekGE',control),true);
+    for(let id=12;id<112;id++){
+     assert.equal(await vm.boundJump([key],'IdxGT',control),false);
+     for(const field of [1,4]){await vm.column(field,out,control);assert.equal(out.integerValue(),BigInt(id));}
+     assert.equal(await vm.next(control),true);
+    }
+    assert.equal(await vm.boundJump([key],'IdxGT',control),true);
+   }finally{key.release();out.release();vm.close();arena.close();}
+   assert.equal(budget.usedBytes,0);
+  }
+ }
+});
+
+test('automatic TEXT descriptor composes encoding collation and packed identity order',async()=>{
+ const control={async checkpoint(){}};
+ for(const encoding of ['utf-8','utf-16le','utf-16be'])for(const collation of ['NOCASE','RTRIM']){
+  const s=schema(encoding);s.t.indexes=[];
+  const plan=resolve(`SELECT u.id FROM t o CROSS JOIN t u ON u.a COLLATE ${collation}=o.a`,s),clause=analyzeWhere(plan).clause;
+  const context={enabled:true,orOptimization:false,rightJoinDrain:false,orSubclause:false,correlated:false,recursive:false,ephemeral:false,costMultiplier:0n,sourcePrereq:0n};
+  const candidate=wherePlanning.automaticIndexCandidates(plan.sources[1],1,clause,context)[0];
+  const d=wherePlanning.automaticIndexDescriptor(candidate,clause,0n,new Set([s.id]),encoding,plan);
+  assert.deepEqual(d.fields,[s.a,null]);assert.equal(d.bloom,false,'all TEXT keys have no native filter');
+  const values=collation==='NOCASE'?['é','É','é','Ω','ω','é']:['é','é ','é  ','É','Ω','é\t'];
+  for(let reset=0;reset<2;reset++){
+   const limits={maxEntries:100,maxKeyBytes:10000,maxBytes:1000000},budget=new PrivateStateByteBudget(limits.maxBytes);
+   const arena=await PrivateBlobkeyPages.open(budget,control,()=>{},limits),vm=new PrivateKeyVmCursor(arena,new PrivateBlobkeyCursor(arena,d.keyInfo,limits),d.keyInfo);
+   const probe=memFromPublic('é',encoding),out=new Mem();
+   try{
+    for(let i=values.length-1;i>=0;i--){const text=memFromPublic(values[i],encoding),id=memFromPublic(BigInt(i+1),encoding);try{await vm.insert(packRecord([text,id],encoding),control);}finally{text.release();id.release();}}
+    const expected=collation==='NOCASE'?[1n,3n,6n]:[1n,2n,3n];
+    assert.equal(await vm.seekBound([probe],'SeekGE',control),true);
+    for(const id of expected){assert.equal(await vm.boundJump([probe],'IdxGT',control),false);await vm.column(1,out,control);assert.equal(out.integerValue(),id);assert.equal(await vm.next(control),true);}
+    assert.equal(await vm.boundJump([probe],'IdxGT',control),true);
+    assert.equal(await vm.seekBound([probe],'SeekLE',control),true);await vm.column(1,out,control);assert.equal(out.integerValue(),expected.at(-1));
+   }finally{probe.release();out.release();vm.close();arena.close();}
+   assert.equal(budget.usedBytes,0);
+  }
+ }
+});
+
+test('mixed automatic descriptor composes live affinity Bloom and authoritative packed seek',async()=>{
+ const control={async checkpoint(){}};
+ for(const encoding of ['utf-8','utf-16le','utf-16be']){
+  const s=schema(encoding);s.t.indexes=[];
+  const plan=resolve('SELECT u.id FROM t o CROSS JOIN t u ON u.a COLLATE NOCASE=o.a AND u.b=o.b',s),clause=analyzeWhere(plan).clause;
+  const context={enabled:true,orOptimization:false,rightJoinDrain:false,orSubclause:false,correlated:false,recursive:false,ephemeral:false,costMultiplier:0n,sourcePrereq:0n};
+  const candidate=wherePlanning.automaticIndexCandidates(plan.sources[1],1,clause,context)[0];
+  const d=wherePlanning.automaticIndexDescriptor(candidate,clause,0n,new Set([s.id]),encoding,plan);
+  assert.equal(d.bloom,true);assert.deepEqual(d.fields,[s.a,s.b,null]);
+  const limits={maxEntries:100,maxKeyBytes:10000,maxBytes:1000000},budget=new PrivateStateByteBudget(limits.maxBytes);
+  const arena=await PrivateBlobkeyPages.open(budget,control,()=>{},limits),vm=new PrivateKeyVmCursor(arena,new PrivateBlobkeyCursor(arena,d.keyInfo,limits),d.keyInfo),filter=await PrivateBloomFilter.open(budget,10000,control);
+  try{
+   for(const [id,a,b] of [[1n,'é',1n],[2n,'é',1.5],[3n,'É',1n],[4n,'é',null]]){
+    const fields=[a,b,id].map(v=>memFromPublic(v,encoding));
+    try{d.keys.forEach((key,i)=>fields[i].applyAffinity(key.affinity,encoding));filter.add(fields.slice(0,2));await vm.insert(packRecord(fields,encoding),control);}finally{fields.forEach(v=>v.release());}
+   }
+   for(const [a,b,expected] of [['é','01',1n],['é','1.5',2n],['É','1',3n],['missing','1',null],['é','9',null]]){
+    const probe=[a,b].map(v=>memFromPublic(v,encoding)),out=new Mem();
+    try{
+     if(b==='01')assert.equal(filter.absent(probe),true,'unaffinitized text must not be used for numeric Filter probe');
+     d.keys.forEach((key,i)=>probe[i].applyAffinity(key.affinity,encoding));
+     const absent=filter.absent(probe);if(expected!==null)assert.equal(absent,false);
+     if(a==='missing')assert.equal(absent,false,'TEXT hash collision requires authoritative seek');
+     let actual=null;
+     if(!absent&&await vm.seekBound(probe,'SeekGE',control)&&!await vm.boundJump(probe,'IdxGT',control)){await vm.column(2,out,control);actual=out.integerValue();}
+     assert.equal(actual,expected);
+    }finally{probe.forEach(v=>v.release());out.release();}
+   }
+  }finally{filter.close();vm.close();arena.close();}
+  assert.equal(budget.usedBytes,0);
+ }
+});
+
+test('mixed descriptor build failures after FilterAdd preserve first error refund and independent survivor',async t=>{
+ const control={async checkpoint(){}};
+ for(const encoding of ['utf-8','utf-16le','utf-16be']){
+  const s=schema(encoding);s.t.indexes=[];
+  const plan=resolve('SELECT u.id FROM t o CROSS JOIN t u ON u.a COLLATE NOCASE=o.a AND u.b=o.b',s),clause=analyzeWhere(plan).clause;
+  const context={enabled:true,orOptimization:false,rightJoinDrain:false,orSubclause:false,correlated:false,recursive:false,ephemeral:false,costMultiplier:0n,sourcePrereq:0n};
+  const candidate=wherePlanning.automaticIndexCandidates(plan.sources[1],1,clause,context)[0];
+  const d=wherePlanning.automaticIndexDescriptor(candidate,clause,0n,new Set([s.id]),encoding,plan);
+  assert.equal(d.bloom,true);
+  const limits={maxEntries:100,maxKeyBytes:10000,maxBytes:1000000},budget=new PrivateStateByteBudget(limits.maxBytes);
+  async function owner(){const arena=await PrivateBlobkeyPages.open(budget,control,()=>{},limits);return {arena,vm:new PrivateKeyVmCursor(arena,new PrivateBlobkeyCursor(arena,d.keyInfo,limits),d.keyInfo),filter:await PrivateBloomFilter.open(budget,10000,control)};}
+  const survivor=await owner(),fields=['é',1.5,7n].map(v=>memFromPublic(v,encoding)),out=new Mem();
+  d.keys.forEach((key,i)=>fields[i].applyAffinity(key.affinity,encoding));
+  const packed=packRecord(fields,encoding),probe=fields.slice(0,2);
+  try{
+   survivor.filter.add(probe);await survivor.vm.insert(packed,control);
+   // Warm retained positioning metadata before measuring failing-owner refunds.
+   assert.equal(await survivor.vm.seekBound(probe,'SeekGE',control),true);
+   await survivor.vm.column(2,out,control);assert.equal(out.integerValue(),7n);
+   async function run(failAt){
+    // Survivor probes below may retain their own additional page/path leases.
+    // Compare around this owner's lifetime, not across survivor operations.
+    const baseline=budget.usedBytes;
+    const failed=await owner();let calls=0;const primary=new Error(`packed build checkpoint ${failAt}`);
+    const interrupted={checkpoint(){if(++calls===failAt)throw primary}};
+    try{
+     // where.c constructs the packed record, publishes FilterAdd, then IdxInsert.
+     // A positive bit here survives a failed insert until execution disposal;
+     // it is never a successful build or permission to resume that mutation.
+     failed.filter.add(probe);assert.equal(failed.filter.absent(probe),false);
+     if(failAt){await assert.rejects(failed.vm.insert(packed,interrupted),error=>error===primary);assert.equal(failed.vm.cacheStale,true);}
+     else await failed.vm.insert(packed,interrupted);
+    }finally{failed.filter.close();failed.vm.close();failed.arena.close();}
+    assert.equal(budget.usedBytes,baseline);
+    assert.equal(survivor.filter.absent(probe),false);
+    assert.equal(await survivor.vm.seekBound(probe,'SeekGE',control),true);
+    assert.equal(await survivor.vm.boundJump(probe,'IdxGT',control),false);
+    await survivor.vm.column(2,out,control);assert.equal(out.integerValue(),7n);
+    return calls;
+   }
+   const checkpoints=await run(0);assert.ok(checkpoints>0);t.diagnostic(`${encoding}: ${checkpoints} insertion checkpoints after FilterAdd`);
+   for(let failAt=1;failAt<=checkpoints;failAt++)await run(failAt);
+  }finally{fields.forEach(v=>v.release());out.release();survivor.filter.close();survivor.vm.close();survivor.arena.close();}
+  assert.equal(budget.usedBytes,0);
+ }
+});
+
+test('descriptor MakeRecord covering payload admission fails before FilterAdd and cursor publication',async()=>{
+ for(const encoding of ['utf-8','utf-16le','utf-16be']){
+  const s=schema(encoding);s.t.indexes=[];
+  const plan=resolve('SELECT u.blob FROM t o CROSS JOIN t u ON u.a COLLATE NOCASE=o.a AND u.b=o.b',s),clause=analyzeWhere(plan).clause;
+  const context={enabled:true,orOptimization:false,rightJoinDrain:false,orSubclause:false,correlated:false,recursive:false,ephemeral:false,costMultiplier:0n,sourcePrereq:0n};
+  const candidate=wherePlanning.automaticIndexCandidates(plan.sources[1],1,clause,context)[0];
+  const d=wherePlanning.automaticIndexDescriptor(candidate,clause,0n,new Set([s.blob]),encoding,plan);
+  assert.deepEqual(d.fields,[s.a,s.b,s.blob,null]);assert.equal(d.bloom,true);
+  const ops=[
+   {code:'FilterInit',p1:8,bytes:10000},{code:'String8',p1:new TextEncoder().encode('é'),p2:1},{code:'Integer',p1:1n,p2:2},
+   {code:'Blob',p1:new Uint8Array(6000),p2:3},{code:'Integer',p1:7n,p2:4},
+   {code:'Integer',p1:0n,p2:7},{code:'Filter',p1:8,p2:8,p3:1,p4:2},{code:'Halt'},
+   {code:'ResultRow',p1:7,p2:1},
+   {code:'MakeRecord',p1:1,p2:4,p3:5},
+   // Native source loads typed fields; VM still admits any UTF encoding scratch.
+   {code:'Integer',p1:1n,p2:7},{code:'ResultRow',p1:7,p2:1},
+   {code:'FilterAdd',p1:8,p3:1,p4:2},{code:'OpenEphemeral',p1:0,keyInfo:d.keyInfo},
+   {code:'IdxInsert',p1:0,p2:5},{code:'Halt'}];
+  function owner(maxBytes){return new VdbeStatement({encoding,registers:9,parameters:[],columns:[{name:'phase'}],maxWorkUnits:100000,maxResultBytes:10000,privateStateLimits:{maxEntries:10,maxKeyBytes:10000,maxBytes},ops},()=>{},()=>()=>{},()=>{});}
+  // 10128 bytes are occupied by FilterInit. Reject a packed payload before
+  // publication, rather than relying on a later Btree capacity failure.
+  // Preserve the original cap as an early input-admission negative: it
+  // cannot reach MakeRecord because FilterInit already owns all 10128 units.
+  const original=owner(10128);
+  try{
+   let primary;await assert.rejects(original.step(),e=>{primary=e;return e.kind==='limit'});
+   await assert.rejects(original.step(),e=>e===primary);
+   assert.throws(()=>original.reset(),e=>e===primary);
+  }finally{original.finalize();}
+  // Native MakeRecord retains live input registers. String8('é') already
+  // owns two database-encoded bytes; Blob owns6000. No MakeRecord conversion
+  // scratch is needed for this producer (vdbe.c String8 converts before use).
+  const failed=owner(10128+6002),survivor=owner(1000000);
+  try{
+   assert.equal(await survivor.step(),'row');assert.equal(survivor.column(0),0n);
+   for(let run=0;run<2;run++){
+    assert.equal(await failed.step(),'row');assert.equal(failed.column(0),0n);
+    let primary;await assert.rejects(failed.step(),error=>{primary=error;return error.kind==='limit'});
+    const rejected=failed.privateAccounting();
+    assert.ok(rejected.executedOps.includes('MakeRecord'));
+    assert.ok(!rejected.executedOps.includes('FilterAdd'));
+    assert.ok(!rejected.executedOps.includes('OpenEphemeral'));
+    assert.equal(rejected.ownedBytes,0);assert.equal(rejected.chargedBytes,rejected.refundedBytes);
+    await assert.rejects(failed.step(),error=>error===primary);
+    assert.throws(()=>failed.reset(),error=>error===primary);
+   }
+   assert.equal(await survivor.step(),'row');assert.equal(survivor.column(0),1n);
+   assert.equal(await survivor.step(),'done');
+  }finally{failed.finalize();survivor.finalize();}
+ }
+});
+
+test('descriptor MakeRecord exact admission separates conversion scratch and retained bytes',async t=>{
+ for(const encoding of ['utf-8','utf-16le','utf-16be']){
+  const s=schema(encoding);s.t.indexes=[];
+  const plan=resolve('SELECT u.blob FROM t o CROSS JOIN t u ON u.a COLLATE NOCASE=o.a AND u.b=o.b',s),clause=analyzeWhere(plan).clause;
+  const context={enabled:true,orOptimization:false,rightJoinDrain:false,orSubclause:false,correlated:false,recursive:false,ephemeral:false,costMultiplier:0n,sourcePrereq:0n};
+  const candidate=wherePlanning.automaticIndexCandidates(plan.sources[1],1,clause,context)[0];
+  const d=wherePlanning.automaticIndexDescriptor(candidate,clause,0n,new Set([s.blob]),encoding,plan);
+  assert.deepEqual(d.fields,[s.a,s.b,s.blob,null]);
+  const fields=['é',1n,new Uint8Array(6000),7n].map(v=>memFromPublic(v,encoding));
+  let scratch,charge;
+  try{
+   scratch=fields.reduce((n,v)=>n+v.recordConversionBytes(undefined,encoding),0);
+   fields[0].changeEncoding(encoding);charge=recordSize(fields)+64;
+   // Four serial types, one is a 2-byte varint; header6, é2, 1 is
+   // zero payload, BLOB6000, rowid7 is one byte =>6009 bytes.
+   assert.equal(charge,6073);assert.equal(packRecord(fields,encoding).length,6009);
+   assert.equal(scratch,0,'String8 has already converted the live input to database encoding');
+  }finally{fields.forEach(v=>v.release());}
+  // Preserve both pre-register-accounting threshold formulas as negatives.
+  for(const oldCap of [10128+scratch+charge,10128+charge*2]){
+   const vm=new VdbeStatement({encoding,registers:9,parameters:[],columns:[],maxWorkUnits:100000,maxResultBytes:10000,privateStateLimits:{maxEntries:10,maxKeyBytes:10000,maxBytes:oldCap},ops:[
+    {code:'FilterInit',p1:8,bytes:10000},{code:'String8',p1:new TextEncoder().encode('é'),p2:1},
+    {code:'Blob',p1:new Uint8Array(6000),p2:3},{code:'Integer',p1:1n,p2:2},{code:'Integer',p1:7n,p2:4},
+    {code:'MakeRecord',p1:1,p2:4,p3:5},{code:'MakeRecord',p1:1,p2:4,p3:5},{code:'Halt'}]},()=>{},()=>()=>{},()=>{});
+   try{let primary;await assert.rejects(vm.step(),e=>{primary=e;return e.kind==='limit'});assert.throws(()=>vm.reset(),e=>e===primary);}finally{vm.finalize();}
+  }
+  // Same-output replacement allocates a new immutable byte array; unlike
+  // native reusable Mem.zMalloc, old/new packed owners coexist until publish.
+  // String8 and Blob retain6002 input bytes alongside both packed outputs.
+  const inputBytes=6002;
+  const replacementThreshold=10128+inputBytes+charge*2;
+  for(const delta of [-1,0]){
+   const ops=[{code:'FilterInit',p1:8,bytes:10000},{code:'String8',p1:new TextEncoder().encode('é'),p2:1},
+    {code:'Integer',p1:1n,p2:2},{code:'Blob',p1:new Uint8Array(6000),p2:3},{code:'Integer',p1:7n,p2:4},
+    {code:'MakeRecord',p1:1,p2:4,p3:5},{code:'ResultRow',p1:4,p2:1},
+    {code:'Integer',p1:9n,p2:4},{code:'MakeRecord',p1:1,p2:4,p3:5},
+    // Retired record charge must be reusable while replacement stays live.
+    {code:'FilterInit',p1:8,bytes:10000+charge},{code:'ResultRow',p1:4,p2:1},{code:'Halt'}];
+   const vm=new VdbeStatement({encoding,registers:9,parameters:[],columns:[{name:'identity'}],maxWorkUnits:100000,maxResultBytes:10000,privateStateLimits:{maxEntries:10,maxKeyBytes:10000,maxBytes:replacementThreshold+delta},ops},()=>{},()=>()=>{},()=>{});
+   try{for(let run=0;run<2;run++){
+    assert.equal(await vm.step(),'row');assert.equal(vm.column(0),7n);
+    const first=vm.privateAccounting();
+    assert.equal(first.memBytes,inputBytes);assert.equal(first.recordBytes,charge);
+    assert.equal(first.scratchBytes,0);assert.equal(first.ownedBytes,10128+inputBytes+charge);
+    if(delta<0){let primary;await assert.rejects(vm.step(),e=>{primary=e;return e.kind==='limit'});await assert.rejects(vm.step(),e=>e===primary);assert.throws(()=>vm.reset(),e=>e===primary);}
+    else{assert.equal(await vm.step(),'row');assert.equal(vm.column(0),9n);
+     const replaced=vm.privateAccounting();assert.equal(replaced.recordBytes,charge);
+     assert.equal(replaced.recordHighwaterBytes,charge*2);assert.equal(replaced.memBytes,inputBytes);
+     assert.equal(await vm.step(),'done');if(!run)vm.reset();}
+    const ended=vm.privateAccounting();assert.equal(ended.ownedBytes,0);
+    assert.equal(ended.chargedBytes,ended.refundedBytes);
+   }}finally{vm.finalize();}
+  }
+  t.diagnostic(`${encoding}: same-output replacement threshold ${replacementThreshold}`);
+   // Exercise actual conversion scratch independently of String8's no-op
+   // packing: numeric affinity scans nonnumeric TEXT then retains it.
+   const text=memFromPublic('é',encoding);
+   let numericScratch;try{numericScratch=text.recordConversionBytes('numeric',encoding);}finally{text.release();}
+   assert.equal(numericScratch,72);
+   const threshold=10128+inputBytes+numericScratch+charge;t.diagnostic(`${encoding}: threshold ${threshold}, scratch ${numericScratch}, retained ${charge}`);
+  for(const delta of [-1,0]){
+   const ops=[{code:'FilterInit',p1:8,bytes:10000},{code:'String8',p1:new TextEncoder().encode('é'),p2:1},
+    {code:'Integer',p1:1n,p2:2},{code:'Blob',p1:new Uint8Array(6000),p2:3},{code:'Integer',p1:7n,p2:4},
+    {code:'MakeRecord',p1:1,p2:4,p3:5,p4Affinity:['numeric']},
+    // Spend released scan scratch on replacement filter while record stays live.
+    {code:'FilterInit',p1:8,bytes:10000+numericScratch},{code:'FilterAdd',p1:8,p3:1,p4:2},
+    {code:'Integer',p1:0n,p2:7},{code:'Filter',p1:8,p2:12,p3:1,p4:2},
+    {code:'ResultRow',p1:7,p2:1},{code:'Halt'},
+    {code:'Integer',p1:1n,p2:7},{code:'ResultRow',p1:7,p2:1},{code:'Halt'}];
+   const vm=new VdbeStatement({encoding,registers:9,parameters:[],columns:[{name:'absent'}],maxWorkUnits:100000,maxResultBytes:10000,privateStateLimits:{maxEntries:10,maxKeyBytes:10000,maxBytes:threshold+delta},ops},()=>{},()=>()=>{},()=>{});
+   try{for(let run=0;run<2;run++){
+    if(delta<0){let primary;await assert.rejects(vm.step(),e=>{primary=e;return e.kind==='limit'});assert.throws(()=>vm.reset(),e=>e===primary);}
+    else{assert.equal(await vm.step(),'row');assert.equal(vm.column(0),0n);
+     const packed=vm.privateAccounting();assert.equal(packed.recordBytes,charge);
+     assert.equal(packed.scratchBytes,0);assert.equal(packed.scratchHighwaterBytes,numericScratch);
+     assert.equal(packed.memBytes,inputBytes);
+     assert.equal(await vm.step(),'done');if(!run)vm.reset();}
+    const ended=vm.privateAccounting();assert.equal(ended.ownedBytes,0);assert.equal(ended.chargedBytes,ended.refundedBytes);
+   }}finally{vm.finalize();}
+  }
+ }
+});
+
+test('descriptor packed replacement publication reaches inserted identity and covering bytes',async()=>{
+ for(const encoding of ['utf-8','utf-16le','utf-16be']){
+  const s=schema(encoding);s.t.indexes=[];
+  const plan=resolve('SELECT u.blob FROM t o CROSS JOIN t u ON u.a COLLATE NOCASE=o.a AND u.b=o.b',s),clause=analyzeWhere(plan).clause;
+  const context={enabled:true,orOptimization:false,rightJoinDrain:false,orSubclause:false,correlated:false,recursive:false,ephemeral:false,costMultiplier:0n,sourcePrereq:0n};
+  const candidate=wherePlanning.automaticIndexCandidates(plan.sources[1],1,clause,context)[0];
+  const d=wherePlanning.automaticIndexDescriptor(candidate,clause,0n,new Set([s.blob]),encoding,plan);
+  assert.deepEqual(d.fields,[s.a,s.b,s.blob,null]);
+  const payload=new Uint8Array(6100);for(let i=0;i<payload.length;i++)payload[i]=(i*37+11)&255;
+  const ops=[{code:'OpenEphemeral',p1:0,keyInfo:d.keyInfo},
+   {code:'String8',p1:new TextEncoder().encode('old'),p2:1},{code:'Integer',p1:1n,p2:2},{code:'Blob',p1:new Uint8Array(6000),p2:3},{code:'Integer',p1:7n,p2:4},
+   {code:'MakeRecord',p1:1,p2:4,p3:5},
+   {code:'String8',p1:new TextEncoder().encode('éΩ'),p2:1},{code:'Integer',p1:2n,p2:2},{code:'Blob',p1:payload,p2:3},{code:'Integer',p1:9n,p2:4},
+   {code:'MakeRecord',p1:1,p2:4,p3:5},
+   {code:'String8',p1:new TextEncoder().encode('later'),p2:1},{code:'Integer',p1:99n,p2:2},{code:'Blob',p1:new Uint8Array(1),p2:3},{code:'Integer',p1:11n,p2:4},
+   {code:'IdxInsert',p1:0,p2:5,consumeRecord:true},
+   {code:'Rewind',p1:0,p2:23},
+   {code:'Column',p1:0,p2:6,p3:0},{code:'Column',p1:1,p2:7,p3:0},{code:'Column',p1:2,p2:8,p3:0},{code:'Column',p1:3,p2:9,p3:0},
+   {code:'ResultRow',p1:6,p2:4},{code:'Halt'}];
+  const vm=new VdbeStatement({encoding,registers:10,parameters:[],columns:['a','b','blob','rowid'].map(name=>({name})),maxWorkUnits:100000,maxResultBytes:100000,privateStateLimits:{maxEntries:10,maxKeyBytes:10000,maxBytes:1000000},ops},()=>{},()=>()=>{},()=>{});
+  try{for(let run=0;run<2;run++){
+   assert.equal(await vm.step(),'row');assert.equal(vm.column(0),'éΩ');assert.equal(vm.column(1),2n);assert.deepEqual(vm.column(2),payload);assert.equal(vm.column(3),9n);
+   assert.equal(await vm.step(),'done');if(!run)vm.reset();
+  }}finally{vm.finalize();}
+ }
+});
+
+test('packed VM Rewind empty and cleared owners branch before Column',async()=>{
+ const s=schema('utf-8');s.t.indexes=[];
+ const plan=resolve('SELECT u.blob FROM t o CROSS JOIN t u ON u.a=o.a',s),clause=analyzeWhere(plan).clause;
+ const context={enabled:true,orOptimization:false,rightJoinDrain:false,orSubclause:false,correlated:false,recursive:false,ephemeral:false,costMultiplier:0n,sourcePrereq:0n};
+ const c=wherePlanning.automaticIndexCandidates(plan.sources[1],1,clause,context)[0];
+ const d=wherePlanning.automaticIndexDescriptor(c,clause,0n,new Set([s.blob]),'utf-8',plan);
+ const ops=[{code:'OpenEphemeral',p1:0,keyInfo:d.keyInfo},{code:'Rewind',p1:0,p2:3},{code:'Halt'},
+  {code:'Column',p1:0,p2:1,p3:0},{code:'ResultRow',p1:1,p2:1},{code:'ClearEphemeral',p1:0},
+  {code:'Rewind',p1:0,p2:8},{code:'Halt'},{code:'Column',p1:0,p2:1,p3:0},{code:'ResultRow',p1:1,p2:1},{code:'Halt'}];
+ const vm=new VdbeStatement({encoding:'utf-8',registers:2,parameters:[],columns:[{name:'empty'}],maxWorkUnits:100000,maxResultBytes:1000,privateStateLimits:{maxEntries:10,maxKeyBytes:10000,maxBytes:100000},ops},()=>{},()=>()=>{},()=>{});
+ try{for(let run=0;run<2;run++){for(let row=0;row<2;row++){assert.equal(await vm.step(),'row');assert.equal(vm.column(0),null);}assert.equal(await vm.step(),'done');if(!run)vm.reset();}}finally{vm.finalize();}
+});
+
+test('ripe term scheduling retains correlation separately from cursor coverage',()=>{
+ for(const encoding of ['utf-8','utf-16le','utf-16be']){
+  const s=schema(encoding);
+  const plan=resolve('SELECT o.id,u.id FROM t o CROSS JOIN t u WHERE (SELECT x.a FROM t x WHERE x.id=o.id)=1 AND o.a IS NOT NULL AND o.blob IS NOT NULL',s);
+  const terms=analyzeWhere(plan).clause.terms.filter(term=>!term.virtual);
+  assert.deepEqual(terms.map(term=>term.variableSelect),[true,false,false]);
+  assert.deepEqual(terms.map(term=>wherePlanning.termCoveredByIndex(plan,term.expression.reduction,plan.sources[0],s.i.physical)),[true,true,false]);
+  const uncorrelated=resolve('SELECT o.id,u.id FROM t o CROSS JOIN t u WHERE (SELECT x.a FROM t x WHERE x.id=1)=1',s);
+  assert.equal(analyzeWhere(uncorrelated).clause.terms[0].variableSelect,false);
+  const alias=resolve('SELECT (SELECT x.a FROM t x WHERE x.id=o.id) AS v FROM t o CROSS JOIN t u WHERE v=1',s);
+  assert.equal(analyzeWhere(alias).clause.terms[0].variableSelect,true);
+  const rowid=resolve('SELECT o.id,u.id FROM t o CROSS JOIN t u WHERE o.id>0',s);
+  assert.equal(wherePlanning.termCoveredByIndex(rowid,analyzeWhere(rowid).clause.terms[0].expression.reduction,rowid.sources[0],s.i.physical),true);
+ }
+});
 const resolve=(sql,s)=>expandAndResolveSelect(parseSql(sql).statement,s);
+test('nested compound substitution visits every resolved arm without capturing local aliases',()=>{
+ for(const encoding of ['utf-8','utf-16le','utf-16be']){
+  const s=schema(encoding);
+  const transient={...s.t,name:'o',tableName:'o',rootPage:0,indexes:[],columns:[col('k','INTEGER')]};
+  const source=parseSql(`SELECT o.k,u.id FROM (SELECT id AS k FROM t) AS o CROSS JOIN t AS u
+   WHERE u.id IN (SELECT o.k WHERE o.k>0 UNION ALL SELECT o.k WHERE o.k<10 UNION ALL SELECT o.id FROM t AS o WHERE o.id>0)` ).statement;
+  const plan=expandAndResolveSelect(source,s,null,0,new Map([[0,transient]]));
+  const mapped=spliceResolvedFirstSource(plan,resolve('SELECT id AS k FROM t',s));
+  const rebound=expandAndResolveSelect(mapped,s),child=rebound.nested[0];
+  assert.equal(child.compoundArms.length,3);
+  for(const arm of child.compoundArms.slice(0,2)){
+   assert.equal(arm.result[0].source,rebound.sources[0]);
+   assert.ok(arm.columnUses.length>=2);
+   assert.ok(arm.columnUses.every(use=>use.source===rebound.sources[0]&&use.selectDepth===1));
+  }
+  const shadow=child.compoundArms[2];
+  assert.equal(shadow.result[0].source,shadow.sources[0]);
+  assert.ok(shadow.columnUses.every(use=>use.source===shadow.sources[0]&&use.selectDepth===0));
+  assert.equal(child.source.arms[0].result[0].tokens[0].text,JSON.stringify(mapped.from.items[0].alias));  assert.equal(child.source.arms[1].result[0].tokens[0].text,JSON.stringify(mapped.from.items[0].alias));  assert.equal(child.source.arms[2].result[0].tokens[0].text,'o');
+ }
+});
+test('derived substitution preflight retains resolved identity across caller ON and nested scopes',()=>{
+ for(const encoding of ['utf-8','utf-16le','utf-16be']){
+  const s=schema(encoding);
+  // select.c sqlite3ExpandSubquery installs a transient Table before
+  // resolveSelectStep; substExpr later matches iTable/iColumn, not SQL names.
+  // Supply that same descriptor boundary without invoking the still-red
+  // multi-source flattening route or treating a derived alias as schema data.
+  const transient=Object.freeze({...s.t,name:'o',tableName:'o',rootPage:0,indexes:Object.freeze([]),columns:Object.freeze([col('k','INTEGER')])});
+  const sql=`SELECT o.k,u.id FROM (SELECT id AS k FROM t) AS o LEFT JOIN t AS u
+   ON (u.a,u.b) IN (SELECT x.a,x.b FROM t AS x WHERE x.id=o.k)
+   WHERE o.k IN (SELECT x.id FROM t AS x WHERE x.id=k)`;
+  const source=parseSql(sql).statement;
+  assert.ok(source.from.derived,'retain generated producer owner');
+  const plan=expandAndResolveSelect(source,s,null,0,new Map([[0,transient]]));
+  const owner=plan.sources[0];
+  const spliced=spliceResolvedFirstSource(plan,resolve('SELECT id AS k FROM t WHERE a IS NOT NULL',s));
+  assert.equal(spliced.from.derived,undefined);
+  assert.equal(spliced.from.items.length,2);
+  assert.equal(spliced.from.items[1].joinFromLeft.left,true);
+  assert.equal(spliced.result[0].alias,'k');
+  assert.throws(()=>spliceResolvedFirstSource(plan,resolve('SELECT DISTINCT id AS k FROM t',s)),/eligibility/);
+  assert.throws(()=>spliceResolvedFirstSource(plan,resolve('SELECT * FROM t',s)),/explicit/);
+  assert.ok(spliced.where.tokens.some(token=>token.text==='AND'));
+  const splicePlan=expandAndResolveSelect(spliced,s);
+  assert.equal(splicePlan.result[0].source,splicePlan.sources[0]);
+  for(const child of splicePlan.nested)assert.ok(child.columnUses.some(use=>use.source===splicePlan.sources[0]&&use.selectDepth===1));
+  const collisionSource=parseSql(sql.replace('t AS x','t AS __flatten_0').replaceAll('x.a','__flatten_0.a').replaceAll('x.b','__flatten_0.b').replace('x.id=o.k','__flatten_0.id=o.k')).statement;
+  const collisionPlan=expandAndResolveSelect(collisionSource,s,null,0,new Map([[0,transient]]));
+  const collisionSplice=spliceResolvedFirstSource(collisionPlan,resolve('SELECT id AS k FROM t',s));
+  assert.equal(collisionSplice.from.items[0].alias,'__flatten_1');
+  const collisionResolved=expandAndResolveSelect(collisionSplice,s);
+  assert.ok(collisionResolved.nested[0].columnUses.some(use=>use.source===collisionResolved.sources[0]));
+  assert.equal(owner.table,transient);
+  assert.equal(plan.result[0].source,owner);
+  assert.equal(plan.nested.length,2,'ON and WHERE have separate linked NameContexts');
+  for(const child of plan.nested){
+   const refs=child.columnUses.filter(use=>use.source===owner);
+   assert.ok(refs.length>0,'qualified ON and bare WHERE both resolve to actual transient owner');
+   assert.ok(refs.every(use=>use.columnIndex===0&&use.selectDepth===1));
+   assert.equal(child.correlated,true);
+  }
+  const replacements=parseSql('SELECT t.id FROM t').statement.result;
+  // Producer bare columns must keep their original owner after being moved
+  // below a child that has its own table with the same column name.
+  const producerPlan=resolve('SELECT id AS k FROM t WHERE a IS NOT NULL',s);
+  const qualifiedProducer=qualifyResolvedSource(producerPlan,producerPlan.sources[0],'fresh producer');
+  const moved=substituteResolvedColumns(plan,owner,qualifiedProducer.result);
+  const movedFrom=Object.freeze(Object.assign([...moved.from],{...moved.from,items:Object.freeze([{...producerPlan.source.from.items[0],alias:'fresh producer'},moved.from.items[1]])}));
+  // Expression substitution does not splice SrcItems. The old descriptor
+  // still declares k, not the physical producer's id: retain this negative.
+  assert.throws(()=>expandAndResolveSelect({...moved,from:movedFrom},s),/no such column: fresh producer.id/);
+  // flattenSubquery's caller replaces both SrcItem and subquery ownership.
+  const {derived:oldDerived,derivedSources:oldDerivedSources,...movedPhysicalFrom}=movedFrom;
+  assert.equal(oldDerived.index,0);
+  assert.ok(!oldDerivedSources?.some(item=>item.index!==0));
+  const physical=Object.freeze(Object.assign([...movedFrom],movedPhysicalFrom));
+  const movedPlan=expandAndResolveSelect({...moved,from:physical},s);
+  assert.equal(movedPlan.sources[0].table,s.t);
+  assert.equal(movedPlan.result[0].source,movedPlan.sources[0]);
+  for(const child of movedPlan.nested)assert.ok(child.columnUses.some(use=>use.source===movedPlan.sources[0]&&use.selectDepth===1));
+  const qualifiedFrom=Object.freeze(Object.assign([...qualifiedProducer.from],{...qualifiedProducer.from,items:Object.freeze([{...qualifiedProducer.from.items[0],alias:'fresh producer'}])}));
+  const qualifiedPlan=expandAndResolveSelect({...qualifiedProducer,from:qualifiedFrom},s);
+  assert.ok(qualifiedPlan.columnUses.every(use=>use.source===qualifiedPlan.sources[0]));
+  assert.equal(qualifiedPlan.result[0].columnIndex,-1);
+  const hiddenRowidTable={...s.t,columns:Object.freeze([...s.t.columns,col('rowid','TEXT')])};
+  const hiddenRowidSchema={...s,tables:new Map([['t',hiddenRowidTable]])};
+  const hiddenPlan=resolve('SELECT id FROM t',hiddenRowidSchema);
+  const hiddenQualified=qualifyResolvedSource(hiddenPlan,hiddenPlan.sources[0],'p');
+  const hiddenFrom=Object.freeze(Object.assign([...hiddenQualified.from],{...hiddenQualified.from,items:Object.freeze([{...hiddenQualified.from.items[0],alias:'p'}])}));
+  assert.equal(expandAndResolveSelect({...hiddenQualified,from:hiddenFrom},hiddenRowidSchema).result[0].columnIndex,-1,'named rowid must not capture the INTEGER PRIMARY KEY');
+  const substituted=substituteResolvedColumns(plan,owner,replacements);
+  assert.deepEqual(substituted.result[0].tokens.map(token=>token.text),['t','.','id']);
+  const physicalFrom=Object.freeze(Object.assign([...substituted.from],{...substituted.from,items:Object.freeze([parseSql('SELECT id FROM t').statement.from.items[0],substituted.from.items[1]])}));
+  assert.throws(()=>expandAndResolveSelect({...substituted,from:physicalFrom},s),/no such column: t.id/);
+  const {derived:reboundDerived,derivedSources:reboundDerivedSources,...reboundFrom}=physicalFrom;
+  assert.equal(reboundDerived.index,0);
+  assert.ok(!reboundDerivedSources?.some(item=>item.index!==0));
+  const rebound=expandAndResolveSelect({...substituted,from:Object.freeze(Object.assign([...physicalFrom],reboundFrom))},s);
+  assert.equal(rebound.result[0].source,rebound.sources[0]);
+  for(const child of rebound.nested)assert.ok(child.columnUses.some(use=>use.source===rebound.sources[0]&&use.columnIndex===-1&&use.selectDepth===1),JSON.stringify(child.columnUses.map(use=>({name:use.source.alias??use.source.tableName,depth:use.selectDepth,col:use.columnIndex,tokens:use.expression.signature}))));
+  assert.throws(()=>substituteResolvedColumns(plan,plan.sources[1],replacements),/transient rowid/);
+  // A spelling collision in a child is local, not an enclosing reference.
+  const shadow=parseSql('SELECT o.k FROM (SELECT id AS k FROM t) AS o CROSS JOIN t AS u WHERE o.k IN (SELECT o.id FROM t AS o)').statement;
+  const shadowPlan=expandAndResolveSelect(shadow,s,null,0,new Map([[0,transient]]));
+  assert.equal(shadowPlan.nested[0].correlated,false);
+  const shadowMapped=substituteResolvedColumns(shadowPlan,shadowPlan.sources[0],replacements);
+  assert.equal(shadowMapped.where.reduction.children.find(node=>node.kind==='reduction'&&node.signature.startsWith('select ::=')).semantic.result[0].tokens.map(token=>token.text).join(''),'o.id');
+  const collated=expandAndResolveSelect(parseSql('SELECT (o.k COLLATE NOCASE) FROM (SELECT id AS k FROM t) AS o CROSS JOIN t AS u').statement,s,null,0,new Map([[0,transient]]));
+  assert.ok(substituteResolvedColumns(collated,collated.sources[0],replacements).result[0].tokens.some(token=>token.text==='NOCASE'));
+  assert.ok(shadowPlan.nested[0].columnUses.every(use=>use.source!==shadowPlan.sources[0]));
+  // Replacing unresolved bare names before this check would silently choose
+  // the producer when the correct native result is an ambiguity error.
+  const ambiguous=Object.freeze({...transient,columns:Object.freeze([col('id','INTEGER')])});
+  assert.throws(()=>expandAndResolveSelect(parseSql('SELECT id FROM (SELECT id FROM t) AS o CROSS JOIN t AS u').statement,s,null,0,new Map([[0,ambiguous]])),/ambiguous column name: id/);
+ }
+});
+test('correlated vector field prerequisites survive LEFT and OR clause ownership',()=>{
+ for(const encoding of ['utf-8','utf-16le','utf-16be'])for(const placement of ['where','left-on','left-where','or']){
+  const s=schema(encoding),atom="(u.a,u.b) IN (SELECT x.a,x.b FROM t AS x WHERE x.id=o.id)";
+  const predicate=placement==='or'?`(${atom} AND u.id>0) OR (${atom} AND u.id<0)`:atom;
+  const join=placement.startsWith('left')?'LEFT JOIN':'CROSS JOIN';
+  const sql=`SELECT o.id,u.id FROM t AS o ${join} t AS u INDEXED BY i_ab ${placement==='left-on'?`ON ${predicate}`:placement==='left-where'?`ON u.id=o.id WHERE ${predicate}`:`WHERE ${predicate}`}`;
+  const resolved=resolve(sql,s),planned=planWhere(resolved,{neededColumns:[new Set([s.id]),new Set([s.id])],orderBy:[]});
+  let witnessed=0;
+  // Child IDs are clause-local, including recursive OR/AND owners.
+  const visit=clause=>{for(const parent of clause.terms){
+   if(parent.info?.clause)visit(parent.info.clause);
+   const children=clause.terms.filter(t=>t.parentId===parent.id&&t.inField!==undefined);
+   if(!children.length)continue;witnessed++;
+   assert.deepEqual(children.map(t=>t.inField),[0,1],sql);
+   assert.deepEqual(parent.childIds,children.map(t=>t.id),sql);
+   assert.equal(children[0].inSelectRhs,children[1].inSelectRhs,sql);
+   for(const child of children){
+    assert.equal(child.inSelectRhs.prereq,sourceBit(0),sql);
+    assert.equal(child.prereqRight,sourceBit(0),sql);
+    assert.equal(child.left.source,resolved.sources[1],sql);
+    assert.equal(child.outerJoinSafe.mayOmitResidual,false,sql);
+    assert.equal(child.origin.kind,placement==='left-on'?'join-on':'where',sql);
+   }
+  }};visit(planned.analysis.clause);
+  assert.ok(witnessed>0,sql);
+  const rhs=planned.path.loops.find(loop=>loop.sourceOrdinal===1);assert.ok(rhs,sql);
+  assert.equal(rhs.prereq&sourceBit(0),sourceBit(0),sql);
+  assert.ok(planned.path.loops.findIndex(loop=>loop.sourceOrdinal===0)<planned.path.loops.indexOf(rhs),sql);
+ }
+});
+test('vector SELECT-IN OR arms retain multi-or candidate admission',()=>{
+ for(const encoding of ['utf-8','utf-16le','utf-16be']){
+  const s=schema(encoding),request={neededColumns:[new Set([s.a])],orderBy:[]};
+  assert.ok(planWhere(resolve("SELECT a FROM t WHERE a IN (SELECT 'x') OR a='y'",s),request).path.loops.some(loop=>loop.kind==='multi-or'));
+  const vector=planWhere(resolve("SELECT a FROM t INDEXED BY i_ab WHERE (b,a) IN (SELECT 1.5,'x') OR (a,b) IN (SELECT 'y',2.5)",s),request);
+  assert.ok(vector.path.loops.some(loop=>loop.kind==='multi-or'),`${encoding}: vector field children must admit OR branches, not a forced full index scan`);
+ }
+});
 test('whereLoopInsert keeps the cheaper represented IN/range proposal',()=>{
  for(const encoding of ['utf-8','utf-16le','utf-16be']){
   const s=schema(encoding);
@@ -88,7 +783,13 @@ test('compare affinity follows expression affinity, not literal storage class, i
 
 test('loop alternatives preserve exact admissions and are text-order invariant',()=>{const s=schema();for(const pair of [["t.a=u.a AND t.a='x'","t.a='x' AND t.a=u.a"],["t.a>u.a AND t.a>'m' AND t.a<'z'","t.a<'z' AND t.a>'m' AND t.a>u.a"]]){const selected=[];for(const predicates of pair){const r=resolve(`SELECT t.a FROM t JOIN t AS u ON 1 WHERE ${predicates}`,s),analysis=analyzeWhere(r),loops=btreeLoops(r.sources[0],0,analysis.clause,{forcedIndex:s.i,neededColumns:new Set([s.a]),orderBy:[]}),indexLoops=loops.filter(loop=>loop.kind==='index');assert.ok(indexLoops.length>=1);assert.ok(indexLoops.some(loop=>loop.prereq===0n));for(const loop of indexLoops)for(const admission of [...loop.capability.equalitySlots,loop.capability.lower,loop.capability.upper].filter(Boolean))assert.equal(admission.term,analysis.clause.terms[admission.term.id]);selected.push(planWhere(r,{neededColumns:[new Set([s.a]),new Set()],orderBy:[]}).path.loops[0].prereq);}assert.deepEqual(selected,[0n,0n]);}const left=resolve("SELECT t.a FROM t LEFT JOIN t AS u ON t.a=u.a WHERE t.a='x'",s),lp=planWhere(left,{neededColumns:[new Set([s.a]),new Set()],orderBy:[]});assert.equal(lp.path.loops[0].prereq,0n);assert.equal(lp.path.loops[0].capability.equalitySlots[0].term.origin.kind,'where');});
 
-test('multi-source path order is conservatively zero despite local index order facts',()=>{const s=schema(),r=resolve('SELECT t.a FROM t JOIN t AS u ON 1',s),order=[{sourceOrdinal:1,column:s.a,descending:false,collation:'nocase'}],analysis=analyzeWhere(r),groups=r.sources.map((source,i)=>btreeLoops(source,i,analysis.clause,{forcedIndex:null,neededColumns:new Set([s.a]),orderBy:order}));assert.ok(groups[1].some(loop=>loop.capability?.orderTermsSatisfied===1));const path=wherePathSolver(groups,2);assert.equal(path.orderTermsSatisfied,0);const reverse=[{sourceOrdinal:0,column:s.a,descending:true,collation:'nocase'},{sourceOrdinal:1,column:s.a,descending:false,collation:'nocase'}],rp=planWhere(r,{neededColumns:[new Set([s.a]),new Set([s.a])],orderBy:reverse}).path;assert.equal(rp.orderTermsSatisfied,0);assert.equal(rp.reverse===0n||rp.reverse!==0n,true);const single=resolve("SELECT a FROM t WHERE a='x'",s),sp=planWhere(single,{neededColumns:[new Set([s.a])],orderBy:[{sourceOrdinal:0,column:s.a,descending:true,collation:'nocase'}]}).path;assert.equal(sp.orderTermsSatisfied,1);});
+test('multi-source path retains only the proven outer order prefix',()=>{const s=schema(),r=resolve('SELECT t.a FROM t JOIN t AS u ON 1',s),order=[{sourceOrdinal:1,column:s.a,descending:false,collation:'nocase'}],analysis=analyzeWhere(r),groups=r.sources.map((source,i)=>btreeLoops(source,i,analysis.clause,{forcedIndex:null,neededColumns:new Set([s.a]),orderBy:order}));assert.ok(groups[1].some(loop=>loop.capability?.orderTermsSatisfied===1));const path=wherePathSolver(groups,2);assert.equal(path.orderTermsSatisfied,0);const reverse=[{sourceOrdinal:0,column:s.a,descending:true,collation:'nocase'},{sourceOrdinal:1,column:s.a,descending:false,collation:'nocase'}],rp=planWhere(r,{neededColumns:[new Set([s.a]),new Set([s.a])],orderBy:reverse}).path;
+ // wherePathSatisfiesOrderBy returns the matched prefix when the outer
+ // nonunique nullable key is not order-distinct. It cannot extend to u.a.
+ assert.equal(rp.orderTermsSatisfied,1);assert.ok(rp.orderTermsSatisfied<reverse.length);
+ const wrongCollation=reverse.map(term=>({...term,collation:'binary'}));
+ assert.equal(planWhere(r,{neededColumns:[new Set([s.a]),new Set([s.a])],orderBy:wrongCollation}).path.orderTermsSatisfied,0);
+ const single=resolve("SELECT a FROM t WHERE a='x'",s),sp=planWhere(single,{neededColumns:[new Set([s.a])],orderBy:[{sourceOrdinal:0,column:s.a,descending:true,collation:'nocase'}]}).path;assert.equal(sp.orderTermsSatisfied,1);});
 
 test('covering analysis retains non-index residual reads instead of projection-only narrowing',()=>{
   for(const encoding of ['utf-8','utf-16le','utf-16be']){
@@ -384,13 +1085,13 @@ test('necessary combines reject non-WO_SINGLE overlapping operands within AND ar
  }
 });
 test('necessary combine integer identity follows EP_IntValue boundary, not all int64 values',()=>{
- for(const [rhs1,rhs2,expected] of [['5','0x5',true],['2147483648','0x80000000',false],['1_000','1000',false]]){
+ for(const [rhs1,rhs2,expected] of [['5','0x5',true],['2147483648','0x80000000',false],['1_000','1000',true]]){
   const c=analyzeWhere(resolve(`SELECT id FROM t WHERE a=${rhs1} OR a<${rhs2}`,schema())).clause;
   assert.equal(c.terms.some(t=>t.virtual&&t.operator==='le'),expected,`${rhs1}/${rhs2}`);
  }
 });
 test('necessary integer proof uses GetInt32 hex prefix and sign-bit branches',()=>{
- for(const [rhs1,rhs2,expected] of [['0x1_0','1',true],['0x000000005','5',true],['0x80000000','2147483648',false]]){
+ for(const [rhs1,rhs2,expected] of [['0x1_0','1',false],['0x1_0','16',true],['0x000000005','5',true],['0x80000000','2147483648',false]]){
   const c=analyzeWhere(resolve(`SELECT id FROM t WHERE a=${rhs1} OR a<${rhs2}`,schema())).clause;
   assert.equal(c.terms.some(t=>t.virtual&&t.operator==='le'),expected,`${rhs1}/${rhs2}`);
  }
@@ -2273,6 +2974,13 @@ test('output RHS projection matches filtered Expr ordinal across carrier shapes'
  }
  const carrier={children:[lhs,rhs]};assert.equal(project(carrier,1),rhs);
  carrier.children=[third,lhs];assert.equal(project(carrier,1),lhs);
+});
+test('nested SELECT function arguments contribute only enclosing source prerequisites',()=>{
+ const r=resolve("SELECT o.id FROM t o CROSS JOIN t sibling WHERE EXISTS(SELECT 1 FROM json_each(json_array(o.id)) j WHERE j.value>0)",schema());
+ const clause=analyzeWhere(r).clause;
+ assert.equal(clause.terms[0].prereqAll,1n,'pFuncArg owns o, not child-local j or unrelated sibling');
+ const constant=resolve("SELECT o.id FROM t o WHERE EXISTS(SELECT 1 FROM json_each('[1]') j WHERE j.value>0)",schema());
+ assert.equal(analyzeWhere(constant).clause.terms[0].prereqAll,0n,'child locals do not enter enclosing MaskSet');
 });
 test('output RHS projection retains live carrier identity and progress ordering',()=>{
  for(const encoding of ['utf-8','utf-16le','utf-16be']){

@@ -10,7 +10,58 @@ const current=JSON.parse(fs.readFileSync(path.join(root,'CURRENT.json'),'utf8'))
 const generated=path.join(root,'generations',current.generationId,'generated');
 async function serve(encoding){const body=fs.readFileSync(path.join(generated,`subquery-${encoding}.db`));const server=http.createServer((_q,r)=>{r.writeHead(200,{'Content-Length':body.length});r.end(body)});await new Promise((resolve,reject)=>server.listen(0,'127.0.0.1',resolve).once('error',reject));return server;}
 async function rows(statement){const out=[];while(await statement.step()==='row')out.push(Array.from({length:statement.columnCount},(_,i)=>statement.column(i)));return out;}
+for(const encoding of ['utf8','utf16le','utf16be'])test(`public ${encoding} module AggInfo keeps lazy values and independent rowid`,async()=>{
+ const server=await serve(encoding);let db,s;
+ try{
+  db=await openFixture(new Request(`http://127.0.0.1:${server.address().port}/db`));
+  s=db.prepare("SELECT sum(CASE WHEN key=1 THEN value ELSE 0 END),min(rowid),max(rowid) FROM json_each('[10,20,30]')").statement;
+  for(let run=0;run<2;run++){assert.deepEqual(await rows(s),[[20n,0n,2n]]);s.reset();}
+ }finally{try{s?.finalize();}finally{try{db?.close();}finally{await new Promise(resolve=>server.close(resolve));}}}
+});
+for(const encoding of ['utf8','utf16le','utf16be'])test(`public ${encoding} vector SELECT BETWEEN retains consumer width`,async()=>{
+ const server=await serve(encoding);let db;
+ try{
+  db=await openFixture(new Request(`http://127.0.0.1:${server.address().port}/db`));
+  for(const [expression,value] of [
+   ['(SELECT 1,2) BETWEEN (0,9) AND (2,0)',1n],
+   ['(SELECT 1,2) NOT BETWEEN (0,9) AND (2,0)',0n],
+   ['(SELECT 1,2) BETWEEN (1,3) AND (2,0)',0n],
+   ['(SELECT 1,NULL) BETWEEN (1,0) AND (1,9)',null],
+  ]){
+   const s=db.prepare(`SELECT ${expression}`).statement;
+   try{for(let run=0;run<2;run++){assert.deepEqual(await rows(s),[[value]]);s.reset();}}finally{s.finalize();}
+  }
+ }finally{try{db?.close();}finally{await new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve()));}}
+});
+
+for(const encoding of ['utf8','utf16le','utf16be'])test(`public ${encoding} scalar VALUES preserves first-row type and offset`,async()=>{
+ const server=await serve(encoding);let db;
+ try{
+  db=await openFixture(new Request(`http://127.0.0.1:${server.address().port}/db`));
+  for(const [sql,value] of [
+   ['SELECT (VALUES(1),(2.5))',1n],
+   ['SELECT (SELECT * FROM (VALUES(1),(2.5)) LIMIT 1 OFFSET 1)',2.5],
+   ['SELECT (VALUES(NULL),(2.5))',null],
+   ['SELECT (VALUES(7),((SELECT name FROM sqlite_master LIMIT 1)))',7n],
+  ]){
+   const s=db.prepare(sql).statement;
+   try{const m=s.columnMetadata(0);assert.deepEqual([m.declaredType,m.database,m.table,m.origin],sql.includes('sqlite_master')?['TEXT','main','sqlite_master','name']:[null,null,null,null]);for(let run=0;run<2;run++){assert.deepEqual(await rows(s),[[value]]);s.reset();}}finally{s.finalize();}
+  }
+ }finally{try{db?.close();}finally{await new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve()));}}
+});
+
 async function admitted(db){const s=db.prepare('SELECT 1').statement;try{assert.deepEqual(await rows(s),[[1n]]);}finally{s.finalize();}}
+
+for(const encoding of ['utf8','utf16le','utf16be'])test(`public ${encoding} compound ORDER does not equate independent SELECT syntax`,async()=>{
+ const server=await serve(encoding);let db;
+ try{
+  db=await openFixture(new Request(`http://127.0.0.1:${server.address().port}/db`));
+  for(const expression of ['(SELECT 1)','EXISTS(SELECT 1)','1 IN (SELECT 1)']){
+   for(let run=0;run<2;run++)assert.throws(()=>db.prepare(`SELECT ${expression} UNION ALL SELECT 2 ORDER BY ${expression}`),error=>error.kind==='sqlite'&&error.message==='1st ORDER BY term does not match any column in the result set');
+   await admitted(db);
+  }
+ }finally{try{db?.close();}finally{await new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve()));}}
+});
 
 for(const encoding of ['utf8','utf16le','utf16be'])test(`public ${encoding} independent and correlated scalar aggregates keep destinations isolated`,async()=>{
  const server=await serve(encoding);let db,s;try{db=await openFixture(new Request(`http://127.0.0.1:${server.address().port}/db`));
@@ -19,6 +70,11 @@ for(const encoding of ['utf8','utf16le','utf16be'])test(`public ${encoding} inde
   assert.deepEqual(await rows(s),[[1n,2n,12n],[3n,1n,33n],[5n,0n,null],[7n,0n,null]]);s.reset();assert.deepEqual(await rows(s),[[1n,2n,12n],[3n,1n,33n],[5n,0n,null],[7n,0n,null]]);s.finalize();s=undefined;
   s=db.prepare('SELECT a,(SELECT count(*) FROM t2 WHERE x=t1.a)+(SELECT count(*) FROM t2 WHERE x=t1.a) FROM t1 WHERE t1.a=1').statement;
   assert.deepEqual(await rows(s),[[1n,4n]],'qualified outer binding composes across independent aggregate children');s.finalize();s=undefined;await admitted(db);
+  // Joined callers route scalar aggregates through the SELECT aggregate owner.
+  s=db.prepare('SELECT t1.a,(SELECT count(*) FROM t2 i WHERE i.x=t1.a) FROM t1 JOIN t2 ON x=a ORDER BY t1.a').statement;
+  assert.deepEqual(await rows(s),[[1n,2n],[1n,2n],[3n,1n]]);
+  s.reset();assert.deepEqual(await rows(s),[[1n,2n],[1n,2n],[3n,1n]]);
+  s.finalize();s=undefined;await admitted(db);
  }finally{try{s?.finalize();}finally{try{db?.close();}finally{await new Promise((resolve,reject)=>server.close(e=>e?reject(e):resolve()));}}}
 });
 

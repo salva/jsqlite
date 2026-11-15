@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "scope": "Supplemental project-owned evidence-index overlay only; runtime/tests/fixtures unchanged",
+  "sourceCandidate": "e829ad7e6bcc38fd73b774ac0d6eceaf95fab198",
+  "originalInventory": {
+    "url": "work:///cards/card-t-c/g55-block-coordinate-inventory.json",
+    "bytes": 912737,
+    "unchanged": true,
+    "labelCount": 1792,
+    "revisionBoundLabel": "unadjudicated; coordinates only, not a coherent semantic block decision",
+    "interpretation": "Overlapping revision-bound coordinate labels, NOT current merits, bugs, semantic decisions or a coverage denominator. This overlay corrects current interpretation without mutating the original inventory or declaring all coordinates adjudicated."
+  },
+  "currentDispositions": {
+    "status": "record:///status.md?card=card-t&v=80",
+    "review": "record:///review.md?card=card-t&v=60",
+    "research": "g55-vdbe-cleanup-reconciliation.md#frozen-bounded-review-checkpoint-for-t--independent-d",
+    "unit": "Coherent source-span decisions; complete nonoverlapping semantic denominator not established",
+    "classes": [
+      {"class": "retain-accepted-unchanged-or-equivalent", "boundary": "Bounded keepG55 source/caller evidence supports sourceRegister/lazyJSON/selected-IN retention, not every-branch equivalence."},
+      {"class": "unique-merge-or-adapt", "boundary": "Delivered resolver/SELECT and Column absent-field/default ownership repairs and ID52 appended coverage/adaptation retained."},
+      {"class": "actual-reproduced-candidate-regression", "boundary": "None outstanding in selected changed-seam regression set; not certification of unexecuted cases."},
+      {"class": "restricted-or-out-of-scope-handback", "boundary": "Exact ID31 identities below; ID38 algorithms remain S-owned through T/root. U13/ID40 and O59/R22 remain separate inputs."},
+      {"class": "unassessed", "boundary": "ID31/35 HEAD/index/captured-WORK coalesced merits incomplete; particularly ID35 HEAD35/37-42 grouped/retained-source/recursive producer/caller composition. Aggregate/JSON/window/vector/materialization/destination/private-index alternatives require selection. G55 retained, not declared equivalent or superior; question is whether alternatives supply unique required supported behavior."}
+    ]
+  },
+  "remainingGroups": [
+    "No outstanding reproduced candidate-breaking defect in selected set; preserve failed fixture/tooling hypotheses and corrected-input applicability.",
+    "Material unmatched alternatives: grouped/retained-source/recursive and aggregate/JSON/window/vector/materialization/destination/private-index selection. HEAD36 ownership tests do not approve other execution paths.",
+    "Retained G55 with bounded evidence and ID52 appended274 adaptation; noFROM EXISTS/CASEJSON/errororder/limits/correlated families remain; two-occurrence unsupported boundary not widened.",
+    "Independent preexisting/1.0 obligations: native input-limit/binding replacement, String8 literal-reset nonparity, broader mixed/grouped/window/subroutine and distinct-input RED/nontermination histories, duplicate walkers/shape compilers/manual relocation retirement, C1-C6/Chinook. Nonblocking only for finite checkpoint, not waived.",
+    "Restricted and semantic-owner handbacks below; no S/F/E/M bypass or inferred receipt/signoff."
+  ],
+  "id38": {
+    "callerBoundary": "Five HEAD-to-WORK caller dispositions are bounded caller decisions, not whole-layer closure or algorithm approval.",
+    "algorithmOwner": "S through T/root",
+    "algorithmsNotTransferred": ["range", "KeyStats", "STAT4", "skipscan", "BETWEEN"]
+  },
+  "restrictedIdentities": [
+    {"id": 31, "comparison": "index-to-G55", "block": 38, "baseLines": [551, 558], "sha256": "00ddfe851b5b7d7fecba868261f0747339958ba8413aef707ddfa31643d27f65"},
+    {"id": 31, "comparison": "index-to-G55", "block": 39, "baseLines": [560, 560], "sha256": "225f83947bc2a1462702e68e5f3cc2a03d229f801c3baced25a98fa0aabf97ce"}
+  ],
+  "restrictedBoundary": "Do not inspect/reconstruct refused stored-view correction/input/partialcandidate; metadata551-557 does not approve558/560. No receipt/decision claimed.",
+  "accountingControl": {
+    "test": "window cache MakeRecord/NewRowid/Insert execute through budgeted ephemeral ownership",
+    "originalEvidence": "record:///status.md?card=card-o&v=19",
+    "originalResult": "Candidate and unchanged G55 baseline RED at cap84 missing rejection;85 not reached. Preserve revision-bound failure.",
+    "currentEvidence": "record:///status.md?card=card-t-c&v=739",
+    "currentOutput": "work:///cards/card-t-c/processes/proc-8f8ae22c8913/stdout.log",
+    "currentResult": "Exact e829 named control1/1 passes84 rejection/first-error reset and85 typed row/done with existing finally cleanup. Existing String-to-String8 fixture migration, no threshold weakening or runtime repair here. Not whole-VM/native allocation parity."
+  },
+  "completionBoundary": "Evidence-index correction only, not original-inventory mutation. Preserve accepted e829 runtime packet and T80/review60 acceptance. Broader migration, restricted handbacks and actual-master integration remain separate obligations."
+}

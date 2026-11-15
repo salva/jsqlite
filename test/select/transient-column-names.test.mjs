@@ -7,4 +7,17 @@ test('select.c unique transient names share resolver and producer owner',()=>{
  assert.deepEqual(input,['x:','x:','X:','x:1','x:']);
  assert.ok(Object.isFrozen(transientColumnNames(input)));
  assert.deepEqual(transientColumnNames(['x:9','x:9']),['x:9','x:1']);
+ assert.deepEqual(transientColumnNames(['Ä','ä','A','a']),['Ä','ä','A','a:1']);
+});
+test('select.c randomizes after suffix four and wraps unsigned counter',t=>{
+ let calls=0,seed=100;
+ t.mock.method(globalThis.crypto,'getRandomValues',array=>{calls++;array[0]=seed;return array;});
+ assert.deepEqual(transientColumnNames(['x','x','x','x','x']),['x','x:1','x:2','x:3','x:4']);
+ assert.equal(calls,1);
+ calls=0;
+ assert.deepEqual(transientColumnNames(['x','x','x','x','x','x']),['x','x:1','x:2','x:3','x:4','x:101']);
+ assert.equal(calls,3);
+ calls=0;seed=0xffffffff;
+ assert.deepEqual(transientColumnNames(['x','x','x','x','x','x']),['x','x:1','x:2','x:3','x:4','x:0']);
+ assert.equal(calls,2);
 });

@@ -2,11 +2,29 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFileSync} from 'node:fs';
 import {parseSql,SqlParseError} from '../../src/internal/parse.ts';
-import {expandAndResolveSelect,NameResolutionError} from '../../src/internal/resolve.ts';
+import {expandAndResolveSelect,NameResolutionError,resolvedProducerProjection,resolvedExpressionCarrier} from '../../src/internal/resolve.ts';
 const column=(name,declaredType=null,affinity='blob',collation=null)=>Object.freeze({name,declaredType,affinity,collation});
 const table=(name,columns,primaryKey=[])=>{columns=Object.freeze(columns);return Object.freeze({kind:'table',name,tableName:name,rootPage:2,sql:'',columns,indexes:Object.freeze([]),withoutRowid:false,primaryKey:Object.freeze(primaryKey.map(i=>columns[i])),storageKey:Object.freeze([])})};
 const schema={tables:new Map([['a',table('a',[column('x','INTEGER','integer'),column('same','TEXT','text','NOCASE')])],['b',table('b',[column('x','REAL','real'),column('y','TEXT','text'),column('same','TEXT','text')])],['t1',table('t1',[column('a','INTEGER','integer'),column('b','INTEGER','integer')])],['t2',table('t2',[column('x','INTEGER','integer'),column('y','INTEGER','integer')])],['booleans',table('booleans',[column('true'),column('false')])],['quoted',table('quoted',[column('foo'),column('x')])],['ident',table('ident',[column('x"y'),column('x`y'),column('x y'),column('Ä'),column('É'),column('z')])]])};
 const resolve=sql=>expandAndResolveSelect(parseSql(sql).statement,schema);
+test('selected projection preserves removed ORDER/GROUP expressions and remaps repeated slots',()=>{
+ for(const sql of ['SELECT x AS chosen,y FROM t2 GROUP BY 2 ORDER BY chosen,2','SELECT x AS chosen,y FROM t2 UNION ALL SELECT a,b FROM t1 ORDER BY 1,2']){
+  const root=resolve(sql);
+  for(const plan of [root,...(root.compoundArms??[])]){
+   const selected=[1,0,1];
+   const source={...plan.source,result:selected.map(i=>plan.result[i].expression)};
+   const projected=resolvedProducerProjection(plan,source,selected);
+   assert.deepEqual(projected.orderResultColumns,plan.orderResultColumns.map(i=>i===null?null:selected.indexOf(i)));
+   const partial=resolvedProducerProjection(plan,{...source,result:[plan.result[0].expression]},[0]);
+   for(const [index,original] of plan.orderResultColumns.entries())if(original!==null){
+    assert.equal(partial.orderResultColumns[index],original===0?0:null);
+    assert.equal(resolvedExpressionCarrier(partial,plan.source.orderBy[index].expr.reduction).reduction,plan.result[original].expression.reduction);
+   }
+   for(const group of plan.source.groupBy)assert.equal(resolvedExpressionCarrier(partial,group.reduction).reduction,resolvedExpressionCarrier(plan,group.reduction).reduction);
+  }
+ }
+});
+
 test('linked NameContext preserves shadowing, ambiguity, correlation depth, and unique cursors',()=>{
  const lexical=resolve('SELECT o.a,(SELECT count(*) FROM t1 WHERE a=o.a) FROM t1 o');
  assert.equal(lexical.correlated,false);assert.equal(lexical.nested.length,1);assert.equal(lexical.nested[0].correlated,true);assert.deepEqual(lexical.nested[0].sources.map(source=>source.cursorId),[1]);
@@ -49,7 +67,7 @@ test('lookupName applies aliases, qualification, ambiguity, no-such-column, and 
  assert.throws(()=>resolve('SELECT missing COLLATE absent FROM a'),e=>e instanceof NameResolutionError&&e.message==='no such column: missing');
  assert.throws(()=>resolve('SELECT a.x FROM a JOIN b WHERE missing COLLATE absent'),e=>e instanceof NameResolutionError&&e.message==='no such column: missing');
  assert.throws(()=>resolve('SELECT a.x FROM a JOIN b ON missing COLLATE absent=b.x'),e=>e instanceof NameResolutionError&&e.message==='no such column: missing');
- assert.throws(()=>resolve('SELECT a.x COLLATE missing FROM a'),e=>e instanceof NameResolutionError&&e.message==='no such collation sequence: missing');
+ assert.equal(resolve('SELECT a.x COLLATE missing FROM a').result[0].descriptor.collation,'missing');
  assert.equal(resolve('SELECT (a.x COLLATE nocase) FROM a').result[0].source.table.name,'a');
  assert.equal(resolve('SELECT (a.x) FROM a').result[0].source.table.name,'a');
  assert.equal(resolve('SELECT ((main.a.x)) FROM a').result[0].source.table.name,'a');
@@ -125,7 +143,9 @@ test('lookupName applies aliases, qualification, ambiguity, no-such-column, and 
  assert.throws(()=>resolve('SELECT timediff(x) FROM a'),e=>e instanceof NameResolutionError&&e.message==='wrong number of arguments to function timediff()');
  assert.doesNotThrow(()=>resolve('SELECT iif(x,1), iif(x,1,0), iif(x,1,x,2,0), if(x,1,0) FROM a'));
  assert.throws(()=>resolve('SELECT iif(x) FROM a'),e=>e instanceof NameResolutionError&&e.message==='wrong number of arguments to function iif()');
- assert.doesNotThrow(()=>resolve('SELECT subtype(x), round(x), round(x,x), concat(), concat(x,x), concat_ws(x), concat_ws(x,x), ifnull(x,x) FROM a'));
+ assert.doesNotThrow(()=>resolve('SELECT subtype(x), round(x), round(x,x), concat(x), concat(x,x), concat_ws(x,x), concat_ws(x,x,x), ifnull(x,x) FROM a'));
+ assert.throws(()=>resolve('SELECT concat() FROM a'),e=>e instanceof NameResolutionError&&e.message==='wrong number of arguments to function concat()');
+ assert.throws(()=>resolve('SELECT concat_ws(x) FROM a'),e=>e instanceof NameResolutionError&&e.message==='wrong number of arguments to function concat_ws()');
  assert.throws(()=>resolve('SELECT round() FROM a'),e=>e instanceof NameResolutionError&&e.message==='wrong number of arguments to function round()');
  assert.throws(()=>resolve('SELECT concat_ws() FROM a'),e=>e instanceof NameResolutionError&&e.message==='wrong number of arguments to function concat_ws()');
  assert.throws(()=>resolve('SELECT ifnull(x) FROM a'),e=>e instanceof NameResolutionError&&e.message==='wrong number of arguments to function ifnull()');
@@ -393,7 +413,7 @@ test('lookupName applies aliases, qualification, ambiguity, no-such-column, and 
  assert.doesNotThrow(()=>resolve('SELECT a.x COLLATE nocase FROM a UNION ALL SELECT a.x FROM a ORDER BY x COLLATE rtrim'));
  assert.doesNotThrow(()=>resolve('SELECT (a.x+1) COLLATE nocase FROM a UNION ALL SELECT a.x FROM a ORDER BY (x+1) COLLATE rtrim'));
  assert.throws(()=>resolve('SELECT (a.x COLLATE nocase)+1 FROM a UNION ALL SELECT a.x FROM a ORDER BY (x COLLATE rtrim)+1'),e=>e instanceof NameResolutionError&&e.message==='1st ORDER BY term does not match any column in the result set');
- assert.throws(()=>resolve('SELECT a.x COLLATE nosuch FROM a UNION ALL SELECT a.x FROM a ORDER BY x'),e=>e instanceof NameResolutionError&&e.message==='no such collation sequence: nosuch');
+ assert.doesNotThrow(()=>resolve('SELECT a.x COLLATE nosuch FROM a UNION ALL SELECT a.x FROM a ORDER BY x')); // ORDER compiler acquires the comparator, not NameContext.
  assert.doesNotThrow(()=>resolve("SELECT 1+(a.x NOT LIKE 'a') FROM a UNION ALL SELECT a.x FROM a ORDER BY 1+NOT (x LIKE 'a')"));
  assert.doesNotThrow(()=>resolve("SELECT 2*(a.x NOT GLOB 'a') FROM a UNION ALL SELECT a.x FROM a ORDER BY 2*NOT (x GLOB 'a')"));
  assert.doesNotThrow(()=>resolve("SELECT (a.x NOT LIKE 'a') FROM a UNION ALL SELECT a.x FROM a ORDER BY NOT (x LIKE 'a')"));
@@ -476,7 +496,9 @@ test('NATURAL and USING synthesize merged visibility and validate both sides',()
  assert.deepEqual(natural.result.map(x=>x.name),['x','same','y']);
  assert.equal(resolve('SELECT x FROM a JOIN b USING(x)').result[0].source.table.name,'a');
  assert.equal(resolve('SELECT x FROM a RIGHT JOIN b USING(x)').result[0].source.table.name,'b');
- assert.throws(()=>resolve('SELECT a.x FROM a JOIN b ON a.x COLLATE missing=b.x'),e=>e instanceof NameResolutionError&&e.message==='no such collation sequence: missing');
+ // Resolver retains the annotation and resolves both children; comparator
+ // acquisition belongs to prepare's selected consumer (source-resolution.test).
+ assert.equal(resolve('SELECT a.x FROM a JOIN b ON a.x COLLATE missing=b.x').sources.length,2);
  assert.doesNotThrow(()=>resolve('SELECT a.x FROM a JOIN b ON a.x COLLATE nocase=b.x'));
  assert.doesNotThrow(()=>resolve('SELECT a.x FROM a JOIN b ON main.a.x=b.x'));
  assert.throws(()=>resolve('SELECT a.x FROM a JOIN b ON temp.a.x=b.x'),e=>e instanceof NameResolutionError&&e.message==='no such column: temp.a.x');

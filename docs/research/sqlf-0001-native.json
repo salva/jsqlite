@@ -1,0 +1,90 @@
+[
+  {
+    "sql": "SELECT ALL 0xffffffff9b0a1fae FROM t0 GROUP BY t0.c1",
+    "metadata": [
+      {
+        "name": "0xffffffff9b0a1fae",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "integer",
+          "-1693835346"
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT ALL 0x7fffffffffffffff FROM t0 GROUP BY t0.c1",
+    "metadata": [
+      {
+        "name": "0x7fffffffffffffff",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "integer",
+          "9223372036854775807"
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT ALL 0x8000000000000000 FROM t0 GROUP BY t0.c1",
+    "metadata": [
+      {
+        "name": "0x8000000000000000",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "integer",
+          "-9223372036854775808"
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT ALL 0xffffffffffffffff FROM t0 GROUP BY t0.c1",
+    "metadata": [
+      {
+        "name": "0xffffffffffffffff",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ],
+    "rows": [
+      [
+        [
+          "integer",
+          "-1"
+        ]
+      ]
+    ]
+  },
+  {
+    "sql": "SELECT ALL -0x8000000000000000 FROM t0 GROUP BY t0.c1",
+    "error": "hex literal too big: -0x8000000000000000"
+  },
+  {
+    "sql": "SELECT ALL 0x10000000000000000 FROM t0 GROUP BY t0.c1",
+    "error": "hex literal too big: 0x10000000000000000"
+  }
+]

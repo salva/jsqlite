@@ -1,5 +1,12 @@
 # MANUAL-VECTOR / SQLF-0002: G32 NOT BETWEEN research
 
+> Historical G32 rejection and repair handoff. The observations and companion
+> `manual-between-results.json` remain unchanged evidence, not expected current
+> behavior. Later bounded MANUAL-VECTOR acceptance is recorded in
+> [saved-left repair evidence](row-between-repair.md) and
+> [the release ledger](../RELEASE-1.0.md). That acceptance supersedes this repair
+> handoff, not its failed capture, and does not close grouped SQLF-0002.
+
 ## Accepted bounded classification
 
 **Supported**, as assessed in `record:///status.md?card=card-i-a&v=26`:

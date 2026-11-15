@@ -1,5 +1,12 @@
 # RIGHT/FULL source identity and unmatched-drain proposal
 
+> Historical design proposal, not current admission authority. This source-era draft
+> predates the retained-recursive, WITHOUT ROWID and mixed-JSON RIGHT/FULL paths
+> documented in [the current guide](../TRANSLATION.md) and
+> [source map](../SQLITE_SOURCE_MAP.md). Its proposed routing, blanket gates and
+> required follow-ups are revision-bound, not new requirements or runtime approval.
+> Preserve the design alternatives and original W148 evidence below.
+
 **Draft for component and system review; no new runtime admission.** This supplements
 [multi-source SELECT](multi-source-select.md), not a second evaluator. Scope is the
 three remaining families in root status revision190: recursive retained inputs,

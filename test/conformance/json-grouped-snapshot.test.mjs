@@ -11,7 +11,17 @@ test('module grouped computed arguments own sorter snapshots in every encoding',
  const bridge=await startFixtureServer(path.resolve(new URL('../fixtures',import.meta.url).pathname));
  try{for(const encoding of ['utf8','utf16le','utf16be']){
   const db=await openFixture(new Request(`http://127.0.0.1:${bridge.port}/fixture/${bridge.token}/encoding-${encoding}`));
-  try{for(const module of ['json_each','json_tree','jsonb_each','jsonb_tree'])for(const binary of [false,true]){
+  try{
+   // Metadata modules still enter the legacy grouped producer. This catches
+   // deletion of its source-to-sorter binding independently of JSON routing.
+   const metadata=db.prepare("SELECT type,sum(cid+1) FROM pragma_table_info('t1') GROUP BY type").statement;
+   try{for(let pass=0;pass<2;pass++){
+    assert.equal(await metadata.step(),'row');
+    assert.equal(metadata.column(0),'');assert.equal(metadata.columnType(0),'text');
+    assert.equal(metadata.column(1),6n);assert.equal(metadata.columnType(1),'integer');
+    assert.equal(await metadata.step(),'done');if(pass===0)metadata.reset();
+   }}finally{metadata.finalize();}
+   for(const module of ['json_each','json_tree','jsonb_each','jsonb_tree'])for(const binary of [false,true]){
    const input=binary?"jsonb('[1,2,3]')":"'[1,2,3]'";
    const from=`${module}(${input})`;
    for(const [expression,expected] of [

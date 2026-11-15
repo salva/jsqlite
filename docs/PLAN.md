@@ -21,7 +21,51 @@ The root Planner directs goals and sequencing, not an exhaustive leaf-task
 inventory.
 
 
-## Functional-first beta view
+## Current validation policy (owner update)
+
+For subsequent validation runs, performance is not an acceptance objective for
+this stage. Execute test files serially with a 100-second (100000ms) per-file
+watchdog, batches of at most80 files, and an independent600-second batch ceiling.
+These supersede earlier current60-second wording below; historical60-second
+failures remain failures on their original inputs. Explicit outer process limits
+must allow100 seconds plus termination grace, not silently enforce60 seconds.
+Partition long RIGHT/FULL nullable-OR cases by database encoding, preserving each
+original400×400 fixture, SQL/native expectations, storage classes, all five
+metadata fields, two executions/reset and finalize/database/server cleanup plus
+all correctness/resource assertions. Preserve UTF-8/UTF-16le/UTF-16be coverage.
+This is test orchestration, not an API timeout, performance promise or permission
+to weaken actual cancellation/deadline/resource guarantees. No SPEC change.
+
+## Current finite JSQLite 1.0 delivery
+
+Deliver the owner-adopted boundary in [SPEC](SPEC.md#adopted-jsqlite-10-release-boundary)
+and the [release ledger/support matrix](RELEASE-1.0.md). Do not restart accepted
+bounded work or turn historical beta sequencing into another terminal gate.
+
+1. Existing semantic owners reconcile/correct the finite submitted A1–A21,
+   CF01–CF06, algorithm/ownership inventory and owner-adopted
+   [frozen SQLF packet](research/sqlf-intake.md). Triage/reduce SQLF candidates
+   in bounded semantic-owner slices against current integrated source and the
+   qualified pinned oracle; fix confirmed applicable defects before1.0 and
+   retain explicit non-defect dispositions. No campaign restart or all-corpus
+   research prerequisite. Preserve qualifications, failures
+   and candidate identities. Guards are interim, not closure of applicable issues.
+   Independently reviewed finite repairs integrate through G.
+2. Freeze structural support rows, small/larger catalog/report/inspection cases,
+   typed expectations, app budgets and source/artifact identities. W/V and subsystem
+   owners supply R1–R7 evidence with explicit reuse/applicability accounting.
+3. Validate the combined candidate and actual installed artifact, including real
+   Chromium/Fetch, lifecycle/control and native semantic seams. Independent
+   acceptance and root readiness identify exact scope/residuals; publication remains
+   separately controlled. Broad read-only translation continues after 1.0.
+
+G26 is accepted bounded integration, **not** a 1.0 pass. G24 A1/A6 and independently
+reviewed G25 A7 are incorporated; this does not adopt the earlier separate author
+window output or close the SQLF packet. Exact identities, current applicability
+gaps and outstanding obligations are in the ledger and linked intake evidence.
+
+<a id="functional-first-beta-view"></a>
+## Continuing functional prioritization
 
 This is a development prioritization view, **not publication or a compatibility
 certificate**. The owner's four categories separate functional priority from
@@ -54,9 +98,9 @@ Exact historical candidate identities and peer proposals are preserved in
 [reconciliation evidence](research/card-u-reconciliation/README.md), not promoted
 from dirty working bytes. Root owns subsequent roadmap and delivery decisions.
 
-## Current local package delivery
+## Historical local package delivery
 
-The bounded browser ESM/declaration distributable is local **alpha.6**, tested
+The earlier bounded browser ESM/declaration distributable was local **alpha.6**, tested
 source `a572862f74876f8c29a7ab4697cfb5e9fc842840`, not current HEAD or an
 evidence-only successor. [Package identity, acquisition and finite acceptance](research/card-v-a-alpha-six.md)
 and the [current quickstart](../README.md#private-local-alpha) distinguish the
@@ -155,3 +199,7 @@ At meaningful milestones, recheck the official stable release. Adopt any new
 baseline deliberately with source, tests, and oracle updated together, not through
 silent floating downloads. Keep stages practical: API first, an initial test
 pipeline second, then repeated tests-before-translation cycles.
+
+## G56 original-layer provenance
+
+[Preserved original-input evidence](research/merge-provenance/g56-doc-layers.md) retains superseded staged and working intent. Historical sequences and predictions are not competing current requirements or new compatibility credit. Root staged-intent adoption/disposal remains owner-controlled.

@@ -8,6 +8,7 @@ const root=path.resolve(new URL('../..',import.meta.url).pathname);
 const spec=JSON.parse(fs.readFileSync(path.join(root,'test/conformance/cases/stage3-ordinary-scalars.spec.json')));
 const native=JSON.parse(fs.readFileSync(path.join(root,'test/conformance/cases/stage3-ordinary-scalars.native.json')));
 const files=spec.scope.publicFetchFixtures;
+const classCases=JSON.parse(fs.readFileSync(path.join(root,'test/conformance/cases/pattern-class-state.json')));
 const ids=new Set(['case-like-order-blob','case-like-escape','case-like-bad-escape']);
 const server=http.createServer((req,res)=>{
   const encoding=Object.keys(files).find(x=>req.url===`/${encodeURIComponent(x)}`);
@@ -55,6 +56,26 @@ try{
         }else{if(caught)throw caught.error;assert.deepEqual(rows,observation.rows);}
         observations++;
       }
+      // func.c initial-] branch: scalar and infix share the same class owner.
+      // Reset/rebind each statement across positive, negative and NULL rows.
+      for(const sql of ['SELECT glob(?1,?2)', 'SELECT ?2 GLOB ?1']){
+        const statement=db.prepare(sql).statement;
+        try{
+          for(const [pattern,value,expected] of classCases){
+            statement.bind(1,pattern);statement.bind(2,value);
+            assert.equal(await statement.step(),'row');
+            assert.equal(statement.columnCount,1);
+            assert.deepEqual(typed(statement,0),expected===null?{type:'null'}:{type:'integer',value:String(expected)},JSON.stringify({encoding,sql,pattern,value}));
+            assert.equal(await statement.step(),'done');statement.reset();boundaries++;
+          }
+        }finally{statement.finalize();}
+      }
+      // likeFunc validates pattern/ESCAPE before checking NULL operands.
+      for(const sql of ["SELECT like('x',NULL,'ab')", "SELECT like(NULL,'x','ab')"]){
+        await assert.rejects(async()=>scalar(db,sql),e=>e.kind==='sqlite'&&e.code===1&&e.message==='ESCAPE expression must be a single character');boundaries++;
+      }
+      await assert.rejects(async()=>scalar(db,'SELECT like(?1,NULL)',['x'.repeat(50001)]),e=>e.kind==='sqlite'&&e.code===1&&e.message==='LIKE or GLOB pattern too complex');boundaries++;
+      assert.equal(await scalar(db,"SELECT like('x',NULL,NULL)"),null);boundaries++;
       // Source-shaped patternCompare boundaries through the public Fetch API.
       assert.equal(await scalar(db,"SELECT 'abcd' GLOB 'a[b-d][^x]d'"),1n);boundaries++;
       assert.equal(await scalar(db,"SELECT 'a%b' LIKE 'a!%b' ESCAPE '!'"),1n);boundaries++;

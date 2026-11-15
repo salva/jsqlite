@@ -1,1093 +1,534 @@
 # SQLite-to-TypeScript translation guide
 
-Development integration orchestration (`tools/test/integration.py`) uses one
-frozen ordered inventory; prerequisites are prepared once per invocation with
-a 180-second ceiling per prerequisite. Test files execute serially in
-batches of at most 80 files. Owner-selected independent safety ceilings are
-60 seconds per file and 600 seconds per batch; there is no whole-suite time cap.
-A batch ceiling interrupts its current component, records that batch's unrun
-tail and proceeds to the next batch; any failure, timeout, unrun file or input
-drift makes the invocation fail. These are runner limits, not acceptable SQL
-latency or permission to weaken resource/abort assertions. Historical 30-second
-failures retain their original status. Controls: `test/integration-runner.test.py`;
-current integration evidence: [[card:card-w]].
-
-### JSON5 value-name and label admission
-
-`json.c:aNanInfName/jsonTranslateTextToBlob` → `Parser.literal`: ordered,
-case-insensitive name prefix plus source alphanumeric boundary produces FLOAT
-`9e999` or actual NULL. Standard lowercase literals retain distinct failure/
-fallthrough rules; signed numeric inf retains its different suffix admission.
-`Parser.object` rejects successfully parsed non-TEXT labels before identifier
-fallback; quoted labels remain strings. Complete-text trailing NUL is C EOF.
-No independent whole-token scanner or NaN-shaped numeric node is used for names.
-[Source comparison and finite native/public tests](research/card-r-a-json-token-green.md).
-
-
-### Quoted string production and TEXT5 rendering
-
-`json.c:jsonTranslateTextToBlob(parse_string)` → `Parser.str`: admission,
-current error cursor and TEXT/TEXTJ/TEXT5 tag production share one pass; quoted
-labels and values immediately consume its raw-spelling/tag result. Single quote
-syntax alone leaves TEXT; raw nonzero controls are JSON5-only TEXT5, NUL fails
-at the current cursor. `jsonTranslateBlobToText(TEXT5)` → `translateStringSteps`
-escapes raw controls through the shared canonical quoting primitive. Container
-separator mismatch preserves current cursor before consumption.
-[Source comparison, finite tests and resource boundaries](research/card-r-a-json-string-green.md).
-
-
-### JSON5 whitespace and comment production
-
-Pinned `json.c:json5Whitespace` → `json.ts:Parser.ws/spaceAt`: exact ASCII
-and UTF8-codepoint classes, line-comment CR/LF/U+2028/U+2029 ends and complete-only
-block-comment cursor commits. Required-child EOF preserves the caller's entry
-cursor; top-level trailing whitespace uses the separate conversion path. Existing
-strict/JSON5 parser modes encode native nonstandard admission. Label continuation
-shares the classifier; `value` owns native literal/alnum boundaries so comments
-following null/true/false reach the scanner. JSON's UTF8 decoder preserves BOM
-for parser admission instead of silently dropping it. No JS-whitespace broadening.
-[Source comparison and finite native/public evidence](research/card-r-a-json-ws-green.md).
-Strict JSONB validation and json_error_position use a shared resumable source-ordered validator/parser, driven asynchronously by Function/PureFunc after admission. Reached elements and scalar-payload chunks, including consecutive TEXT5 line-continuation bypass inside unescape, charge work and allow scheduler suspension; flags4 keeps its superficial short circuit. This is bounded cooperative execution, not exact native heap/accounting parity. [Evidence and limits](research/card-r-a-json-validation-progress.md).
-
-### TEXT JSON label and escape error ownership
-
-Pinned `json.c:jsonTranslateTextToBlob` object fallback and string escape branches
-map to `json.ts:Parser.label/str/object`. Unquoted labels retain raw spelling and
-TEXT/TEXTJ tag using `sqlite3JsonId1/2` and `jsonIs4HexB` admission, with decoded
-keys supplied to consumers. Colon lookahead does not consume the failing token;
-its recursive parse failure takes precedence. Quoted invalid escape offsets name
-the escape code, not the following digit. JSONB-first document classification and
-TEXT character-position publication remain separate, unchanged callers.
-[Finite source/native/public evidence](research/card-r-a-json-text-green.md).
-
-
-Physical/JSON Window inputs now enter the shared Window rewrite before scalar
-module projection, retaining positioned sourceRow payload and independent rowid.
-Finite typed/full-metadata and lifecycle author evidence, source comparison and
-remaining acceptance gates: [mixed Window correction](research/mixed-json-window/README.md).
-
-Shared scalar aggregate expressions now dispatch to AggInfo by aggregate
-ownership throughout EList rather than only a root aggregate node. The metadata
-producer receives the linked argument carrier and positioned parent binding;
-Filter/Next feeds the existing consume destination. Correlated count(*)+sum(cid)
-now passes the exact three-encoding reproducer. Zero-source GROUP BY (including
-nonaggregate ELists) delegates to AggInfo with the linked binding and Mem/Exists/Set
-destination; EXISTS omits runtime EList and irrelevant result DISTINCT/ordering
-(`select.c` IgnorableDistinct), so grouped OFFSET without effective DISTINCT/result
-sorting precedes projection. Mem/Set retain DISTINCT-before-OFFSET semantics. [Scoped source comparison
-and controls](research/grouped-scalar-correction.md) cover FIRST/LIMIT, empty/NULL/HAVING,
-bind/reset and nested arguments, not exhaustive composition. Nested metadata IN now binds its lhs from the positioned module row
-while retaining the rhs SELECT's independent linked producer/destination. The
-finite native controls pass across all three encodings; this is not exhaustive
-composition or lifecycle acceptance. Bound/rebound arguments, retained reset,
-clearBindings, pre-step cancellation/reuse and SRT_Set private-entry exhaustion
-have finite public controls in `metadata-scalar-bind.test.mjs`, compared to the
-pinned `scalar-bind-native.json` receipt for typed result/reset behavior. These
-bind controls alone do not establish volatile evaluation counts or mid-execution cancellation.
-Separate [invocation controls](../test/conformance/metadata-scalar-invocation.test.mjs),
-with the [native capture](../tools/oracle/capture-metadata-scalar-invocation.py) and
-[receipt](research/card-e-n-pragma-red/scalar-invocation-native.json), compare exact
-calls for Once, correlated and conditional invocation and skipped branches across
-bind/reset cycles in all encodings, including INTEGER/NULL and full metadata.
-Public cancellation observes a checkpoint after correlated child progress and
-checks saved-error identity, reset and reuse. Native deterministic callbacks do
-not establish RNG parity or native AbortSignal behavior; these are representative
-controls, not exhaustive interruption or budget schedules. Bounded combined-input
-acceptance is recorded for a745aa62 in [[card:card-e-l]]
-`record:///status.md?card=card-e-l&v=254`; root original18/expanded36 remains a
-separate [[card:card-w]] gate.
-The typed unsupported conversion remains
-for genuinely unsupported plans. Remaining breadth is an implementation gap, not
-platform constraints. [Scalar delivery evidence](research/metadata-scalar-delivery.md).
-[Source comparison and remaining boundary](research/metadata-destination-correction.md#shared-scalar-planner-admission-boundary).
-
-Metadata cursor identity: `MetadataFilter`/`MetadataNext` own a
-per-occurrence BigInt counter (first row 1), carried independently of visible
-cid/seq through singleton and mixed producers and the declared seven-family aggregate
-payload. Native/public controls pass singleton aliases across all seven families,
-empty, ORDER/GROUP and representative LEFT/shadow cases. This is not accepted
-feature closure: correlated scalar/EXISTS consumers retain covering-index
-column locations and generic inner loops now enroll metadata Filter/Next with
-independent cursor/register ownership. Native controls cover two occurrences,
-hidden EQ, empty LEFT null-extension and Result0 joins. Linked column expressions
-retain their resolved source owner through singleton rebinding: parent columns
-keep their positioned location while local module columns become payload registers
-(`resolve.c:lookupName` NameContext walk). Correlated outer-rowid aggregate
-predicates and the positive former-boundary controls now pass. Single resident
-metadata window inputs use the existing WHERE coroutine/sourceRow handoff;
-window buffer bindings copy the module's real identity register, not a B-tree
-Rowid or JSON payload. Aggregate enrollment uses the same real declarations
-for all seven families, including zero-hidden-column database_list. The finite
-15-path identity producer/caller delta at `404b6d00` (tree `f2bdce253622`)
-has independent acceptance in [[card:card-e-l]]
-`record:///status.md?card=card-e-l&v=269`; broader composition remains unfinished. Generic metadata
-loops retain the exact selected hidden-EQ reduction for argv/omit: only that
-constraint is omitted from WHERE/ON residuals, not duplicate or unrelated terms.
-Filter clears the old cursor before `Mem.valueText` converts arguments to UTF-8
-and copies the NUL-terminated prefix, matching pragmaVtabFilter. The conversion
-uses a private Mem because the TS representation has one byte-kind slot, unlike
-C's coexisting MEM_Str/MEM_Blob flags; producer storage classes remain intact.
-Physical
-and JSON identity remain separate; these are implementation gaps, not browser
-constraints. Current author evidence and remaining obligations: [[card:card-e-n]]
-status.
-[Source comparison](research/metadata-destination-correction.md).
-
-### Mixed module predicate readiness
-
-The mixed physical/module producer resolves WHERE/ON against both declarations before partitioning bound dependencies. INNER/CROSS physical-ready conjuncts execute once before module arguments/Filter and are removed from inner residual evaluation. Module-dependent terms retain inner-row positioning; LEFT match/null-extension ordering is unchanged. Child Select prerequisites now follow linked source identities through nested/compound children; shared Mem/Set/Exists lowering retains positioned parent cursor/register locations. Physical-ready children run in the later pass at that same ready level; module-dependent children remain after Filter (`whereexpr.c:exprSelectUsage`). Regression: `json-child-readiness.test.mjs`; correction evidence: [[card:card-m-f-k]] status. This bounded readiness translation follows `resolve.c:lookupName`, `select.c:sqlite3SelectPrep` and `wherecode.c:sqlite3WhereCodeOneLoopStart` prereqAll/notReady and TERM_CODED ownership, not a general virtual-table planner substitution. Tests: `json-mixed-readiness.test.mjs`, `json-mixed-resolution-controls.test.mjs`, `json-mixed-resolution.test.mjs`. Revision-bound author evidence and remaining acceptance obligations: [[card:card-m-f-k]] accepted status615/622.
-
-### Linked JSON module enrollment and selected rows
-
-### Joined expression destination and mixed row identity
-
-Joined no-source and admitted UNION ALL EXISTS children validate result expressions at prepare, but emit presence rather than result-value operations. WHERE precedes OFFSET; normalized LIMIT/Once and shared compound counters retain source-order early exit. Scalar Mem destinations still evaluate their projection (`select.c:selectInnerLoop`, SRT_Exists and `multiSelect` TK_ALL). Mixed JSON/physical metadata maps negative physical indexes through the declared IPK before implicit rowid, keeps module rowid in its independent register including LEFT null-extension, and gives COLLATE expression-span/alias names with NULL type/origins. This is not general virtual-table planner parity. [Integration inventory and evidence](research/card-m-f-k-production-integration.md#reviewer-repair-integration).
-
-
-`expandAndResolveSelect` enrolls genuine `JsonModuleSourceSchema` declarations after catalog/transient/view lookup, preserving callable catalog rejection and hidden-field rules. The four ASCII-folded module names expose eight visible fields, two explicit-only hidden fields and independent rowid; visible declared types are NULL, hidden types empty. No module declaration supplies a physical root page or indexes.
-
-`where-json-loops.ts` translates the usable hidden-EQ BestIndex candidates and dependency-mask retries into ordinary WhereLoop insertion and path selection. WHERE then source-ordered ON constraints precede linked function arguments; residuals, affinity barriers and join ownership remain intact. Selected argv require positioned, not merely lexically visible, sources. IN/LIMIT virtual terms and orderByConsumed are not implemented by this candidate adapter; this is not complete virtual-table planner parity.
-
-`compileWideSubquery` retains linked plans, parent binding, conditional Once and shared Mem/Set/Exists destinations. `compileInnerTableSelect` publishes ten positional register slots plus independent rowid per module occurrence; resolved column demand controls production, and undemanded slots are NULL rather than copied hidden input. Legacy module binders record resolved demand as well. Explicit hidden fields retain owned Mem copies across yields and aggregate/Window snapshots; visible star excludes them. Final instruction selection maps reads of each occurrence’s disjoint producer range to JsonTableColumn, so runtime WHERE/CASE/COALESCE/Exists branches control requested conversion; ordinary saved/delivered registers remain owning snapshots, not cursor aliases. Grouped module aggregate arguments recursively bind producer-register leaves to the sorter-owned row, preserving affinity/collation and unrelated registers; nested CASE/call/cast/arithmetic must not read the exhausted live cursor (expr.c TK_AGG_COLUMN/useSortingIdx). See [snapshot correction evidence](research/card-r-d-grouped-snapshot.md). Null-extension writes become null-column state checked before conversion; rewind/advance/close reset that state. Standalone star lowers individual column reads rather than publishing unproduced slots. Static demand remains conservative planning/snapshot information, not permission to produce skipped expressions. Handcrafted VM programs must execute `JsonTableColumn` into separate owning registers while positioned, before publishing or closing; `rowStart` slots are producer identities, not result storage, and `ResultRow` does not implicitly convert them. Branch targets must include inserted reads, including each successful Next re-entry. Parse-image/path retention and full-row defaults for direct internal cursor callers remain. This eager direct-cursor API default does not apply to VM Rewind/Next. See [caller-transition evidence](research/card-r-d-lifecycle-callers.md). Source comparison, allocation witnesses and bounded verification: [JSON column demand](research/card-r-d-hidden-demand.md) and [runtime column production](research/card-r-d-lazy-column-repair.md). All module occurrences retain common close on exhaustion or scalar/Exists early return. Prepared LIMIT guards precede Filter; WHERE and OFFSET precede publication; Exists validates but never executes EList. Nested scalar emitters inherit positioned outer bindings. No-source UNION ALL lowering, including the `compileCteUnionAll` WHERE-arm route, consumes the original linked plan and caller binding for each arm; the compound alone owns the prepared/shared LIMIT/OFFSET while arms publish to the same Mem/Set/Exists destination without re-resolving in an empty outer scope (`resolve.c:resolveSelectStep`, `select.c:multiSelect` TK_ALL). Physical-left/module-right CROSS/INNER/LEFT paths share selected-loop readiness and unmatched-row nulling. Aggregate input captures the same selected row into AggInfo; retained physical producers fill genuine ephemeral storage before scanning, rather than opening resolution-only rootPage=0 descriptors against the database.
-
-Source owners: `select.c:selectExpander/selectInnerLoop`, `expr.c:sqlite3CodeSubselect`, `where.c:whereLoopAddVirtual/whereLoopInsert`, `wherecode.c:sqlite3WhereCodeOneLoopStart`, `json.c:jsonEachBestIndex/jsonEachFilter`. Tests: `correlated-json-exists.test.mjs`, `json-virtual-candidates.test.mjs`, `json-table-plan.test.mjs`, `scalar-linked-context.test.mjs`, `hidden-source-expansion.test.mjs`, `json-module-enrollment.test.mjs`. Bounded integration and unresolved full-suite evidence: [production integration](research/card-m-f-k-production-integration.md), [[card:card-m-f-k]] status. These receipts do not establish zero remaining lowering gaps or general JSON compatibility.
-
-
-# SQLite-to-TypeScript translation guide
-
-### Mixed JSON sources retain ordinary CTE identity
-
-The mixed JSON consumer binds lowered CTE descriptors through the existing transient Table/producer/private-cursor path; it must not look the CTE name up as a physical table. The aggregate adapter preserves that descriptor and linked origin plan. Unenrolled derived mixed-module sources decline with a typed temporary prepare gap before either adapter attempts catalog lookup. This bounded route eagerly materializes even when SQLite could flatten or coroutine: first-row work/latency and retained memory are not planner parity. [Boundary and source evidence](research/cte-module-owner/README.md).
-
-### Ordinary materialized producer cursor ownership
-
-Table-backed ordinary CTE fills allocate physical input cursors from the enclosing
-SelectProgramBuilder, separately from the materialized SelectDest cursor. Resolved
-child-local cursor IDs are semantic carriers, not shared VDBE slots (build.c
-sqlite3SrcListAssignCursors / Parse.nTab). The fill returns with its destination
-intact; repeated consumers use OpenDup and position independently. LIMIT/OFFSET
-terminates the producer, not its parent. Repeated immutable view fills that use
-resolved cursor IDs directly reserve those slots in the enclosing builder before
-allocating the materialized owner and duplicate reader, mirroring Parse.nTab's
-advancing frontier. No cursor invariant is suppressed.
-[Bounded repair evidence](research/limited-cte-cursor-ownership.md).
-
-Retained table-backed ORDER/LIMIT FROM sources with an outer WHERE use
-`compileRetainedFilter`: transient producer descriptors feed the existing WHERE
-consumer through retained private cursors, including FULL join match/null-extension
-and parent sorting. Producer LIMIT/OFFSET completes before parent predicates;
-flattenSubquery restrictions 8/9/11/19 remain intact. Producers are emitted behind
-InitCoroutine or callable Once/Return materialization, then invoked at WHERE scan
-entry after parent LIMIT/OFFSET initialization. Register-backed coroutine rows
-feed ordinary predicate/projection bindings; retained cursors own materialized
-FULL replay, including an initially empty left input. Child ORDER/top-N may block
-before its first Yield. Before either producer body is lowered, tag0440-style
-column demand keeps parent/nested uses and selected ORDER dependencies, replacing
-unused child result slots with NULL. Original child validation and transient
-metadata precede pruning; DISTINCT/aggregate/window/correlated cases retain their
-source guards. Parameter preassignment consumes the complete original parser token
-carrier in byte order, including JOIN ON, source arguments and nested SELECTs,
-before result pruning or execution-order lowering. The unpublished validation lowering costs prepare work but adds no
-runtime evaluator or bytecode to the delivered program. This is translated demand control, not an eager-fill
-substitution. It admits noncompound single-table ORDER/LIMIT children, not
-arbitrary derived/CTE shapes. [Source comparison and finite evidence](research/retained-filter.md)
-and [invocation correction](research/retained-filter-demand.md).
-Original t1 fixture contract and cross-owner merge-gate adjudication:
-[bounded native/public evidence](research/original-test-contract.md).
-
-## Read-only metadata PRAGMA (bounded consumers)
-
-`PRAGMA [main.]table_info` and `table_xinfo` accept omitted, parenthesized or `=` table-name arguments through pinned Lemon command semantics. Immutable catalog columns lower to ordinary VDBE literal loads/ResultRow, preserving logical declaration order, compact visible cid, generated hidden 2/3, PK ordinal and retained default span. Explicit temp is empty; absent databases error. Views derive names and types at prepare through the existing stored-view SELECT expansion/resolution owner, without executing rows. View columns do not inherit base PK, notnull, defaults or generated hidden flags; explicit names, duplicate-name disambiguation, nested/circular views and NONE versus BLOB affinity follow the same source graph. Bounded SELECT consumers admit `pragma_database_list`, `pragma_table_info`, `pragma_table_xinfo`, `pragma_index_list`, `pragma_index_info`, `pragma_index_xinfo` and `pragma_foreign_key_list` through genuine module declarations and shared MetadataFilter/Next. `pragma_database_list` has no hidden columns and accepts zero arguments; the other six declare hidden `arg`/`schema`. Resident main/temp filenames are empty strings, never Fetch URLs. Canonical visible-star expansion precedes mixed-source ORDER ordinals/aliases and result metadata. This is finite module admission, not general virtual-table planner parity; module reverse/RIGHT/FULL/NATURAL/USING shapes remain unadmitted. Declarations enroll before aggregate analysis. Their existing MetadataFilter/Next producer feeds shared AggInfo for single-source or physical-rowid-table plus module aggregation; modules are never synthetic B-trees. Singleton and mixed producers must honor the caller's consume destination, synchronizing register high-water before and after callback lowering, including sorter drain; temporary producer payloads must not escape as public result rows. Regression and revision-bound evidence: [metadata destination correction](research/metadata-destination-correction.md). This is not general virtual-table planner support: other shapes remain unadmitted. [Repair and native comparison evidence](research/card-m-f-k-production-integration.md#metadata-aggregate-declaration-repair). `index_list`, `index_info`, `index_xinfo` and `foreign_key_list` consume the same linked catalog graph: linked index order/origin/partial flags, logical column ordinals versus physical suffix fields, expression/rowid sentinels, key bits/collations/direction (Index.azColl spelling retained separately from folded KeyInfo lookup), and reverse-declaration FK order/actions. WITHOUT ROWID table names may denote their PK index.  `database_list` reports the resident immutable memory snapshot as main with empty filename (not the Fetch URL or native-oracle path); explicit temp PRAGMA preparation opens an empty temp metadata state, subsequently listed with empty filename. Unknown names absent from the pinned pragma registry prepare as zero-column no-ops, even with arguments; known untranslated names remain unsupported. The seven bounded metadata table-valued consumers are implemented as described below; other pragma functions remain unadmitted. No mutating or extension operation is enabled. This is bounded common metadata coverage, not arbitrary PRAGMA support. Source/verification and outstanding coverage: [card-e-n repair evidence](research/card-e-n-pragma-red/REPAIR.md) and [VIEW derivation](research/card-e-n-pragma-red/VIEW.md).
-
-### Represented joined scalar IN residual
-
-Joined correlated scalar IN uses the shared packed SRT_Set/IN membership path,
-including resolved outer references after right-join NULL extension. Per-row child
-production is not cached as uncorrelated; typed membership preserves empty/NULL
-fallback ordering. `right-nested.test.mjs` checks represented in-left rows,
-metadata and reset in three encodings against the pinned oracle, replacing an
-obsolete temporary-rejection expectation without expanding runtime admission.
-[Bounded integration evidence](research/card-w-current-integration-outcome.md#nested-residual-expectation-reconciliation-approved900-overlay)
-records source comparisons and fresh native corroboration; arbitrary nested IN
-composition remains unestablished.
-
-### Case5 residual ownership
-
-Pinned `wherecode.c` Case5 propagates recursive `untestedTerms` before disabling
-the owned OR parent: fully tested selected parents omit repeated common-body truth;
-unready arm terms retain their residual for the later ready frontier. Other
-conjuncts remain independently owned. `vdbe.ts:emitJoinedOr` checks arm dependency
-masks at that frontier and records only owned parent identities; the ordinary OR
-consumer removes only selected parent terms after arm truth evaluation before
-dedup/Gosub. This is not blanket TERM_CODED omission for all predicates.
-Current source/control evidence is retained in
-[Case5 owner evidence](research/card-s-g/IMPLEMENTATION.md) and
-`test/conformance/or-residual-contract.test.mjs`; native joined/OR companions
-remain bounded evidence, not arbitrary correlated-OR completeness.
-
-### Positional stat1 range ownership
-
-Represented skipscan uses the shared WHERE candidate/positional-prefix consumers,
-not a precomputed distinct-prefix evaluator. Linked NOTNULL virtual bounds retain
-their parent dependencies and suppress ordinary SQL NULL guards; zero-key starts
-use Rewind/Last and already-positioned skipped prefixes avoid redundant seeks.
-Current source/control mappings and bounded caller exclusions are in
-[Linked NOTNULL range owner](SQLITE_SOURCE_MAP.md#linked-notnull-range-owner) and
-[the public contract](api.md). [Owner evidence](research/card-s-g/IMPLEMENTATION.md)
-preserves historical disabled-caller checkpoints separately from current paths;
-[bounded integration evidence](research/card-w-current-integration-outcome.md)
-does not imply general optimizer or STAT4 sample parity.
-
 ## Authority and current use
 
-Current committed boundary and dirty-proposal separation: [reconciliation](research/card-u-reconciliation/README.md). The [functional-first beta view](PLAN.md#functional-first-beta-view) separates represented functionality, functional gaps, optimization and delivery evidence.
+[SPEC](SPEC.md) owns product scope; [PLAN](PLAN.md) owns sequencing and the current
+1.0/100s target. The engine is beyond first SELECT: represented joins, compounds,
+aggregates, linked subqueries/views, CTEs, windows, ordinary/math/date-time/JSON
+functions and selected WHERE/index routes execute through the public API. This
+is neither arbitrary cross-feature admission nor whole-product acceptance.
+In-scope unsupported branches remain temporary gaps, not new exclusions.
 
-[SPEC](SPEC.md) owns product scope; [PLAN](PLAN.md) owns sequencing. This is the
-current engineering entrypoint, not a compatibility certificate or a new gate on
-bounded work. The source is SQLite 3.53.4 pinned by the
-[manifest](../reference/sqlite/manifest.json). Upstream paths below are relative
-to `reference/sqlite/sqlite-src-3530400/`. The [source map](SQLITE_SOURCE_MAP.md)
-links implementing routines, TS owners, tests and evidence. [api.md](api.md) owns
-the public contract; actual admission is graph/semantic-branch based, not a list of
-SQL strings. Unsupported in-scope shapes remain **temporary**, not exclusions.
+The source is SQLite 3.53.4, pinned by
+[manifest](../reference/sqlite/manifest.json); C paths below are relative to
+`reference/sqlite/sqlite-src-3530400/`. [Source map](SQLITE_SOURCE_MAP.md) navigates
+C producers, TS consumers and tests. [API](api.md) defines public behavior;
+[mutable audit](reviews/translation-fidelity-2026-09-14.md) is revision-qualified.
+Read this core, the relevant subsystem, audit and mapped C before relevant work.
+Trace initialization/reset, positioning before/after each operation,
+empty/first/next/seek, destinations, and error/cleanup order through the actual
+execution path. Repair semantic owners and their callers, not SQL spellings.
+Preserve unsupported syntax sufficiently to reject it honestly.
 
-The current engine is beyond first SELECT: represented joins, compounds,
-aggregates, subqueries/views, ordinary and recursive CTEs, windows, ordinary/math/
-date-time/JSON functions, and selected WHERE/index routes execute through the
-public API. This does not imply arbitrary cross-feature composition or full
-SQLite planner equivalence. Accepted bounded outcomes of [[card:card-t]],
-[[card:card-s]], [[card:card-r]], [[card:card-o]] and [[card:card-k]] are retained;
-this documentation milestone adds no test credit and does not reopen their
-architecture. Root continues the read-only roadmap.
+Objects, BigInt, async I/O and browser-safe buffers adapt representation; they do
+not authorize a parallel evaluator. Exceptional substitutions need a concrete
+constraint, upstream comparison, preserved observables and source-based tests.
+Missing native machinery alone is not a platform rationale. Planner/Reviewer own
+technical decisions; scope or guarantee changes need the product owner.
 
-## Development inputs and evidence
-
-Before relevant work, read this core and its subsystem section, the applicable
-revision of the [mutable fidelity audit](reviews/translation-fidelity-2026-09-14.md),
-and the pinned implementing C branches. The audit's original baseline predictions
-are not current facts. Compare producers and consumers, initial/reset state,
-first/next/seek/empty transitions, destinations, and error/cleanup order through
-the actual public execution path. Repair the owning primitive and its callers,
-not one SQL spelling. Retain unimplemented syntax sufficiently to reject it
-honestly. Tests precede implementation; independent pinned-oracle comparisons
-must retain INTEGER/REAL, NULL, text encoding, BLOB, metadata and errors.
-
-Ordinary objects, BigInt, async I/O and browser-safe buffers adapt representation;
-they do not license a parallel evaluator. Exceptional substitutions need a
-concrete platform constraint, upstream comparison, preserved observables and
-source-based tests. Planner/Reviewer decide technical choices; only product
-scope/guarantee changes require owner authorization. Decisions remain mutable.
-
-The complete pre-consolidation guide, map, API and roadmap are preserved in
-[card-u history](research/card-u-history/README.md), with exact capture hashes,
-original headings/lines and provenance. Detailed commands, checkpoints and failed
-runs belong there, existing research or durable card records, not normative
-current guidance. [Card-u reconciliation evidence](research/card-u-consolidation.md)
-records verification and open evidence gaps. Consult history for provenance, not
-as an alternative current contract.
-
-## Local distributable boundary
-
-`tsconfig.build.json` emits only the current `src/` engine through pinned TS 5.9.3,
-with relative JS import rewriting; `tools/package/build.mjs` cleans output and
-normalizes declaration module specifiers via their AST. Repeated ordinary prepack
-calls may restore a content-verified clean output snapshot; invalidation, cold-build
-and failure controls are documented in [build controls](../tools/package/README.md).
-No bundler, runtime
-dependency or evaluator substitution is introduced. The private experimental
-package allowlists emitted JS/declarations; native/reference/test/tool inputs
-remain outside the tarball. [Package evidence](research/card-v-a-package-evidence.md)
-records exact local build/consumer/artifact checks and their browser-VM limitation.
-This is packaging readiness, not translation compatibility or registry approval.
-The [static demo](../examples/browser/README.md) consumes that same public ESM
-closure with local immutable Chinook bytes, indexed typed rows and explicit
-cleanup; [real-browser evidence](research/card-v-c-demo-evidence.md) is bounded
-smoke coverage, not an additional evaluator or full compatibility claim.
+This consolidation adds no compatibility credit. Complete four-layer inputs,
+changed-range hashes and deltas are retained in
+[merge provenance](research/merge-provenance/g56-doc-layers.md), including the
+complete pre-consolidation guide, map, API, audit and conformance text. Earlier
+card-u captures remain in [history](research/card-u-history/README.md).
+Revision-bound counts, commands, hashes, failed runs and acceptance provenance
+belong in these evidence destinations, not as competing current contracts.
+Historical source/acceptance assertions remain attributed, not renewed by copying.
 
 ## Shared representations and ownership
 
-- `sqlite3` → the public connection plus internal schema/database/limits state.
-  One immutable main database is owned by a connection; statements are children.
-  No runtime native engine, writes, WAL recovery, host extensions or arbitrary
-  external virtual-table modules are introduced.
-- `Parse`, `Expr`, `Select`, `SrcList`, `NameContext` → the generated-parser graph,
-  linked resolution contexts and enclosing compilation state. Preserve expression
-  identity, parent lexical depth, source cursor identity, aliases, collation and
-  affinity until their consuming lowering. Tokens/spans own syntax and exact tail;
-  they are not an independent evaluator.
-- `Vdbe`, `Mem` → immutable published operations and mutable statement VM state.
-  INTEGER is signed int64 BigInt; REAL remains double even when integral. NULL,
-  TEXT, BLOB, subtype, cached conversions and ownership are distinct state.
-  Borrowed record/page values must not outlive their owner; copied public BLOBs
-  must not expose mutable internal buffers.
-- `KeyInfo`, `UnpackedRecord` → typed full-key descriptors and record values.
-  Encoding, collation, sort direction and NULL flags belong to the key consumer;
-  no host string/number comparison or `Array.sort` substitutes for SQL comparison.
-- `Pager`, `MemPage`, `BtCursor` → bounded immutable bytes, validated page/record
-  views and cursors. Private sorter/ephemeral storage is statement-owned and
-  separate from the immutable physical database.
+- `sqlite3` maps to the connection and immutable database/schema/limits state;
+  statements are its children. No runtime native engine, WASM, write execution,
+  WAL recovery, host extensions or arbitrary external virtual modules are added.
+- `Parse`, `Expr`, `Select`, `SrcList`, `NameContext` map to generated syntax,
+  linked resolution and compilation state. Preserve expression identity, lexical
+  depth, cursor/column identity, affinity and collation until their consumer.
+- `Vdbe` programs are immutable; PC, registers, cursors, bindings and control
+  state are mutable per statement. `Mem` distinguishes signed64 BigInt INTEGER,
+  double REAL (including integral REAL), NULL, TEXT, BLOB, subtype and conversions.
+  Public BLOB copies never expose internal mutable storage.
+- `KeyInfo`/`UnpackedRecord` retain encoding, collation, direction and NULL flags.
+  Host string/number comparison is not an SQL comparison replacement.
+- Physical `Pager`/`MemPage`/`BtCursor` state is separate from statement-private
+  sorter/ephemeral cursors and their execution-wide budgets.
 
 ## Connection, execution and cleanup
 
-`main.c`, `prepare.c`, `vdbeapi.c`, `vdbeaux.c` map to `src/index.ts` and the
-compiler/VM. `open()` performs Fetch acquisition, bounds and format validation;
-`prepare()` compiles only the first statement and publishes no statement on
-failure. Empty SQL returns no statement with an exact UTF-8-byte tail offset.
-One connection rejects overlapping stateful operations, including while a VM is
-suspended; separate connections may overlap.
+`main.c`, `prepare.c`, `vdbeapi.c`, `vdbeaux.c` map to `src/index.ts` and
+`src/internal/vdbe.ts`. Fetch acquisition is a browser boundary adaptation:
+complete decoded bytes enter existing immutable storage validation rather than a
+new pager algorithm. Encoded Content-Length is not a decoded-size bound; hidden
+Content-Encoding defers framing to Fetch, not decoded caps. Failure aborts owned
+transport and cancels unread/locked bodies. Entry-relative deadline checks guard
+admission, reads, assembly and publication, preserving the first control error.
+[Acquisition source comparison and bounded evidence](research/acquisition-a12-a14.md).
 
-`step()` owns PC, registers, cursors, row publication and work checks. Async
-suspension retains those states and connection admission; it is not a second
-query interpreter. Failure retains the primary error and releases private state
-in the owning cleanup path. `reset()` clears execution/current row and private
-state while preserving bindings; `finalize()` is terminal; close owns children.
-Cancellation, timeout, work/row/result/private limits remain mandatory across
-physical, coroutine and materialized producers. Exact C work-count, intermediate
-error and suspension parity is not established merely by matching final rows.
-See [API lifecycle and errors](api.md#lifecycle-and-cleanup).
+`prepare()` validates finite nonnegative timeout, then abort before deadline at
+entry, after parsing, through existing checkpoints and before publication,
+including empty SQL. Lifecycle/admission misuse precedes option validation;
+unpublished VM cleanup preserves the primary error. Synchronous parsing does not
+yield for event-loop aborts. Empty SQL returns no statement and exact UTF-8-byte
+tail offset. [Prepare evidence](research/a15-prepare-controls.md).
+
+One connection rejects overlapping stateful operations while suspended; separate
+connections may overlap. `step()` retains VM state across async suspension.
+Reset clears execution/current row/private state but preserves bindings;
+clearBindings nulls bindings; finalize is terminal. close rejects live children;
+closeDeferred makes the connection zombie until its last child finalizes.
+Failure retains its primary error and releases owned private state. Mem detaches
+dynamic ownership before cleanup callbacks; reset/finalize complete releases and
+state transitions before reporting the primary error, or first cleanup diagnostic
+when there is no primary error. Cancellation,
+deadline, work, row, result and private limits apply across physical, coroutine
+and materialized producers; they do not establish native allocation/work parity.
+
+Public bind creates owned Mem without MemLimits: there is **no configured binding
+byte ceiling**. `maxResultBytes` is result-only. Synchronous encoding/copying
+precedes step controls; invalid replacement conversion preserves the old binding,
+unlike native unbind-before-conversion ordering. Native `bindText`/SetStr uses
+SQLITE_LIMIT_LENGTH; native limit and replacement-error parity remain gaps.
+[Binding adjudication](research/a21-binding-budget.md).
+
+`columnBlob` copies resident TEXT/BLOB bytes; NULL stays null. Numeric conversion
+uses a temporary Mem and existing UTF8 stringify, preserving row type/value.
+SQL literal String8 conversion follows connection encoding per dispatch, rather
+than self-modifying the immutable program. Quoted tokens stop at NUL; bound TEXT
+may contain NUL. [Accessor evidence](research/a16-column-blob/README.md),
+[literal producer evidence](research/utf16-literal/README.md).
+
+## VM host delivery
+
+VM-owned host admission separates real task delivery from per-unit deterministic
+work/cancel/deadline checks. First/reset admission is immediate; later admissions
+use admission-start spacing, including pending task time. Regressed/nonfinite
+clocks admit conservatively. Timer/MessageChannel scheduling and finite timing
+controls are not hard latency, fairness or interruptible-allocation guarantees.
+JSON traversal, comparison, decoding and result-copy checkpoints must charge
+actual consumed work, not merely aligned indices. Optional scheduling reductions
+do not waive checks or owned-port cleanup. Details and historical controls remain
+in the archived “VM host delivery” section and
+[host-delivery mapping](SQLITE_SOURCE_MAP.md#schema-estimates-ordering-and-delivery-integration).
+The harness checks endpoint source/generated membership/hash drift, not continuous
+immutability or mutate-and-restore detection.
+[Harness adjudication](research/g43-contract-ledger.md).
 
 ## Immutable storage and schema
 
-Committed generated STORED/VIRTUAL definitions resolve in the immutable SELF TABLE
-owner before publication (`build.c:sqlite3EndTable`,
-`resolve.c:sqlite3ResolveSelfReference`). Logical binding selects STORED physical
-layout or expands VIRTUAL dependencies with per-source BUSY/finally lifetime;
-NullRow and aggregate/saved-register ownership precede expansion. Selected
-covering generated reads use logical index fields, not dependency ordinals.
-STRICT metadata validates INT/INTEGER/REAL/TEXT/BLOB/ANY in declaration order
-after PK errors; ANY has BLOB affinity, unlike ordinary ANY. VIRTUAL STRICT
-reads consume single-column TypeCheck. This is read semantics, not write
-validation. Retained triggers do not execute writes. Full NC_GenCol/walker/lazy
-schema and generic index-expression parity remain unclaimed. [Committed schema,
-generated and STRICT evidence](research/card-u-reconciliation/README.md#committed-functional-scope).
+`pager.c`, `btree.c`, `vdbeaux.c`, `vdbemem.c`, `utf.c` map to storage, btree,
+record, Mem and UTF owners. Bounded immutable bytes replace dirty-page journals
+and write locks, not read traversal algorithms. Validate pages, records and
+overflow chains. Next/Prev invalidate demand records and rowid at EOF as well as
+successful movement. OP_Column's terminal header consumption check applies when
+the reached header ends; it does not eagerly parse unused fields. Generic record
+unpacking retains its separate trailing-byte contract.
+[Persistent primitive evidence](research/wr-matched-evidence.md#persistent-primitive-consolidation--author-decisions).
+Prefix seeks retain boundary bias through equal interior separators: GE before,
+LE after; fallback retains exactness and positioned movement, not eager unions.
+[Seek evidence](research/card-s-f-or/verification.md#multi-page-prefix-seek-boundary-repair).
 
-`pager.c`, `btree.c`, `vdbeaux.c`, `vdbemem.c` and `utf.c` own acquisition,
-page traversal, record decoding and text conversion. TS owners are `storage.ts`,
-`btree.ts`, `record.ts`, `utf.ts`, `schema.ts`. The read-only adaptation holds
-bounded validated file bytes rather than implementing dirty-page journals and
-write locks. Overflow chains and page/record bounds must remain checked; cursor
-position before/after seek, first, next and EOF follows the relevant upstream
-branch, not a post-crash workaround.
+Schema loading parses immutable sqlite_schema into linked tables, columns,
+indexes and views. Logical declaration, physical ordinal, aggregate payload,
+rowid and WITHOUT ROWID PK identity are separate. WR implicit declarations remain
+load-local through root/link attachment, with raw and compacted PK terms sharing
+column identity. Preserve corruptSchema context and error ordering.
+[WR declaration controls](../test/schema/wr-declaration-README.md).
+Ordinary public main.sqlite_schema/sqlite_master SELECT uses physical root page1
+and the same SELECT pipeline, not host graph introspection.
 
-Schema loading reads immutable `sqlite_schema` internally and parses definitions
-into table/column/index/view descriptors. Declared affinity, collation, INTEGER
-PRIMARY KEY identity, ordinary index fields, expression/partial predicates and
-WITHOUT ROWID primary layout are distinct facts. A generic PRIMARY KEY is not a
-rowid proof. UTF-8, UTF-16le and UTF-16be remain required. Ordinary public SELECT from
-`main.sqlite_schema`/`sqlite_master` is supported through physical root-page1 and
-the same SELECT pipeline, with the bounded metadata/alias/composition rules in
-[the catalog API contract](api.md#immutable-catalog-select). Internal graph
-construction is not a host graph-registration/introspection-extension API and does
-not authorize writes or write-time constraint enforcement.
+Generated STORED/VIRTUAL definitions resolve in SELF TABLE before publication
+(`build.c:sqlite3EndTable`, `resolve.c:sqlite3ResolveSelfReference`). Binding selects
+physical STORED layout or expands VIRTUAL dependencies with per-source BUSY/finally
+ownership. NullRow and aggregate/saved-register phase precede expansion; covering
+reads use logical index fields. STRICT validates PK before declared type; STRICT
+ANY has BLOB affinity, unlike ordinary ANY. VIRTUAL reads use TypeCheck, not write
+enforcement. Retained triggers do not authorize writes. Full walker/lazy-schema
+and generic expression-index parity is unclaimed.
+[Committed scope evidence](research/card-u-reconciliation/README.md#committed-functional-scope).
+Generated REAL follow-up evidence remains candidate-qualified, not new MAIN credit.
+
+Index self-reference follows StringToId → ResolveSelfReference → skip COLLATE →
+column/expression classification. Only root STRING or immediate COLLATE operand
+STRING becomes an identifier; NULL does not, boolean column names take precedence,
+parenthesis wrappers are representation-only, nested COLLATE is retained. Unknown
+columns are not dropped. [Index admission evidence](research/index-null-repair.md).
 
 ## Parsing, resolution and SELECT construction
 
-`tokenize.c`, `parse.y`/Lemon, `resolve.c`, `expr.c`, `select.c` own the pipeline.
-`tokenize.ts`, `parse.ts`, `lemon-runtime.ts`, `resolve.ts`, `admission.ts`,
-`select-compiler.ts` and `vdbe.ts` implement it. Generated reductions retain
-compound arms, VALUES rows, CTE/window clauses, spans and nested Select identity.
-Graph admission traverses represented nested constructs before program publication;
-syntax errors, semantic errors and temporary unsupported are not interchangeable.
+The reviewed G55 checkpoint retains QNUMBER normalized token identity, refusal
+of SELECT-bearing structural identity, resolver callback-local diagnostic and
+aggregate/window permission boundaries, RHS-before-LHS IN name resolution,
+nested aggregate ownership under scalar min/max, and native unsigned transient
+name sequencing (Web Crypto supplies random bytes, not stable metadata).
+Decoded ephemeral Column tests NullRow first and defaults only missing fields.
+Packed IdxInsert borrows through awaited insertion; explicit last-use carrier
+release is a bounded TS lifetime adaptation, not native register allocation.
+String8 converts before packing; numeric-to-TEXT MakeRecord retains conversion
+scratch through publication. Window RANGE validation precedes builtin frame
+replacement; LIKE/GLOB size and ESCAPE validation precede NULL propagation.
+[Source comparisons, exact tests and remaining limits](research/g55-vdbe-cleanup-reconciliation.md)
+remain applicable; this synthesis adds no runtime acceptance.
 
-`compileSelect` is the production entry. `SelectProgramBuilder` owns shared
-operation addresses, register ranges, cursor allocation and labels, corresponding
-to `Parse.nMem/nTab` and one Vdbe. Parameters and `SelectDest` flow into selected
-producers. A specialized branch may decline **before emission**; after selection
-its error propagates, not a catch-and-try fallback. Enclosing entry publishes
-operations and Halt. Shared destination emission covers output, scalar Mem,
-EXISTS, set, sorter, ephemeral, coroutine and represented aggregate-expression
-consumers. Legitimate algorithm-specific schedules remain; accepted migration
-does not mean all semantic analysis or specialization has been translated.
+Pinned Lemon productions, `resolve.c`, `select.c`, `expr.c` own semantic carriers
+and lowering. LIMIT expr COMMA expr reverses only its two direct roles; nested
+commas do not. Tokens are syntax/span owners, never a second evaluator. Linked
+NameContexts preserve source occurrence, resolved aliases, transient names,
+affinity/collation and provenance. Source scope resolves before scheduling.
+Descriptor-owned lookup and shared SELECT entry/destination must be consumed by
+the real callers, not exist beside manual evaluators.
+[Finite SELECT seam matrix](research/card-t-a-select-seams.md).
 
-Linked column/aggregate owners select physical source, transient coroutine row,
-group sorter or saved/finalized registers according to phase. Scalar, EXISTS and
-IN consumers use linked source identity and correlation depth, not source-name
-string substitution. Broader analyzer/index-expression/RIGHT invalidation and
-unrepresented deep/transient compositions remain roadmap debt, not a reason to
-repeat accepted bounded migrations. Detailed accepted seam evidence is linked in
-the [source map](SQLITE_SOURCE_MAP.md#select-resolution-and-construction).
+`integer-literal.ts` translates util.c conversion statuses and expr.c codeInteger
+negFlag. Hex SQL tokens carry signed64 bit identity, distinct from decimal overflow
+or decimal-text CAST. Grouped probes propagate SQLite diagnostics rather than
+masking them as unsupported. [Integer evidence](research/sqlf-0001-grouped.md),
+[signed-hex evidence](research/signed-hex.md),
+[WhereLevel emission evidence](research/where-level-g30.md).
 
-### Retained derived aggregate input
-
-An ORDER/LIMIT child that cannot flatten into an aggregate (select.c restriction
-9) remains a linked SRT_Coroutine producer. Once its input and resolved
-NameContext are installed, aggregate compilation does not flatten it again:
-AggInfo consumes that same transient source identity. Scalar compound producers
-receive the enclosing SelectDest as well as the row callback, so merge output
-resumes the consumer instead of publishing child ResultRow values. AggInfo consumes its shared row
-registers; synthetic transient sources never OpenRead. Child cursors are allocated
-from the enclosing builder so a correlated scalar cannot exhaust its outer scan. Scalar derived aggregate-expression producers also map physical inputs through that
-builder before allocating DISTINCT/order state, keeping those cursors disjoint
-([cursor ownership evidence](research/limited-cte-cursor-ownership.md)).
-The enclosing compileSelect publishes the shared parameter inventory (Parse.nVar)
-with the finished program. GROUP BY may consume adjacent child keys directly when
-resolved result identity/collation proves adjacency; wherePathMatchSubqueryOB
-ignores direction for grouping, so this is not an ascending output promise.
-Other output ordering retains its own sorter. Budgets and error cleanup remain
-execution-wide, not per child. Bounded tests/evidence and exclusions:
-[retained aggregate evidence](research/retained-aggregate-delivery.md).
+Tuple widths survive resolution and lowering; scalar consumers remain width one.
+BETWEEN saves its left once and retains field affinity/collation through GE/LE and
+synthetic AND. Predicate polarity/NULL policy belongs to branch consumers, not a
+global boolean mode. CASE operands/branches/arguments retain value boundaries.
+[Vector and caller evidence](research/where-predicate-repair.md),
+[row BETWEEN evidence](research/row-between-repair.md).
 
 ## WHERE, joins and physical indexes
 
-ON hit/match recording precedes ready non-ON WHERE constraints and downstream
-positioning, including null/unmatched continuations. Nested SELECT dependencies
-retain enclosing-source readiness. Selected rowid OR uses source-owned arms and
-private dedup; selected persistent WR OR uses typed physical PK dedup.
-Parameter-sensitive represented STAT4 programs retain bindings through bounded
-reprepare; vectors/function/subquery costing probes and general plan parity are
-not established. [Retained reprepare evidence](research/card-h-b-reprepare/README.md).
+`whereexpr.c`, `where.c`, `wherecode.c`, `whereInt.h` map to shared term analysis,
+loop candidates/path solver and WhereLevel emission. Candidate generation,
+ordered insertion and bounded path slots retain separate setup/run/output and
+sorted/unsorted costs; lazy exploration closes suspended iterators on stop/error.
+Planner accounting and represented cost selection do not imply complete C cost
+parity. Budget, truth state and coded term identities are invocation-owned. OR exploration
+retains OK/DONE separately: ignored child DONE may leave OK with empty costs;
+zero-arm failure may continue later parents, actual arm DONE stops discovery,
+and publication DONE clears the caller set. Nested evidence must count outer
+clause proposals, not visible SQL arms. Full recursive restoration is unproved.
+Alias/ordinal ORDER resolution precedes immutable handoff. Bounded consumed
+order proofs include a final ordered producer after exact rowid-singleton
+predecessors, and complete outer IPK order followed by an inner rowid singleton
+or LEFT NullRow. Statistical nOut0 is not uniqueness. Partial proofs, arbitrary
+fanout and the broader solver domain remain uncertified; no claim that every
+such path is rejected. [Attribution](research/card-s-i/original225-residual-attribution.md).
+Canonical NOTNULL carries one column-use identity; partial proof does not omit a
+different conjunct. [OR/source decisions](research/card-s-f-or/verification.md).
+Non-rowid NOTNULL outside outer ON produces linked TERM_VNULL (`x > NULL`)
+with parent dependencies and zero RHS prerequisites. Range callers suppress the
+ordinary SQL-NULL guard for this virtual bound. Prefix emission uses Rewind/Last
+for zero keys and falls through an already positioned prefix when all constraints
+are skip columns; WhereEnd owns restart/exit patching.
 
-`whereexpr.c`, `where.c`, `wherecode.c` produce terms, candidate loops, paths and
-loop control; `where-plan.ts` and the ordinary SELECT caller consume them.
-`WhereClause/WhereTerm`, `WhereLoop/WherePath/WhereLevel`, BigInt source masks and
-LogEst estimates retain dependency and join-barrier ownership. Output adjustment
-reads the current syntactic RHS directly from the parser carrier (the analogue
-of `Expr.pRight`), without allocating an operand inventory or memoizing borrowed
-mutable graphs; progress checking still precedes the read. This preserves live
-operand identity across calls. See [[card:card-s-f-b]] status for bounded
-performance evidence; it is not whole-suite acceptance. The represented
-solver uses the upstream bounded path-choice shape; it is not full optimizer
-coverage. Alias/ordinal ORDER resolution occurs before immutable plan handoff.
+Physical-ready INNER/CROSS sources position before dependent module argv/Filter.
+`positionedSources` is not lexical membership. ON records match/hit before non-ON
+WHERE; LEFT synthetic and unmatched RIGHT/FULL rows pass the same ready residual
+body. Later-source dependencies, including nested scalar/EXISTS children, wait
+for positioning. Levels left of a later RIGHT retain suppression. Ordinary
+execution admission is distinct from selected planner access.
 
-Ordinary comma/CROSS/INNER/LEFT and represented repeated/mixed rowid RIGHT/FULL
-barriers are admitted at the documented gates. ON belongs to match testing; LEFT null extension precedes
-WHERE. RIGHT/FULL has separate unmatched-row tracking/drain. WITHOUT ROWID RIGHT/FULL match tracking remains temporary unsupported; arbitrary
-aggregate/correlation compositions are not implied. USING/NATURAL projection and metadata must
-retain the semantic source selected by the resolver.
+Current `planWhereInvocation` admits one RIGHT barrier with at most three physical
+rowid sources, or a two-source rowid-LHS/WR-RHS pair, without source USING. Other
+RIGHT/FULL layouts return null path and zero candidates/paths from that invocation;
+this is an optimization boundary, **not** a blanket execution prohibition.
+Repeated rowid barriers and represented mixed USING/NATURAL execution retain
+their independently qualified evidence. WR RIGHT/FULL uses complete typed physical
+PK match keys and independent drain readers; WR-LHS/multiple-WR selected layouts
+retain fallback. Broader shapes remain bounded. RIGHT USING resets the earlier FULL coalesce
+identity as pinned resolve.c does.
 
-Selected index routes include represented rowid/ordinary, covering, expression,
-partial and WITHOUT ROWID access. Eligibility/proof precedes consumption: collation,
-affinity, real IPK identity, predicate implication, dependency and complete ORDER
-terms/NULL flags cannot be inferred from a helper's successful example. Conservative
-typed sorting remains for unproved nondefault-NULL ordering; no native BIGNULL
-two-pass optimization claim. WITHOUT ROWID `NOT INDEXED` still traverses the
-primary index layout, not a rowid table root. Loop continuation returns to
-`scan.loopStart` including deferred positioning before projection; every new
-DeferredSeek target invalidates the base-row cache. Preserve accepted selected
-WHERE evidence, without general optimizer or plan-identity credit.
+Selected rowid OR uses shared RowSetTest/Gosub/Return and full residual truth;
+persistent WR OR uses typed PK dedup in represented ordinary/INNER/simple scalar
+and safe LEFT consumers. Readiness/ON factoring restrictions do not exclude all
+LEFT joins. Do not conflate local capacity/resource controls with exhaustive
+optimizer/liveness acceptance. [WR finite matrix](research/card-s-i/acceptance-matrix.md).
+
+### Selected SELECT-IN LOOP
+
+Selected scalar/vector SELECT-IN uses `where-in-producer.ts` and
+`where-in-loop.ts` through `vdbe.ts:compileSelectedInRhs`. As in
+`wherecode.c:removeUnindexableInClauseTerms`/`codeEqualityTerm`, project selected
+fields before constructing KeyInfo or proving uniqueness; one positioned RHS
+tuple supplies its mapped fields, each with a NULL skip, before LHS seek and
+owning-level restart. Direction combines loop reversal and physical index DESC;
+inside-out advance/exhaustion and LEFT IfNotOpen bypass remain caller-owned.
+
+Uncorrelated RHS uses Once; correlated RHS rebuilds an ephemeral UNIQUE SRT_Set
+without Once. Simple uncorrelated single-table projections can instead reuse
+rowid/IPK or a compatible unique nonpartial index: scalar single-column or vector
+exact-width distinct fields with matching affinity/collation. WHERE, compound,
+DISTINCT, GROUP/HAVING, LIMIT, Window and derived RHS cannot use that direct-storage
+shortcut; they do not thereby become globally admitted fallback shapes. The
+fallback invokes the original resolved SELECT through the shared destination and
+retains its own admission checks and parameter/binding ownership. Represented
+ordinary, joined and recursive-OR equality consumers share this owner, not all
+planner/caller combinations or residual-IN parity.
+[Selected-IN evidence](research/selected-select-in-delivery.md).
+
+### Automatic indexes and Bloom filters
+
+Runtime callers exist: bounded physical INNER/LEFT automatic covering descriptors
+and standalone persistent equality Bloom filters use Once/build, packed keys,
+affinity, Filter/seek and shared covering Column/NullRow. CandidateOptions opt-in
+and bounded caller enrollment remain explicit. Deeper-ready independent builds
+can pull down; dependent sources stay local. Local outer/IN build eligibility is
+not permission for grouped pull-down. Physical builds coexist with retained
+producer readers through callable fill/independent reader ownership. Coroutine
+conversion and generalized consumers remain incomplete. Native RIGHT match-set
+Bloom is separate from standalone selection. [Admission evidence](research/where-autoindex-admission.md),
+[executable boundaries](research/where-autoindex-boundary.md).
+
+`OP_MustBeInt` applies NUMERIC affinity to the owning Mem, then tests INTEGER.
+Losslessly integral REAL/numeric TEXT, including whitespace/decimal/exponent,
+are admitted; REAL signed64 endpoints are excluded by IntegerAffinity. Nonzero P2
+is no-match; zero is datatype mismatch. This is not a standalone text parser,
+scalar LIMIT normalization or WindowCheck. Relocation preserves zero sentinel.
 
 ### Optional STAT4 loading and selectivity consumers
 
-Immutable schema loading retains represented sqlite_stat4 samples and selected
-bounded costing consumers. Reprepare expiry uses the native low-slot/shared-high
-mask shape and preserves bindings on failure/reset. Vectors/function/subquery
-probes and general skipscan/range selectivity coverage remain gaps; finite sample
-costing is not arbitrary native plan parity. [Consumer review](research/card-s-h/d-diagnosis/MAPPED_REVIEW.md)
-and [reprepare evidence](research/card-h-b-reprepare/README.md).
+Index-owned optional raw samples/counts feed represented scalar literal equality,
+IS/NULL, known prefixes, literal-list IN and ordinary ranges. Connection-owned
+reservations include metadata/Mem and conservative extraction high-water capacity;
+release all slots on failure. Reprepare uses low-slot/shared-high masks and
+preserves bindings on failure/reset. Shared lazy record decoding and builder-local
+sample counting feed bounded skipscan; no generic eager sample evaluator.
+Vectors/function/subquery probes and broader estimation remain gaps.
+[Consumer evidence boundary](research/merge-provenance/g56-doc-layers.md) preserves attributed text only: the former `card-s-h/CONSUMER_SKIPRANGE.md` target is absent from the exact export and has not been independently revalidated here.
+[skipscan coverage](research/card-s-g/COVERAGE.md#current-bounded-contract-and-review).
+
+### Bounded LIKE/GLOB prefix ranges
+
+Standalone selected rowid indexes admit infix literal/bound TEXT prefix pairs on
+first field or after scalar equality. isLikeOrGlob byte scanning, escape/successor,
+numeric safety and collation gates feed shared costs/path selection. Database-
+encoded String8 TEXT/BLOB passes rebuild equality keys; NULL/exhaustion follows
+shared WhereEnd/repeat ownership. Residual LIKE/GLOB stays on both passes, unlike
+native conditional disableTerm: extra scalar work, not a platform necessity or
+native work parity. Joined/IN/skipscan/WR and STAT4 prefix estimates remain
+optimization gaps. Native-FIRST controls are in
+`test/conformance/like-prefix-*.test.mjs` and their pinned receipts.
 
 ## ORDER, DISTINCT, compounds and VALUES
 
 `select.c:selectInnerLoop`, `pushOntoSorter`, `generateSortTail`,
-`computeLimitRegisters`, `multiSelect`, `multiSelectByMerge` own these paths.
-Typed sorter/ephemeral destinations compare complete keys and payloads; DISTINCT
-uses NULL-equal/numeric-equal set semantics. ORDER uses result alias, ordinal,
-structural expression and then admitted source expression precedence; complete
-collation/direction/NULL flags reach the consumer. Equal complete ORDER keys have
-no public deterministic-order guarantee.
+`computeLimitRegisters`, `multiSelect`, `multiSelectByMerge` own delivery.
+Sorter/ephemeral keys retain full typed comparison and payload; DISTINCT is
+NULL/numeric-equal set membership. ORDER resolves aliases/ordinals and structural
+or admitted source expressions with complete collation/direction/NULL flags.
+Equal complete ORDER keys have no public deterministic tie-order promise.
 
-LIMIT/OFFSET lowering uses VM registers, not host statement fields. LIMIT is
-coerced first; zero bypasses OFFSET evaluation/coercion and row production in
-represented ordinary and compound SELECTs. `SELECT 1 LIMIT 0 OFFSET 'x'` and
-`SELECT 1 LIMIT 0 OFFSET NULL` finish DONE, not datatype mismatch. Nonzero LIMIT
-then evaluates/coerces OFFSET. Scalar/EXISTS destinations retain their SELECT-owned
-normalization. [Source/native adjudication and correction provenance](research/card-u-rule-correction/README.md).
-Negative LIMIT is unlimited and negative
-OFFSET is zero. Ordered positive LIMIT bounds retention to LIMIT+OFFSET.
+LIMIT/OFFSET use VM registers. LIMIT coercion first; zero skips OFFSET coercion
+and producers, negative LIMIT is unlimited, negative OFFSET zero. Scalar/EXISTS
+normalize SELECT-owned FIRST semantics separately. Positive ordered retention
+is LIMIT+OFFSET. [LIMIT source adjudication](research/card-u-rule-correction/README.md).
+Compound expanded stars validate actual widths before emission. ORDER matching
+retains resolved cursor/column identity through wrapped expressions, not stripped
+qualifier text. [G44 evidence](research/g44-compound-evidence.md).
 
-Structured VALUES compiles each retained row, validates every arm width, and
-preserves arm-level set semantics. Compound collation searches result expressions
-across arms using upstream ownership; no leftmost-default shortcut. Represented
-scalar/set and table/CTE/aggregate compound branches use shared destinations,
-including same-VM coroutine merge where implemented. Unordered non-ALL table
-compounds use the shared full-key merge, following pinned multiSelect's invented
-ORDER route; ephemeral replacement does not preserve its representatives.
-Result COLLATE retains lookup/collation ownership but has expression naming and
-no physical type/origin metadata. [Wide evidence](research/compound-wide-repair.md). Bounded JOIN/retained compound arms now use the same enclosing VM resolved
-producer and projected full-row delivery for widths two/three. Retained children
-are limited to existing single-table ORDER/LIMIT producers. Sequential ALL and
-full-key coroutine merge keep their existing ownership. This is bounded author
-implementation, not arbitrary composition or independent compatibility approval.
-Source mapping, native/public tests and outstanding verification are in
-[JOIN/retained evidence](research/join-retained-compound-implementation.md).
-Unordered ALL dispatches bounded retained JOIN arms to the same resolved full-row
-producer before arm emission, using expanded EList widths (including stars), not
-raw syntax-item counts. Resolved arity is checked before producer lowering;
-resolved result references also preserve demanded retained payloads.
-[Expanded-width source/native/public controls](research/compound-expanded-width-evidence.md).
-Specialized linked scalar/IN/EXISTS retain their
-arity and shape gates; ordered/set table subqueries are not blanket-admitted.
-[Linked contracts and accounting](research/join-retained-compound-contracts-evidence.md)
-records finite native/error/invocation, live-key, rollback and cleanup controls.
+VALUES retains and validates every row even when scalar/EXISTS stops early;
+execution rebinds enclosing resolved columns per row. Scalar uses first accepted
+row while metadata follows rightmost EList. EXISTS validates without evaluating
+projection. [Linked VALUES evidence](research/linked-values.md).
 
-
-Bounded single-source,
-full-row ordinary table set arms resolve retained WHERE and projection
-carriers on their shared scan cursor; false/NULL predicates skip delivery. Shared
-parameters retain lexical generated-terminal identity before LIMIT/WHERE lowering.
-Explicit ORDER COLLATE set-rewrite metadata follows native rightmost type/origin
-with leftmost names, separately from compound key collation. Tests and current
-working-copy boundaries: [filtered compound evidence](research/card-j-d-b-a-c-filtered/README.md).
-Unordered ordinary table UNION ALL arms scan sequentially. Ordered ordinary
-and unordered non-ALL full-row table arms feed per-arm sorter coroutines and the existing
-same-VM A/B merge owner; initial empty A ends EXCEPT/INTERSECT without evaluating
-B, while UNION/ALL positions B. WHERE, projection and local DISTINCT remain
-scan-owned, and lexical parameters and metadata retain their preceding owners.
-The bounded merge is committed on MAIN; this is not general merge parity. The shared owner now splits maximal identical UNION/ALL suffixes
-using SQLite's balanced split, copies independent LIMIT+OFFSET capacities only
-for ALL, bounds leaf sorter retention and producer delivery, and charges each
-visited merge/duplicate comparison term to the shared yielding work owner.
-Mixed operators remain left-associated and set membership is not truncated.
-Shared/table ORDER resolution now visits each arm's alias then expression
-identity before proceeding rightward, preserving native precedence. Minimal HEAD-relative integration excludes unrelated metadata-TVF/schema changes;
-exact committed-source and integrated bounded evidence is linked below.
-[Revision-bound repair and attempted hypothesis evidence](research/card-j-d-b-a-c-filtered/MERGE.md).
+Represented single-source full-row table arms retain WHERE/projection and shared
+destinations. Unordered ALL scans sequentially; ordered and unordered non-ALL
+full-row table arms use per-arm sorters and same-VM A/B merge. EXCEPT/INTERSECT
+empty A does not evaluate B; UNION/ALL positions B. Maximal identical UNION/ALL
+suffixes split as upstream; only ALL copies independent LIMIT+OFFSET capacities.
+Mixed operators stay left-associated; membership is not truncated. Bounded
+retained JOIN/recursive arms retain their own admission, not arbitrary composition.
+[Full-row merge evidence](research/card-j-d-b-a-c-filtered/MERGE.md),
+[JOIN contracts](research/join-retained-compound-contracts-evidence.md),
+[expanded widths](research/compound-expanded-width-evidence.md).
 
 ### Surviving finite materialization adaptation
 
-Some finite scalar/VALUES ordered UNION ALL and finite literal-parent set routes
-still materialize through typed sorter/set storage. This is not the general
-upstream merge algorithm: pinned `multiSelectByMerge` builds A/B bodies on the
-**same VM**, with coroutine registers, PC/Yield/EndCoroutine and destination-driven
-output/duplicate/EOF branches. TS now has that machinery and uses it in other
-compound/retained-source paths. The former assertion that TypeScript lacks a
-native resumable stack, or that avoiding unimplemented coroutines itself explains
-a browser adaptation, is **historical and insufficient**.
-
-The surviving tradeoff is bounded browser-resident private storage and finite
-producer bookkeeping: retain typed keys, multiplicity, result metadata, admitted
-ordering and LIMIT/OFFSET, while disclosing eager retention and different work,
-error and suspension schedules. Planner's bounded disposition and finite export
-proof are preserved in [[card:card-t]] records and
-[finite disposition](record:///status.md?card=card-t&v=96).
-This is not a ban on materialization (upstream also has legitimate materialized
-destinations), nor permission to materialize arbitrary producers. The evidence
-does not establish that these exceptional routes are necessary in TypeScript or
-that native intermediate-error/work/suspension parity holds. Owning Planner should
-refine the concrete route-specific resource rationale as those routes are next
-consumed; do not invent approval or refactor the engine in this docs handoff.
-Public limit/cancellation guarantees are unchanged.
+Some finite scalar/VALUES ordered ALL and literal-parent set routes still eagerly
+materialize typed sorter/set storage. Pinned multiSelectByMerge uses same-VM A/B
+coroutine registers/PC/Yield/EndCoroutine, which TS now has. Former no-native-stack
+or missing-coroutine rationale is historical and insufficient. Finite typed rows,
+multiplicity, metadata, ordering and LIMIT evidence does not establish equal
+intermediate errors, work, storage or suspension schedules. This remains an
+**unresolved source-alignment/ownership gap**, not an approved exception or
+browser necessity. [Finite disposition](record:///status.md?card=card-t&v=96)
+is not all-compound parity, a materialization ban or a refactor authorization here.
 
 ## Aggregates and expression subqueries
 
-Committed vectors preserve field width, typed comparison/NULL ownership and
-multi-column IN destinations; scalar consumers remain width one. This is not
-vector index-strategy completeness. See `expr.c:sqlite3ExprVectorSize`,
-`sqlite3ExprCodeIN` and the [vector review](research/card-i-c-row-vector-review.md).
-Generated dependency BUSY ownership flows through CASE/BETWEEN/IN-list and
-aggregate argument/filter/order edges, not only binary expression children.
+`select.c` AggInfo and expr.c scalar/Exists/Set destinations own these consumers.
+Bound column locations distinguish physical storage ordinal from aggregate
+payload/iAgg; rebinding replaces old physical location. Grouped lifting and
+saved-register phase must not fall through to physical table access. Aggregate
+FILTER skips arguments/step when false; DISTINCT and aggregate ORDER retain
+budgeted typed storage and empty-group/null semantics.
 
-`select.c:updateAccumulator`, aggregate code generation, `resolve.c` aggregate
-analysis and `func.c` callbacks own grouped/ungrouped state. Shared Mem operations
-in `vdbe.ts` consume grouping keys, direct/sorter/saved column phases, aggregate
-argument DISTINCT/FILTER/order, finalized leaves, HAVING and parent destinations.
-Empty ungrouped aggregates differ from no groups; bare min/max column ownership,
-INTEGER/REAL SUM/AVG/total distinctions and JSON subtype must survive publication.
-No general AggInfo/analyzer completeness follows from bounded source/saved-phase
-migration. Represented GROUP/ORDER/DISTINCT/LIMIT and join/derived/CTE compositions
-are admitted only through their actual semantic branches.
-
-No-FROM expression callers enroll retained derived/CTE source metadata through
-`resolveTransientArm` before handing a linked plan to the aggregate owner;
-transient aliases are not catalog tables. Immutable-view aggregate substitution
-rebuilds the linked plan for the transformed SELECT while retaining the enclosing
-builder/destination; pre-substitution expression carriers cannot bind replaced
-column reductions. Producer LIMIT/OFFSET stays in the
-coroutine, distinct from the consumer destination limiter. Focused evidence and
-remaining composition gaps are in [the integration record](research/card-m-f-k-production-integration.md).
-
-Retained single-source GROUP/aggregate producers, including zero-source GROUP
-without an aggregate EList call, use the shared aggregate owner and
-SRT_Coroutine feeding parent Mem/Exists destinations. GROUP is an aggregate
-classification, not evidence of an EList function. Lexical aggregate modifier
-edges survive alias/parenthesis normalization alongside canonical linked identity.
-EXISTS validates its EList at prepare but observes presence without evaluating
-its values; Mem returns the first admitted row or NULL. Physical unsafe scan gates
-remain distinct from grouped sorter ownership. This bounded composition is not
-arbitrary transient-expression projection or arbitrary compound admission.
-GROUP sorters precede output LIMIT: reducing LIMIT alone does not reduce their
-entry admission. Shared limits, saved errors, reset/rebind and refunds apply to
-producer and consumer together. Source/control/native/resource evidence and exact
-scope accounting: [GROUP delivery](research/retained-group-delivery.md).
-
-`expr.c` scalar/EXISTS/IN lowering uses one VM, linked parent identity and phase,
-conditional Once for uncorrelated producers and rebuild/reset for correlated
-producers. `parse.y:seltablist` installs a derived source only from its immediate
-`LP select RP` child; nested SELECTs in ON or table-function arguments retain
-expression ownership. Correlated ON membership consequently reaches the linked
-join resolver rather than independent derived-table metadata resolution. Source
-and all-encoding scalar/vector/EXISTS controls: [R1 repair evidence](research/card-m-packed-independent-review.md#r1-repair--srcitem-production-ownership). Empty scalar is NULL, EXISTS is INTEGER boolean, and IN preserves
-NULL/empty/negation semantics. Linked `compileWideSubquery` IN destinations now
-use explicit packed KeyInfo, SRT_Set MakeRecord/IdxInsert and private BLOBKEY;
-CodeIN probes exact non-NULL keys then traverses records for NULL fallback;
-scalar fallback checks only the first sorted row (expr.c step 6), vector fallback
-continues after definite field mismatches. InSet requires packed cursors: the
-superseded borrowed membership evaluator has been removed, including aggregate
-join-key/projection and table LIMIT callers. Auxiliary compound set cursors remain
-separate consumers, not InSet fallback.
-First/Next includes index interior records; payload snapshots and LHS copies own
-charged scratch across awaits. MakeRecord predicts conversion scratch from
-the Mem representation and requested affinity/encoding: no allowance for
-no-conversion INTEGER/NULL/BLOB or same-encoding TEXT; actual numeric text
-scanning/stringification and UTF translation remain admitted before mutation
-and through packed admission. This is a conservative logical-byte bound, not
-native heap parity. [Conditional admission matrix and coordination](research/card-m-conditional-conversion-admission.md). Public VDBE private control also supplies synchronous
-snapshot work/cancellation/deadline checks before copying borrowed packed inputs;
-copying cannot yield until the immutable snapshot exists, then insertion resumes
-normal asynchronous checkpoints. [Large-input repair evidence](research/card-m-packed-independent-review.md#large-packed-snapshot-control-repair)
-bounds this copy-before-await adaptation, not native allocation/latency parity. NULL fallback decodes exactly KeyInfo width with
-RawRecordReader inside the payload callback, rejecting extra/missing fields without
-an unbounded intermediate decoded array. LHS admission conservatively covers owned copy
-plus UTF encoding expansion and numeric text scratch. Packed Set record temporaries
-are dead after IdxInsert and refunded after awaited insertion, including errors;
-non-Set packed callers retain their own register contract. Shared MakeRecord
-admits conservative transient conversion scratch before live affinity/encoding
-mutation, retains it through packing, and refunds it on every exit. Output/input
-overlap rejects before mutation. Immutable replacement retains old and new packed
-charges until publication; this is not native output-buffer reuse/accounting parity.
-Conditional conversion admission is delivered in45bbacf0, with evidencec51719d4
-and [bounded independent approval](record:///status.md?card=card-m-f-d&v=161);
-[parent review](record:///review.md?card=card-m&v=28) retains the mechanism's
-technical acceptance, not whole-lane closure. The
-[28a admission/peak handoff](research/card-w-conversion-admission-handoff.md)
-is historical failure provenance: its no-conversion concurrent charge is corrected,
-not a pending owning-engine decision or a reason for cap inflation. Root/w
-exact225, full-current and Chromium48 verification plus obsolete rejection-companion
-reconciliation remain separate cross-owner obligations. Literal vector-list IN
-also uses packed records, with statement encoding
-installed at cursor admission and explicit packed ClearEphemeral reuse. Other
-scalar/VALUES, aggregate and legacy LIMIT expression destinations now opt into
-packed Set records too. Intermediate compound DISTINCT/set-operator cursors retain
-their own borrowed contracts; they are not membership probes. Joined scalar IN with ordinary RHS LIMIT/OFFSET uses the same wide SRT_Set
-producer as vector IN, preserving `computeLimitRegisters`/MustBeInt and the
-LIMIT-zero-before-OFFSET branch. MustBeInt applies shared Mem NUMERIC affinity
-before testing INTEGER, including decimal/exponent/whitespace text and lossless
-REAL conversion; it does not independently parse integer text. Int64 REAL
-endpoints remain noninteger per `sqlite3VdbeIntegerAffinity`, unlike exact INTEGER
-text endpoints. [Numeric-affinity repair evidence](research/card-m-packed-independent-review.md#mustbeint-numeric-affinity-repair)
-retains native typed-row/error/reset controls and the bounded test inventory. NameResolutionError retains Parse's extended
-code through every SELECT compiler boundary; missing collation is primary1/
-extended257 (`callback.c:sqlite3GetCollSeq`), not an undifferentiated name error.
-[Joined error repair evidence](research/card-m-packed-independent-review.md#joined-error-repair)
-compares pinned phases, saved errors and recovery, plus valid LIMIT boundaries.
-Representative public control/resource/refund and unpublished/published writer
-ownership schedules are covered in the [independent review](research/card-m-packed-independent-review.md#verify-packed-writer-ownership-schedules).
-No concrete practical joined-IN gap remains reproduced in this admitted slice.
-These bounded checks do not establish exhaustive native allocation/error schedules
-or general IN/storage/work parity; persistent/rowid/NOOP optimization remains backlog
-where the correct packed route exists. Current attempt and test limitations: [[card:card-m-f-k]]
-[status](record:///status.md?card=card-m-f-k); see also
-[API admission](api.md#current-sql-admission) and
-[native-first packed membership evidence](research/card-m-packed-membership.md).
+Linked scalar/vector/EXISTS/IN uses retained SELECT identity, context-specific
+width and shared destinations. Empty-clause NameContexts still reject invalid
+names. Correlation resets conditional Once/NULL state; EXISTS does not execute
+EList. CodeIN probes exact non-NULL keys before NULL fallback; scalar fallback
+uses its first sorted row, vector fallback preserves field NULL semantics.
+Avoid eager evaluation of skipped CASE/COALESCE/EXISTS expressions.
+[Current seam matrix](research/card-t-a-select-seams.md),
+[shared-subquery reconciliation](research/card-u-reconciliation/README.md).
 
 ## Derived sources, views and CTEs
 
-`select.c:flattenSubquery`, coroutine/materialized SrcItem branches and
-`resolve.c` own retained sources. `cte.ts`, resolution and shared SELECT lowering
-retain names, lexical scope, descriptors and destinations. Flatten only where
-semantics are preserved; otherwise an admitted producer feeds coroutine or private
-materialization with independent reader positions. Child LIMIT/ORDER and parent
-LIMIT/ORDER are separate owners. Views preserve explicit/inferred column names,
-collation and origin. No nested public Statement or native fallback is used.
+`select.c` retained producers, resolve.c contexts and shared SELECT destinations
+own these paths. Coroutine eligibility/flatten restrictions preserve producer
+ORDER/LIMIT independently of consumer sorting; aliases/ordinals resolve through
+parent EList before transient names. Derived hidden ORDER keys retain demanded
+producer fields, not visible projection alone. Retained VALUES is a coroutine
+producer, not persistent Btree scanning of a transient table.
 
-`CtePrepareContext` records With/Cte use, scope and materialization decisions;
-recursive ownership is not guessed from a table-name string. Ordinary WITH admits
-represented flatten/coroutine/materialized/repeated-source routes. Recursive
-`generateWithRecursiveQuery` lowering uses iterative Queue/Current state, setup,
-duplicate tracking, queue ORDER and body LIMIT/OFFSET distinct from outer consumer
-limits. Recursive aggregates and windows are consumers, not permission for
-aggregates/windows in the recursive term. A recursive declaration (including repeated outer aliases) joined to
-physical tables or its other aliases uses a retained insertion-order ephemeral destination feeding the
-shared WHERE loops and AggInfo (including GROUP/HAVING); producer queue order,
-deduplication and LIMIT remain separate from consumer controls. This physical-only
-specialization declines outside its admission before resolution or builder mutation,
-so represented derived-input and multiple-recursive-declaration consumers retain
-their semantic owners; selected compilation errors remain terminal. INNER/CROSS
-and LEFT consumers in either source order use the same retained cursor. Shared
-LEFT lowering resets match state per outer row; handle-local NullRow makes
-private Column/Rowid reads NULL until repositioning, without deleting producer
-records. OpenEphemeral/OpenDup start null-row independently; Rewind sets the flag
-from emptiness, Next sets it on exhaustion, and completed integer SeekRowid clears
-it even on a miss (whose caller takes the failure jump). Shared clear/sort invalidates
-positions but preserves each handle's flag; callers rewind before reading.
-[Cursor branch evidence](research/recursive-join/left-evidence.md).
-Repeated aliases share one producer/storage lifetime and use OpenDup handles with
-independent reader positions and NULL state (select.c CteUse tag-select-0484).
-RIGHT/FULL joins and joined compound/window shapes not represented by another
-owner remain bounded temporary gaps; the represented recursive physical INNER
-join plus row_number window is supported, not a missing-feature prediction.
-[Repeated-reader source comparison and evidence](research/recursive-join/repeated-evidence.md). Materializing this retained input charges all producer
-rows before consumer output; it does not promise streaming latency or planner
-parity. [Source comparison and evidence](research/recursive-join/README.md).
+Explicit MATERIALIZED noncompound source-free SELECT/VALUES and single physical/
+aggregate producers use linked WHERE/expressions, LEFT completion and final
+ORDER/OFFSET/LIMIT; repeated CteUse aliases share Once fill with independent OpenDup
+readers. Window/set fallback still rejects outer WHERE after resolution rather
+than dropping it. [Containment](research/cf01-containment.md),
+[retained composition](research/retained-constant-composition.md).
+
+An ORDER/LIMIT child retained by flatten restriction9 feeds the installed
+transient AggInfo identity without a second flatten. Shared builder cursor
+allocation separates child, DISTINCT/order and suspended outer cursors; Mem/Exists
+compound output resumes the enclosing destination, never child ResultRow.
+GROUP adjacency proof ignores direction and is not ascending output. GROUP
+sorters precede LIMIT, so lowering LIMIT does not lower their entry admission.
+Final parameter inventory publishes after deferred producer emission.
+[Derived aggregate evidence](research/retained-aggregate-delivery.md),
+[GROUP evidence](research/retained-group-delivery.md).
+
+Recursive producers retain lazy queue/dedup/LIMIT ownership. A declaration joined
+to physical tables or repeated aliases uses bounded retained insertion-order input
+with independent readers feeding shared WHERE/AggInfo. This is a bounded physical
+specialization; other retained routes keep their separate admission. Same-operator
+UNION/ALL recursive/physical compounds use shared full-row merge where admitted;
+mixed/grouped/window neighbors are not implied. Recursive-term aggregates/windows
+remain unsupported, not permanently excluded.
 
 ## Windows and private storage
 
-Current registered bounded frame paths retain pending input/end-peer ownership,
-independent current/start/end positions, EOF-before-inverse and deletion before
-Next. RANGE offsets use typed Mem int64/overflow and storage-class/collation
-comparison, PRECEDING precompare and BIGNULL before DESC, not Number coercion.
-Generated sort copies retain sourceExpression identity for resolution while copy
-owns integer-to-NULL adaptation. Compatible cache-required value/EXCLUDE routes
-remain retained; other schedules are not certified. Exact allocation witnesses
-are logical accounting evidence, not universal native minima. [Owner correction](research/card-s-i/window-owner-correction.md).
+`window.c:sqlite3WindowRewrite`, `sqlite3WindowCodeStep` and select.c input
+coroutines own the pipeline. Rewrite preserves original outer aggregate depth,
+result/order identity and lifted sourceRow snapshots; grouped input supplies
+AggInfo payload, not raw retained rows. DISTINCT belongs to outer result tuple
+before ORDER/OFFSET/LIMIT, never input dedup before window evaluation.
+[Original DISTINCT evidence](research/sqlf0003-window-distinct.md).
 
-Explicit packed KeyInfo selects the private BLOBKEY arena; MakeRecord owns its
-serialized snapshot, Insert/balance consumes it, and selected persistent WR
-Case5 consumers deduplicate physical PK keys after residual tests. Legacy
-iterator/IN/window consumers are not wholesale migrated. Private overflow copies retain the
-native acquire/checkpoint/copy/unref sequence. A module-private WeakMap associates
-borrowed views with synchronous, revocation-checked bulk copies; only owned cursor
-scratch is a destination. No raw buffer is exported, no borrow spans a new await,
-and public readonly views/subviews remain charged and revoked. This removes
-per-byte Proxy dispatch, not page traversal, validation or work accounting.
-[Copy owner evidence](research/card-s-i/private-blobkey-copy-capability.md). [Selected consuming
-boundary](research/card-s-i/source-owner-comparison.md) and [acceptance matrix](research/card-s-i/acceptance-matrix.md).
+Physical/JSON each/tree and metadata module singleton/joined inputs use the same
+Window rewrite and WHERE coroutine where admitted, including represented LEFT/
+correlated routes. Independent rowid is lifted separately from visible fields.
+No arbitrary virtual-module or recursive-window composition is promised.
+[Direct JSON Window](research/direct-json-window/README.md),
+[mixed JSON Window](research/mixed-json-window/README.md).
+Cached frame/EXCLUDE scheduling retains its bounded source rationale and resource
+controls; it is not complete native allocation or work-count parity.
+Registered frame paths retain pending input/end-peer ownership and independent
+current/start/end positions; EOF precedes inverse and deletion precedes Next.
+RANGE uses typed Mem int64/overflow and storage-class/collation comparison,
+PRECEDING precompare and BIGNULL before DESC, not Number coercion.
 
-`window.c:sqlite3WindowRewrite`, `sqlite3WindowCodeInit`,
-`sqlite3WindowCodeStep`, `windowCacheFrame` and frame helpers own rewriting,
-partition/order keys, input coroutine, buffer duplicates and endpoint scheduling.
-`window-rewrite.ts` plus shared `vdbe.ts` lowering execute represented ordinary
-aggregate and special builtin windows. Compatible windows share rewritten input;
-incompatible layers retain their own ordering. Grouped, join, derived, ordinary/
-recursive CTE and outer ORDER/LIMIT compositions are bounded admissions, not
-blanket gates. Recursive grouped input rebuilds generated projection result
-carriers by expression identity after lifting correlated terminals; ephemeral
-recursive columns do not acquire physical schema provenance. [Pinned parity
-and repair evidence](research/recursive-group-window/README.md).
-Retained multi-source CTE/module input feeds the existing Window coroutine on
-its shared compiler owner; direct transient column names use resolved producer
-names, not qualified SQL spans. Standalone single-source JSON each/tree Window
-input also uses the shared WHERE coroutine with source-identity registers and
-independent rowid; arbitrary module/Window composition is not implied.
-[CTE composition evidence](research/cte-json-window-composition.md) and
-[direct-input scope and evidence](research/direct-json-window/README.md).
-Cached frame/EXCLUDE scheduling is a source-shaped adaptation, not
-proof that every frame must stream.
+The shared sourceRow handoff defaults to complete payload/identity snapshots for
+ordinary AggInfo consumers. Only the window caller requests
+`sourceRowPolicy: 'modules'`: physical input reads positioned cursors and retains
+rewritten terminals without an unused full-row register copy; JSON/metadata still
+receive module snapshots and independent identity. This follows
+`window.c:selectWindowRewriteExprCb`, not a global module-only producer filter.
+Live Mem accounting and halt-time context release remain enabled. Compatible
+cache-required value/EXCLUDE routes remain retained; these are logical accounting
+evidence, not universal native minima.
+[Caller-policy and accounting correction](research/card-s-i/window-owner-correction.md).
 
-Private entries/sequence identity are shared across OpenDup cursors; positions are
-independent. Endpoint seek remains a controlled **linear** async lookup, unlike
-pinned Btree seek. `private-state.ts:seekRowid` receives PrivateStateControl,
-checks before/after and charges/checkpoints each visited record, rechecks liveness
-after suspension, then publishes position only on success; VM awaits it. This
-restores budget/cancel/deadline/admission guarantees without native complexity
-parity. The former synchronous uncontrolled findIndex acceptance is superseded.
-Reset/cancel/failure releases state; missing nth endpoints and empty partitions
-retain NULL behavior. [Endpoint repair evidence](record:///status.md?card=card-t-d&v=456)
-contains primitive and actual public large-partition controls. Direct concurrent
-mutation during an async private operation is not an approved contract.
-
-## VM host delivery
-
-VM-owned `VdbeHostAdmission` separates real host task admission from deterministic
-per-unit work/cancel/deadline checks. First/reset admission is immediate (clock0
-is valid); later admissions use4ms admission-start spacing, including pending task
-time. Regressed/nonfinite clocks admit conservatively. This reduces task/Promise
-overhead, not a native algorithm substitution or hard latency/fairness guarantee.
-`ExecutionTaskScheduler` still delivers an actual task per call, periodic timers
-and port cleanup unchanged. The selected-OR cancellation test holds an actual
-production task suspension for a controlled timer-delivered abort; it does not
-assert timer-before-port ordering or first-step timer fairness.
-Private comparison/merge await only genuine pending
-checkpoints; comparisons, stable choices, charges and publication order remain.
-[Source comparison, tradeoffs and bounded evidence](research/card-t-d-vm-admission-disposition.md).
-Deterministic [private continuation regression](../test/select/vdbe-private-continuation.test.mjs)
-observes the production VM control through sorter insertion across alternating
-pending/void checkpoints, with exact work probes and saved-error/reset cleanup;
-a separate mixed comparison/merge probe checks stable publication and accounting.
-These bounded injections do not establish host latency or native allocation parity.
+Packed KeyInfo selects the private BLOBKEY arena, not all legacy cursors.
+MakeRecord owns its serialized snapshot and conditionally reserves conversion
+scratch before mutation; no-conversion values incur no conversion allowance.
+Actual numeric scanning/stringification and UTF translation remain admitted
+through insertion. Packed Set temporaries refund after awaited IdxInsert,
+including errors. These are conservative logical-byte bounds, not native heap
+or output-buffer reuse parity. Borrowed overflow copies retain acquire/checkpoint/
+copy/unref order and synchronous revocation checks; no raw buffer is exported
+or borrow extended across a new await.
+[Conditional admission](research/card-m-conditional-conversion-admission.md),
+[copy boundary](research/card-s-i/private-blobkey-copy-capability.md).
 
 ## Functions, text and JSON
 
-`func.c`, `printf.c`, `date.c`, `json.c`, `utf.c`, `vdbemem.c` and comparison
-routines map to `functions.ts`, `ordinary-scalars.ts`, `pattern.ts`, `printf.ts`,
-`date-time.ts`, `math.ts`, `json.ts`, `utf.ts`, `mem.ts`, `comparison.ts`.
-Registry arity/flags and VM Function dispatch own execution; no host callback or
-native fallback. The private date environment samples lazily per VDBE step entry,
-not per reset or async continuation. Shared current-time production sets UTC
-provenance and requires positive iJD. Constant/slow-changing calls with constant
-arguments retain results through `Once`; this is distinct from clock stability.
-See [controlled native/public admission evidence](research/card-q-a-a-provider-admission.md)
-and `test/conformance/run-date-time-provider-ts.mjs`. Virtual-generated bindings
-now retain self-reference context through PureFunc/P5 to FunctionContext and
-reached date eligibility checks (including localtime/utc before provenance bypass).
-The private adapter maps clock acquisition failure to invalid current time and
-rejects unsafe local years without swallowing VM errors. Failed acquisition is
-not cached: later date calls in the same entry retry, as native zero iCurrentTime
-does. Clearly nondeterministic registrations are rejected during generated schema
-resolution, including unreachable branches; conditional date calls remain legal
-until reached. `strftimeFunc` coerces the format and returns on NULL before
-`isDate`, so an unreached date dependency cannot acquire providers or raise
-conditional nondeterminism; SQL argument expressions still execute normally.
-Date admission uses private-copy `Mem.valueText` (including BLOB carrier encoding
-and SQLite numeric spelling), except INTEGER/REAL date arguments enter raw-number
-state directly. Date/format parsers own C-NUL termination. Pinned `parseModifier`
-receives the byte extent but overwrites it before consumption; its own string
-scans terminate at NUL. `setRawDateNumber` and unixepoch/auto validate native ranges
-before integer conversion, retaining unresolved raw seconds for NULL rejection.
-The shared `isDate` owner completes modifiers, JD/range admission and single-argument
-calendar normalization. `timediffFunc` completes operand one before admitting
-operand two, without suppressing VM argument-expression evaluation or reached
-second-operand purity/provider errors.
-[Argument admission evidence](research/card-q-a-b-date-admission.md) records typed
-encoding/carrier and range diagnostics separately from selected corpus credit.
-The constant-expression walker retains CASE/BETWEEN/IN/vector
-children while excluding columns/registers/subqueries and volatile calls, matching
-expr.c ownership rather than SQL spelling. Bounded three-encoding generated
-metadata/nested/STORED controls and real-task cache tests pass; these are not
-schema-wide or exhaustive constant-expression equivalence claims.
-See [repair evidence and remaining delivery work](research/card-q-a-b-provider-repair.md).
-Preserve source numeric coercions, overflow, ASCII-only built-in
-case folding, embedded-NUL rules, collation and database-encoding conversion.
-JS Date/RegExp/JSON.parse/stringify are not substitutes for translated semantics.
+`func.c`, `date.c`, `json.c`, `vdbemem.c`, `utf.c` own scalar/aggregate coercion,
+NULL/error ordering and encoding. Preserve ASCII built-in case/collation behavior,
+integer overflow and INTEGER/REAL distinctions; ordinary JS String/Number is not a
+generic SQL conversion. LIKE/GLOB infix reduction permutes RHS pattern, LHS value,
+optional ESCAPE consistently in ordinary/joined/aggregate/window binding; explicit
+function argument order does not change.
+[Pattern source/caller evidence](research/card-p-b-c-pattern-count-diagnosis.md).
 
+Math wrappers use valueNumericTypeCopy/applyNumericAffinity(...,0), not generic
+NUMERIC affinity: decimal/exponent TEXT takes REAL rounding, integer-looking TEXT
+INTEGER, prefix-only TEXT/BLOB rejects. Binary log's X retains valueDouble after
+base/domain checks. Finite host libm last-bit limits remain; accepted cases are not
+all-host bit equivalence. Date environment samples lazily per VDBE step entry,
+not reset or async continuation; current-time UTC/iJD admission and constant Once
+remain separate. [Provider evidence](research/card-q-a-a-provider-admission.md),
+[provider corrections](research/card-q-a-b-provider-r1-r2.md).
 
-Enabled math uses `Mem.valueNumericTypeCopy` (`vdbe.c:numericType`), not NUMERIC
-affinity. INTEGER rounding inputs remain INTEGER; callback doubles produce REAL
-and NaN becomes NULL. Binary log converts its second operand with value-double
-only after base/domain gates. ECMAScript Math replaces host libm in the browser;
-finite transcendental last bits remain host-dependent, not cross-libm guarantees.
-The accepted corpus is 23 cases/69 typed observations in three encodings;
-30 registration rows/29 names remain enabled. Date selected credit remains
-29 assertions (18 upstream +11 controls), public40/120; admission117/234 and
-provider/generated controls earn zero added corpus credit.
-[Combined delivery provenance and affected validation](research/card-q-a-b-combined-r3.md).
+JSON text/JSONB share native-shaped document ownership, byte spans, labels,
+numeric semantic production and reached-malformed checks. Document admission
+precedes path coercion/errors; NULL path does not mask malformed document. Path
+SQL-to-TEXT conversion has C-string termination; document bytes do not acquire
+that rule. `->` returns JSON-subtyped TEXT; `->>` ordinary SQL values.
+[Scalar admission](research/card-r-b-scalar-admission.md),
+[arrows](research/card-r-b-arrow.md).
 
-Represented ordinary, formatter, pattern, date/time and enabled math functions
-execute; read-only changes/last-insert counters remain zero. JSON scalar,
-aggregate/window and bounded eponymous each/tree sources are present. JSON TEXT
-uses private subtype 74; SQLite JSONB is subtype-0 BLOB, not PostgreSQL JSONB.
-`json_type` and `json_array_length` share document-first admission and reached
-private SQL-to-TEXT path coercion with extraction; NULL paths cannot mask a
-malformed document. Missing paths return NULL; non-array length is zero.
-The same private coercion primitive handles edit paths and numeric inputs to
-validity/error-position inspection without mutating caller Mem storage classes.
-Only paths use C-string termination. Quoted path labels are raw spans with escape flags, not strict JSON string values. Shared read/edit/table-root lookup compares original label payloads using jsonLabelCompare raw/escaped branches; mutation retains producer label tags and defers TEXT rendering until output. [Source comparison and finite evidence](research/card-r-b-quoted-path.md). [Source comparison, bounded caller audit and
-typed evidence](research/card-r-b-scalar-admission.md).
-Ordinary extraction and arrows share `jsonExtractFunc` in TypeScript: document
-admission precedes sequential private Mem path-to-TEXT conversion, lookup and
-result/error handling. A reached NULL path returns NULL without examining later
-paths; it does not mask an earlier document or path error. Single-path containers
-retain JSON subtype only for ordinary TEXT extraction; JSON_BLOB produces BLOB
-directly for single-path containers. Multipath JSON_BLOB follows upstream's
-JSON text accumulation and reparse before binary output; missing values become
-JSON null. Numeric nodes retain the producer's INT/INT5/FLOAT/FLOAT5 header and
-raw payload. Scalar return and json_type consume that header, not a spelling
-heuristic; text rendering and binary encoding remain separate consumers.
-[Numeric source comparison and finite typed evidence](research/card-r-b-numeric.md).
-[Extraction evidence and boundaries](research/card-r-b-extract.md).
-Arrows translate `jsonExtractFunc` JSON_ABPATH: parse the document first,
-convert a private path Mem to TEXT while retaining its original storage class,
-preserve full dollar-prefixed paths, then produce INTEGER indices (negative
-from-end), alphanumeric labels, bracket abbreviations or quoted labels. Lookup
-errors name the original path. Only private semantic path errors qualify for
-that diagnostic rewrite; arbitrary control failures retain identity. Recursive
-table-root parent discovery follows jsonEachPathLength candidate/payload
-identity, skipping only semantic lookup errors. Array-insertion contextual errors
-use a distinct private sentinel. Lazy sentinel-class initialization avoids the
-demonstrated public index/VM/JSON module cycle without changing public error
-ownership. [Finite source/caller evidence](research/card-r-b-lazy-jsonb-delivery/root-parent-errors/evidence.md).
-`->` returns JSON-subtyped TEXT; `->>` returns SQL
-values with no container subtype. VDBE dispatch checks result size like extraction.
-[Source comparison and finite typed oracle evidence](research/card-r-b-arrow.md).
-JSON sources expose eight visible fields; hidden json/root are explicit-only and
-retain empty declared types. Resolved direct columns publish virtual-column
-metadata; aliases override, computed names retain exact expression spans. JSON
-row extraction preserves INTEGER/REAL and storage classes through grouping.
+Runtime JsonTableColumn laziness is authoritative under WHERE, CASE, COALESCE,
+EXISTS and grouped rebinding: static demand cannot evaluate skipped expressions.
+JSON each/tree cursors preserve hidden json/root, visible fields and independent
+rowid, snapshots and per-row source ownership. Mixed physical/JSON USING/NATURAL,
+RIGHT/FULL, reverse source order and windows follow actual current enrollment,
+not obsolete blanket gates from a physical-left-only capture. Module constraints
+and join readiness remain explicit; this is not arbitrary virtual-table parity.
 
-The bounded two-source physical-left/JSON-right INNER/LEFT consumer uses ordinary
-resolved USING/NATURAL ownership: hidden fields are not NATURAL keys, unqualified
-shared names and stars retain left ownership, and generated equalities keep left
-affinity/collation at the ON barrier. Resolved SrcItem identities survive explicit
-reductions, stars, ORDER and child SELECT linking; lazy JSON columns register demand
-at each binding location. Result descriptors retain source metadata. RIGHT/FULL
-and reverse correlation remain temporary gaps on this route.
-[Source comparison and bounded regression evidence](research/json-mixed-using/README.md).
-The bounded physical-left/JSON-right CROSS/INNER/LEFT producer rebinds arguments
-per outer row. Mixed predicates resolve against the complete physical/virtual
-visible and hidden source scope before scheduling, preserving ambiguity errors.
-INNER/CROSS AND terms whose resolved source identities are outer-only run before
-opening the inner cursor; terms requiring inner fields remain residual and run
-once at their owning phase. This bounded two-source prerequisite lowering applies
-to JSON and metadata sources alike, independently of ORDER/DISTINCT/LIMIT.
-LEFT deliberately retains ON at the inner match phase, records matches before
-WHERE, and clears every visible
-and hidden JSON field for an unmatched row. Rows feed existing AggInfo input
-registers/group sorter, including FILTER and aggregate projections, not a
-parallel evaluator. Mixed projection ORDER/DISTINCT/LIMIT lowers candidates through
-ordinary KeyInfo/sorter/destination consumers: DISTINCT precedes sorting and
-OFFSET/LIMIT gates delivered rows. Unprojected keys and result aliases/ordinals
-are represented; shared bounded-memory sorter limits remain, not native
-spill/top-N resource equivalence. [Ordered evidence](research/card-r-d-ordered-consumer.md)
-and [prerequisite/error-order evidence](research/card-r-d-readiness.md), with
-[full-scope resolution evidence](research/card-r-d-resolution.md).
-RIGHT/FULL/NATURAL/USING/reverse correlation remain temporary
-unsupported in this route. Cursor offsets use encoded container header widths
-and retained label encodings; binary input preserves original bounds. COLLATE
-keeps direct-column naming but has null declared type and origins, separating
-select.c naming from columnType production. [Scoped integration evidence](research/card-r-e-mixed-json-verify.md)
-bounds typed public/oracle comparisons and lifecycle schedules; it is not
-exhaustive JSON or virtual-table-planning parity.
+JSON5 lexing distinguishes value-name admission, labels, whitespace/comments,
+quoted TEXT5 rendering and raw byte error offsets. Shared JSONB validation keeps
+parent bounds, depth and reached header/tag checks; contextual array insertion
+errors and semantic lookup failure have distinct owners. Root-parent discovery
+follows candidate/payload identity. Some historical evidence links are unavailable
+in this exact export; that is not evidence of source parity or a new blocker on
+unrelated bounded work.
 
-`json_pretty` has accepted bounded delivery `f1eb053` (arities 1/2, default/custom indentation, subtype-0 TEXT, cooperative work/output/private-state controls). The incorporated baseline already retains the exact accepted pretty/scanner source from `f1eb053`; this change adds only the reviewed mixed cursor/identity/metadata corrections, with no pretty implementation changes. Host extensions and
-external virtual-table modules remain SPEC exclusions, not an excuse to exclude
-built-in JSON.
+Merge-patch uses editable JSONB scan/splice/delta/header relationships, not a
+parallel host-object evaluator. `json_pretty` arities 1/2 return subtype-0 TEXT,
+retain TEXT/TEXTJ/TEXT5 spellings, chunked output budgets and consumed-position
+scanner checkpoints; synchronous host allocation is not interruptible. JSON
+aggregate object labels use SQL-TEXT then first-zero UTF8 byte prefix, never
+re-decode that prefix through JS strings. NULL labels do not eagerly admit values;
+step/inverse accounting is symmetric. [Merge-patch](research/card-r-b-mergepatch.md).
+JSON COLLATE UNMATCHED and broader malformed/resource acceptance remain gaps.
 
-## Grouped internal JSON identity metadata
+## Read-only metadata PRAGMA (bounded consumers)
 
-Schema-owned built-in JSON virtual sources retain `main`/module provenance even
-without a btree root. Mixed aggregate saved-phase direct rowid outputs use the
-original resolved source: INTEGER and canonical rowid origin for JSON, or the
-physical table's IPK alias when present. Output aliases change names only;
-computed expressions and unlinked ephemeral producers retain unknown origins.
-LEFT NULL extension changes storage classes, not these prepare-time descriptors.
-No public module registration or generic origin inference is introduced.
-[Source comparison and scoped metadata evidence](research/card-r-d-grouped-rowid-metadata.md).
+Pinned pragma.c declarations and shared MetadataFilter/Next implement
+pragma_database_list, table_info, table_xinfo, index_list, index_info, index_xinfo
+and foreign_key_list. Database_list accepts no arguments/hidden fields; others
+have hidden arg/schema. Hidden values use native value-text/NUL-prefix conversion;
+only selected hidden EQ constraints omit residuals. Generic loops, linked scalar/
+EXISTS, covering, aggregate and single/joined Window consumers retain their actual
+bounded enrollment. Module cursor identity starts at BigInt 1 per occurrence and
+is independent of cid/seq/physical/JSON identity; real columns win name resolution.
+Resident main/temp filenames are empty, not Fetch URLs. Star widths precede mixed
+ORDER ordinal resolution and result metadata. Hidden declared types may be empty.
+
+Table_info/xinfo accept omitted, parenthesized and equals arguments; temp is empty,
+absent database errors. Views derive types/names without execution, retaining
+none-vs-BLOB affinity and no inherited PK/notnull/default flags. Index/FK metadata
+uses linked catalog order, key/suffix ordinals and sentinels, not fabricated rows.
+Unknown nonregistered pragmas are no-op prepares; known untranslated ones remain
+unsupported. No write or extension capability is added.
+[Identity](research/card-e-n-pragma-red/IDENTITY.md),
+[declarations/consumer evidence](research/card-e-n-pragma-red/REPAIR.md),
+[view derivation](research/card-e-n-pragma-red/VIEW.md).
 
 ## Remaining debt and bounded handoff
 
-This guide consolidates accepted bounded contracts, not universal compatibility.
-Unrepresented grammar/compositions, full semantic analyzer relationships, broader
-optimizer/index proofs and native intermediate scheduling equivalence remain
-visible roadmap work. Historical predictions are verified at the next consuming
-slice. No new implementation, compatibility credit, whole-project completion,
-operator/configuration changes or all-project cleanup gate is authorized here.
-
-### Review27 mixed row identity and delivery state
-
-Mixed physical/JSON AggInfo input now retains separate physical OP_Rowid and
-JSON per-scan identity slots, including grouped sorter/saved rows. JSON identity
-resets to zero on rewind and increments on successful Next; unmatched LEFT
-extension is SQL NULL. rowid/_rowid_/oid are not JSON id/key/offset aliases.
-Direct implicit identity metadata follows select.c:columnType: INTEGER rowid
-origins, or the physical IPK declared name/type. Ordinary recursive aggregate
-input keeps its original layout, without the mixed rowIdentities flag.
-Pinned json.c:jsonEachCursorReset/Next/Rowid, expr.c negative-column lowering and
-select.c accumulator/metadata consumers map to vdbe.ts identity registers and
-AggInfo source/input/group capture. All-encoding IPK/non-IPK native/public
-companions are in json-mixed-rowid-integration.test.mjs;
-[correction evidence](research/card-r-e-review27-correction.md).
-Accepted pretty `f1eb053` bounded implementation is retained from MAIN; no
-pretty source change or breadth claim is part of this mixed correction.
-
-
-### Bounded metadata module declarations and callers
-
-All seven families enroll genuine module declarations from `METADATA_MODULE_COLUMNS` before name/aggregate resolution, with registry-derived hidden fields (none for database_list). MetadataFilter/Next consumes the shared direct-PRAGMA catalog traversal, appending only declared hidden fields. Connection-owned resident database descriptors are refreshed before SELECT compilation; temp activation is reflected on subsequent scans, never shared between connections. Mixed metadata uses one canonical visible projection for stars, ORDER ordinals/aliases, result metadata and output width; sorting remains real shared sorter storage. This restores existing bounded producers/callers, not a replacement algorithm or general virtual-table planner claim. [Repair evidence](research/card-m-f-k-production-integration.md#metadata-family-restoration).
-
-`pragma_index_list`, `pragma_index_info`, `pragma_index_xinfo` and `pragma_foreign_key_list` share direct-PRAGMA catalog traversal and existing statement-owned metadata Filter/Next/Column state with table_info/xinfo. Hidden arg/schema retain empty declared type versus NULL visible type, normal runtime binding/reset and physical-left correlated schema joins with explicit projections. Qualified metadata identity remains temporarily unsupported; JSON/physical rowid ownership is separate. Mixed metadata stars expand visible fields in source order, excluding hidden arg/schema. Sole-source `pragma_database_list` has zero hidden slots (Result0), max arity zero, and consumes resident main/explicit-empty-temp descriptors; filenames remain empty text by the immutable-memory API boundary. Joins involving database_list remain temporarily unsupported. This is not generic vtab admission. Native evidence and precise boundaries: [index/FK TVF evidence](research/card-e-n-pragma-red/TVF-INDEX-FK.md).
-
-
-### Standard declared-type metadata
-
-Standard declared types use exact case-insensitive sqlite3StdType matching after dequote; custom spelling is retained, no-type/expression metadata is null. build.c eCType/HASTYPE and util.c sqlite3ColumnType own this distinction, not blanket uppercasing. [Native boundary evidence](research/card-k-c-declared-type/README.md).
-
-## Generated REAL opcode ownership
-
-Generated REAL output uses OP_Affinity/OP_TypeCheck post-applyAffinity integer conversion: exact IntReal within the inclusive signed six-byte range, double outside. Shared comparison Mem.applyAffinity remains unchanged; generated IfNullRow/BUSY/register precedence is retained.
-
-[Isolated candidate evidence and remaining boundaries](research/card-t-generated-real/README.md). Candidate pending independent review; not MAIN incorporation.
-
-### Positional stat1 range ownership
-
-Represented skipscan uses the shared WHERE candidate/positional-prefix consumers,
-not a precomputed distinct-prefix evaluator. Linked NOTNULL virtual bounds retain
-their parent dependencies and suppress ordinary SQL NULL guards; zero-key starts
-use Rewind/Last and already-positioned skipped prefixes avoid redundant seeks.
-Current source/control mappings and bounded caller exclusions are in
-[Linked NOTNULL range owner](SQLITE_SOURCE_MAP.md#linked-notnull-range-owner) and
-[the public contract](api.md). [Owner evidence](research/card-s-g/IMPLEMENTATION.md)
-preserves historical disabled-caller checkpoints separately from current paths;
-[bounded integration evidence](research/card-w-current-integration-outcome.md)
-does not imply general optimizer or STAT4 sample parity.
-
-
-## Direct JSON Window input
-
-Single-source JSON each/tree Window inputs now consume the original shared WHERE
-coroutine with source-identity register locations and independent rowid, rather
-than B-tree Column/Rowid. Existing window rewrite/frame owners remain unchanged.
-This is bounded progressive admission, not arbitrary module/window support.
-Pinned metadata/typed rows and reset comparisons:60 variants/180 native runs;
-no new upstream assertion credit or denominator change. Direct controls include
-admission and suspended cancellation/deadline recovery. See
-[finite evidence](research/direct-json-window/README.md).
-
-### JSON parser and validator depth ownership
-
-TEXT nesting counts object/array productions only; scalar leaves do not consume
-a level. The pinned limit accepts1000 containers and rejects1001. JSONB render
-starts at depth0, while json_valid strict flag8 starts at depth1 as in
-`jsonValidFunc`;1000 arrays around null render but fail strict validation.
-This is not a universal eager-validation policy. Minimal header threshold,
-encoding, lifecycle and native comparison evidence: [boundary correction](research/card-r-a-json-boundary-green.md).
-
-
-JSON paths are consumed one reached step at a time by `pathStep`, shared by
-read lookup and edit traversal. `jsonLookupStep`'s ordering is retained: dot labels
-are parsed before object shape checks, bracket shape checks precede index parsing,
-and NOTFOUND returns without consuming the remaining suffix. Missing-container
-construction receives the unparsed tail. Within a bracket step, bounded decimal
-accumulation follows `jsonLookupStep`: a from-end distance exceeding the current
-array length returns NOTFOUND before closing-delimiter validation; ordinary
-numeric indices and in-range/zero from-end distances validate `]` first. Thus
-unreachable suffixes do not error; reached syntax errors still do. Extraction,
-type/length, arrows and TEXT/JSONB edits share these transitions; regressions:
-`json-path-reachability.test.mjs` and `json-from-end-delimiter-order.test.mjs`.
-[Native boundary evidence](research/card-r-b-path-reachability.md) and
-[[card:card-r-b]] status record the finite verification boundary.
-JSON edits translate `jsonLookupStep`/`jsonCreateEditSubstructure` missing-label
-and array-end creation in the shared private copy-on-write node owner: choose an
-empty object/array from the remaining path, recurse, and publish only on success.
-Absent out-of-range descendants leave no empty shells; existing scalar shapes
-are not promoted. Private nodes replace native byte-buffer splicing, with copied
-ancestor arrays rather than in-place size-delta adjustment; this is a representation
-tradeoff, not browser necessity or an alternative evaluator. Focused regression:
-`json-missing-edit-substructure.test.mjs`; scoped evidence: [[card:card-r-b]] status.
-Merge patch uses a private editable JSONB buffer, translating `jsonMergePatch`'s
-per-member first-match scan, single NULL deletion, recursive delta save/restore,
-append and header-size adjustment. `jsonBlobOverwrite` preserves extent by widening
-replacement size headers when native can absorb a small shrink. Raw labels and
-untouched payloads remain byte slices, not decoded/re-encoded objects. TEXT input
-uses the shared parser/encoder; admitted JSONB is checked incrementally along the
-merge path. Target parsing precedes SQL-NULL patch handling; recursive calls use
-the native depth guard. Both TEXT/JSONB functions share this owner. Labels compare
-as byte spans (raw memcmp or incremental native escape/UTF-8 reading); TEXT output
-translates `jsonTranslateBlobToText` into owned Mem UTF-8 bytes, not JS strings.
-Byte consumers such as hex preserve invalid UTF-8 before the public JS-string
-adapter's lossy decoding boundary.
-[Merge-patch evidence and limits](research/card-r-b-mergepatch.md) records finite
-native comparisons and remaining malformed/resource validation boundaries.
-`json_valid` follows `json.c:jsonValidFunc`: int64-coerce and validate flags
-1..15 before document NULL/type dispatch; NULL flags coerce to zero and error.
-The focused public flags-order regression also checks TEXT/REAL/BLOB flag
-coercion, NULL result metadata, and reset/reuse (`json-valid-flags-order.test.mjs`).
-
-### Shared JSONB validation and error production
-
-`jsonbValidityCheck` owns byte grammar and absolute 1-based error offsets;
-`json_valid` deep flag8 and `json_error_position` consume the same return at
-depth1. Superficial flag4 trusts `jsonArgIsJsonb` admission, including its small
-ambiguous-BLOB deep check; other BLOB documents retain TEXT/JSON5 fallback.
-Validation does not decode/render a tree: raw TEXT bytes, nonminimal headers,
-INT/INT5/FLOAT/FLOAT5 grammar, escaped payloads, label/value alternation,
-truncation and depth offsets follow pinned `json.c`. The unescape length/status
-projection includes resumable recursive line bypass, non-validating nibble conversion and
-12-byte surrogate-pair consumption; outer Unicode grammar still checks four hex
-digits independently. Limited UTF-8 reads consume at most four bytes, not an
-unbounded continuation run. [Finite branch evidence](research/card-r-a-jsonb-unicode-green.md); [nested bypass control evidence](research/card-r-a-json-text5-progress.md). Decode/render remains a
-separate demand path, not a validity or error-offset oracle. TEXT error offsets
-still convert the existing parser's character production; BLOB offsets are bytes.
-[Finite native/public comparison, control branches and limits](research/card-r-a-jsonb-validation-green.md).
-
-### Numeric JSON production
-
-Parser.numeric translates jsonTranslateTextToBlob sign/zero/hex/dot/exponent
-control and error production. Raw spelling reaches shared numeric consumers;
-jsonErrorPosition converts produced character indices, not token guesses.
-Trailing-junk errors retain initialized offset0 as jsonConvertTextToBlob does.
-[Finite native/public evidence and timing qualification](research/card-r-a-numeric-green.md).
-
-### JSON table Filter admission/root ownership
-
-`JsonTableRewind` passes root Mem without coercion. `openJsonTableCursor` follows `jsonEachFilter`: admit/parse document first (NULL is empty), then privately convert root with the existing SQL-text helper, stop at C NUL and validate/lookup. BLOB conversion preserves source encoding; caller registers remain unchanged. Hidden root is the converted lookup string; hidden json retains its owning input. Demand/metadata/traversal contracts are unchanged. [Source comparison and finite evidence](research/json-table-root/README.md).
-
-Full-row ordinary table lowering resolves expanded ELists before equal-width checks, owns contiguous result registers, per-column metadata/collations and full-row DISTINCT/set destinations. Retained arm links identify merge producers; duplicate keys remain separate from ORDER permutation. [Width repair evidence and boundaries](research/multi-output-compound-repair.md).
+Functional composition gaps, translated VM/safety foundations, optimization-only
+coverage and rare breadth remain separate in PLAN. SQLF intake/open assertions,
+A/CF findings, R1–R7/freeze/publication gates and historical reds retain their
+individual disposition. Installed-candidate/browser evidence is artifact-bound;
+publication is owner-controlled. This guide does not certify 1.0, erase historical
+failures, adopt unrelated staged/work changes or green the whole reconciliation
+set. See the [audit](reviews/translation-fidelity-2026-09-14.md) and
+[conformance evidence](CONFORMANCE.md).

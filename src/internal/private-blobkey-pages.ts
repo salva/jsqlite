@@ -140,6 +140,7 @@ export class PrivateIndexPage {
   #mutating=false;#written=false;#fault:unknown;
   constructor(pgno:number,bytes:Uint8Array,scratch:{reserve(bytes:number):void;release(bytes:number):void;begin?():void;end?():void;fault?(error:unknown):void;admitEntry?():()=>void;removeEntries?(count:number):void;accountant?:object}={reserve(_bytes:number){},release(_bytes:number){}},maxKeyBytes=0x7fffffff){
     this.#scratch=scratch;this.#maxKeyBytes=maxKeyBytes;
+    deleteDrop.set(this,(index,size,control)=>this.#dropCell(index,size,control,true));
     balanceDividerInsert.set(this,{insert:(index,cell,child,control)=>{if(this.leaf)throw new Error("interior divider required");return this.#insertCell(index,cell,control,child,true)}});
     balanceChildPointer.set(this,{publish:(offset,pgno,control)=>this.#publishChild(offset,pgno,control)});
     balanceDivider.set(this,{take:(index,control,resident)=>this.#takeDivider(index,control,resident)});
@@ -412,7 +413,7 @@ export class PrivateIndexPage {
       if(pc+size>4096)corrupt("drop cell extends beyond page");
       // Checkpoint before native atomic freeSpace/slot mutation; the bounded
       // pointer memmove is at most one page. No suspension inside publication.
-      await control.checkpoint(size+2*(this.nCell-1-index));
+      this.#written=false;await control.checkpoint(size+2*(this.nCell-1-index));
       this.#written=true;this.#freeSpace(pc,size);
       this.#nCell--;if(!conserving)this.#scratch.removeEntries?.(1);
       if(this.nCell===0){
@@ -666,7 +667,8 @@ export class PrivatePageLease {
  * an isolated construction seam, not a mutation/cursor-save substitute. */
 type ArenaOperation=object;
 // This bridge and its identity tokens are never exported.
-const operations=new WeakMap<PrivateBlobkeyPages,{begin(cleanup?:boolean):ArenaOperation;end(t:ArenaOperation):void;acquire(t:ArenaOperation,p:number):PrivatePageLease;raw(t:ArenaOperation,p:number):{bytes:Uint8Array;release():void};register(c:PrivateBlobkeyCursor,owning:boolean):void;unlink(c:PrivateBlobkeyCursor):boolean;checkClose():void;insertLocal(t:ArenaOperation,p:number,i:number,k:Uint8Array,c:PrivateStateControl,replace?:boolean,balance?:boolean):Promise<void>;fault(t:ArenaOperation,e:unknown):void;balance(t:ArenaOperation,p:readonly number[],i:readonly number[],c:PrivateStateControl):Promise<void>;bytes(t:ArenaOperation,p:number):Uint8Array;savePeers(t:ArenaOperation,writer:PrivateBlobkeyCursor,c:PrivateStateControl):Promise<void>;overwrite(t:ArenaOperation,p:number,i:number,key:Uint8Array,c:PrivateStateControl):Promise<void>}>();
+const operations=new WeakMap<PrivateBlobkeyPages,{begin(cleanup?:boolean):ArenaOperation;end(t:ArenaOperation):void;acquire(t:ArenaOperation,p:number):PrivatePageLease;raw(t:ArenaOperation,p:number):{bytes:Uint8Array;release():void};register(c:PrivateBlobkeyCursor,owning:boolean):void;unlink(c:PrivateBlobkeyCursor):boolean;checkClose():void;insertLocal(t:ArenaOperation,p:number,i:number,k:Uint8Array,c:PrivateStateControl,replace?:boolean,balance?:boolean):Promise<void>;fault(t:ArenaOperation,e:unknown):void;balance(t:ArenaOperation,p:readonly number[],i:readonly number[],c:PrivateStateControl,ancestorDepth?:number):Promise<number>;bytes(t:ArenaOperation,p:number):Uint8Array;savePeers(t:ArenaOperation,writer:PrivateBlobkeyCursor,c:PrivateStateControl):Promise<void>;page(t:ArenaOperation,p:number):PrivateIndexPage;clearDeleted(t:ArenaOperation,p:number,i:number,c:PrivateStateControl,onWrite:()=>void):Promise<void>;edit<T>(t:ArenaOperation,p:number,run:()=>Promise<T>):Promise<T>;transferred(t:ArenaOperation,source:number,target:number):void;overwrite(t:ArenaOperation,p:number,i:number,key:Uint8Array,c:PrivateStateControl):Promise<void>}>();
+const deleteDrop=new WeakMap<PrivateIndexPage,(index:number,size:number,control:PrivateStateControl)=>Promise<void>>();
 const cursors=new WeakMap<PrivateBlobkeyCursor,{save(t:ArenaOperation,c:PrivateStateControl):Promise<void>;fault(e:unknown):void;refs():number}>();
 export class PrivateBlobkeyPages {
   readonly root=2;readonly autoVacuum=false;readonly pageSize=4096;
@@ -680,9 +682,11 @@ export class PrivateBlobkeyPages {
   private constructor(budget:PrivateStateByteBudget,hook:PrivatePageHook,maxKeyBytes:number,maxEntries:number){
     if(!Number.isSafeInteger(maxKeyBytes)||maxKeyBytes<0)throw new PrivateStateLimitError("invalid private key byte limit");
     if(!Number.isSafeInteger(maxEntries)||maxEntries<0)throw new PrivateStateLimitError("invalid private entry limit");
-    operations.set(this,{begin:cleanup=>this.#begin(cleanup),end:t=>this.#end(t),acquire:(t,p)=>{this.#check(t);return this.#acquire(p)},raw:(t,p)=>{this.#check(t);return this.#raw(p,false)},register:(c,o)=>this.#registerCursor(c,o),unlink:c=>this.#unregisterCursor(c),checkClose:()=>this.#assertCursorClose(),insertLocal:(t,p,i,k,c,r,b)=>{this.#check(t);return this.#insertLocal(t,p,i,k,c,r,b)},fault:(t,e)=>{this.#check(t);this.#trip(e)},balance:(t,p,i,c)=>this.#balancePath(p,i,false,c,t),bytes:(t,p)=>{this.#check(t);const entry=this.#pages.get(p);if(!entry)throw new PrivateBlobkeyFormatError("cursor page outside arena");return entry.bytes},savePeers:async(t,w,c)=>{this.#check(t);for(const peer of this.#registry)if(peer!==w)await cursors.get(peer)!.save(t,c);this.#assertCursorClose()},overwrite:(t,p,i,k,c)=>{this.#check(t);return this.#overwritePayload(p,i,k,c)}});
+    operations.set(this,{begin:cleanup=>this.#begin(cleanup),end:t=>this.#end(t),acquire:(t,p)=>{this.#check(t);return this.#acquire(p)},raw:(t,p)=>{this.#check(t);return this.#raw(p,false)},register:(c,o)=>this.#registerCursor(c,o),unlink:c=>this.#unregisterCursor(c),checkClose:()=>this.#assertCursorClose(),insertLocal:(t,p,i,k,c,r,b)=>{this.#check(t);return this.#insertLocal(t,p,i,k,c,r,b)},fault:(t,e)=>{this.#check(t);this.#trip(e)},balance:(t,p,i,c,a)=>this.#balancePath(p,i,false,c,t,a),bytes:(t,p)=>{this.#check(t);const entry=this.#pages.get(p);if(!entry)throw new PrivateBlobkeyFormatError("cursor page outside arena");return entry.bytes},savePeers:async(t,w,c)=>{this.#check(t);for(const peer of this.#registry)if(peer!==w)await cursors.get(peer)!.save(t,c);this.#assertCursorClose()},page:(t,p)=>{this.#check(t);return this.#pages.get(p)!.derived!},clearDeleted:async(t,p,i,c,w)=>{this.#check(t);await this.#clearCellOverflow(this.#pages.get(p)!.derived!,i,c,w)},edit:async(t,p,run)=>{this.#check(t);const entry=this.#pages.get(p)!;entry.editToken=t;try{return await run()}finally{delete entry.editToken}},transferred:(t,s,d)=>{this.#check(t);this.#pages.get(s)!.entries--;this.#pages.get(d)!.entries++},overwrite:(t,p,i,k,c)=>{this.#check(t);return this.#overwritePayload(p,i,k,c)}});
     this.#maxEntries=maxEntries;
-    budget.reserve(PRIVATE_ARENA_CHARGE);this.#budget=budget;this.#hook=hook;this.#maxKeyBytes=maxKeyBytes;
+    // Page backing is accounted separately; arena control, acquisition
+    // capabilities and derived/staged storage share the scratch category.
+    budget.reserveScratch(PRIVATE_ARENA_CHARGE);this.#budget=budget;this.#hook=hook;this.#maxKeyBytes=maxKeyBytes;
   }
   static async open(budget:PrivateStateByteBudget,control:PrivateStateControl,hook:PrivatePageHook=()=>{},limits:Pick<PrivateStateLimits,"maxKeyBytes"> & Partial<Pick<PrivateStateLimits,"maxEntries">>={maxKeyBytes:0x7fffffff}):Promise<PrivateBlobkeyPages>{
     const arena=new PrivateBlobkeyPages(budget,hook,limits.maxKeyBytes,limits.maxEntries??Number.MAX_SAFE_INTEGER);
@@ -701,13 +705,14 @@ export class PrivateBlobkeyPages {
   }
   #append(pgno:number):void{
     this.#hook("allocate",pgno);this.#budget.reserve(PRIVATE_PAGE_CHARGE);
-    try{this.#pages.set(pgno,{bytes:new Uint8Array(4096),refs:0,derived:null,entries:0})}
+    try{this.#pages.set(pgno,{bytes:new Uint8Array(4096),refs:0,derived:null,entries:0});this.#budget.acquirePackedPage()}
     catch(error){this.#budget.release(PRIVATE_PAGE_CHARGE);throw error}
   }
   #begin(cleanup=false):ArenaOperation{if(!cleanup)this.#live();if(this.#busy)throw new Error("private arena operation in progress");this.#busy=true;return this.#operation={}}
   #check(t:ArenaOperation):void{if(t!==this.#operation||!this.#busy)throw new Error("invalid arena operation token")}
   #end(t:ArenaOperation):void{this.#check(t);this.#operation=null;this.#busy=false}
   get epoch():number{return this.#epoch}
+  observeKeyDemand(bytes:number):void{this.#budget.observeDemand(0,bytes)}
   get pageCount():number{return this.#pages.size}
   referenceCount(pgno:number):number{return this.#pages.get(pgno)?.refs??0}
   #live():void{if(this.#closed)throw new Error("private page arena closed");if(this.#fault!==undefined)throw this.#fault}
@@ -718,15 +723,15 @@ export class PrivateBlobkeyPages {
     this.#hook("acquire",pgno);const entry=this.#pages.get(pgno);
     if(!entry)throw new PrivateBlobkeyFormatError("private page number outside arena");
     if(entry.derived?.operationPending)throw new Error("private page operation in progress");
-    this.#budget.reserve(PRIVATE_LEASE_CHARGE);entry.refs++;
+    this.#budget.reserveScratch(PRIVATE_LEASE_CHARGE);entry.refs++;
     let capabilityBytes=0;
-    const admitCapability=(charge:number)=>{this.#budget.reserve(charge);capabilityBytes+=charge;return ()=>{capabilityBytes-=charge;this.#budget.release(charge)}};
+    const admitCapability=(charge:number)=>{this.#budget.reserveScratch(charge);capabilityBytes+=charge;return ()=>{capabilityBytes-=charge;this.#budget.releaseScratch(charge)}};
     const release=()=>this.#cleanupRelease(()=>{
-      entry.refs--;this.#budget.release(PRIVATE_LEASE_CHARGE+capabilityBytes);capabilityBytes=0;this.#hook("release",pgno);
+      entry.refs--;this.#budget.releaseScratch(PRIVATE_LEASE_CHARGE+capabilityBytes);capabilityBytes=0;this.#hook("release",pgno);
     });
     try{
       this.#hook("init",pgno);
-      if(!entry.derived)entry.derived=new PrivateIndexPage(pgno,entry.bytes,{accountant:this.#budget,reserve:bytes=>this.#budget.reserve(bytes),release:bytes=>this.#budget.release(bytes),begin:()=>{if(entry.refs!==1)throw new Error("private mutation requires exclusive lease");if(entry.editToken)this.#check(entry.editToken);else this.#begin()},end:()=>{this.#epoch++;if(!entry.editToken)this.#end(this.#operation!)},fault:error=>this.#trip(error),admitEntry:()=>this.#newEntry(entry),removeEntries:count=>{entry.entries-=count}},this.#maxKeyBytes);
+      if(!entry.derived)entry.derived=new PrivateIndexPage(pgno,entry.bytes,{accountant:this.#budget,reserve:bytes=>this.#budget.reserveScratch(bytes),release:bytes=>this.#budget.releaseScratch(bytes),begin:()=>{if(entry.refs!==1)throw new Error("private mutation requires exclusive lease");if(entry.editToken)this.#check(entry.editToken);else this.#begin()},end:()=>{this.#epoch++;if(!entry.editToken)this.#end(this.#operation!)},fault:error=>this.#trip(error),admitEntry:()=>this.#newEntry(entry),removeEntries:count=>{entry.entries-=count}},this.#maxKeyBytes);
       entry.derived.assertUsable();return new PrivatePageLease(entry.derived,release,admitCapability);
     }catch(error){try{release()}catch{/* primary init failure wins */}throw error}
   }
@@ -742,11 +747,11 @@ export class PrivateBlobkeyPages {
   #retainRaw(pgno:number,writable=true):{pgno:number;bytes:Uint8Array;release():void}{
     const entry=this.#pages.get(pgno);
     if(!entry||pgno<2)throw new PrivateBlobkeyFormatError("raw page number outside arena");
-    this.#budget.reserve(PRIVATE_LEASE_CHARGE);entry.refs++;let released=false;
+    this.#budget.reserveScratch(PRIVATE_LEASE_CHARGE);entry.refs++;let released=false;
     let capabilityBytes=0;
-    const admitCapability=(charge:number)=>{this.#budget.reserve(charge);capabilityBytes+=charge;return ()=>{capabilityBytes-=charge;this.#budget.release(charge)}};
+    const admitCapability=(charge:number)=>{this.#budget.reserveScratch(charge);capabilityBytes+=charge;return ()=>{capabilityBytes-=charge;this.#budget.releaseScratch(charge)}};
     const release=()=>{if(released)return;this.#cleanupRelease(()=>{
-      released=true;entry.refs--;this.#budget.release(PRIVATE_LEASE_CHARGE+capabilityBytes);capabilityBytes=0;this.#observeRelease(pgno,entry.bytes);
+      released=true;entry.refs--;this.#budget.releaseScratch(PRIVATE_LEASE_CHARGE+capabilityBytes);capabilityBytes=0;this.#observeRelease(pgno,entry.bytes);
     })};
     try{
       const bytes=writable?entry.bytes:borrowedBytes(entry.bytes,()=>{if(released)throw new Error("private raw lease released")},admitCapability);
@@ -762,8 +767,8 @@ export class PrivateBlobkeyPages {
   }
   #observeRelease(pgno:number,bytes:Uint8Array):void{
     let active=true,capabilityBytes=0;
-    const admitCapability=(charge:number)=>{this.#budget.reserve(charge);capabilityBytes+=charge;return ()=>{capabilityBytes-=charge;this.#budget.release(charge)}};
-    try{this.#hook("release",pgno,borrowedBytes(bytes,()=>{if(!active)throw new Error("private observer released")},admitCapability))}finally{active=false;this.#budget.release(capabilityBytes)}
+    const admitCapability=(charge:number)=>{this.#budget.reserveScratch(charge);capabilityBytes+=charge;return ()=>{capabilityBytes-=charge;this.#budget.releaseScratch(charge)}};
+    try{this.#hook("release",pgno,borrowedBytes(bytes,()=>{if(!active)throw new Error("private observer released")},admitCapability))}finally{active=false;this.#budget.releaseScratch(capabilityBytes)}
   }
   async #arenaMutation<T>(operation:()=>Promise<T>):Promise<T>{
     this.#live();if(this.#busy)throw new Error("private arena operation in progress");
@@ -825,14 +830,18 @@ export class PrivateBlobkeyPages {
   }
   /** Raw pager identity prerequisite; not nonroot/parent publication. */
   /** Native BLOBKEY balance loop over an owned, validated cursor path. */
-  async balancePath(numbers:readonly number[],indices:readonly number[],bulk:boolean,control:PrivateStateControl):Promise<void>{
-    return this.#balancePath(numbers,indices,bulk,control);
+  /** Returns native balance()'s reached depth, not a reusable leaf path.
+   * ancestorDepth requests Delete's second pass under the same admission and
+   * charged path owner. Only the surviving prefix is ever revisited. */
+  async balancePath(numbers:readonly number[],indices:readonly number[],bulk:boolean,control:PrivateStateControl,ancestorDepth?:number):Promise<number>{
+    return this.#balancePath(numbers,indices,bulk,control,undefined,ancestorDepth);
   }
-  async #balancePath(numbers:readonly number[],indices:readonly number[],bulk:boolean,control:PrivateStateControl,held?:ArenaOperation):Promise<void>{
+  async #balancePath(numbers:readonly number[],indices:readonly number[],bulk:boolean,control:PrivateStateControl,held?:ArenaOperation,ancestorDepth?:number):Promise<number>{
     const t=held??this.#begin();this.#check(t);let charge=0,started=false;
     try{
       if(numbers.length<1||numbers.length>20||numbers[0]!==2||indices.length!==numbers.length-1)corrupt("invalid balance path");
-      this.#budget.reserve(256+20*16);charge=256+20*16;
+      if(ancestorDepth!==undefined&&(!Number.isInteger(ancestorDepth)||ancestorDepth<0||ancestorDepth>=numbers.length))corrupt("invalid balance ancestor depth");
+      this.#budget.reserveScratch(256+20*16);charge=256+20*16;
       const path=numbers.slice(),slots=indices.slice();
       if(!held)for(const c of this.#registry)await cursors.get(c)!.save(t,control);
       for(const p of this.#pages.values())if(p.refs)throw new Error("private balance requires no foreign leases");
@@ -841,13 +850,24 @@ export class PrivateBlobkeyPages {
         if(path.indexOf(path[i]!)!==i)corrupt("cyclic balance path");
         const p=this.#acquire(path[i]!);try{
           if(i<slots.length){const slot=slots[i]!;
-            if(!Number.isInteger(slot)||slot<0||slot>p.page.nCell||p.page.leaf)corrupt("invalid balance child index");
-            const child=slot===p.page.nCell?p.page.rightChild():get4(this.#pages.get(path[i]!)!.bytes,p.page.findCell(slot));
+            if(!Number.isInteger(slot)||slot<0||slot>p.page.nCell+p.page.nOverflow||p.page.leaf)corrupt("invalid balance child index");
+            // Delete may stage the transplanted predecessor at this logical
+            // slot. Resolve staged dividers before resident indices, as in
+            // balance_nonroot's parent acquisition; retain ancestry validation.
+            let resident=slot,child:number|undefined;
+            const staging=balanceStaging.get(this.#pages.get(path[i]!)!.derived!)!;
+            for(let j=0;j<staging.count();j++){
+              const cell=staging.at(j);
+              if(cell.index===slot){child=get4(cell.bytes,0);break}
+              if(cell.index<slot)resident--;
+            }
+            if(child===undefined)child=resident===p.page.nCell?p.page.rightChild():get4(p.page.bytes,p.page.findCell(resident));
             if(child!==path[i+1])corrupt("stale balance path");
           }
         }finally{p.release()}
       }
       started=true;
+      for(let pass=0;pass<2;pass++){
       while(path.length){
         await control.checkpoint(1);
         const p=this.#acquire(path[path.length-1]!);let pending=0,free=0;
@@ -862,8 +882,15 @@ export class PrivateBlobkeyPages {
           path.pop();slots.pop();
         }
       }
+      // sqlite3BtreeDelete: ascend only when leaf balance did not reach
+      // the original cell's depth. Descendants may have been freed/rekeyed;
+      // the retained prefix ends at the unchanged parent of the last edit.
+      if(pass||ancestorDepth===undefined||path.length-1<=ancestorDepth)break;
+      path.length=ancestorDepth+1;slots.length=ancestorDepth;
+      }
+      return path.length-1;
     }catch(error){if(started)this.#trip(error);throw error}
-    finally{if(charge)this.#budget.release(charge);if(!held)this.#end(t)}
+    finally{if(charge)this.#budget.releaseScratch(charge);if(!held)this.#end(t)}
   }
   /** Held nonroot owner, private hdrOffset0/autoVacuum=false. */
   async balanceNonroot(parentNumber:number,index:number,bulk:boolean,control:PrivateStateControl):Promise<void>{
@@ -874,7 +901,7 @@ export class PrivateBlobkeyPages {
     let parent:PrivatePageLease|null=null,old:Awaited<ReturnType<typeof acquireBlobkeySiblings>>|null=null,gather:Awaited<ReturnType<typeof gatherBlobkeyCells>>|null=null,partition:Awaited<ReturnType<typeof partitionBlobkeyCells>>|null=null;
     let fresh:PrivatePageLease[]|undefined,entries:ArenaPage[]|undefined;
     try{
-      this.#budget.reserve(PRIVATE_NONROOT_CONTROL_CHARGE);charge=PRIVATE_NONROOT_CONTROL_CHARGE;fresh=[];entries=[];
+      this.#budget.reserveScratch(PRIVATE_NONROOT_CONTROL_CHARGE);charge=PRIVATE_NONROOT_CONTROL_CHARGE;fresh=[];entries=[];
       if(!held)for(const c of this.#registry)await cursors.get(c)!.save(t,control);
       for(const p of this.#pages.values())if(p.refs)throw new Error("private balance requires no foreign leases");
       parent=this.#acquire(parentNumber);const parentEntry=this.#pages.get(parentNumber)!;parentEntry.editToken=t;entries.push(parentEntry);started=true;
@@ -917,7 +944,7 @@ export class PrivateBlobkeyPages {
     finally{
       for(const entry of entries??[])delete entry.editToken;
       for(const release of [()=>partition?.release(),()=>gather?.release(),()=>old?.release(),...(fresh??[]).map(p=>()=>p.release()),()=>parent?.release()])try{release()}catch(error){primary??=error}
-      if(charge)this.#budget.release(charge);if(started&&primary!==undefined)this.#trip(primary);if(!held)this.#end(t);
+      if(charge)this.#budget.releaseScratch(charge);if(started&&primary!==undefined)this.#trip(primary);if(!held)this.#end(t);
     }
     if(primary!==undefined)throw primary;
   }
@@ -925,7 +952,7 @@ export class PrivateBlobkeyPages {
     const t=this.#begin();let charge=0,changed=false;
     try{
       if(numbers.length<1||numbers.length>5)throw new Error("invalid rekey siblings");
-      this.#budget.reserve(128);charge=128;
+      this.#budget.reserveScratch(128);charge=128;
       const owned=numbers.slice();
       for(const c of this.#registry)await cursors.get(c)!.save(t,control);
       for(const p of this.#pages.values())if(p.refs)throw new Error("private rekey requires no foreign leases");
@@ -941,7 +968,7 @@ export class PrivateBlobkeyPages {
       },this.#budget,control);
       result.release();if(changed)this.#epoch++;
     }catch(error){if(changed)this.#trip(error);throw error}
-    finally{if(charge)this.#budget.release(charge);this.#end(t)}
+    finally{if(charge)this.#budget.releaseScratch(charge);this.#end(t)}
   }
   /** autoVacuum=false BTALLOC_ANY branch. Result is readonly uninitialized storage inspection. */
   async allocatePage(nearby:number,control:PrivateStateControl):Promise<{pgno:number;bytes:Uint8Array;release():void}>{
@@ -977,11 +1004,11 @@ export class PrivateBlobkeyPages {
   async freePage(pgno:number,control:PrivateStateControl):Promise<void>{
     return this.#arenaMutation(()=>this.#freePage(pgno,control));
   }
-  async #freePage(pgno:number,control:PrivateStateControl,supplied=false):Promise<void>{
+  async #freePage(pgno:number,control:PrivateStateControl,supplied=false,onWrite?:()=>void):Promise<void>{
       const p1=this.#pages.get(1)!.bytes;if(pgno<2||pgno>get4(p1,28))corrupt("free page outside arena");
       let page:{bytes:Uint8Array;release():void}|null=null,trunk:{bytes:Uint8Array;release():void}|null=null,primary:unknown;
       try{
-        page=supplied?this.#retainRaw(pgno):this.#raw(pgno);await control.checkpoint(0);const count=get4(p1,36);put4(p1,36,count+1);let head=0,leaf=false;
+        page=supplied?this.#retainRaw(pgno):this.#raw(pgno);await control.checkpoint(0);const count=get4(p1,36);onWrite?.();put4(p1,36,count+1);let head=0,leaf=false;
         if(count){head=get4(p1,32);if(head>get4(p1,28)||head<2)corrupt("free page trunk outside arena");trunk=this.#raw(head);const k=get4(trunk.bytes,4);if(k>1022)corrupt("free page trunk count");
           if(k<1016){put4(trunk.bytes,4,k+1);put4(trunk.bytes,8+4*k,pgno);leaf=true}
         }
@@ -1021,9 +1048,11 @@ export class PrivateBlobkeyPages {
     // page state have changed, so it must not terminally FAULT the arena.
     this.#live();
     if(key.length>this.#maxKeyBytes)throw new PrivateStateLimitError("private index key exceeds byte limit");
+    this.#budget.observeDemand(0,key.length);
     return this.#arenaMutation(()=>this.#fillCell(pgno,key,control));
   }
   async #fillCell(pgno:number,key:Uint8Array,control:PrivateStateControl):Promise<{bytes:Uint8Array;release():void}>{
+      this.#budget.observeDemand(0,key.length);
       const entry=this.#pages.get(pgno);if(!entry)corrupt("fill cell page outside arena");
       const page=new PrivateIndexPage(pgno,entry!.bytes);const length=key.length;
       if(length>0x7fffffff)throw new PrivateStateLimitError("private key too large");
@@ -1033,7 +1062,7 @@ export class PrivateBlobkeyPages {
       const size=Math.max(4,header+local+(local<length?4:0));
       // Own input plus pending result metadata before any allocation/publication.
       const resultCharge=size+PRIVATE_CELL_RESULT_CHARGE;
-      this.#budget.reserve(length+resultCharge);let retained=false;
+      this.#budget.reserveScratch(length+resultCharge);let retained=false;
       let previous:{pgno:number;bytes:Uint8Array;release():void}|null=null,pending:{pgno:number;bytes:Uint8Array;release():void}|null=null;
       try{
         // The nonyielding probe permits cancellation/work accounting without
@@ -1069,17 +1098,17 @@ export class PrivateBlobkeyPages {
         }
         if(previous){previous.release();previous=null}
         let released=false,capabilityBytes=0;
-        const admitCapability=(charge:number)=>{this.#budget.reserve(charge);capabilityBytes+=charge;return ()=>{capabilityBytes-=charge;this.#budget.release(charge)}};
+        const admitCapability=(charge:number)=>{this.#budget.reserveScratch(charge);capabilityBytes+=charge;return ()=>{capabilityBytes-=charge;this.#budget.releaseScratch(charge)}};
         const bytes=borrowedBytes(cell,()=>{if(released)throw new Error("private cell result released")},admitCapability);
-        const release=()=>{if(released)return;released=true;this.#results.delete(release);this.#budget.release(resultCharge+capabilityBytes);capabilityBytes=0};
+        const release=()=>{if(released)return;released=true;this.#results.delete(release);this.#budget.releaseScratch(resultCharge+capabilityBytes);capabilityBytes=0};
         // Register before publication; a failing registry allocation leaves the
         // pending input/cell charge to the existing primary-error unwind.
         const result={bytes,release};this.#results.add(release);
-        this.#budget.release(length);retained=true;return result;
+        this.#budget.releaseScratch(length);retained=true;return result;
       }catch(error){
         for(const lease of [pending,previous])if(lease)try{lease.release()}catch{/* primary wins */}
         throw error;
-      }finally{if(!retained)this.#budget.release(length+resultCharge)}
+      }finally{if(!retained)this.#budget.releaseScratch(length+resultCharge)}
   }
   #registerCursor(cursor:PrivateBlobkeyCursor,owning:boolean):void{this.#registry.add(cursor);this.#single ||= owning}
   #unregisterCursor(cursor:PrivateBlobkeyCursor):boolean{this.#registry.delete(cursor);return this.#single&&this.#registry.size===0}
@@ -1091,8 +1120,8 @@ export class PrivateBlobkeyPages {
     const frames:{lease:PrivatePageLease;index:number;right:boolean}[]=[];let count=0;
     const push=async(pgno:number)=>{
       await control.checkpoint(0);if(frames.length>=20||frames.some(f=>f.lease.page.pgno===pgno))corrupt("clear tree cycle/depth");
-      this.#budget.reserve(128);let lease:PrivatePageLease|null=null;
-      try{lease=this.#acquire(pgno);frames.push({lease,index:0,right:false})}catch(error){if(lease)try{lease.release()}catch{}this.#budget.release(128);throw error}
+      this.#budget.reserveScratch(128);let lease:PrivatePageLease|null=null;
+      try{lease=this.#acquire(pgno);frames.push({lease,index:0,right:false})}catch(error){if(lease)try{lease.release()}catch{}this.#budget.releaseScratch(128);throw error}
     };
     try{
       for(const c of this.#registry)await cursors.get(c)!.save(t,control);
@@ -1116,11 +1145,11 @@ export class PrivateBlobkeyPages {
         count+=page.nCell;
         if(page.pgno===this.root){await control.checkpoint(4096);changed=true;const entry=this.#pages.get(this.root)!;entry.bytes.fill(0);entry.bytes[0]=10;put2(entry.bytes,5,4096);entry.derived=null;entry.entries=0}
         else {changed=true;await this.#freePage(page.pgno,control,true)}
-        frames.pop();this.#budget.release(128);frame.lease.release();
+        frames.pop();this.#budget.releaseScratch(128);frame.lease.release();
       }
       this.#epoch++;return count;
     }catch(error){if(changed)this.#trip(error);throw error}
-    finally{while(frames.length){const frame=frames.pop()!;this.#budget.release(128);try{frame.lease.release()}catch{/* primary wins */}}this.#end(t)}
+    finally{while(frames.length){const frame=frames.pop()!;this.#budget.releaseScratch(128);try{frame.lease.release()}catch{/* primary wins */}}this.#end(t)}
   }
   /** Single staged descriptor consumption; no redistribution/parent edits. */
   async transferStagedCell(source:number,destination:number,slot:number,control:PrivateStateControl):Promise<void>{
@@ -1135,20 +1164,21 @@ export class PrivateBlobkeyPages {
       if(!Number.isInteger(slot)||slot<0||slot>to.nCell)corrupt("invalid staged transfer slot");
       const authority=stagedCells.get(from)!,bytes=authority.peek();
       if(to.computeFreeSpace()<bytes.length+2)throw new Error("staged transfer requiring balance is unsupported");
-      this.#budget.reserve(bytes.length+64);charge=bytes.length+64;const copy=bytes.slice();
+      this.#budget.reserveScratch(bytes.length+64);charge=bytes.length+64;const copy=bytes.slice();
       await control.checkpoint(bytes.length);
       authority.take();this.#transit++;removed=true;
-      const target=new PrivateIndexPage(destination,dst.bytes,{reserve:n=>this.#budget.reserve(n),release:n=>this.#budget.release(n),admitEntry:()=>this.#consumeTransit(dst)},this.#maxKeyBytes);
+      const target=new PrivateIndexPage(destination,dst.bytes,{reserve:n=>this.#budget.reserveScratch(n),release:n=>this.#budget.releaseScratch(n),admitEntry:()=>this.#consumeTransit(dst)},this.#maxKeyBytes);
       await target.insertCell(slot,copy,control);
       dst.derived=null;this.#epoch++;
     }catch(error){primary=error;if(removed)this.#trip(error)}
-    finally{for(const lease of [a,b])if(lease)try{lease.release()}catch(error){primary??=error}if(removed&&primary!==undefined)this.#trip(primary);if(charge)this.#budget.release(charge);this.#end(t)}
+    finally{for(const lease of [a,b])if(lease)try{lease.release()}catch(error){primary??=error}if(removed&&primary!==undefined)this.#trip(primary);if(charge)this.#budget.releaseScratch(charge);this.#end(t)}
     if(primary!==undefined)throw primary;
   }
   #disposeStaging(page:PrivateIndexPage|null):void{if(page)stagedDisposal.get(page)!()}
   #entryCount():number{let total=this.#transit;for(const p of this.#pages.values())total+=p.entries;return total}
   #newEntry(entry:ArenaPage):()=>void{
     if(this.#entryCount()>=this.#maxEntries)throw new PrivateStateLimitError("private index entry limit");
+    this.#budget.observeDemand(this.#entryCount()+1);
     entry.entries++;let undone=false;return ()=>{if(!undone){undone=true;entry.entries--}};
   }
   #consumeTransit(entry:ArenaPage):()=>void{
@@ -1165,7 +1195,7 @@ export class PrivateBlobkeyPages {
     if(payload.length>this.#maxKeyBytes)throw new PrivateStateLimitError("private overwrite key exceeds byte limit");
     const t=this.#begin();let charge=0,lease:PrivatePageLease|null=null,primary:unknown,written=false;
     try{
-      this.#budget.reserve(payload.length+64);charge=payload.length+64;
+      this.#budget.reserveScratch(payload.length+64);charge=payload.length+64;
       if(!control.snapshotCheckpoint&&payload.length>4096){await control.checkpoint(0);throw new Error("large private input requires synchronous snapshot checkpoint")}
       control.snapshotCheckpoint?.(0);
       const owned=new Uint8Array(payload.length);
@@ -1178,12 +1208,12 @@ export class PrivateBlobkeyPages {
     finally{
       if(lease)try{lease.release()}catch(error){primary??=error}
       if(written&&primary!==undefined)this.#trip(primary);
-      if(charge)this.#budget.release(charge);this.#end(t);
+      if(charge)this.#budget.releaseScratch(charge);this.#end(t);
     }
     if(primary!==undefined)throw primary;
   }
   /** Held clearCellOverflow for replacement; final unused next pointer is not read. */
-  async #clearCellOverflow(page:PrivateIndexPage,index:number,control:PrivateStateControl):Promise<void>{
+  async #clearCellOverflow(page:PrivateIndexPage,index:number,control:PrivateStateControl,onWrite?:()=>void):Promise<void>{
     const cell=page.parseCell(index);if(cell.overflowOffset===null)return;
     let next=get4(page.bytes,cell.overflowOffset),remaining=Math.ceil((cell.nPayload-cell.nLocal)/4092);
     while(remaining--){
@@ -1193,7 +1223,7 @@ export class PrivateBlobkeyPages {
       try{
         const following=remaining?get4(raw.bytes,0):0;
         if(this.referenceCount(next)!==1)corrupt("clear overflow still referenced");
-        await this.#freePage(next,control,true);next=following;
+        await this.#freePage(next,control,true,onWrite);next=following;
       }catch(error){primary=error;throw error}
       finally{try{raw.release()}catch(error){if(primary===undefined)throw error}}
     }
@@ -1204,7 +1234,7 @@ export class PrivateBlobkeyPages {
       let result:{bytes:Uint8Array;release():void}|null=null,charge=0;
       try{
         // Native construction precedes old overflow destruction and drop.
-        result=await this.#fillCell(pgno,key,control);this.#budget.reserve(result.bytes.length);charge=result.bytes.length;
+        result=await this.#fillCell(pgno,key,control);this.#budget.reserveScratch(result.bytes.length);charge=result.bytes.length;
         const cell=new Uint8Array(charge);for(let i=0;i<charge;i++)cell[i]=result.bytes[i]!;
         const old=page.parseCell(index);if(!page.leaf)cell.set(entry.bytes.subarray(old.offset,old.offset+4));
         entry.editToken=t;
@@ -1212,7 +1242,7 @@ export class PrivateBlobkeyPages {
         if(old.nLocal===old.nPayload&&old.nSize===charge){await control.checkpoint(charge);entry.bytes.set(cell,old.offset);this.#epoch++}
         else{await page.dropCell(index,old.nSize,control);await page.insertCell(index,cell,control)}
       }catch(error){this.#trip(error);throw error}
-      finally{delete entry.editToken;if(charge)this.#budget.release(charge);result?.release()}
+      finally{delete entry.editToken;if(charge)this.#budget.releaseScratch(charge);result?.release()}
       return;
     }
     if(balance&&!replace&&page.leaf&&!page.nOverflow&&key.length>page.maxLocal){
@@ -1222,9 +1252,9 @@ export class PrivateBlobkeyPages {
       try{
         cell=await this.#fillCell(pgno,key,control);
         entry.editToken=t;
-        const size=cell.bytes.length;this.#budget.reserve(size);
+        const size=cell.bytes.length;this.#budget.reserveScratch(size);
         try{const owned=new Uint8Array(size);for(let i=0;i<size;i++)owned[i]=cell.bytes[i]!;await page.insertCell(index,owned,control)}
-        finally{this.#budget.release(size)}
+        finally{this.#budget.releaseScratch(size)}
       }catch(error){this.#trip(error);throw error}
       finally{delete entry.editToken;cell?.release()}
       return;
@@ -1235,7 +1265,7 @@ export class PrivateBlobkeyPages {
     const old=replace?page.parseCell(index):null;
     if(old&&old.nLocal!==old.nPayload)throw new Error("local replacement requires overflow clear (unimplemented)");
     if(!balance&&size+2>page.computeFreeSpace()+(old?old.nSize+2:0))throw new Error("local writer requires balance (unimplemented)");
-    this.#budget.reserve(size);
+    this.#budget.reserveScratch(size);
     try{
       const cell=new Uint8Array(size);value=key.length;
       for(let i=count-1;i>=0;i--){cell[page.childPtrSize+i]=(value%128)|(i===count-1?0:128);value=Math.floor(value/128)}
@@ -1251,7 +1281,7 @@ export class PrivateBlobkeyPages {
         }
         await page.insertCell(index,cell,control);
       }catch(error){if(dropped)this.#trip(error);throw error}finally{delete entry.editToken}
-    }finally{this.#budget.release(size)}
+    }finally{this.#budget.releaseScratch(size)}
   }
   async #overwritePayload(pgno:number,index:number,owned:Uint8Array,control:PrivateStateControl):Promise<void>{
     let written=false;
@@ -1294,7 +1324,7 @@ export class PrivateBlobkeyPages {
     if(cell.length>4096)throw new PrivateStateLimitError("private replacement cell too large");
     const t=this.#begin();let lease:PrivatePageLease|null=null,charge=0,primary:unknown,written=false;
     try{
-      this.#budget.reserve(cell.length+64);charge=cell.length+64;
+      this.#budget.reserveScratch(cell.length+64);charge=cell.length+64;
       // Own packed physical input before the first await; bounded to one page.
       // Native borrows synchronously. Async adaptation probes under the gate
       // after peak admission and before copy/peer saves; failure is unpublished.
@@ -1315,7 +1345,7 @@ export class PrivateBlobkeyPages {
       if(different){written=true;entry.bytes.set(copy,offset)}
       this.#epoch++; // entry count unchanged: REPLACE, never NEW.
     }catch(error){primary=error;if(written)this.#trip(error)}
-    finally{if(lease)try{lease.release()}catch(error){primary??=error}if(written&&primary!==undefined)this.#trip(primary);if(charge)this.#budget.release(charge);this.#end(t)}
+    finally{if(lease)try{lease.release()}catch(error){primary??=error}if(written&&primary!==undefined)this.#trip(primary);if(charge)this.#budget.releaseScratch(charge);this.#end(t)}
     if(primary!==undefined)throw primary;
   }
   /** Narrow physical cell-transfer prerequisite, not balance or Insert. Packed
@@ -1336,11 +1366,11 @@ export class PrivateBlobkeyPages {
       if(to.computeFreeSpace()<cell.nSize+2)throw new Error("transfer requiring balance is unsupported");
       // Linear ownership: resident source -> pending transit -> resident target.
       // Transit remains in aggregate count; it is not NEW admission at capacity.
-      this.#budget.reserve(cell.nSize+64);scratch=cell.nSize+64;
+      this.#budget.reserveScratch(cell.nSize+64);scratch=cell.nSize+64;
       const copy=this.#pages.get(source)!.bytes.slice(offset,offset+cell.nSize);
       const src=this.#pages.get(source)!,dst=this.#pages.get(destination)!;
       const make=(pgno:number,entry:ArenaPage,remove:(n:number)=>void,admit:()=>()=>void)=>new PrivateIndexPage(pgno,entry.bytes,{
-        reserve:n=>this.#budget.reserve(n),release:n=>this.#budget.release(n),removeEntries:remove,admitEntry:admit
+        reserve:n=>this.#budget.reserveScratch(n),release:n=>this.#budget.releaseScratch(n),removeEntries:remove,admitEntry:admit
       },this.#maxKeyBytes);
       const drop=make(source,src,n=>{src.entries-=n;this.#transit+=n;removed=true},()=>{throw new Error("transfer source cannot admit")});
       const insert=make(destination,dst,()=>{throw new Error("transfer target cannot remove")},()=>this.#consumeTransit(dst));
@@ -1352,13 +1382,15 @@ export class PrivateBlobkeyPages {
     finally{
       for(const lease of [fromLease,toLease])if(lease)try{lease.release()}catch(error){primary??=error}
       if((removed||writing)&&primary!==undefined)this.#trip(primary);
-      if(scratch)this.#budget.release(scratch);this.#end(t);
+      if(scratch)this.#budget.releaseScratch(scratch);this.#end(t);
     }
     if(primary!==undefined)throw primary;
   }
-  reserveCursor(maxBytes:number,maxEntries:number):void{this.#live();if(this.#busy)throw new Error("private arena operation in progress");if(maxBytes!==this.#budget.maxBytes)throw new PrivateStateLimitError("private byte limit mismatch with aggregate budget");if(maxEntries!==this.#maxEntries)throw new PrivateStateLimitError("private entry limit mismatch with arena publication limit");this.#budget.reserve(PRIVATE_CURSOR_CHARGE)}
-  reserveScratch(bytes:number):void{this.#budget.reserve(bytes)}
-  releaseScratch(bytes:number):void{this.#budget.release(bytes)}
+  reserveCursor(maxBytes:number,maxEntries:number):void{this.#live();if(this.#busy)throw new Error("private arena operation in progress");if(maxBytes!==this.#budget.maxBytes)throw new PrivateStateLimitError("private byte limit mismatch with aggregate budget");if(maxEntries!==this.#maxEntries)throw new PrivateStateLimitError("private entry limit mismatch with arena publication limit");this.#budget.reserveScratch(PRIVATE_CURSOR_CHARGE)}
+  reserveScratch(bytes:number):void{this.#budget.reserveScratch(bytes)}
+  releaseScratch(bytes:number):void{this.#budget.releaseScratch(bytes)}
+  reservePayloadScratch(bytes:number):void{this.#budget.reservePayloadScratch(bytes)}
+  releasePayloadScratch(bytes:number):void{this.#budget.releasePayloadScratch(bytes)}
   allocationCheckpoint(pgno:number):void{this.#hook("allocate",pgno)}
   installPage(pgno:number,bytes:Uint8Array):void{
     this.#live();if(this.#busy)throw new Error("private arena operation in progress");if(bytes.length!==4096||pgno<2||!Number.isInteger(pgno))corrupt("invalid construction page");
@@ -1369,10 +1401,10 @@ export class PrivateBlobkeyPages {
     if(total>this.#maxEntries)throw new PrivateStateLimitError("private index entry limit");
     // Replacement scratch is charged at peak, even though old/new buffers have
     // the same capacity. No alias or net accounting hides the allocation.
-    this.#budget.reserve(old?4096:PRIVATE_PAGE_CHARGE);
-    try{const copy=bytes.slice();this.#pages.set(pgno,{bytes:copy,refs:0,derived:null,entries})}
-    catch(error){this.#budget.release(old?4096:PRIVATE_PAGE_CHARGE);throw error}
-    if(old){this.#disposeStaging(old.derived);this.#budget.release(4096);}
+    if(old)this.#budget.reserveScratch(4096);else this.#budget.reserve(PRIVATE_PAGE_CHARGE);
+    try{const copy=bytes.slice();this.#pages.set(pgno,{bytes:copy,refs:0,derived:null,entries});if(!old)this.#budget.acquirePackedPage()}
+    catch(error){if(old)this.#budget.releaseScratch(4096);else this.#budget.release(PRIVATE_PAGE_CHARGE);throw error}
+    if(old){this.#disposeStaging(old.derived);this.#budget.releaseScratch(4096);}
     this.#epoch++;
     put4(this.#pages.get(1)!.bytes,28,this.#pages.size);
   }
@@ -1382,7 +1414,7 @@ export class PrivateBlobkeyPages {
     let primary:unknown;
     for(const release of this.#results)try{release()}catch(error){primary??=error}
     for(const page of this.#pages.values())try{this.#disposeStaging(page.derived)}catch(error){primary??=error}
-    this.#budget.release(this.#pages.size*PRIVATE_PAGE_CHARGE+PRIVATE_ARENA_CHARGE);this.#pages.clear();this.#closed=true;if(primary!==undefined)throw primary;
+    this.#budget.release(this.#pages.size*PRIVATE_PAGE_CHARGE);this.#budget.releaseScratch(PRIVATE_ARENA_CHARGE);this.#budget.releasePackedPages(this.#pages.size);this.#pages.clear();this.#closed=true;if(primary!==undefined)throw primary;
   }
 }
 
@@ -1400,6 +1432,7 @@ export class PrivateBlobkeyCursor {
   #overflow=new Uint32Array(0);#overflowValid=false;
   #parentCapacity=0;#positionBytes=0;#resultBytes=0;
   #token:ArenaOperation|null=null;#saved:Uint8Array|null=null;#savedCharge=0;#skipNext=0;#pinned=false;#error:unknown;
+  #atLast=false;
   #index=0;#state:"VALID"|"INVALID"|"REQUIRESEEK"|"SKIPNEXT"|"FAULT"="INVALID";#busy=false;#closed=false;
   constructor(arena:PrivateBlobkeyPages,info:KeyInfo,limits:PrivateStateLimits,options:{owning?:boolean}={}){
     // Read caller configuration once, before admission. This fixed-size snapshot
@@ -1416,6 +1449,12 @@ export class PrivateBlobkeyCursor {
     },fault:error=>{this.#discardSaved();this.#state="FAULT";this.#error=error;try{this.#releasePath()}catch{/* terminal primary error remains authoritative */}},refs:()=>this.#parents.length+(this.#current?1:0)});
     operations.get(arena)!.register(this,options.owning===true);
   }
+  /** OP_OpenDup/btreeCursor: share root/KeyInfo, never position or saved key.
+   * Constructor admits PRIVATE_CURSOR_CHARGE before publishing the handle. */
+  duplicate():PrivateBlobkeyCursor{
+    if(this.#closed)throw new Error("private index cursor closed");
+    return new PrivateBlobkeyCursor(this.#arena,this.#info,this.#limits);
+  }
   /** Independent diagnostic copies: 64 result/array bytes plus32 per parent,
    * retained at high-water until close, not GC/heap measurement. */
   get position(){
@@ -1427,7 +1466,7 @@ export class PrivateBlobkeyCursor {
     }catch(error){this.#arena.releaseScratch(charge);throw error}
   }
   async #compare(index:number,key:UnpackedRecordKey,control:PrivateStateControl,shortcut=false,internal=false):Promise<-1|0|1|99>{
-    this.#overflowValid=false;
+    this.#atLast=false;this.#overflowValid=false;
     const page=this.#current!.page,bytes=internal?operations.get(this.#arena)!.bytes(this.#token!,page.pgno):page.bytes;
     if(shortcut){
       // indexCellCompare reads the raw payload prefix, not xParseCell. Unknown
@@ -1481,7 +1520,7 @@ export class PrivateBlobkeyCursor {
         const result=compareRecordKey(scratch.subarray(0,cell.nPayload),key,this.#info,{maxBytes:this.#limits.maxKeyBytes});
         // IndexMoveto clears BTCF_ValidOvfl after accessPayload even on
         // success; allocated overflow slots remain capacity, not valid cache.
-        this.#overflowValid=false;return result;
+        this.#atLast=false;this.#overflowValid=false;return result;
       }finally{this.#arena.releaseScratch(capacity)}
     }
     await control.checkpoint(cell.nPayload+key.nField);
@@ -1497,7 +1536,7 @@ export class PrivateBlobkeyCursor {
     }catch(error){this.#arena.releaseScratch(64);throw error}
   }
   #root():void{
-    this.#overflowValid=false;
+    this.#atLast=false;this.#overflowValid=false;
     if(this.#parents.length){
       // Release leaf and deeper ancestors, retaining the original root lease.
       let primary:unknown;const release=(lease:PrivatePageLease)=>{try{lease.release()}catch(error){primary??=error}};
@@ -1541,9 +1580,11 @@ export class PrivateBlobkeyCursor {
       await ops.savePeers(t,this,control);
       await control.checkpoint(owned.length);
       key=unpackRecordKey(owned,this.#info,life,{defaultRc:0,caller:"record"});
-      if(key.nField!==this.#info.totalFieldCount)throw new Error("equal writer requires full KeyInfo key");
+      // btreeMoveto uses actual RecordUnpack nField, not nAllField. Reused
+      // OpenEphemeral can retain wider KeyInfo; unpack already bounds width.
+      if(key.nField===0)throw new Error("index writer requires a nonempty key");
       const result=await this.#moveto(key,control,false);
-      this.#overflowValid=false;
+      this.#atLast=false;this.#overflowValid=false;
       if(result.res===0&&result.state==="VALID"){
         const page=this.#current!.page;
         if(allowNew&&page.parseCell(this.#index).nPayload!==owned.length)await ops.insertLocal(t,page.pgno,this.#index,owned,control,true,balance);
@@ -1618,10 +1659,13 @@ export class PrivateBlobkeyCursor {
   async next(control:PrivateStateControl):Promise<boolean>{
     if(this.#closed)throw new Error("private index cursor closed");
     if(this.#state==="FAULT")throw this.#error;
-    if(this.#state==="REQUIRESEEK")await this.restoreCursorPosition(control);
     const ops=operations.get(this.#arena)!,t=ops.begin();this.#token=t;
+    try{this.#atLast=false;this.#overflowValid=false;await this.#restore(control);return await this.#next(control)}
+    finally{this.#token=null;ops.end(t)}
+  }
+  async #next(control:PrivateStateControl):Promise<boolean>{
     try{
-      await control.checkpoint(1);this.#overflowValid=false;
+      await control.checkpoint(1);this.#atLast=false;this.#overflowValid=false;
       if(this.#state==="INVALID")return false;
       if(this.#state==="SKIPNEXT"){this.#state="VALID";if(this.#skipNext>0)return true;}
       this.#index++;
@@ -1634,7 +1678,44 @@ export class PrivateBlobkeyCursor {
       }
       return true;
     }catch(error){this.#state="INVALID";this.#releasePath();throw error}
+  }
+  // btree.c:btreeLast/moveToRightmost and btreePrevious. Interior index
+  // dividers are records: ascending from child slot zero skips that parent.
+  async #rightmost(control:PrivateStateControl):Promise<void>{
+    while(!this.#current!.page.leaf)await this.#scanChild(this.#current!.page.nCell,control);
+    this.#index=this.#current!.page.nCell-1;
+  }
+  async last(control:PrivateStateControl):Promise<boolean>{
+    if(this.#closed)throw new Error("private index cursor closed");
+    const ops=operations.get(this.#arena)!,t=ops.begin();this.#token=t;
+    try{
+      if(this.#state==="VALID"&&this.#atLast)return true;
+      await control.checkpoint(1);this.#root();
+      if(this.#state==="INVALID")return false;
+      await this.#rightmost(control);this.#atLast=true;return true;
+    }catch(error){this.#state="INVALID";this.#releasePath();throw error}
     finally{this.#token=null;ops.end(t)}
+  }
+  async previous(control:PrivateStateControl):Promise<boolean>{
+    if(this.#closed)throw new Error("private index cursor closed");
+    if(this.#state==="FAULT")throw this.#error;
+    const ops=operations.get(this.#arena)!,t=ops.begin();this.#token=t;
+    try{this.#atLast=false;this.#overflowValid=false;await this.#restore(control);return await this.#previous(control)}
+    finally{this.#token=null;ops.end(t)}
+  }
+  async #previous(control:PrivateStateControl):Promise<boolean>{
+    try{
+      await control.checkpoint(1);this.#atLast=false;this.#overflowValid=false;
+      if(this.#state==="INVALID")return false;
+      if(this.#state==="SKIPNEXT"){this.#state="VALID";if(this.#skipNext<0)return true;}
+      if(!this.#current!.page.leaf){await this.#scanChild(this.#index,control);await this.#rightmost(control);return true;}
+      while(this.#index===0){
+        if(!this.#parents.length){this.#state="INVALID";return false;}
+        this.#current!.release();const parent=this.#parents.pop()!;
+        this.#current=parent.lease;this.#index=parent.slot;
+      }
+      this.#index--;return true;
+    }catch(error){this.#state="INVALID";this.#releasePath();throw error}
   }
   /** accessPayload snapshot: callback cannot retain a page borrow across moves.
    * Scratch is charged until the consumer returns, including awaited work. */
@@ -1642,14 +1723,38 @@ export class PrivateBlobkeyCursor {
     if(this.#closed)throw new Error("private index cursor closed");
     if(this.#state==="FAULT")throw this.#error;
     const ops=operations.get(this.#arena)!,t=ops.begin();this.#token=t;
+    try{return await this.#withPayload(control,consume)}finally{this.#token=null;ops.end(t)}
+  }
+  /** CursorRestore/HandleMovedCursor consumption under one arena admission.
+   * A nearby restored cell remains available for directional movement but is
+   * not the row requested by Column. Notification runs even on restore error. */
+  async withRestoredPayload<T>(control:PrivateStateControl,notify:(different:boolean)=>void,consume:(bytes:Uint8Array|null)=>Promise<T>|T):Promise<T>{
+    if(this.#closed)throw new Error("private index cursor closed");
+    const ops=operations.get(this.#arena)!,t=ops.begin();this.#token=t;
+    try{
+      if(this.#state!=="VALID"){
+        // Restore mutates state across the call (TS retains the entry narrowing).
+        try{await this.#restore(control)}finally{notify((this.#state as string)!=="VALID")}
+      }
+      if(this.#state!=="VALID")return await consume(null);
+      return await this.#withPayload(control,consume);
+    }finally{this.#token=null;ops.end(t)}
+  }
+  async #withPayload<T>(control:PrivateStateControl,consume:(bytes:Uint8Array)=>Promise<T>|T):Promise<T>{
+    const ops=operations.get(this.#arena)!,t=this.#token!;
     let charge=0;
     try{
       if(this.#state!=="VALID"&&this.#state!=="SKIPNEXT")throw new Error("private payload on unpositioned cursor");
       const page=this.#current!.page,cell=page.parseCell(this.#index);
       if(cell.nPayload>this.#limits.maxKeyBytes)throw new PrivateStateLimitError("private payload exceeds byte limit");
-      this.#arena.allocationCheckpoint(page.pgno);this.#arena.reserveScratch(cell.nPayload+64);charge=cell.nPayload+64;
+      this.#arena.allocationCheckpoint(page.pgno);this.#arena.reservePayloadScratch(cell.nPayload+64);charge=cell.nPayload+64;
       const bytes=new Uint8Array(cell.nPayload);
-      await control.checkpoint(cell.nLocal);bytes.set(page.bytes.subarray(cell.payloadOffset,cell.payloadOffset+cell.nLocal));
+      // The positioned page lease outlives this operation. Do not mint a
+      // borrowed subview here: its capability charge would remain on that
+      // lease after the payload callback, growing on every OP_Column. Indexed
+      // reads copy the already-admitted local extent without a new capability.
+      await control.checkpoint(cell.nLocal);
+      for(let i=0;i<cell.nLocal;i++)bytes[i]=page.bytes[cell.payloadOffset+i]!;
       let written=cell.nLocal,next=cell.overflowOffset===null?0:get4(page.bytes,cell.overflowOffset);
       while(written<cell.nPayload){
         await control.checkpoint(0);const lease=ops.raw(t,next);
@@ -1659,7 +1764,7 @@ export class PrivateBlobkeyCursor {
         finally{try{lease.release()}catch(error){if(primary===undefined)throw error}}
       }
       return await consume(bytes);
-    }finally{if(charge)this.#arena.releaseScratch(charge);this.#token=null;ops.end(t)}
+    }finally{if(charge)this.#arena.releasePayloadScratch(charge)}
   }
   async indexMoveto(key:UnpackedRecordKey,control:PrivateStateControl):Promise<PrivateIndexMovetoResult>{
     if(this.#closed)throw new Error("private index cursor closed");
@@ -1669,7 +1774,7 @@ export class PrivateBlobkeyCursor {
   async #moveto(key:UnpackedRecordKey,control:PrivateStateControl,publish=true,restoring=false):Promise<PrivateIndexMovetoResult>{
     if(this.#closed)throw new Error("private index cursor closed");if(this.#busy)throw new Error("private index operation in progress");
     key.assertLive();if(key.keyInfo!==this.#info)throw new Error("private cursor KeyInfo mismatch");
-    this.#overflowValid=false;this.#busy=true;key.errCode=0;
+    this.#atLast=false;this.#overflowValid=false;this.#busy=true;key.errCode=0;
     // Failed native restore retains pKey in INVALID. An explicit new seek
     // supersedes that owner; restore itself retains it through failure.
     if(!restoring&&this.#state==="INVALID"&&this.#saved)this.#discardSaved();
@@ -1680,6 +1785,7 @@ export class PrivateBlobkeyCursor {
       let bytes=0;
       for(const value of caller.values){const d=value.diagnostic();if(d.manifest==="aggregate"||d.manifest==="rowset")throw new Error("invalid private seek target");bytes+=d.byteLength+(d.numeric?8:0)}
       if(bytes>this.#limits.maxKeyBytes)throw new PrivateStateLimitError("private seek target exceeds byte limit");
+      this.#arena.observeKeyDemand(bytes);
       control.snapshotCheckpoint?.(0);
       const charge=128+caller.values.length*128+bytes;
       this.#arena.reserveScratch(charge);targetCharge=charge;
@@ -1727,7 +1833,7 @@ export class PrivateBlobkeyCursor {
     }
   }
   #releasePath():void{
-    this.#overflowValid=false;
+    this.#atLast=false;this.#overflowValid=false;
     let primary:unknown;
     const current=this.#current;this.#current=null;
     if(current)try{current.release()}catch(error){primary=error}
@@ -1745,13 +1851,19 @@ export class PrivateBlobkeyCursor {
     try{await this.#save(control)}finally{this.#busy=false;this.#token=null;operations.get(this.#arena)!.end(t)}
   }
   async #save(control:PrivateStateControl):Promise<void>{
-    const t=this.#token!;
-    let pending=0;
     try{
       if(this.#state!=="VALID"&&this.#state!=="SKIPNEXT")return;
       if(this.#pinned)throw new Error("private cursor pinned");
-      if(this.#saved)throw new Error("private cursor already has saved key");
       if(this.#state==="SKIPNEXT")this.#state="VALID";else this.#skipNext=0;
+      await this.#saveKey(control);
+      this.#releasePath();this.#state="REQUIRESEEK";
+    }finally{this.#atLast=false;this.#overflowValid=false}
+  }
+  /** saveCursorKey owns only the padded key; Delete retains its writer path. */
+  async #saveKey(control:PrivateStateControl):Promise<void>{
+    const t=this.#token!;let pending=0;
+    try{
+      if(this.#saved)throw new Error("private cursor already has saved key");
       const page=this.#current!.page,cell=page.parseCell(this.#index);
       if(cell.nPayload>this.#limits.maxKeyBytes)throw new PrivateStateLimitError("private saved key exceeds byte limit");
       const charge=cell.nPayload+17+64;
@@ -1766,26 +1878,85 @@ export class PrivateBlobkeyCursor {
         catch(error){primary=error;throw error}finally{try{lease.release()}catch(error){if(primary===undefined)throw error}}
       }
       this.#saved=packed;this.#savedCharge=charge;pending=0;
-      this.#state="REQUIRESEEK";this.#releasePath();
-    }finally{this.#overflowValid=false;if(pending)this.#arena.releaseScratch(pending)}
+    }finally{if(pending)this.#arena.releaseScratch(pending)}
+  }
+  /** btree.c:sqlite3BtreeDelete. One admission owns restore, predecessor,
+   * peer saves, overflow destruction, packed transfer and both balance passes. */
+  async deleteCurrent(options:{savePosition?:boolean},control:PrivateStateControl):Promise<void>{
+    if(this.#closed)throw new Error("private index cursor closed");
+    const preserveRequested=options.savePosition===true;
+    const ops=operations.get(this.#arena)!,t=ops.begin();this.#token=t;
+    let writing=false,savedForDelete=false,charge=0,primary:unknown;
+    try{
+      if(this.#state!=="VALID"){
+        if(this.#state==="FAULT")throw this.#error;
+        if(this.#state!=="REQUIRESEEK")corrupt("private Delete on unpositioned cursor");
+        await this.#restore(control);
+        if((this.#state as string)!=="VALID")return;
+      }
+      // Restore owns #moveto's cursor busy interval. The arena token already
+      // excludes public reentry throughout restore and the subsequent Delete.
+      this.#busy=true;
+      const depth=this.#parents.length,index=this.#index,page=this.#current!.page;
+      const cell=page.parseCell(index),free=page.computeFreeSpace();
+      const preserve=preserveRequested?(!page.leaf||free+cell.nSize+2>Math.floor(4096*2/3)||page.nCell===1?1:2):0;
+      if(preserve===1){await this.#saveKey(control);savedForDelete=true}
+      if(!page.leaf&&!await this.#previous(control))corrupt("missing Delete predecessor");
+      await ops.savePeers(t,this,control);
+      const leaf=this.#current!.page;
+      // Admit owned predecessor and native-depth continuation before writes.
+      const predecessor=!page.leaf?leaf.parseCell(leaf.nCell-1):null;
+      const requested=576+(predecessor?predecessor.nSize+4:0);this.#arena.reserveScratch(requested);charge=requested;
+      const path=this.#parents.map(p=>p.lease.page.pgno),slots=this.#parents.map(p=>p.slot);path.push(leaf.pgno);
+      let scratch:Uint8Array|null=null;
+      if(predecessor){scratch=new Uint8Array(predecessor.nSize+4);copyBorrowedBytes(scratch,leaf.bytes.subarray(predecessor.offset,predecessor.offset+predecessor.nSize),4)}
+      // Overflow destruction reports the first freelist write, not mere entry
+      // into clearCellOverflow. A rejected prewrite checkpoint remains retryable.
+      await ops.clearDeleted(t,page.pgno,index,control,()=>{writing=true});
+      await ops.edit(t,page.pgno,()=>page.dropCell(index,cell.nSize,control));
+      writing=true;
+      if(predecessor){
+        const child=path[depth+1]!;
+        const interior=scratch!.subarray(0,page.parseCellBytes(scratch!).nSize);
+        await ops.edit(t,page.pgno,()=>balanceDividerInsert.get(ops.page(t,page.pgno))!.insert(index,interior,child,control));
+        await ops.edit(t,leaf.pgno,()=>deleteDrop.get(ops.page(t,leaf.pgno))!(leaf.nCell-1,predecessor.nSize,control));
+        ops.transferred(t,leaf.pgno,page.pgno);
+      }
+      this.#atLast=false;this.#overflowValid=false;
+      if(preserve===2){
+        this.#state="SKIPNEXT";this.#skipNext=index>=leaf.nCell?-1:1;this.#index=Math.min(index,leaf.nCell-1);
+      }else{
+        this.#state="INVALID";this.#releasePath();
+        await ops.balance(t,path,slots,control,depth);
+        this.#root();
+        if(preserve===1){this.#releasePath();this.#state="REQUIRESEEK"}
+      }
+    }catch(error){primary=error;if(writing)ops.fault(t,error);else if(savedForDelete)this.#discardSaved()}
+    finally{
+      if(charge)this.#arena.releaseScratch(charge);
+      this.#busy=false;this.#token=null;ops.end(t);
+    }
+    if(primary!==undefined)throw primary;
   }
   async restoreCursorPosition(control:PrivateStateControl):Promise<void>{
     if(this.#closed)throw new Error("private index cursor closed");
     const t=operations.get(this.#arena)!.begin();this.#token=t;
-    try{
-      if(this.#state!=="REQUIRESEEK")return;
+    try{await this.#restore(control)}finally{this.#token=null;operations.get(this.#arena)!.end(t)}
+  }
+  async #restore(control:PrivateStateControl):Promise<void>{
+    if(this.#state==="FAULT")throw this.#error;
+    if(this.#state!=="REQUIRESEEK")return;
       this.#state="INVALID";
       const life=new BorrowLifetime();
       const key=unpackRecordKey(this.#saved!.subarray(0,this.#saved!.length-17),this.#info,life,{caller:"record"});
       try{const result=await this.#moveto(key,control,true,true);this.#discardSaved();if(result.res)this.#skipNext=result.res;if(this.#skipNext&&result.state==="VALID")this.#state="SKIPNEXT"}
       catch(error){this.#state="INVALID";throw error}
       finally{key.release();life.invalidate()}
-    }finally{this.#token=null;operations.get(this.#arena)!.end(t)}
   }
   clearCursor():void{
     if(this.#closed)throw new Error("private index cursor closed");
     const t=operations.get(this.#arena)!.begin();
-    try{this.#overflowValid=false;this.#discardSaved();this.#state="INVALID"}finally{operations.get(this.#arena)!.end(t)}
+    try{this.#atLast=false;this.#overflowValid=false;this.#discardSaved();this.#state="INVALID"}finally{operations.get(this.#arena)!.end(t)}
   }
   close():void{
     if(this.#closed)return;if(this.#busy)throw new Error("private index operation in progress");
