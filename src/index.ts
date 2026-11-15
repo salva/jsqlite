@@ -5,6 +5,7 @@ import { compilePragma, pragmaNeedsSchema, setMetadataDatabases } from "./intern
 import type {Program} from "./internal/vdbe.ts";
 import { compileSelect } from "./internal/select-compiler.ts";
 import { SchemaFormatError, loadSchemaGraph, sourceFreeSchemaGraph } from "./internal/schema.ts";
+import {schemaParseLimits} from './internal/schema-limits.ts';
 import { btreeFromConnection } from "./internal/btree.ts";
 import { selectGraphContainsWith, selectGraphNeedsSchema } from "./internal/admission.ts";
 import { lowerOrdinaryCtes, recursiveCteOwner } from "./internal/cte.ts";
@@ -101,6 +102,10 @@ class OpenConnection implements Connection, StorageOwnerCarrier {
   #source: ImmutableStorage | null;
   #state: "open" | "zombie" | "closed" = "open";
   readonly #limits: PrepareLimits;
+  get [schemaParseLimits]() {
+    const {maxSqlBytes,maxParserDepth,maxExpressionDepth,maxWorkUnits}=this.#limits;
+    return Object.freeze({maxSqlBytes,maxParserDepth,maxExpressionDepth,maxWorkUnits});
+  }
   readonly #maxRows: number;
   readonly #btreeLimits: { readonly maxBtreeDepth: number; readonly maxOverflowPages: number };
   readonly #statements = new Set<VdbeStatement>();
@@ -225,7 +230,7 @@ class OpenConnection implements Connection, StorageOwnerCarrier {
           // typed bindings visible only to sample-value extraction. No public
           // handle is registered until the original prepare, or during retry.
           check();
-          const reparsed=parseSql(sql,{maxWorkUnits:Math.max(1024,this.#limits.maxWorkUnits)});
+          const reparsed=parseSql(sql,{...this.#limits,maxWorkUnits:Math.max(1024,this.#limits.maxWorkUnits)});
           if(reparsed.statement?.kind!=="select")failure("internal","saved SQL no longer produces SELECT");
           const reselected=recursiveOwner===null?(lowerOrdinaryCtes(reparsed.statement)??reparsed.statement):reparsed.statement;
           const replacement=compileSelect(reselected,schema,btreeFromConnection(this,this.#btreeLimits),recursiveEncoding,

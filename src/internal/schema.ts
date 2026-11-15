@@ -1,8 +1,9 @@
+import {schemaParseLimits, type SchemaParseLimitCarrier} from './schema-limits.ts';
 import { ownStat4Record } from './stat4-record.ts';
 import { resolvedGeneratedExpressionCarrier, resolvedIndexExpressionCarrier, NameResolutionError, type ResolvedSource } from "./resolve.ts";
 import { btreeFromConnection, BtreeCursorStateError, BtreeFormatError } from "./btree.ts";
 import { decodeRecord, RecordFormatError, type DatabaseEncoding, type RawRecordValue } from "./record.ts";
-import { parseSql, SqlParseError, type ExprNode, type SchemaDdlNode, type SchemaTriggerStep, type SchemaTriggerUpsert, type SelectNode } from "./parse.ts";
+import { parseSql, SqlParseError, type ParseLimits, type ExprNode, type SchemaDdlNode, type SchemaTriggerStep, type SchemaTriggerUpsert, type SelectNode } from "./parse.ts";
 import { storageOwner, type StorageOwnerCarrier } from "./storage.ts";
 import { tokenIds, productions } from "../generated/parser-tables.ts";
 import { type SqlToken } from "./tokenize.ts";
@@ -641,8 +642,8 @@ function validateTriggerSteps(declaration:NonNullable<SchemaDdlNode["trigger"]>,
   }
  }
 }
-function parseTrigger(item:SchemaRow):SchemaDdlNode {
- try{return parseDdl(item.sql!,"create-trigger",item.name)}catch(error){
+function parseTrigger(item:SchemaRow, limits?:ParseLimits):SchemaDdlNode {
+ try{return parseDdl(item.sql!,"create-trigger",item.name,limits)}catch(error){
   if(error instanceof SchemaFormatError){
    const prefix=`malformed database schema: ${item.name} - `;
    if(error.message.startsWith(prefix))throw new SchemaFormatError(`malformed database schema (${item.name}) - ${error.message.slice(prefix.length)}`,{cause:error});
@@ -650,9 +651,9 @@ function parseTrigger(item:SchemaRow):SchemaDdlNode {
   throw error;
  }
 }
-function parseDdl(sql: string, expected: SchemaDdlNode["kind"], name: string): SchemaDdlNode {
+function parseDdl(sql: string, expected: SchemaDdlNode["kind"], name: string, limits?:ParseLimits): SchemaDdlNode {
   try {
-    const parsed = parseSql(sql);
+    const parsed = parseSql(sql,limits);
     if (parsed.statement?.kind !== expected) malformed(`SQL for ${name} has the wrong object type`);
     return parsed.statement;
   } catch (error) {
@@ -832,6 +833,7 @@ export function sourceFreeSchemaGraph(connection:StorageOwnerCarrier):SchemaGrap
  return new SchemaGraph(connection,btreeFromConnection(connection).encoding,[],new Map(),new Map(),new Map());
 }
 export function loadSchemaGraph(connection: StorageOwnerCarrier, context: SchemaLoadContext = {}): SchemaGraph {
+  const limits = (connection as StorageOwnerCarrier & SchemaParseLimitCarrier)[schemaParseLimits];
   const key = connection as object;
   const prior = graphs.get(key);
   if (prior) { prior.assertOpen(); return prior; }
@@ -858,7 +860,7 @@ export function loadSchemaGraph(connection: StorageOwnerCarrier, context: Schema
   const withoutRowidDefinitions = new Map<TableNode, ReturnType<typeof implicitIndexDefinitions>>();
   const attachmentDefinitions = (table:TableNode) => table.withoutRowid
     ? withoutRowidDefinitions.get(table)!
-    : implicitIndexDefinitions(table,parseDdl(table.sql,"create-table",table.name));
+    : implicitIndexDefinitions(table,parseDdl(table.sql,"create-table",table.name,limits));
   let triggerBytes=0;
   const names = new Set<string>();
   // prepare.c:sqlite3InitOne/build.c:sqlite3StartTable synthesize a Table at
@@ -874,7 +876,7 @@ export function loadSchemaGraph(connection: StorageOwnerCarrier, context: Schema
     }
     if (item.type === "table") {
       if (item.sql === null) malformed(`table ${item.name} has null SQL`);
-      const ddl = parseDdl(item.sql, "create-table", item.name);
+      const ddl = parseDdl(item.sql, "create-table", item.name,limits);
       if (ddl.tableAsSelect) throw new SchemaUnsupportedError(`CREATE TABLE AS construction is not implemented: ${item.name}`);
       if (item.rootPage < 1 || item.rootPage > database.pageCount) malformed(`invalid root page for ${item.name}`);
       let defaultIndex = 0;
@@ -993,7 +995,7 @@ export function loadSchemaGraph(connection: StorageOwnerCarrier, context: Schema
         linkIndex(table,index); indexes.set(folded, index);
         continue;
       }
-      const ddl = parseDdl(item.sql, "create-index", item.name);
+      const ddl = parseDdl(item.sql, "create-index", item.name,limits);
       if (ddl.tableName === null || !sqliteIdentifierEqual(ddl.tableName, item.tableName)) malformed(`index ${item.name} has mismatched table name`);
       const terms = Object.freeze(ddl.indexTerms.map(term => {
         const tokens = term.expr.tokens;
@@ -1011,7 +1013,7 @@ export function loadSchemaGraph(connection: StorageOwnerCarrier, context: Schema
       linkIndex(table,index); indexes.set(folded, index);
     } else if (item.type === "view") {
       if (item.rootPage !== 0 || item.sql === null) malformed(`invalid view ${item.name}`);
-      const ddl = parseDdl(item.sql, "create-view", item.name);
+      const ddl = parseDdl(item.sql, "create-view", item.name,limits);
       if (!ddl.select) malformed(`view ${item.name} has no SELECT`);
       const selectSql = ddl.select.tokens.map(token => token.text).join(" ");
       const view: ViewNode = { kind: "view", name: item.name, tableName: item.tableName, rootPage: 0, sql: item.sql, selectSql, select: ddl.select, columns: ddl.viewColumns };
@@ -1020,12 +1022,12 @@ export function loadSchemaGraph(connection: StorageOwnerCarrier, context: Schema
       // Defer linkage until every table/view exists (prepare.c schema loading).
       // Parsing still occurs here so malformed SQL is not silently bypassed.
       if(item.rootPage!==0||item.sql===null)malformed(`invalid trigger ${item.name}`);
-      parseTrigger(item);
+      parseTrigger(item,limits);
     } else malformed(`unknown object type ${item.type}`);
   }
   for(const item of rows)if(item.type==="trigger"){
     if(triggers.has(sqliteAsciiFold(item.name)))throw new SchemaFormatError(`malformed database schema (${item.name}) - trigger ${item.name} already exists`);
-    const ddl=parseTrigger(item),declaration=ddl.trigger;
+    const ddl=parseTrigger(item,limits),declaration=ddl.trigger;
     function triggerError(message:string):never{throw new SchemaFormatError(`malformed database schema (${item.name}) - ${message}`);}
     if(!declaration)triggerError(`invalid trigger ${item.name}`);
     if(declaration.temporary)throw new SchemaUnsupportedError(`persisted temporary trigger initialization is not implemented: ${item.name}`);

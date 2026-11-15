@@ -132,7 +132,11 @@ LE after; fallback retains exactness and positioned movement, not eager unions.
 [Seek evidence](research/card-s-f-or/verification.md#multi-page-prefix-seek-boundary-repair).
 
 Schema loading parses immutable sqlite_schema into linked tables, columns,
-indexes and views. Logical declaration, physical ordinal, aggregate payload,
+indexes and views. Persisted declarations use the connection's immutable SQL-byte,
+parser-depth, expression-depth and parser-work limits, including when an internal
+catalog caller initializes the cache first. Failed construction publishes no graph;
+source-free statements remain usable. [Bounded repair evidence](research/h-b-r4-schema-limits.md).
+Logical declaration, physical ordinal, aggregate payload,
 rowid and WITHOUT ROWID PK identity are separate. WR implicit declarations remain
 load-local through root/link attachment, with raw and compacted PK terms sharing
 column identity. Preserve corruptSchema context and error ordering.

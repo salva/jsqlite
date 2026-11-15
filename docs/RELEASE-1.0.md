@@ -47,18 +47,23 @@ Primary finding inputs (revision-bound, not current failure assertions):
 
 ## Exact baseline and candidate enrollment
 
-Current bounded adjudication base: G43 `eb7944e8bfa5b2ed79809316943897b8d4497085`,
-tree `f88213f83b8c71768e4e2f3160590e6aaee089e6` (root review25).
-A21 is the separate direct-child B candidate04d099c7, independently approved by
-B review4; this documentation overlay is not a new integrated runtime identity.
-The G26/G23 identities below are historical intake/enrollment provenance, not the
-current source or final qualification. [Batch evidence](research/g43-contract-ledger.md).
+Current committed bounded base: G65 `c7947b1ca4ef65934a1bd6fd54904e0d781b6f8f`,
+tree `691a4b35fa8c765a188242accf434b35c8dbdad5`. Pending R4 integration is
+separate below; no final combined commit or final1.0 artifact is asserted.
+G43/root review25 and separate B04d099c7/B review4 were earlier adjudication
+inputs, preserved in [batch evidence](research/g43-contract-ledger.md).
+G26/G23 rows remain historical enrollment provenance, not the current base.
 
 | Identity / evidence | Current value and applicability |
 |---|---|
+| Current committed base and source manifest | G65 c7947b1c/tree691a4b35 above;5664 members. [G65 receipt](record:///status.md?card=card-g&v=65). Identity, complete manifest and delta: `work:///cards/card-g/g65-r3-integration/identity.json`, `work:///cards/card-g/g65-r3-integration/committed-manifest.json`, `work:///cards/card-g/g65-r3-integration/batch.patch`. Independent reviewer50 manifest SHA256 `1e0f0f0a4a9ce3400d171a410989d12780674e9641c6b50824eb4a63428c611a`. Export: `work:///cards/card-g/g65-r3-integration/input/`. These are committed inputs, not dirty-root bytes. |
+| Accepted finite R3 storage evidence | [Reviewer50](record:///status.md?card=card-d-e&v=50), [Y4](record:///status.md?card=card-y&v=4), [root review34](record:///review.md?card=project&v=34) settle R3-DE-1 at this base: active-path table movement,24 page-size/encoding fixtures and384 typed reset executions, selected callers and installed real-HTTP Chromium controls. Not all R3, metadata, transport or release acceptance. |
+| Exact bounded storage distribution | Y4 tar SHA256 `6111189a278c6b3e38241f4ba40ea081bbd261834a8f9f957b310f56c5858695`;122 emitted/installed files,61 served modules. `work:///cards/card-y/r3-browser/result.json` and `work:///cards/card-y/processes/proc-725baf67961f/stdout.log`. Reuse applies to exact G65 storage runtime only, not changed R4 runtime or final1.0. |
+| Pending independently accepted R4 delta | H `65c8771291a7ec07aff6a837d1a35c37ba0910fc`, tree `03f3c7f8bd5f81d329dedef16697c8bceb441815`; [H status12](record:///status.md?card=card-h&v=12)/[review11](record:///review.md?card=card-h&v=11). Exact12-path union in `/work/jsqlite2/.executor-work/h-b-r4-candidate`, authenticated from G65 export; local archive-import parent is not original lineage. Immutable parser limits cover persisted schema/cache priming and saved-SQL reprepare; independent92/92 plus original witness5/5 and affected20/20. [Finite evidence and original failures](research/h-b-r4-finite-matrix.md). G must integrate reviewed delta plus bounded docs overlay into actual lineage and qualify the resulting input once; no integrated hash invented. Changed runtime needs a new qualified artifact later. |
+| Remaining release boundary | All357 OPEN SQLF IDs, remaining R1–R7, materializer interruption/cap/reuse and native binding-limit/replacement-error gaps survive. X exactA18 and Y exactR3 are scoped qualifications only; broad dependencies, refusal safeguards and owner-controlled publication are unchanged. No count-derived compatibility credit. |
 | Historical integrated intake base | G26 `c2ac11587741ea12afb234f4f3bb14e65b45e3ca`, tree `a339e825fc31aa2762a023dd80fe2476c8dc0ae0`; [G26](record:///status.md?card=card-g&v=26). 5516-member manifest SHA256 `5303e51af1e60bbbd7a446490e478bdc787c4e7ea1aa1916f352053ffde67062`. Authenticated intake base, not final qualification. The current integration additionally adopts O15/c45-approved W301 coverage and U5 SQLF documentation; exact combined identity is in [[card:card-g]] status. |
 | Historical accepted baseline | G23 `38aa53d7ea8aabdd22b1e5550ac3e3ca1a5867bb`, tree `2fbb3e2f11564e60126f3a714324ba451319483a`; [G23](record:///status.md?card=card-g&v=23), root [status51](record:///status.md?card=project&v=51). Not 1.0 acceptance. |
-| Complete source manifest | 5508 members, SHA256 `41241208c4ce31b43c54856827ab769dfd782edf5a1d0109fbd059863a3e05db`; `work:///cards/card-g/t69-integration/source-manifest.json`. |
+| Historical G23 source manifest | 5508 members, SHA256 `41241208c4ce31b43c54856827ab769dfd782edf5a1d0109fbd059863a3e05db`; `work:///cards/card-g/t69-integration/source-manifest.json`. |
 | Historical G23 tarball | SHA256 `51f87443ef339a6157e72064ef902790813a477036c6c45b56c18e6f45b94c06`, 627801 bytes, 120 members/59 modules; attributed root/W/V evidence, not newly built here or final 1.0 bytes. |
 | Incorporated A1/A6 repair; historical author identity | G24 incorporated Review51's finite repair; combined final release gates remain open. Original T70/Review51 candidate `9feddb2248e9207f40c211f959240fe7c343c9a4`, tree `9860dc835b563b9f2a5375bb81a733f4d31e374e`; patch SHA256 `6b65caa7f8a7d2977f7f2278cc32b283817d580e0bbb36201071ce927edeca85`, 5511-member postmanifest `0fb6a91c03102726c16b9fe69d64fd64311f4b10a5902b8289c7ed72bab33bc2`. Original archive enrollment did not preserve G23 Git ancestry. [T70](record:///status.md?card=card-t&v=70). |
 | Incorporated independent O A7 repair | G25 `d1109ac0f6e3281ec521f7a5bc9be3bf8a0744e8`, tree `461cc0d4352cee07191818ec43224c1353d91318`, equals accepted O tree. G26 adds reviewed two-path native-prerequisite enrollment, not runtime delta. [G26](record:///status.md?card=card-g&v=26) retains exact finite evidence and gaps; not A2/A11 or SQLF closure. |

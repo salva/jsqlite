@@ -1,0 +1,21 @@
+# R4 physical-schema parser limit repair
+
+Scope: accepted h-b brief4, green repair node, G65 export c7947b1ca4ef65934a1bd6fd54904e0d781b6f8f / tree 691a4b35fa8c765a188242accf434b35c8dbdad5. Isolated archive-import baseline bf4dd5c50db3dd089ff33a4f83dd371dba75baf6 is not upstream ancestry. Authentication and original red: h-b status33, work:///cards/card-h-b/r4-red/authentication.json; native fixture provenance proc-865f198a80d9; original red output proc-8b6101324fdb (5 tests, 2 fail). Owned compiler TS5.9.3 was authenticated before execution there. No installation or native execution in this repair node.
+
+## Source diagnosis and correction
+
+prepare.c sqlite3InitCallback 118–145 sends schema CREATE SQL through sqlite3Prepare on the same db; sqlite3Prepare 779ff checks connection SQL length then sqlite3RunParser; failure finalizes unpublished VM. TS submitted SQL had connection limits, but parseDdl used default parseSql limits. Merely passing a loadSchemaGraph call option leaves internal callers able to prime the cache without those limits. The repair uses an immutable connection-owned carrier consumed by every loadSchemaGraph caller; every table/index/view/trigger parse and implicit-index declaration reparse receives it. Carrier lives in schema-limits.ts to avoid schema/resolve/index initialization cycles. Saved-SQL reprepare also retains connection parser limits. Existing catch ordering lets RangeError escape for public limit classification and no graph publication occurs until complete construction. No evaluator substitution or new public limit.
+
+## Finite assertions
+
+Fixture: pinned native valid empty table, DEFAULT sum of 24 ones; no stored-view test input. Native validates DDL, not browser limit parity. Public prepare rejects SQL-byte50 and expression-depth8; controls SQL-byte100, expression-depth40, parser-depth2500 succeed. Companion direct parse checks distinguish limit rejection from malformed input. New regression repeats each case twice, tries internal cache initialization before public prepare, checks successful graph identity and reset/DONE, failed graph retry, source-free SELECT7 reuse, finalize/close with no BUSY leak. Fixture generator verifies pinned native SHA before loading.
+
+## Commands and qualifications
+
+Final proc-63715d8cf436 exit0: owned `node $SAIVAGE_CARD_WORK_ROOT/r4-red/compiler/typescript/bin/tsc --noEmit`; `node --experimental-strip-types --test --test-timeout=80000 r4-physical.test.mjs test/schema/r4-parser-limits.test.mjs test/schema/catalog-init.test.mjs test/acquisition/a15-prepare-controls.test.mjs test/select/a16-column-blob.test.mjs`; `git diff --check`. 36/36 pass, including the unchanged five-case reproducer with only import relocation. Complete output work:///cards/card-h-b/processes/proc-63715d8cf436/stdout.log. A15/A16 are rerun on this candidate, not acceptance inferred from historical44/44.
+
+Attempted broader checks are not erased: proc-d92778184251 31 pass/1 file fail because INDEX_FIXTURES unset (undefined/native.json). proc-89514ac78e8e exposed a genuine circular-initialization ReferenceError in the first carrier placement; fixed by separate module. proc-c3ea7ff40c3b confirms that ReferenceError gone but WR identity test requires an unavailable fixture path; 36 pass/1 file fail. Final bounded passing batch omits those externally provisioned files, not a claim of their closure. No package/browser/full-suite gate run.
+
+## Remaining R4 obligations
+
+No negative parser-depth boundary established (old guesses10/20 were ineffective); malformed/deep SQL matrix, open controls, full two-cycle bind/clear/error lifecycle, overlap/deferred close, broader timeout/work limits still require finite qualification. Numeric BLOB/accessor and prepare-control suites are only their named coverage. No cap for binding bytes is invented. Materializer sort/distinct, aggregate, compound, recursive, window, selected-IN and compositions remain unqualified for R4 interruption/row/file/result/work/private caps and reuse. Stale audit R3 pending wording is not a storage blocker. This repair is not whole R4 or 1.0 closure; independent h-d review of exact committed candidate and root integration remain downstream.

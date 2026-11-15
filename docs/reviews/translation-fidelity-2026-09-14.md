@@ -13,8 +13,20 @@ original applicability; none is a fresh execution.
   subtrees despite valid-file matrix passes. The storage-owner correction replaces
   descriptor materialization with selected ancestry and rejects empty nonroot
   children. Historical synthetic sparse acceptance was not native-valid.
-  [Correction/evidence](../research/card-d-d-table-movement.md); independent
-  affected acceptance remains outstanding, not implied by author checks.
+  [Correction/evidence](../research/card-d-d-table-movement.md); bounded affected
+  acceptance is established by [reviewer50](record:///status.md?card=card-d-e&v=50),
+  [Y4](record:///status.md?card=card-y&v=4) and
+  [root review34](record:///review.md?card=project&v=34) at G65 c7947b1c.
+  Y4's installed storage tar qualifies that exact runtime, not pending R4
+  integration or all R3. Original reds and failed-input/guard chronology remain.
+
+- The finite R4 parser-limit persistence/schema/reprepare correction is
+  independently accepted by [H review11](record:///review.md?card=card-h&v=11)
+  at candidate65c8771, not yet integrated into actual G65 lineage.
+  [Finite matrix](../research/h-b-r4-finite-matrix.md) retains the original
+  two-failure witness, source/caller ownership and independent92-test evidence.
+  Changed runtime needs its own qualified artifact; broader materializer
+  interruption/cap/reuse, native binding-limit and R1–R7 obligations remain open.
 
 - Selected-IN scalar/vector, correlated rebuild and bounded direct RHS-index
   reuse exist in G55's shared producer/loop and `compileSelectedInRhs` consumers.
