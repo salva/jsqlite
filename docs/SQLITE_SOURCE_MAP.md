@@ -1,5 +1,17 @@
 # SQLite source map
 
+## Physical CASE boolean identity
+
+resolve.c lookupName/resolveExprStep TK_IS and expr.c TK_TRUTH →
+vdbe.ts bindResolvedExpression/assignTableExpression keyword provenance and
+compileExpressionTree truth lowering; test/select/sqlf0006.test.mjs compares
+eighteen original physical occurrences and24 nearby native typed/reset controls;
+RHS COLLATE classification follows resolve.c TK_IS, with six additional
+single/multi-source, three-encoding truth/ordinary-operand differential matrices.
+`test/select/sqlf0006-members.json` indexes all124 completed-report symptom
+members plus3 incomplete-report extras with exact excluded/unrun dispositions.
+[Boundary and adaptation evidence](research/sqlf0006-physical.md).
+
 ## Finite R4 materializer lifecycle controls
 
 `select.c` DISTINCT/group/materialize and `vdbe.c` SorterInsert/IdxInsert/Insert
@@ -212,7 +224,65 @@ VM result registers, typed private sorter/set cursors and destinations. Zero LIM
 skips OFFSET and producers; scalar FIRST normalization is separate.
 [LIMIT adjudication](research/card-u-rule-correction/README.md).
 
-`multiSelect`, `multiSelectByMerge`, ORDER resolution → full-row arm producers,
+`multiSelect`, `multiSelectByMerge`, ORDER resolution → source-free scalar
+Mem homogeneous ordered ALL/UNION/EXCEPT/INTERSECT and unordered non-ALL callers enter existing same-VM A/B merge (synthetic ascending key for unordered non-ALL), per-arm sorting,
+KeyInfo, InitCoroutine/Yield/EndCoroutine and shared Mem destination; scalar limit
+normalization plus OFFSET remains caller-owned. `sqlite3CodeSubselect` Exists
+initialization and `sqlite3Select` ignorable ORDER removal → homogeneous source-free
+non-ALL Exists caller uses synthetic-key merge and shared Exists destination.
+ALL/VALUES Exists removes ORDER before dispatch and streams sequentially; Once
+covers false initialization and scalar-normalized LIMIT/OFFSET, with no projection
+evaluation for Exists or sort storage. `sqlite3CodeRhsOfIN` expr.c3674–3755
+maps unordered ALL/VALUES IN to Once before final OpenEphemeral and sequential
+production, prepared rightmost descriptor/binary comparison KeyInfo, shared Set
+affinity insertion and existing InSet NULL lookup. Correlated callers omit Once;
+final Set remains necessary, with no merge/sorter for this branch. See the same
+set-branch evidence below.
+`expr.c` sqlite3CodeRhsOfIN/exprINAffinity → homogeneous source-free non-ALL and ordered ALL
+IN compose the merge into shared Set Affinity/MakeRecord/IdxInsert, then existing
+InSet empty/NULL/exact/fallback lookup. Once precedes RHS initialization, full
+LIMIT/OFFSET and explicit ORDER stay RHS-owned; final set KeyInfo uses the binary
+comparison collation independently of compound duplicate keys. ORDER COLLATE
+conversion shares its predicate with production and supplies transient output
+affinity/collation rather than the unconverted rightmost expression. Scalar and
+wide physical callers share preparedCompoundResultField for this descriptor;
+source-free ordered mixed and unordered mixed terminal-set expression callers reach the same recursive
+emitScalarCompoundMerge prior graph (select.c3526–3584), retaining per-node
+operators, linked plans and final IN storage. Trailing unordered ALL and other
+callers retain their live owners; see set caller research for bounded evidence;
+its linked compound-arm plans retain outer NameContexts while deriving affinity
+and leftmost collation (correlated conversion regression: see set caller evidence);
+explicit RHS COLLATE becomes derived column collation across the conversion.
+Unordered mixed trailing ALL uses the recursive prior merge followed by sequential
+right-arm production into the common destination (select.c3004–3044); literal and
+linked callbacks honor coroutine destinations. Structural/public-native coverage is
+in scalar-ordered-all-merge.test.mjs. Physical outer scalar/EXISTS consumers with
+source-free compound arms also delegate to compileWideSubquery, preserving linked
+outer bindings and Mem/Exists initialization/normalized scalar limits. Source-free
+WHERE arms retain singleton predicate-before-destination filtering, including
+coroutine yield; WHERE alone does not select table/CTE ALL production.
+Linked ordinary single-table physical RHS arms use compileResolvedTableProducer
+from these same compound callbacks: independent reader allocation, linked arm
+plan and outer expressionBinding pass through to existing compileInnerTableSelect
+WhereBegin/WHERE/EList/destination production. Physical callers dispatch before
+the scalar-only shape guard; compileWideSubquery retains Once and scalar/IN
+limit/destination ownership. The fixed-cursor single-table fast path stays live
+for other callers; no equal access-plan/work schedule is claimed. DISTINCT,
+group/window/derived RHS remain outside this handoff. Mixed source-free/ordinary
+table arms share the linked callbacks: compileScalarSelect singleton filtering or
+compileResolvedTableProducer independent readers, with one destination/limit owner.
+See C811 evidence in research/scalar-ordered-distinct-merge.md.
+Source owners:
+expr.c sqlite3CodeSubselect and select.c multiSelect. C800 rejection and repair
+controls: research/scalar-ordered-distinct-merge.md, card-t-c status records.
+Unordered pure ALL/VALUES retains its sequential route. Physical-table expression
+compound IN delegates to resolvedScalarSubqueryEmitter/compileWideSubquery and
+shared SELECT SRT_Set; compileScalarSelect passes linked compoundArms, positioned
+bindings and caller LIMIT to emitScalarCompoundMerge (resolve.c outer NameContext
+preservation), avoiding isolated transient re-resolution of correlated arms.
+[ALL evidence](research/scalar-ordered-all-merge.md),
+[DISTINCT caller and prepared-plan recursion](research/scalar-ordered-distinct-merge.md).
+Full-row arm producers,
 expanded-star width checks and same-VM A/B merge. Ordered/non-ALL table arms retain
 WHERE/projection/local DISTINCT; empty-A EOF branches preserve EXCEPT/INTERSECT
 ordering. Maximal same-operator suffix split, ALL-only capacities and comparison

@@ -64,6 +64,32 @@ reviewed G25 A7 are incorporated; this does not adopt the earlier separate autho
 window output or close the SQLF packet. Exact identities, current applicability
 gaps and outstanding obligations are in the ledger and linked intake evidence.
 
+The owner additionally requires the bounded post-merge cleanup assessment in the
+[release acceptance row](RELEASE-1.0.md#mandatory-post-merge-assessment).
+The assessment was scheduled **after the settled current SQLF-0006 tranche**;
+it extends, not replaces, existing submitted-issue, semantic-ownership and R1–R7
+obligations. G64's two-helper KEEP decision does not satisfy this requirement.
+
+The main assessment owner is G. [Root review42](record:///review.md?card=project&v=42)
+accepts the mandatory assessment phase as **SATISFIED within its frozen scope**,
+closing prior R-3 through G78–80 and retained G72–77 evidence. Stage-1 metadata
+and later G80 WORK-content evidence are distinct, as linked in the release row;
+neither authorizes cleanup action. Protected/unresolved holds remain conditional
+on future selected actions, not another assessment-completion gate.
+Bounded non-atomic nofollow metadata assessment permits ordinary root builtin-Git
+implicit administrative/configuration reads, without all-writer/ancestor/routing
+attestation or the removed confirmation flag. Observed drift, inaccessible or
+excluded members remain specific holds while independent rows continue.
+Complete finite ledgers may contain protected/uninspected or specifically
+unresolved dispositions and next decisions; no zero-dirty or removal quota.
+T101 child-DONE accounting and metadata equality are not proof of inactivity.
+All targets remain retained; no bytes removed, lossless recovery or all-target
+safety is certified. `dist` stays retained; cancelled GC preview stays cancelled.
+This amendment authorizes no cleanup mutation, service controls or new runtime
+validation tranche; later exact approvals and recovery remain required. The
+separate T101 handoff may resume through existing owners; R1–R7, submitted SQLF
+and workload requirements remain unchanged.
+
 <a id="functional-first-beta-view"></a>
 ## Continuing functional prioritization
 

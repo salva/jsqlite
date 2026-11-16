@@ -203,6 +203,12 @@ Tuple widths survive resolution and lowering; scalar consumers remain width one.
 BETWEEN saves its left once and retains field affinity/collation through GE/LE and
 synthetic AND. Predicate polarity/NULL policy belongs to branch consumers, not a
 global boolean mode. CASE operands/branches/arguments retain value boundaries.
+Resolved bare TRUE/FALSE retains keyword provenance after column lookup; IS tests
+numeric truth rather than integer equality, including through RHS COLLATE wrappers
+as in resolve.c TK_IS. Numeric literals, CAST and unary + remain ordinary operands.
+Shared Not/Not plus IS lowering
+preserves one left evaluation (a bounded OP_IsTrue representation adaptation).
+[Physical CASE/boolean evidence](research/sqlf0006-physical.md).
 [Vector and caller evidence](research/where-predicate-repair.md),
 [row BETWEEN evidence](research/row-between-repair.md).
 
@@ -355,7 +361,56 @@ retained JOIN/recursive arms retain their own admission, not arbitrary compositi
 
 ### Surviving finite materialization adaptation
 
-Some finite scalar/VALUES ordered ALL and literal-parent set routes still eagerly
+The source-free scalar Mem homogeneous ordered ALL/UNION/EXCEPT/INTERSECT callers and
+unordered homogeneous non-ALL callers now use the existing same-VM
+per-arm coroutine merge (including VALUES arms), with scalar LIMIT/OFFSET and
+enclosing expression binding. Its former global eager sorter is bypassed for
+this admitted branch; non-ALL without ORDER BY uses the merge owner's synthetic
+ascending key, matching select.c multiSelect. Homogeneous source-free non-ALL
+Exists callers also use this owner: explicit ORDER is discarded before synthetic
+set ordering, false initialization/normalized LIMIT stays caller-owned, and shared
+Exists output sets true. Source-free ALL/VALUES Exists drops ORDER before branch
+selection and streams sequentially into the shared Exists destination, with false
+initialization inside Once and scalar-normalized LIMIT/OFFSET; skipped rows do not
+evaluate unused projections. Homogeneous source-free non-ALL and ordered ALL IN callers now compose
+this producer into the shared Set destination: full RHS LIMIT/OFFSET, comparison affinity and binary-comparison KeyInfo from the prepared RHS output
+(rightmost arm unless ORDER COLLATE conversion produces transient columns), Once before final set initialization, and
+existing NULL/empty/three-valued InSet lookup. Unlike Exists, Set retains explicit
+ORDER (including selection by LIMIT). The final typed RHS set is legitimate storage.
+Unordered ALL/VALUES IN also keeps final Set initialization and sequential production
+inside the same Once (omitted for correlated callers), using the prepared rightmost
+RHS descriptor for comparison affinity and binary collation and shared Set affinity
+insertion. It does not sort or force unordered ALL through merge. Physical-table
+projection callers of source-free compound IN use the same linked SRT_Set owner,
+with positioned outer bindings. Ordered merge consumes linked arm descriptors and
+shared caller limits rather than re-resolving arms without their outer context.
+IN comparison descriptors in scalar and wide callers share the prepared compound
+output helper: non-ALL ORDER COLLATE conversion supplies transient-column affinity
+and derived collation, without retaining explicit RHS COLLATE precedence across
+that SELECT boundary. It consumes already linked arm contexts (including outer
+NameContexts), not schema-only re-resolution of correlated result expressions.
+Unconverted ALL keeps its original RHS semantics.
+Mixed source-free expression compounds consume the shared recursive prior
+producer: each operator keeps its own left-associated merge group, while unordered
+ALL streams subsequent arms into the same destination with shared LIMIT/OFFSET.
+Linked arm plans retain outer NameContexts. Coroutine destinations are honored by
+both literal and linked-arm callers. Physical outer scalar/EXISTS consumers with
+source-free compound arms now delegate through compileWideSubquery to this same
+linked producer, with Mem/Exists initialization, correlation/Once and normalized
+scalar limit ownership retained there. Source-free WHERE arms use the same linked
+producer: singleton filtering runs before each destination (including coroutine
+Yield); WHERE alone no longer selects the independent table/CTE ALL owner.
+Linked ordinary single-table physical RHS arms also use these callbacks through
+compileResolvedTableProducer, which allocates independent readers and passes outer
+expression bindings into its existing WhereBegin/full-row producer. This reuses
+the represented full-row table contract, not the legacy token-bound fixed-cursor
+single-table fast path; access-plan choices and work schedules of those two live
+callers are not asserted identical. Mixed source-free/ordinary single-table RHS
+arms compose those same per-arm producers, including singleton WHERE before
+projection/Yield and shared limits/destinations. DISTINCT/group/window/derived
+arms retain their separate admission boundaries. See [ALL migration evidence](research/scalar-ordered-all-merge.md)
+and [set caller/encoding boundary](research/scalar-ordered-distinct-merge.md).
+Other finite scalar/VALUES destinations and literal-parent set routes still eagerly
 materialize typed sorter/set storage. Pinned multiSelectByMerge uses same-VM A/B
 coroutine registers/PC/Yield/EndCoroutine, which TS now has. Former no-native-stack
 or missing-coroutine rationale is historical and insufficient. Finite typed rows,

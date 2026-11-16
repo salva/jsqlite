@@ -45,6 +45,94 @@ Primary finding inputs (revision-bound, not current failure assertions):
   as current fact. Full earlier guidance remains in the linked card-u history,
   reconciliation and rule-correction artifacts; this handoff deletes none of it.
 
+## Mandatory post-merge assessment
+
+**Additional owner-required pre-1.0 assessment phase: SATISFIED within frozen scope.**
+[Root review42](record:///review.md?card=project&v=42) accepts G78–80 plus unchanged
+G72–77 evidence and closes prior R-3. Protected/unresolved holds remain conditional
+on future selected actions, not a new assessment gate. This is not cleanup mutation,
+lossless recovery or all-target safety approval. It preserves existing A1–A21, CF01–06,
+algorithm/semantic-ownership, submitted SQLF and R1–R7 obligations unchanged.
+It is not satisfied by G64's two retained helpers and is not a clean-status,
+zero-unresolved, deletion or whole-engine re-review gate.
+
+Current assessment authority is `revision-4/PLAN.md` and `revision-4/REVIEW-4.md`
+under `/home/salva/review-inputs/jsqlite-postmerge-cleanup-20261116/`.
+PLAN SHA256 is `e98fb48b7a309e01bc6c264daeb9b13e9bfa6c82a4522f2fab9e16c11b31d030`;
+review SHA256 is `02b79ae5dabf126c169812830533e9c347d3575cb208979ea43690abb74d265e`.
+This owner-authorized amendment removes the original broad assessment attestation
+conditions and old CLI flag, not future destructive-action prerequisites.
+Original `ANALYSIS.md`, `PLAN.md` and `REVIEW-3.md` remain historical provenance
+at that parent directory: PLAN SHA256
+`a4b19306f9c64dd193270683995606fcfbd37e5fcdb76b794196d437ea0fde61`,
+review SHA256 `cc27c98cce494457320dc4ffa188c6e1fbf485fb9102a20aee1d89e8c8ca38db`.
+
+[G72 stage-1 metadata assessment](record:///status.md?card=card-g&v=72) links the actual
+external first result `revision-4/ASSESSMENT-1-RESULT.json` and finite ledger
+`work:///cards/card-g/shell/postmerge-rev4/five-populations.json`.
+Observed:24 literal rows (23 loose plus dist),5664 available HEAD/index union
+(2124 same,48 different-or-unmerged,3492 index-deleted),54 eligible markers,
+51 registrations and25 refs. These overlap, not a current dirty count or historical
+membership proof. In that metadata pass all unstaged content remained unknown;
+excluded-member coverage remains unclaimed and historical3545 path identities missing.
+No observed sampled drift is not
+stability, inactivity, content equality or a coherent snapshot. All targets remain
+retained: purposes/consumers/store edges and disposability are unproven.
+
+[G80 WORK-layer assessment](record:///status.md?card=card-g&v=80) supplies the later
+cleared content dimension in `work:///cards/card-g/shell/dirty-layer-g80/ledger.json`
+and `work:///cards/card-g/shell/dirty-layer-g80/summary.json`: the same5664 frozen
+members comprise3327 raw-hashed regular files,2335 protected and2 oversized holds;
+actions reconcile as2018 KEEP-active+1309 retain-alternative+2335 protected+2 unknown.
+KEEP-active means retain, not executing; retain-alternative preserves distinct layers,
+not usefulness. WORK/HEAD has3278 raw matches/49 differences; WORK/index has2020
+matches/48 differences/1259 absent index layers/2337 unknown. Of3492 staged deletions,
+1259 are physically present regular files and2233 protected/unresolved; zero observed
+absent does not establish absence coverage. Closing index agreement covers3329
+cleared rows only, not2335 excluded rows, raw-index flags/stat or global stability.
+Raw blob and Git executable-mode comparisons are not filter-normalized equality,
+semantic correctness, ACL/xattr recovery, staging-intent approval or a coherent snapshot.
+
+[G79 closeout](record:///status.md?card=card-g&v=79) and G80 retain the full frozen
+ledger `work:///cards/card-g/shell/topology-links-g77/links.json` (54 markers,
+51 registrations,25 refs:130 overlapping accounting rows, not repositories) and
+`work:///cards/card-g/shell/loose-final-batch/cumulative-23-ledger.json` (19 static
+purpose-assessed+4 protected loose names). [G78](record:///status.md?card=card-g&v=78)
+links the B02/R24-only administration evidence; it proves neither protected reverse
+routing/liveness nor complete incoming consumers, host aliases or shared stores.
+Those remain future-action holds, not reasons to repeat the accepted assessment.
+
+Protected content remains uninspected:2335 G80 rows comprise2214 protected namespace,
+113 uncertain-active,4 refusal-related and4 outside clearance. The oversized holds
+are `docs/research/card-s-h/skiprange-branches.json` (19831375 bytes) and
+`test/conformance/cases/row-width-native.json` (14737868 bytes), each over10MiB;
+no reread is required for closeout. Four loose refusal-related names remain protected:
+`sqlf0003-g37-confirm.py`, `sqlf0003-g37-public-probe.mjs`, `sqlf0003-g37-tranche.py`,
+`sqlf0003-public-probe.mjs`. Unknown aliases are not positively excluded by filename
+screening. `dist` remains metadata-only retained, without rebuilding or uniqueness/
+inactivity proof; cancelled GC preview stays cancelled.
+
+| Acceptance component | Required bounded disposition / boundary |
+|---|---|
+| Scheduling / owner | G's frozen assessment phase is SATISFIED per root review42; no further census or consumer/topology campaign is required for retain-only acceptance. T101 integration/qualification resumes separately; its child-DONE alone does not prove external inactivity or close SQLF0006. |
+| Root tracked layers | Account for HEAD/index/worktree separately, including deletion preimages, physical reappearance and modes; allowed content equality only where cleared. Historical3,545 dirty paths are not a current path-level census. Preserve missing historical membership as a provenance gap. |
+| Nested markers |54 current eligible markers; protected/active/refused roots excluded. Equality to historical54 does not prove identical membership or excluded-member coverage. Marker existence is not candidate Git access or inactivity proof. |
+| Registrations |51 current registrations including root; preserve host/guest namespace qualifications. Host-prunable does not mean abandoned; no target access or reason-text disclosure. |
+| Branches |25 current local refs/OIDs, retained with purpose/consumer/store questions unresolved; ancestry alone does not authorize removal. |
+| Loose files / supplement | All23 literal root loose files; `dist` is a supplemental row, not a24th loose file. Executor helpers are separate. |
+| Census completion | Freeze each current round's membership, qualify historical/current deltas, link overlapping path/ref/registration/store identities rather than add counts. Five complete membership ledgers, per-row dispositions, reconciled counts and concrete next decisions suffice; protected/uninspected and specifically unresolved rows are legitimate outcomes. At most one initial census and one closing drift check; later additions remain a separate pending round. |
+| Script admission | Revision4 permits bounded non-atomic nofollow descriptor-relative metadata sampling and ordinary implicit administrative/configuration reads by guarded root builtin metadata commands. No all-ancestor/writer/root-Git routing attestation or old confirmation flag. No routing changes, config dump/secret stderr, hooks/helpers, candidate Git, working-byte contents/hashes or protected traversal. Actual chain/output access failure may refuse an invocation; observed drift/unavailable/excluded rows have specific holds while independent rows continue. Operational budgets are bounds, not global snapshot guarantees. |
+| Protection / mutation | Preserve `.saivage`, `.saivage-work`, refused material and aliases uninspected, pinned references, dependencies, G70 and active candidates/compiler work, stopped SQLancer and STOP. No controls, campaign restart, root stage/ref change, reset/clean, worktree pruning, branch removal, reflog expiry or GC is authorized here. |
+| Later action | Any preservation/removal or worktree/branch/GC operation needs its own exact target/action authorization, current dependency/consumer and writer boundary, and applicable lossless recovery/restore verification. Unknown or prohibited recovery dependencies mean retain/hold that target, not weakened preservation. Migrate actual consumers before removing retained G64 helpers. |
+
+Use the revision-4 bounded batches and existing permitted observations;
+no broad runtime scan, candidate-content investigation or speculative cleanup.
+The mandatory assessment requirement is satisfied with the above holds; no bytes
+removed, target disposable, recovery verified or whole-project readiness is claimed.
+Stages3–6 safeguards apply if a future action is selected, not as a new closeout gate.
+This docs-only amendment requires no new runtime tests, installation,
+artifact freeze or release tranche; later validation is scoped to actual changes.
+
 ## Exact baseline and candidate enrollment
 
 Current reviewed bounded base: G69 `51cad9a241ccee05e5925e14af2d478268d9f6ca`,

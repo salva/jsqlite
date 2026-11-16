@@ -1,0 +1,143 @@
+[
+  {
+    "id": "seed1001/query8",
+    "sql": "SELECT ALL (+ (NULL)) COLLATE RTRIM FROM t0, t1 WHERE (CASE ((t0.c0) ISNULL)  WHEN ((((t0.c0)OR(t0.c2)))AND(t0.c2)) THEN (((t0.c0, t0.c2, t0.c2, t0.c2, t0.c2))==((t0.c1, t1.c0, t0.c1, t0.c1, '-1659911887'))) WHEN ((t0.c1)>(t1.c0)) THEN CAST(t0.c2 AS INTEGER) WHEN ((t0.c0)IS NOT(t0.c1)) THEN ((t0.c1) IS FALSE) ELSE t0.c1 COLLATE RTRIM END)"
+  },
+  {
+    "id": "control",
+    "sql": "SELECT CASE WHEN c1 IS FALSE THEN 1 ELSE 0 END FROM t0"
+  },
+  {
+    "id": "control",
+    "sql": "SELECT CASE WHEN c1 IS TRUE THEN 1 ELSE 0 END FROM t0"
+  },
+  {
+    "id": "control",
+    "sql": "SELECT CASE WHEN c1 IS NOT FALSE THEN 1 ELSE 0 END FROM t0"
+  },
+  {
+    "id": "control",
+    "sql": "SELECT CASE WHEN c1 IS NOT TRUE THEN 1 ELSE 0 END FROM t0"
+  },
+  {
+    "id": "control",
+    "sql": "SELECT CASE WHEN c1 IS 0 THEN 1 ELSE 0 END FROM t0"
+  },
+  {
+    "id": "control",
+    "sql": "SELECT CASE WHEN 2 IS TRUE THEN 1 ELSE 0 END FROM t0"
+  },
+  {
+    "id": "control",
+    "sql": "SELECT CASE WHEN NULL IS FALSE THEN 1 ELSE 0 END FROM t0"
+  },
+  {
+    "id": "control",
+    "sql": "SELECT CASE WHEN 2 IS (TRUE) THEN 1 ELSE 0 END FROM t0"
+  },
+  {
+    "id": "seed1002/query2",
+    "encoding": "UTF-8",
+    "fixture": "UTF-8.db",
+    "sha256": "396e6dcb5525d0a80bef5facab05a385339c5dc9b3ec7d4bb867add78f144c63",
+    "sql": "SELECT DISTINCT ((((t1.c2)AND(t1.c2)))AND(t1.c2)) FROM t0, t1 WHERE (((t0.c0) IS FALSE))"
+  },
+  {
+    "id": "seed1002/query2",
+    "encoding": "UTF-16le",
+    "fixture": "UTF-16le.db",
+    "sha256": "415c76c347ebe3966ff615c748fa75064e1f319715bd4f9087490932660b74c6",
+    "sql": "SELECT DISTINCT ((((t1.c2)AND(t1.c2)))AND(t1.c2)) FROM t0, t1 WHERE (((t0.c0) IS FALSE))"
+  },
+  {
+    "id": "seed1002/query2",
+    "encoding": "UTF-16be",
+    "fixture": "UTF-16be.db",
+    "sha256": "10d74b4e1d7024c4f9d634913bfc1940881b03c86b526b72a290b757a3ccb031",
+    "sql": "SELECT DISTINCT ((((t1.c2)AND(t1.c2)))AND(t1.c2)) FROM t0, t1 WHERE (((t0.c0) IS FALSE))"
+  },
+  {
+    "id": "seed1015/query18",
+    "encoding": "UTF-8",
+    "fixture": "1015/UTF-8.db",
+    "sha256": "ae4cdae7ae4f0834582eec921d22045edc4d58a2fe295d08f68af363e24dd424",
+    "sql": "SELECT ALL CASE WHEN t1.c0 THEN t0.c0 END COLLATE RTRIM, x'', LOWER(DISTINCT CAST(t1.c0 AS INTEGER)), t1.c0, ((((t1.c0)+(t1.c0))) IS FALSE) FROM t1, t0 LIMIT 2117573837 OFFSET -2075620300"
+  },
+  {
+    "id": "seed1015/query18",
+    "encoding": "UTF-16le",
+    "fixture": "1015/UTF-16le.db",
+    "sha256": "1af200d3b30f6a366a3666346029ce47cd63ad9d0cecf55c5f58ce23848df3b8",
+    "sql": "SELECT ALL CASE WHEN t1.c0 THEN t0.c0 END COLLATE RTRIM, x'', LOWER(DISTINCT CAST(t1.c0 AS INTEGER)), t1.c0, ((((t1.c0)+(t1.c0))) IS FALSE) FROM t1, t0 LIMIT 2117573837 OFFSET -2075620300"
+  },
+  {
+    "id": "seed1015/query18",
+    "encoding": "UTF-16be",
+    "fixture": "1015/UTF-16be.db",
+    "sha256": "bdc80b53f9044f996ca336dcdadc01f1f13df3a6dd1160fcf5e5c71cc4f68c91",
+    "sql": "SELECT ALL CASE WHEN t1.c0 THEN t0.c0 END COLLATE RTRIM, x'', LOWER(DISTINCT CAST(t1.c0 AS INTEGER)), t1.c0, ((((t1.c0)+(t1.c0))) IS FALSE) FROM t1, t0 LIMIT 2117573837 OFFSET -2075620300"
+  },
+  {
+    "id": "seed1018/query11",
+    "encoding": "UTF-8",
+    "fixture": "1018/UTF-8.db",
+    "sha256": "d9316f733b994ba948bc2c43f27d60fe0db26dbff0fdacd8e460c94f3de61175",
+    "sql": "SELECT DISTINCT LOWER(DISTINCT t0.c0), ((t1.c0) IS FALSE), t0.c0 FROM t0, t1"
+  },
+  {
+    "id": "seed1018/query11",
+    "encoding": "UTF-16le",
+    "fixture": "1018/UTF-16le.db",
+    "sha256": "3a5c8cb8941a01457b508b2b11f18de8a62a99187a03dcd0be027918b4c1eb88",
+    "sql": "SELECT DISTINCT LOWER(DISTINCT t0.c0), ((t1.c0) IS FALSE), t0.c0 FROM t0, t1"
+  },
+  {
+    "id": "seed1018/query11",
+    "encoding": "UTF-16be",
+    "fixture": "1018/UTF-16be.db",
+    "sha256": "ff2e09bac65aac9611b64746571a448c1f451a05b539c41dbc1354781c52f140",
+    "sql": "SELECT DISTINCT LOWER(DISTINCT t0.c0), ((t1.c0) IS FALSE), t0.c0 FROM t0, t1"
+  },
+  {
+    "id": "seed1024/query5",
+    "encoding": "UTF-8",
+    "fixture": "1024/UTF-8.db",
+    "sha256": "eb155c6f0626b405753afa04f3e538cb459f033df2218d830f3ae56a97a9e92a",
+    "sql": "SELECT DISTINCT ((t1.c0)GLOB(t1.c0)) FROM t1, t0 WHERE (((t1.c0) IS FALSE)) ORDER BY ((t1.c0)-(t1.c0)) ASC  NULLS LAST LIMIT -205744746 OFFSET 1789238437"
+  },
+  {
+    "id": "seed1024/query5",
+    "encoding": "UTF-16le",
+    "fixture": "1024/UTF-16le.db",
+    "sha256": "b13a44797d7c1423b33fc40cb4c426601287f695fb2eb634512a0444762fee8f",
+    "sql": "SELECT DISTINCT ((t1.c0)GLOB(t1.c0)) FROM t1, t0 WHERE (((t1.c0) IS FALSE)) ORDER BY ((t1.c0)-(t1.c0)) ASC  NULLS LAST LIMIT -205744746 OFFSET 1789238437"
+  },
+  {
+    "id": "seed1024/query5",
+    "encoding": "UTF-16be",
+    "fixture": "1024/UTF-16be.db",
+    "sha256": "bd1ae14a199cbab96ffc77c588909b2e36c5c7f7859e52920ea3de3c518a5a97",
+    "sql": "SELECT DISTINCT ((t1.c0)GLOB(t1.c0)) FROM t1, t0 WHERE (((t1.c0) IS FALSE)) ORDER BY ((t1.c0)-(t1.c0)) ASC  NULLS LAST LIMIT -205744746 OFFSET 1789238437"
+  },
+  {
+    "id": "seed1045/query16",
+    "encoding": "UTF-8",
+    "fixture": "1045/UTF-8.db",
+    "sha256": "869713a6d34c0ede67cf328d8b25e433335dec40043956e0c0354dd53a91cbed",
+    "sql": "SELECT DISTINCT ((((t0.c0)OR(t0.c0)))AND(t1.c0)) COLLATE RTRIM FROM t1, t0 WHERE (((((t0.c0)%(t1.c0))) IS FALSE))"
+  },
+  {
+    "id": "seed1045/query16",
+    "encoding": "UTF-16le",
+    "fixture": "1045/UTF-16le.db",
+    "sha256": "c4c833b51be9c6a4186fa9558ab821faa91fb47a33ad6191ed5b071f22986e8b",
+    "sql": "SELECT DISTINCT ((((t0.c0)OR(t0.c0)))AND(t1.c0)) COLLATE RTRIM FROM t1, t0 WHERE (((((t0.c0)%(t1.c0))) IS FALSE))"
+  },
+  {
+    "id": "seed1045/query16",
+    "encoding": "UTF-16be",
+    "fixture": "1045/UTF-16be.db",
+    "sha256": "078120ce14f8f42b182c4d4c486fca5e6d1302f11b593fb387f850fbc8632295",
+    "sql": "SELECT DISTINCT ((((t0.c0)OR(t0.c0)))AND(t1.c0)) COLLATE RTRIM FROM t1, t0 WHERE (((((t0.c0)%(t1.c0))) IS FALSE))"
+  }
+]

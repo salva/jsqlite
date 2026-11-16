@@ -9,6 +9,34 @@ original applicability; none is a fresh execution.
 
 ## Current dispositions and open obligations
 
+- Source-free mixed expression compounds reach the shared recursive prior
+  producer, including unordered trailing ALL. The latter streams after the prior
+  merge group into the common destination; its displaced eager prefix set loop
+  is removed. Linked and literal arm callbacks honor coroutine destinations.
+  Physical outer scalar/EXISTS source-free compounds now use the linked shared
+  producer and its scalar destination/limit owner, including source-free WHERE
+  predicates before destination consumption (WHERE alone no longer chooses the
+  table/CTE ALL producer). Linked ordinary single-table physical RHS compounds now
+  compose the existing resolved full-row producer and common merge destinations;
+  its outer binding handoff is retained with independent reader allocation.
+  Mixed source-free/ordinary table RHS arms now compose those same linked callbacks
+  (C811 author evidence); singleton predicates precede destination/coroutine Yield.
+  DISTINCT/group/window/derived RHS and other consuming
+  owners remain open. See
+  [bounded author evidence](../research/scalar-ordered-distinct-merge.md).
+
+- Physical-table projection compound IN now reaches the shared linked SRT_Set
+  caller instead of the scalar-only guard. Ordered merge retains resolved outer
+  arm context and caller limits. Scalar and wide IN consumers now share prepared
+  ORDER COLLATE conversion descriptors (transient derived affinity/collation),
+  repairing the physical caller's reproduced raw-RHS descriptor divergence.
+  Descriptor derivation also retains linked outer arm contexts; schema-only
+  re-resolution caused the C789 correlated-conversion regression, now covered by
+  nine SQL controls across three encodings (author evidence, not acceptance).
+  This is a bounded caller transfer, not table-arm
+  compound or whole-layer certification; evidence and retained failures in
+  [caller research](../research/scalar-ordered-distinct-merge.md).
+
 - [SQLF-0005 original query4](../research/sqlf0005-window-vector.md) is already
   green on G69; durable three-encoding regression/export is independently accepted by
   O21/c58. No runtime repair or cause claim;361 rows retained, OPEN356→355.
@@ -70,7 +98,23 @@ original applicability; none is a fresh execution.
   `c31af30db11d64c3d6245873899a3fd78e2406f8`; original independent-review
   attribution survives in the historical archive. Neither closes broader
   lifecycle, integration or release obligations.
-- The identified eager compound routes remain an unresolved source-alignment/
+- The source-free scalar Mem homogeneous ordered ALL/UNION/EXCEPT/INTERSECT and
+  unordered non-ALL callers, plus homogeneous source-free non-ALL Exists callers,
+  are migrated to existing per-arm coroutine merge. Exists drops explicit ORDER
+  before synthetic set ordering and retains caller-owned false/limit/cache.
+  ALL/VALUES Exists drops ORDER before dispatch and streams sequentially into
+  shared Exists output, with false initialization inside Once and normalized
+  scalar limits; this route no longer owns an eager ORDER sorter.
+  Homogeneous source-free non-ALL and ordered ALL IN use the same producer into shared Set,
+  preserving full RHS LIMIT/ORDER, prepared-output affinity/KeyInfo (including
+  ORDER COLLATE transient-column conversion) and existing InSet NULL lookup;
+  final set storage is not a defect. Unordered ALL/VALUES IN shares one Once
+  around final Set initialization and sequential production, with prepared RHS
+  affinity/binary collation and shared affinity insertion; correlated callers
+  omit Once. It remains sequential, not a forced merge.
+  [ALL evidence](../research/scalar-ordered-all-merge.md),
+  [set branch evidence](../research/scalar-ordered-distinct-merge.md).
+  Other identified eager compound routes remain an unresolved source-alignment/
   ownership gap, not an approved exception or platform necessity. See the guide's
   surviving finite materialization section and card-t status96. Pinned merge uses
   same-VM coroutine registers/PC, already available in TS.
