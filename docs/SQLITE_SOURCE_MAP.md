@@ -313,6 +313,13 @@ publishes after deferred input lowering (`sqlite3VdbeMakeReady` ownership).
 [Derived evidence](research/retained-aggregate-delivery.md),
 [GROUP evidence](research/retained-group-delivery.md),
 [cursor controls](research/limited-cte-cursor-ownership.md).
+Ordinary retained table parent ELists (direct columns included) consume
+`compileResolvedTableProducer` → `compileInnerTableSelect`, not output-name
+indices. Scalar retained consumers use `compileWideSubquery`'s linked plan,
+FIRST/LIMIT and outer binding; child physical loops allocate from the enclosing
+cursor frontier. `test/select/retained-parent-expression.test.mjs` preserves
+original CF05 D0/D1 and correlated enclosing physical/OFFSET controls across
+three encodings. Parent ORDER remains outside this bounded admission.
 
 ## Derived sources, CTE and windows
 

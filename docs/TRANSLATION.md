@@ -343,6 +343,16 @@ Compound expanded stars validate actual widths before emission. ORDER matching
 retains resolved cursor/column identity through wrapped expressions, not stripped
 qualifier text. [G44 evidence](research/g44-compound-evidence.md).
 
+Ordinary retained table parents evaluate their complete resolved EList through
+positioned source rows, including direct projections; output-name indices are
+not an expression representation. Scalar retained FROM consumers preserve the
+linked plan/outer binding through FIRST/LIMIT, offset and coroutine production.
+Child physical loops use the shared cursor frontier, never an independent cursor
+zero that could rewind a suspended enclosing reader (select.c tags0482/0488;
+expr.c sqlite3CodeSubselect). Parent ORDER and other existing specialized
+admission boundaries are unchanged. CF05 controls:
+`test/select/retained-parent-expression.test.mjs`.
+
 VALUES retains and validates every row even when scalar/EXISTS stops early;
 execution rebinds enclosing resolved columns per row. Scalar uses first accepted
 row while metadata follows rightmost EList. EXISTS validates without evaluating
