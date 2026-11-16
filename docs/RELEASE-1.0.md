@@ -47,19 +47,24 @@ Primary finding inputs (revision-bound, not current failure assertions):
 
 ## Exact baseline and candidate enrollment
 
-Current committed bounded base: G65 `c7947b1ca4ef65934a1bd6fd54904e0d781b6f8f`,
-tree `691a4b35fa8c765a188242accf434b35c8dbdad5`. Pending R4 integration is
-separate below; no final combined commit or final1.0 artifact is asserted.
+Current committed bounded base: G67 `9c417a058bf891d47a26027b4cd9d6e0c8b523df`,
+tree `dc9fd72365f44ff2e16a13c0357c8b193c865908`, genuine parent G65.
+[Y6](record:///status.md?card=card-y&v=6)/[root review35](record:///review.md?card=project&v=35)
+qualify the finite successor, not final1.0. The pending materializer docs/test
+integration below changes no runtime; its eventual integrated commit is not yet asserted.
 G43/root review25 and separate B04d099c7/B review4 were earlier adjudication
 inputs, preserved in [batch evidence](research/g43-contract-ledger.md).
 G26/G23 rows remain historical enrollment provenance, not the current base.
 
 | Identity / evidence | Current value and applicability |
 |---|---|
-| Current committed base and source manifest | G65 c7947b1c/tree691a4b35 above;5664 members. [G65 receipt](record:///status.md?card=card-g&v=65). Identity, complete manifest and delta: `work:///cards/card-g/g65-r3-integration/identity.json`, `work:///cards/card-g/g65-r3-integration/committed-manifest.json`, `work:///cards/card-g/g65-r3-integration/batch.patch`. Independent reviewer50 manifest SHA256 `1e0f0f0a4a9ce3400d171a410989d12780674e9641c6b50824eb4a63428c611a`. Export: `work:///cards/card-g/g65-r3-integration/input/`. These are committed inputs, not dirty-root bytes. |
-| Accepted finite R3 storage evidence | [Reviewer50](record:///status.md?card=card-d-e&v=50), [Y4](record:///status.md?card=card-y&v=4), [root review34](record:///review.md?card=project&v=34) settle R3-DE-1 at this base: active-path table movement,24 page-size/encoding fixtures and384 typed reset executions, selected callers and installed real-HTTP Chromium controls. Not all R3, metadata, transport or release acceptance. |
-| Exact bounded storage distribution | Y4 tar SHA256 `6111189a278c6b3e38241f4ba40ea081bbd261834a8f9f957b310f56c5858695`;122 emitted/installed files,61 served modules. `work:///cards/card-y/r3-browser/result.json` and `work:///cards/card-y/processes/proc-725baf67961f/stdout.log`. Reuse applies to exact G65 storage runtime only, not changed R4 runtime or final1.0. |
-| Pending independently accepted R4 delta | H `65c8771291a7ec07aff6a837d1a35c37ba0910fc`, tree `03f3c7f8bd5f81d329dedef16697c8bceb441815`; [H status12](record:///status.md?card=card-h&v=12)/[review11](record:///review.md?card=card-h&v=11). Exact12-path union in `/work/jsqlite2/.executor-work/h-b-r4-candidate`, authenticated from G65 export; local archive-import parent is not original lineage. Immutable parser limits cover persisted schema/cache priming and saved-SQL reprepare; independent92/92 plus original witness5/5 and affected20/20. [Finite evidence and original failures](research/h-b-r4-finite-matrix.md). G must integrate reviewed delta plus bounded docs overlay into actual lineage and qualify the resulting input once; no integrated hash invented. Changed runtime needs a new qualified artifact later. |
+| Current committed base | G67 9c417a05/treedc9fd723 above,5672 members; [G67](record:///status.md?card=card-g&v=67), `work:///cards/card-g/g67-r4-integration/candidate/`. Manifest SHA256 `d874b0c500a5b60a1f658762177365efd126b2522d9ea3cd25b4152941989b4a`. Integrated H schemafix and U docs, not root dirty bytes. |
+| Historical G65 source manifest | G65 c7947b1c/tree691a4b35;5664 members. [G65 receipt](record:///status.md?card=card-g&v=65). Identity, complete manifest and delta: `work:///cards/card-g/g65-r3-integration/identity.json`, `work:///cards/card-g/g65-r3-integration/committed-manifest.json`, `work:///cards/card-g/g65-r3-integration/batch.patch`. Independent reviewer50 manifest SHA256 `1e0f0f0a4a9ce3400d171a410989d12780674e9641c6b50824eb4a63428c611a`. Export: `work:///cards/card-g/g65-r3-integration/input/`. These are committed inputs, not dirty-root bytes. |
+| Accepted finite R3 storage evidence | [Reviewer50](record:///status.md?card=card-d-e&v=50), [Y4](record:///status.md?card=card-y&v=4), [root review34](record:///review.md?card=project&v=34) settle R3-DE-1 at G65: active-path table movement,24 page-size/encoding fixtures and384 typed reset executions, selected callers and installed real-HTTP Chromium controls. Not all R3, metadata, transport or release acceptance. |
+| Historical exact G65 storage distribution | Y4 tar SHA256 `6111189a278c6b3e38241f4ba40ea081bbd261834a8f9f957b310f56c5858695`;122 emitted/installed files,61 served modules. `work:///cards/card-y/r3-browser/result.json` and `work:///cards/card-y/processes/proc-725baf67961f/stdout.log`. Reuse applies to exact G65 storage runtime only, not changed R4 runtime or final1.0. |
+| Integrated finite R4 schema correction | Original H `65c8771291a7ec07aff6a837d1a35c37ba0910fc`, tree `03f3c7f8bd5f81d329dedef16697c8bceb441815`; [H status12](record:///status.md?card=card-h&v=12)/[review11](record:///review.md?card=card-h&v=11). Original archive-import parent was not genuine G65 ancestry; G67 integrates its reviewed12-path union on actual lineage. Immutable parser limits cover persisted schema/cache priming and saved-SQL reprepare. [Finite evidence and original failures](research/h-b-r4-finite-matrix.md); independent92/92, original witness5/5 and frontier20/20 are overlapping finite evidence, not a compatibility total. |
+| Qualified G67 successor artifact | Y6 tar SHA256 `5e27e500fd0661abc561f38a26882f2c4bcb4fa64cca04b88b7570a932a22eea`;124 emitted/tar/installed files,62 served modules. [Y6](record:///status.md?card=card-y&v=6)/[root review35](record:///review.md?card=project&v=35); `work:///cards/card-y/g67-successor/result.json`. Real HTTP Chromium148 qualification includes schema/admission/binding controls and storage24/384. Not final1.0, all transport/materializers or changed-runtime workload closure. Y4 tar6111189a remains G65-only. |
+| Pending evidence-only materializer overlay | H `163eaaed6301bb222c93003f781c77bf218fedd0`, tree `6571cb2c8afe85848746ffef9830225efe029a03`; [review12](record:///review.md?card=card-h&v=12). Seven postimages ONLY, not full product tree or genuine G67 ancestry. Apply onto authenticated complete G67 with this two-document overlay and qualify combined input once. No runtime changes; native8 receipts/43 tests support only named representatives below. |
 | Remaining release boundary | All357 OPEN SQLF IDs, remaining R1–R7, materializer interruption/cap/reuse and native binding-limit/replacement-error gaps survive. X exactA18 and Y exactR3 are scoped qualifications only; broad dependencies, refusal safeguards and owner-controlled publication are unchanged. No count-derived compatibility credit. |
 | Historical integrated intake base | G26 `c2ac11587741ea12afb234f4f3bb14e65b45e3ca`, tree `a339e825fc31aa2762a023dd80fe2476c8dc0ae0`; [G26](record:///status.md?card=card-g&v=26). 5516-member manifest SHA256 `5303e51af1e60bbbd7a446490e478bdc787c4e7ea1aa1916f352053ffde67062`. Authenticated intake base, not final qualification. The current integration additionally adopts O15/c45-approved W301 coverage and U5 SQLF documentation; exact combined identity is in [[card:card-g]] status. |
 | Historical accepted baseline | G23 `38aa53d7ea8aabdd22b1e5550ac3e3ca1a5867bb`, tree `2fbb3e2f11564e60126f3a714324ba451319483a`; [G23](record:///status.md?card=card-g&v=23), root [status51](record:///status.md?card=project&v=51). Not 1.0 acceptance. |
@@ -72,6 +77,41 @@ G26/G23 rows remain historical enrollment provenance, not the current base.
 | Final 1.0 source/tree, lock/toolchain | **NOT FROZEN**. G freezes combined source; W/V record lock digest, Node/TypeScript/browser/OS/tool versions and build options. |
 | Final emitted closure/tar/install/browser | **NOT PRODUCED/QUALIFIED for 1.0**. V binds emitted-module closure, final tar digest, exports/contents, installed ESM and built/installed browser identities; W binds applicable tests. |
 | Final fixtures, expectations, inventory | **NOT FROZEN**. Owners record exact fixture/generator/typed-native expectation hashes, case/file inventory, app settings, structural rows, exceptions and per-component reuse. No moving filename alone authenticates evidence. |
+
+## Finite R4 materializer outcomes
+
+[H review12](record:///review.md?card=card-h&v=12) independently accepts these
+representatives on complete G67 plus seven reviewed postimages. [Source owners,
+exact SQL/fixture hashes and receipts](research/h-b-r4-materializer-matrix.md)
+remain revision-bound evidence, not whole-R4 certification.
+
+| Representative / actual owner | Native normal control | Actual failure and lifecycle outcome |
+|---|---|---|
+| ORDER BY / SorterCursor |32 typed rows | Completed insertion then checkpoint abort; saved step/reset/finalize identity, balanced release, native replay and reuse |
+| DISTINCT / EphemeralIndexCursor |2 typed rows | Populated unique owner abort; same saved-error/release/replay/reuse assertions |
+| GROUP / input SorterCursor |10 typed rows | Actual input insertion abort, NOT accumulator-state proof; same lifecycle assertions |
+| Physical MATERIALIZED CTE / retained EphemeralIndexCursor |2 typed rows | Real retained insertion abort, both dispositions/replay/reuse; ordinary physical table, no stored view |
+| Window frame / ordinary EphemeralIndexCursor |6 typed rows | Populated frame buffer abort, not input-sorter/insertionOrder hypothesis; both dispositions/balanced refund/replay/reuse |
+| Selected-IN / PrivateKeyVmCursor.next |20 INTEGER IDs each encoding | Observed LHS indexSeeks>0 before movement cancellation/deadline; saved errors/reset/full-ID replay/finalize/fresh exact reuse and balanced release. ID multiset, NOT output-order parity |
+
+Nonauthor43/43 across nine files and eight independently regenerated exact native
+receipt objects support these rows ([review12](record:///review.md?card=card-h&v=12));
+counts overlap other controls and are not compatibility totals. The integer-focused
+fixtures do not certify general TEXT/BLOB rendering or all encodings for every row.
+GROUP entry/key/byte/work0, selected-IN bytes0 before seeks and Window
+preabort/timeout0 remain **admission**, not midwork. Window nonzero caps do not
+attribute failure to frame buffers; injected cleanup/checkpoint controls remain
+companion evidence. No late-cap, native allocation/resource parity or synchronous
+preemption claim follows from actual owner abort evidence.
+
+Still actionable: wider Window frames/functions/encodings, compound/recursive and
+other unqualified routes, materializer cross-compositions, remaining transport,
+changed-runtime mandatory workloads and frozen support/outcome/source/tool/oracle/
+fixture closure, final1.0 artifact/channel/root readiness. Native binding input-limit
+and replacement-error parity remain limitations. Independently, all357 OPEN SQLF
+IDs/applicable submitted corrections (R-1) and finite R1–R7 qualification (R-2)
+remain release blockers; named passes do not close either. Preserve dependencies
+and genuine stored-view refusal8ba723d9, with no workaround or new audit quota.
 
 ## Structural support matrix
 

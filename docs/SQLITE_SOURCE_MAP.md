@@ -1,5 +1,23 @@
 # SQLite source map
 
+## Finite R4 materializer lifecycle controls
+
+`select.c` DISTINCT/group/materialize and `vdbe.c` SorterInsert/IdxInsert/Insert
+→ production SorterCursor/EphemeralIndexCursor insertion owners;
+`r4-family-lifecycle.test.mjs` compares exact pinned native rows, interrupts after
+successful insertion and checks saved-error reset/finalize/release/reuse.
+`wherecode.c codeINTerm`/`vdbe.c next_tail` → PrivateKeyVmCursor.next;
+`selected-select-in-lifecycle.test.mjs` observes movement after LHS seeks and
+checks cancellation/deadline and balanced release, with exact native ID receipts.
+
+`window.c sqlite3WindowCodeStep` (`OP_Insert`) → `vdbe.ts` window buffer
+MakeRecord/NewRowid/Insert → `EphemeralIndexCursor.insert`. The public
+`r4-window-midwork.test.mjs` observes successful buffer insertion before abort,
+checks saved-error reset/finalize, balanced release and connection reuse, and
+compares typed replay with `r4-window-native.py` pinned read-only capture.
+[Finite family evidence and explicit remaining closure](research/h-b-r4-materializer-matrix.md).
+This is bounded author evidence, not whole-window/R4 acceptance.
+
 ## Reviewed G55 checkpoint deltas
 
 - resolve.c/ walker.c callback diagnostics and permissions → resolve.ts;

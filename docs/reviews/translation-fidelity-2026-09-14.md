@@ -17,16 +17,26 @@ original applicability; none is a fresh execution.
   acceptance is established by [reviewer50](record:///status.md?card=card-d-e&v=50),
   [Y4](record:///status.md?card=card-y&v=4) and
   [root review34](record:///review.md?card=project&v=34) at G65 c7947b1c.
-  Y4's installed storage tar qualifies that exact runtime, not pending R4
-  integration or all R3. Original reds and failed-input/guard chronology remain.
+  Y4's installed storage tar qualifies that G65 runtime, not G67 or all R3.
+  Original reds and failed-input/guard chronology remain.
 
-- The finite R4 parser-limit persistence/schema/reprepare correction is
-  independently accepted by [H review11](record:///review.md?card=card-h&v=11)
-  at candidate65c8771, not yet integrated into actual G65 lineage.
-  [Finite matrix](../research/h-b-r4-finite-matrix.md) retains the original
-  two-failure witness, source/caller ownership and independent92-test evidence.
-  Changed runtime needs its own qualified artifact; broader materializer
-  interruption/cap/reuse, native binding-limit and R1–R7 obligations remain open.
+- The finite R4 parser-limit persistence/schema/reprepare correction accepted
+  at H65c8771/[review11](record:///review.md?card=card-h&v=11) is integrated in
+  G67 9c417a05 and qualified by [Y6](record:///status.md?card=card-y&v=6) and
+  [root review35](record:///review.md?card=project&v=35), not awaiting integration.
+  [Finite matrix](../research/h-b-r4-finite-matrix.md) preserves original failures.
+  Y6's exact successor artifact does not qualify every R3/R4 family or final1.0.
+
+- [H review12](record:///review.md?card=card-h&v=12) accepts named materializer
+  representatives: sorter, DISTINCT, GROUP input sorter, physical retained CTE,
+  populated Window frame and selected-IN movement. Actual owner midwork abort,
+  saved reset/finalize errors, balanced logical release and replay/reuse are
+  distinct from preabort/zero-cap admission. See the [outcome matrix](../RELEASE-1.0.md#finite-r4-materializer-outcomes)
+  and [source/receipt evidence](../research/h-b-r4-materializer-matrix.md).
+  Sevenpath overlay163eaaed is not a complete product tree or new runtime.
+  Wider frames/functions/encodings, compound/recursive routes, cross-compositions,
+  late-cap attribution and native resource/allocation parity remain unqualified;
+  native binding-limit and R1–R7 obligations remain open.
 
 - Selected-IN scalar/vector, correlated rebuild and bounded direct RHS-index
   reuse exist in G55's shared producer/loop and `compileSelectedInRhs` consumers.

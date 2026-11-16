@@ -81,6 +81,12 @@ state transitions before reporting the primary error, or first cleanup diagnosti
 when there is no primary error. Cancellation,
 deadline, work, row, result and private limits apply across physical, coroutine
 and materialized producers; they do not establish native allocation/work parity.
+The [finite materializer matrix](research/h-b-r4-materializer-matrix.md) separates
+actual frame-buffer insertion cancellation from preabort/zero-cap admission
+controls and records remaining family closure. Its finite family witnesses test the
+existing owner paths (sorter, DISTINCT, GROUP, retained CTE and window), not
+replacement runtime algorithms; selected-IN also checks balanced release on
+saved-error reset and finalize.
 
 Public bind creates owned Mem without MemLimits: there is **no configured binding
 byte ceiling**. `maxResultBytes` is result-only. Synchronous encoding/copying
