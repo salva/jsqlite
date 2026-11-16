@@ -6770,6 +6770,15 @@ function compileDerivedProducer(select:SelectNode,schema:SchemaGraph,database:Bt
   else{const halt=ops.length;if(!owner)ops.push({code:'Halt'});if(limit){(ops[limit.ifZero] as {p2:number}).p2=halt;for(const op of ops.slice(base))if(op.code==='DecrJumpZero'&&op.p1===limit.count&&op.p2===0)(op as {p2:number}).p2=halt;}}
   builder.registers=Math.max(builder.registers,registers);const columns=indices.map((index,result)=>Object.freeze({...inner.columns[index]!,name:parentPlan.result[result]!.name}));return Object.freeze({ops:owner?ops:builder.finish(),registers,encoding:database.encoding,columns:Object.freeze(columns),parameters:Object.freeze(parameters.names.map(name=>Object.freeze({name}))),database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits});
  }
+ // Ordinary retained table rows consume parent WHERE/EList/ORDER through the
+ // positioned SELECT owner, without changing child coroutine/materialization.
+ if(derived&&derived.index===0&&select.from.items.length===1&&
+    !select.hasCompound&&!select.hasDistinct&&!select.hasGroupBy&&!select.hasHaving&&
+    !selectHasAggregate(select)&&!selectHasWindow(select)&&!owner?.scalarRetained&&
+    derived.select.hasLimit&&derived.select.from.items.length===1&&!derived.select.from.derived&&!derived.select.from.cteDerived?.length&&
+    !derived.select.hasCompound&&!derived.select.hasValues&&!derived.select.hasDistinct&&
+    !derived.select.hasGroupBy&&!derived.select.hasHaving&&!selectHasAggregate(derived.select)&&!selectHasWindow(derived.select))
+   return compileResolvedTableProducer(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,owner?{...owner,...(owner.linkedPlan?{plan:owner.linkedPlan}:{}),...(owner.emitRow?{projectedRow:owner.emitRow}:{})}:undefined);
  if(derived&&derived.index===0&&select.from.items.length===1&&!select.where&&!select.hasDistinct&&!select.hasGroupBy&&!select.hasHaving&&select.orderBy.length<=1){
   // The embedded table compiler currently admits scan directions and residual
   // predicates whose standalone lowering is not yet source-faithful. Do not
@@ -7980,7 +7989,13 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
   const cteSources=compileCteDerivedSources(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,shared);if(cteSources){if("ops" in cteSources)return cteSources;return Object.freeze({ops:shared!.builder.ops,registers:shared!.builder.registers,encoding:database.encoding,columns:cteSources.columns,parameters:Object.freeze(shared!.parameters.names.map(name=>Object.freeze({name}))),database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits});}
   const repeatedView=compileRepeatedImmutableView(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,shared);if(repeatedView){if("ops" in repeatedView)return repeatedView;return Object.freeze({ops:shared!.builder.ops,registers:shared!.builder.registers,encoding:database.encoding,columns:repeatedView.columns,parameters:Object.freeze(shared!.parameters.names.map(name=>Object.freeze({name}))),database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits});}
   const compoundDerived=compileSingleCompoundDerived(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,shared);if(compoundDerived){if("ops" in compoundDerived)return compoundDerived;return Object.freeze({ops:shared!.builder.ops,registers:shared!.builder.registers,encoding:database.encoding,columns:compoundDerived.columns,parameters:Object.freeze(shared!.parameters.names.map(name=>Object.freeze({name}))),database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits});}
-  // Keep the accepted derived-table ORDER BY boundary ahead of flattening.
+  // A retained LIMIT child must keep its source identity while the parent
+  // WHERE/EList/ORDER is lowered by the positioned consumer.
+  if(derived?.select.hasLimit){
+    const retained=compileDerivedProducer(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,shared);
+    if(retained)return retained;
+  }
+  // Keep specialized derived-table ORDER boundaries ahead of flattening.
   // flattenSubquery would otherwise erase the derived owner before
   // compileDerivedProducer can reject this physical-table producer shape.
   // VALUES producers have no FROM item and retain their admitted outer sorter.

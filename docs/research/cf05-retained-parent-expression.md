@@ -65,7 +65,16 @@ correlated wrapper maxWorkUnits, fixed at cursor producer; proc-0e433b64511c typ
 error for missing owner linkedPlan declaration fixed by expressing actual owner
 contract (no cast). Initial diagnostic suites were not passing conformance runs.
 
-Parent ORDER refusal remains unchanged, not newly implemented. Specialized
+The D304 independent assessment subsequently established parent ORDER and WHERE
+as remaining causal consumers, not unrelated features. The D305 continuation
+routes ordinary single-table retained LIMIT parents to the same resolved producer
+before legacy pre-flattening rejection. Parent predicates/EList/multi-term ORDER
+then use compileInnerTableSelect's existing WHERE loop, emitPositionedSelectRow
+and sorter drain; the child keeps its InitCoroutine/Yield/EndCoroutine or callable
+materialization owner. No WHERE planner or VM execution primitive changes.
+Original D0/D1 remain in the regression alongside ORDER direct/arithmetic/nested
+scalar, WHERE, descending multi-term parent order with LIMIT/OFFSET, empty input,
+and ordered/filtered child controls. Specialized
 retained/compound/group/window paths, expression-owned WITH and correlated-IN
 NULL-RHS remain separate R63-1 obligations. No stored views/refused input inspected,
 no WHERE-owner migration or whole compiler/runtime/release closure.

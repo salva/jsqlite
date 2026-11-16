@@ -319,7 +319,9 @@ indices. Scalar retained consumers use `compileWideSubquery`'s linked plan,
 FIRST/LIMIT and outer binding; child physical loops allocate from the enclosing
 cursor frontier. `test/select/retained-parent-expression.test.mjs` preserves
 original CF05 D0/D1 and correlated enclosing physical/OFFSET controls across
-three encodings. Parent ORDER remains outside this bounded admission.
+three encodings. Ordinary single-table retained LIMIT parent WHERE/EList/ORDER
+also routes here before flattening; its positioned consumer owns predicate,
+projection and sorter/LIMIT drain rather than output-index reconstruction.
 
 ## Derived sources, CTE and windows
 

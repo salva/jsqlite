@@ -9,6 +9,15 @@ import {open} from '../../src/index.ts';
 // Original CF05 D0/D1 fixture, not a replacement database. The enclosing
 // physical correlated control catches child cursor zero clobbering its caller.
 const queries = [
+ 'SELECT (SELECT (SELECT t.a)) FROM (SELECT a FROM t1 LIMIT 2) t ORDER BY 1',
+ 'SELECT a FROM (SELECT a FROM t1 LIMIT 2) t ORDER BY 1',
+ 'SELECT t.a+1 FROM (SELECT a FROM t1 LIMIT 2) t ORDER BY 1',
+ 'SELECT (SELECT (SELECT t.a)) FROM (SELECT a FROM t1 LIMIT 2) t WHERE t.a>1',
+ 'SELECT t.a, t.a+1 FROM (SELECT a FROM t1 LIMIT 3) t WHERE t.a>1 ORDER BY 2 DESC, 1 LIMIT 1 OFFSET 1',
+ 'SELECT (SELECT t.a) FROM (SELECT a FROM t1 LIMIT 0) t ORDER BY 1 DESC',
+ 'SELECT t.a FROM (SELECT a FROM t1 WHERE a>1 ORDER BY a DESC LIMIT 2) t WHERE t.a<7 ORDER BY 1',
+ 'SELECT (SELECT t.a+outer_t.a FROM (SELECT a FROM t1 LIMIT 2) t LIMIT 1 OFFSET 1) FROM t1 outer_t',
+ 'SELECT (SELECT t.a FROM (SELECT a FROM t1 LIMIT 0) t) FROM t1 outer_t',
  'SELECT (SELECT (SELECT t.a)) FROM t1 t',
  'SELECT (SELECT (SELECT t.a)) FROM (SELECT a FROM t1 LIMIT 2) t',
  'SELECT a FROM (SELECT a FROM t1 LIMIT 2) t',

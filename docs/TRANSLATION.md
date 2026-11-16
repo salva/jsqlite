@@ -349,8 +349,12 @@ not an expression representation. Scalar retained FROM consumers preserve the
 linked plan/outer binding through FIRST/LIMIT, offset and coroutine production.
 Child physical loops use the shared cursor frontier, never an independent cursor
 zero that could rewind a suspended enclosing reader (select.c tags0482/0488;
-expr.c sqlite3CodeSubselect). Parent ORDER and other existing specialized
-admission boundaries are unchanged. CF05 controls:
+expr.c sqlite3CodeSubselect). Ordinary single-table retained LIMIT sources now
+compose parent WHERE, complete EList and multi-term ORDER through the existing
+positioned SELECT consumer before legacy flattening/admission. Child first/next,
+parent filtering, sorter drain and LIMIT/OFFSET remain separate owning phases;
+no WHERE planner or VM opcode implementation is replaced. Other specialized
+admission boundaries remain. CF05 controls:
 `test/select/retained-parent-expression.test.mjs`.
 
 VALUES retains and validates every row even when scalar/EXISTS stops early;
