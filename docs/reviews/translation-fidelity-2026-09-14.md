@@ -33,7 +33,10 @@ original applicability; none is a fresh execution.
   saved reset/finalize errors, balanced logical release and replay/reuse are
   distinct from preabort/zero-cap admission. See the [outcome matrix](../RELEASE-1.0.md#finite-r4-materializer-outcomes)
   and [source/receipt evidence](../research/h-b-r4-materializer-matrix.md).
-  Sevenpath overlay163eaaed is not a complete product tree or new runtime.
+  Integrated G68 4d6e0a0c/tree01a6daaf is accepted by
+  [root review36](record:///review.md?card=project&v=36); original sevenpath
+  overlay163eaaed was not a complete product tree. Runtime is unchanged from
+  G67, retaining exact Y6 applicability, not a new browser/materializer run.
   Wider frames/functions/encodings, compound/recursive routes, cross-compositions,
   late-cap attribution and native resource/allocation parity remain unqualified;
   native binding-limit and R1–R7 obligations remain open.
@@ -67,8 +70,13 @@ original applicability; none is a fresh execution.
   ownership gap, not an approved exception or platform necessity. See the guide's
   surviving finite materialization section and card-t status96. Pinned merge uses
   same-VM coroutine registers/PC, already available in TS.
-- SQLF-0001 has exact-fixture acceptance; SQLF-0002/0003/0010 and roadmap/release
-  obligations are not closed by this documentation reconciliation.
+- SQLF-0001 has exact-fixture acceptance; [T review62](record:///review.md?card=card-t&v=62)
+  accepts SQLF-0004's original three encoding members as already fixed on G68 by
+  exact-DISTINCT production, preserving historical native153/TS1. The
+  [regression/evidence](../research/sqlf0004-all.md) supports only that ID;
+  all361 rows remain, mandatory OPEN357→356. SQLF-0002/0003/0010 stay OPEN;
+  SQLF-0003 partial and89/117 evidence-only do not imply group closure.
+  Roadmap/release obligations remain.
 - Author-green VALUES, substitution and Window/CF03/CF04 evidence alone is not
   combined independent acceptance. Historical reds, timeouts, unrun inputs,
   package/browser gaps, refusal/resource facts and pending release gates survive.

@@ -48,6 +48,9 @@ for key, v in sorted(issues.items(), key=lambda kv: kv[1]['id']):
     # Bounded independent dispositions, not automatic root-cause classification.
     if v['id'] == 'SQLF-0001':
         disposition = 'INDEPENDENT-ACCEPTED-T57-exact-three-occurrences'
+    elif v['id'] == 'SQLF-0004':
+        disposition = 'INDEPENDENT-ACCEPTED-T62-G68-already-fixed-exact-three-occurrences'
+        evidence += ';docs/research/sqlf0004-all.md;record:///review.md?card=card-t&v=62'
     elif v['id'] == 'SQLF-0003':
         disposition = 'OPEN-partial-window-distinct-O18-independent'
         evidence += ';docs/research/sqlf0003-window-distinct.md;remaining-group-not-closed-157-unrun'

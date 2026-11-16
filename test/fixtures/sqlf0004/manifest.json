@@ -1,0 +1,17 @@
+[
+  {
+    "path": "UTF-8.db",
+    "sha256": "dfe8876700349d6d8a69ae3d751b41a77063295342880b8d49d126643d984e2f",
+    "member": "seed1001/query3/UTF-8"
+  },
+  {
+    "path": "UTF-16le.db",
+    "sha256": "eeaa89bc4b6a44526214072690164cdfcdaa4ec311e33d23c79d58b9e5b58b56",
+    "member": "seed1001/query3/UTF-16le"
+  },
+  {
+    "path": "UTF-16be.db",
+    "sha256": "64b91d2bd96b3262598e2cb7b97b45b176549825cd88628cc755b568ecc8ec07",
+    "member": "seed1001/query3/UTF-16be"
+  }
+]

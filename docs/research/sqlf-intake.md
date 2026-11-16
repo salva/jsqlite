@@ -7,7 +7,11 @@ See [hex](signed-hex.md), [index](index-null-repair.md) and
 [vector disposition](row-between-repair.md#bounded-root-disposition-g35).
 All361 entries remain. U6's MANUAL-VECTOR reconciliation changes OPEN359→358;
 T Review57 separately accepts exact SQLF-0001's three original occurrences,
-leaving **357 mandatory OPEN**. SQLF-0002/0003/0010 remain OPEN. O18 corrects
+leaving357 mandatory OPEN at that stage. [T review62](record:///review.md?card=card-t&v=62)
+accepts exact SQLF-0004's three original encoding members as already fixed on G68
+([source/regression/evidence](sqlf0004-all.md)), so the sole current row transition
+is **357→356 mandatory OPEN**, all361 entries retained. No other ID is closed.
+SQLF-0002/0003/0010 remain OPEN. O18 corrects
 only original query0's three DISTINCT occurrences, not the SQLF-0003 group.
 Combined release qualification remains open.
 
@@ -61,11 +65,23 @@ crash. Historical host paths map by packet-relative corpus/report/snapshot path.
 plus INITIAL-001 and named manual hex/vector witnesses. The three manual rows
 have bounded accepted dispositions above. [T Review57](record:///review.md?card=card-t&v=57)
 accepts exact SQLF-0001's three original occurrences and nearby grouped diagnostics
-([source/replay](sqlf-0001-grouped.md));357 automatic rows remain OPEN.
+([source/replay](sqlf-0001-grouped.md)). [T review62](record:///review.md?card=card-t&v=62)
+accepts SQLF-0004 seed1001/query3's original UTF-8/UTF-16le/UTF-16be members on
+G68 4d6e0a0c/tree01a6daaf (manifest6cde81e0): historical native153/TS1 empty BLOB
+rows were a real363eaa5e failure. Existing899af5b4 exact-DISTINCT production,
+not this evidence-only overlay, restores ALL duplicates.27 current comparisons
+(9 forms×3 original encodings), full five metadata fields and both-engine resets,
+plus independent combined63/63, support only this ID. See [exact fixtures, qualified
+oracle and source callers](sqlf0004-all.md);356 automatic rows remain OPEN.
+The eight-path T overlay is not genuine ancestry or a product tree; root/G still
+integrates once with these ledger edits. No new runtime/typecheck/browser credit.
 [O18](record:///status.md?card=card-o&v=18) accepts the bounded Window result repair
 ([source/evidence](sqlf0003-window-distinct.md)), while SQLF-0003 stays OPEN-partial:
 206 registered;49 tested on G35=25 provisional matches+24 nonmatches;157 unrun.
 Only query0's three encoding occurrences are corrected, not the other203.
+Later E46 union89/117 at98d2d214 is evidence-only (root status85); it does not
+close group206 or turn earlier G35 unrun/nonmatches into current passes. Counts
+are revision-bound/nonadditive; the original partial TSV row is unchanged.
 Routes alone are not confirmed, dismissed, duplicate or repaired causes.
 The compact row keeps register key, full representative SQL hash and relative
 report/query/encoding pointer; the original register retains all SQL, encodings,

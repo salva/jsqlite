@@ -89,6 +89,9 @@ encoding, collation, direction and NULL order are consumer-owned.
 
 ## SELECT resolution and construction
 
+Exact ALL versus DISTINCT semantic production and its physical-source/output
+callers have [SQLF-0004 original-three regression mapping](research/sqlf0004-all.md).
+
 | C semantic owner | TS producer → consumer | Tests / evidence |
 | --- | --- | --- |
 | parse.y productions, resolve.c NameContext/lookupName/resolveSelectStep, select.c sqlite3Select | generated parse.ts carriers → linked resolve.ts descriptors → shared vdbe.ts entry/builder/destination; scope and expression identity survive caller binding | [SELECT seam matrix](research/card-t-a-select-seams.md), [reconciliation](research/card-u-reconciliation/README.md) |
