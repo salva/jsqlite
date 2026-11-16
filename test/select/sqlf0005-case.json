@@ -1,0 +1,11 @@
+{
+  "issue": "SQLF-0005",
+  "fingerprint": "e1fd204ca4cbc6a09d0221f41778d613b9fdae70faef1a90947f2892be956e88",
+  "campaign": "campaign-1001-1794414489020597924",
+  "query": 4,
+  "sql": "SELECT ALL (- (t0.c1)), COUNT(CASE WHEN t0.c0 THEN t0.c2 END) OVER (), (((CASE t0.c2  WHEN t0.c0 THEN t0.c2 ELSE t0.c1 END, CASE t0.c1  WHEN t0.c2 THEN t0.c1 END, CASE WHEN t0.c2 THEN t0.c2 END))<((0.9745671602667577, (((t0.c1))>((t0.c0))), ((((1.182948792E9)AND(t0.c2)))AND(t0.c2))))) FROM t0",
+  "witness_sha256": "bfb4699138c44cffd08245209d7e32647f815b41a62d5b6dd2a92a5bf59b476b",
+  "library_sha256": "ff7977483b0c50a8d3c3af2b4969c804343aa79d1c7a418c243886e04e72736c",
+  "version": "3.53.4",
+  "sourceId": "2026-07-24 19:02:57 bf7c7f30031888f4e796e429ab3978879485813aaca6f641c7b33e4e09459bcc"
+}

@@ -47,20 +47,21 @@ Primary finding inputs (revision-bound, not current failure assertions):
 
 ## Exact baseline and candidate enrollment
 
-Current committed bounded base: G68 `4d6e0a0c90b0e4d86487869e11087bd6e5c11d5b`,
-tree `01a6daaffc0208d9d9c2e75f9e6efc698fbcd15c`, actual parent G67.
-[Root review36](record:///review.md?card=project&v=36) accepts this bounded
-materializer evidence successor. Runtime closure is unchanged from G67; Y6
-retains its exact bounded applicability, not a new browser run or final1.0.
-The T62 SQLF-0004 regression/evidence overlay below awaits genuine integration;
-this documentation proposal asserts no combined successor identity.
+Current reviewed bounded base: G69 `51cad9a241ccee05e5925e14af2d478268d9f6ca`,
+tree `969721c210528ad3617f9f4a0f8238b3faa227c5`, actual parent G68.
+[Root review37](record:///review.md?card=project&v=37) accepts its finite0004
+increment. O21/c58 independently accept the0005 evidence overlay and only-ID
+promotion below. The actual integrated successor identity/manifest is in
+[[card:card-g]] status and its integration packet, not the author's original
+pending-review tree. No final freeze or new runtime/package/browser run.
+
 G43/root review25 and separate B04d099c7/B review4 were earlier adjudication
 inputs, preserved in [batch evidence](research/g43-contract-ledger.md).
 G26/G23 rows remain historical enrollment provenance, not the current base.
 
 | Identity / evidence | Current value and applicability |
 |---|---|
-| Current committed base | G68 4d6e0a0c/tree01a6daaf above,5676 members; [G68](record:///status.md?card=card-g&v=68), `work:///cards/card-g/g68-materializer-integration/candidate/`. Manifest SHA256 `6cde81e03ffe96ccb252731de5c6c3388470db703a68f40edd60fe742cb592b9`. Exact nine-path H/U union on actual G67 lineage, not root dirty bytes. |
+| Historical G68 materializer base | G68 4d6e0a0c/tree01a6daaf above,5676 members; [G68](record:///status.md?card=card-g&v=68), `work:///cards/card-g/g68-materializer-integration/candidate/`. Manifest SHA256 `6cde81e03ffe96ccb252731de5c6c3388470db703a68f40edd60fe742cb592b9`. Exact nine-path H/U union on actual G67 lineage, not root dirty bytes. |
 | Historical G67 schemafix base | G67 9c417a05/treedc9fd723,5672 members; [G67](record:///status.md?card=card-g&v=67), `work:///cards/card-g/g67-r4-integration/candidate/`. Manifest SHA256 `d874b0c500a5b60a1f658762177365efd126b2522d9ea3cd25b4152941989b4a`. Integrated H schemafix and U docs. |
 | Historical G65 source manifest | G65 c7947b1c/tree691a4b35;5664 members. [G65 receipt](record:///status.md?card=card-g&v=65). Identity, complete manifest and delta: `work:///cards/card-g/g65-r3-integration/identity.json`, `work:///cards/card-g/g65-r3-integration/committed-manifest.json`, `work:///cards/card-g/g65-r3-integration/batch.patch`. Independent reviewer50 manifest SHA256 `1e0f0f0a4a9ce3400d171a410989d12780674e9641c6b50824eb4a63428c611a`. Export: `work:///cards/card-g/g65-r3-integration/input/`. These are committed inputs, not dirty-root bytes. |
 | Accepted finite R3 storage evidence | [Reviewer50](record:///status.md?card=card-d-e&v=50), [Y4](record:///status.md?card=card-y&v=4), [root review34](record:///review.md?card=project&v=34) settle R3-DE-1 at G65: active-path table movement,24 page-size/encoding fixtures and384 typed reset executions, selected callers and installed real-HTTP Chromium controls. Not all R3, metadata, transport or release acceptance. |
@@ -68,8 +69,9 @@ G26/G23 rows remain historical enrollment provenance, not the current base.
 | Integrated finite R4 schema correction | Original H `65c8771291a7ec07aff6a837d1a35c37ba0910fc`, tree `03f3c7f8bd5f81d329dedef16697c8bceb441815`; [H status12](record:///status.md?card=card-h&v=12)/[review11](record:///review.md?card=card-h&v=11). Original archive-import parent was not genuine G65 ancestry; G67 integrates its reviewed12-path union on actual lineage. Immutable parser limits cover persisted schema/cache priming and saved-SQL reprepare. [Finite evidence and original failures](research/h-b-r4-finite-matrix.md); independent92/92, original witness5/5 and frontier20/20 are overlapping finite evidence, not a compatibility total. |
 | Qualified G67 successor artifact | Y6 tar SHA256 `5e27e500fd0661abc561f38a26882f2c4bcb4fa64cca04b88b7570a932a22eea`;124 emitted/tar/installed files,62 served modules. [Y6](record:///status.md?card=card-y&v=6)/[root review35](record:///review.md?card=project&v=35); `work:///cards/card-y/g67-successor/result.json`. Real HTTP Chromium148 qualification includes schema/admission/binding controls and storage24/384. Not final1.0, all transport/materializers or changed-runtime workload closure. Y4 tar6111189a remains G65-only. |
 | Integrated evidence-only materializer overlay | Original H `163eaaed6301bb222c93003f781c77bf218fedd0`, tree `6571cb2c8afe85848746ffef9830225efe029a03`; [review12](record:///review.md?card=card-h&v=12). Sevenpath carrier was not a full product tree or genuine ancestry. G68 integrates those postimages plus two U documents; [root review36](record:///review.md?card=project&v=36) accepts finite43/43 and eight regenerated receipts, unchanged runtime/Y6 tar closure. Not materializer browser or full R4 qualification. |
-| Pending SQLF-0004 regression/evidence overlay | [T review62](record:///review.md?card=card-t&v=62) accepts eight paths on authenticated G68: test/helper, manifest/three originals, research and source-map link. Carrier2338374 is NOT a product tree/G68 descendant. Existing exact-DISTINCT correction899af5b4 fixes original ALL multiplicity; no new runtime.27 comparisons across three original encodings and combined63/63 support this ID only. Parent applies once with this ledger overlay; no integrated successor asserted. |
-| Remaining release boundary | All356 OPEN SQLF IDs, remaining R1–R7, materializer interruption/cap/reuse and native binding-limit/replacement-error gaps survive. X exactA18 and Y exactR3 are scoped qualifications only; broad dependencies, refusal safeguards and owner-controlled publication are unchanged. No count-derived compatibility credit. |
+| Integrated G69 SQLF-0004 regression/evidence | [T review62](record:///review.md?card=card-t&v=62) accepts eight paths on authenticated G68: test/helper, manifest/three originals, research and source-map link. Carrier2338374 is NOT a product tree/G68 descendant. Existing exact-DISTINCT correction899af5b4 fixes original ALL multiplicity; no new runtime.27 comparisons across three original encodings and combined63/63 support this ID only. G69 integrated it; root review37 accepts this finite increment. |
+| Integrated SQLF-0005 evidence and disposition | [Original query4](research/sqlf0005-window-vector.md), three original encodings, already fixed on G69. [O21](record:///status.md?card=card-o&v=21)/[c58](record:///status.md?card=card-o-b-c&v=58) independently accept original carrier3dd2af6a (tree e4d9115149137cd29d6d355cbaaf6dfe2bed1f7e); its pending-review bytes are provenance, not this promoted successor identity. Only0005 changes:361 rows retained, OPEN356→355. No A7 causal claim or runtime repair. |
+| Remaining release boundary | All355 OPEN SQLF IDs, remaining R1–R7, materializer interruption/cap/reuse and native binding-limit/replacement-error gaps survive. X exactA18 and Y exactR3 are scoped qualifications only; broad dependencies, refusal safeguards and owner-controlled publication are unchanged. No count-derived compatibility credit. |
 | Historical integrated intake base | G26 `c2ac11587741ea12afb234f4f3bb14e65b45e3ca`, tree `a339e825fc31aa2762a023dd80fe2476c8dc0ae0`; [G26](record:///status.md?card=card-g&v=26). 5516-member manifest SHA256 `5303e51af1e60bbbd7a446490e478bdc787c4e7ea1aa1916f352053ffde67062`. Authenticated intake base, not final qualification. The current integration additionally adopts O15/c45-approved W301 coverage and U5 SQLF documentation; exact combined identity is in [[card:card-g]] status. |
 | Historical accepted baseline | G23 `38aa53d7ea8aabdd22b1e5550ac3e3ca1a5867bb`, tree `2fbb3e2f11564e60126f3a714324ba451319483a`; [G23](record:///status.md?card=card-g&v=23), root [status51](record:///status.md?card=project&v=51). Not 1.0 acceptance. |
 | Historical G23 source manifest | 5508 members, SHA256 `41241208c4ce31b43c54856827ab769dfd782edf5a1d0109fbd059863a3e05db`; `work:///cards/card-g/t69-integration/source-manifest.json`. |
@@ -112,7 +114,7 @@ Still actionable: wider Window frames/functions/encodings, compound/recursive an
 other unqualified routes, materializer cross-compositions, remaining transport,
 changed-runtime mandatory workloads and frozen support/outcome/source/tool/oracle/
 fixture closure, final1.0 artifact/channel/root readiness. Native binding input-limit
-and replacement-error parity remain limitations. Independently, all356 OPEN SQLF
+and replacement-error parity remain limitations. Independently, all355 OPEN SQLF
 IDs/applicable submitted corrections (R-1) and finite R1–R7 qualification (R-2)
 remain release blockers; named passes do not close either. Preserve dependencies
 and genuine stored-view refusal8ba723d9, with no workaround or new audit quota.

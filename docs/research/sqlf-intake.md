@@ -15,6 +15,13 @@ SQLF-0002/0003/0010 remain OPEN. O18 corrects
 only original query0's three DISTINCT occurrences, not the SQLF-0003 group.
 Combined release qualification remains open.
 
+SQLF-0005's [exact original query4 regression](sqlf0005-window-vector.md) reuses
+all three original physical encodings. [c58](record:///status.md?card=card-o-b-c&v=58)
+and [O21](record:///status.md?card=card-o&v=21) independently accept the finite
+already-fixed G69 evidence packet. Only0005 is promoted:361 rows retained,
+OPEN356→355. Historical native1/TS0 remains; no runtime repair or A7 causality.
+Other360 rows and SQLF0003 partial scope remain unchanged.
+
 ## Authority and identities
 
 Owner adoption conveyed by root directs mandatory bounded triage/reduction of
@@ -72,7 +79,8 @@ rows were a real363eaa5e failure. Existing899af5b4 exact-DISTINCT production,
 not this evidence-only overlay, restores ALL duplicates.27 current comparisons
 (9 forms×3 original encodings), full five metadata fields and both-engine resets,
 plus independent combined63/63, support only this ID. See [exact fixtures, qualified
-oracle and source callers](sqlf0004-all.md);356 automatic rows remain OPEN.
+oracle and source callers](sqlf0004-all.md); that step left356 OPEN.
+The independently accepted0005 step above now leaves355 OPEN.
 The eight-path T overlay is not genuine ancestry or a product tree; root/G still
 integrates once with these ledger edits. No new runtime/typecheck/browser credit.
 [O18](record:///status.md?card=card-o&v=18) accepts the bounded Window result repair

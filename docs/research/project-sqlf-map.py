@@ -51,6 +51,9 @@ for key, v in sorted(issues.items(), key=lambda kv: kv[1]['id']):
     elif v['id'] == 'SQLF-0004':
         disposition = 'INDEPENDENT-ACCEPTED-T62-G68-already-fixed-exact-three-occurrences'
         evidence += ';docs/research/sqlf0004-all.md;record:///review.md?card=card-t&v=62'
+    elif v['id'] == 'SQLF-0005':
+        disposition = 'INDEPENDENT-ACCEPTED-O21-c58-G69-already-fixed-exact-three-occurrences'
+        evidence += ';docs/research/sqlf0005-window-vector.md;record:///status.md?card=card-o-b-c&v=58;record:///status.md?card=card-o&v=21'
     elif v['id'] == 'SQLF-0003':
         disposition = 'OPEN-partial-window-distinct-O18-independent'
         evidence += ';docs/research/sqlf0003-window-distinct.md;remaining-group-not-closed-157-unrun'

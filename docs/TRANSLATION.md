@@ -419,6 +419,11 @@ remain unsupported, not permanently excluded.
 
 ## Windows and private storage
 
+The [SQLF-0005 exact-case evidence](research/sqlf0005-window-vector.md) maps
+Window terminal projection through shared CASE/vector lowering; its durable
+three-encoding regression is independently accepted in O21/c58, not a new runtime
+contract or general Window compatibility claim.
+
 `window.c:sqlite3WindowRewrite`, `sqlite3WindowCodeStep` and select.c input
 coroutines own the pipeline. Rewrite preserves original outer aggregate depth,
 result/order identity and lifted sourceRow snapshots; grouped input supplies

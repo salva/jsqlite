@@ -9,6 +9,10 @@ original applicability; none is a fresh execution.
 
 ## Current dispositions and open obligations
 
+- [SQLF-0005 original query4](../research/sqlf0005-window-vector.md) is already
+  green on G69; durable three-encoding regression/export is independently accepted by
+  O21/c58. No runtime repair or cause claim;361 rows retained, OPEN356→355.
+
 - R3-DE-1 found TableCursor Last and seek→movement eagerly read unrelated
   subtrees despite valid-file matrix passes. The storage-owner correction replaces
   descriptor materialization with selected ancestry and rejects empty nonroot
