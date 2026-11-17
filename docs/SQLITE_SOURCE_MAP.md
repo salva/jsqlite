@@ -340,6 +340,10 @@ Recursive `generateWithRecursiveQuery` → `compileRecursiveCteSelect` resolves
 single-reference step arms against shared Current schema; `wherecode.c` Case 6 →
 `compileInnerTableSelect.positionedRows` avoids Current Rewind/Next and binds
 sourceLocation registers, then shared SELECT delivery → Queue/history/priority.
+`compileRecursiveConsumer` → `compileResolvedTableProducer`/coroutine source →
+`compileInnerTableSelect` owns ordinary enclosing WHERE/EList/DISTINCT/sort/LIMIT;
+body queue generation no longer owns private enclosing projection assembly.
+[Enclosing source comparison](research/cf04-enclosing-consumer.md).
 `test/select/recursive-current.test.mjs` covers original R0/R1 and affected paths;
 [revision evidence/boundaries](research/cf04-current-step.md).
 Recursive queue/dedup/LIMIT producers feed represented retained physical JOIN/

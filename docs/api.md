@@ -14,8 +14,12 @@ Represented ordinary single-reference recursive steps use linked resolution and
 positioned Current registers through the shared SELECT WHERE/EList/Queue owner.
 Qualified names are resolved, not stripped to final spelling. Recursive
 aggregate/window/multiple-reference restrictions remain in force. This does not
-extend generic recursive FROM or enclosing consumer admission. See
-[finite author evidence](research/cf04-current-step.md).
+extend generic recursive FROM admission. Ordinary enclosing single-source
+consumers use the resolved coroutine/table SELECT owner for WHERE, projection,
+DISTINCT, ORDER and outer LIMIT/OFFSET, independently of body queue limits;
+specialized compound/group/window/multiple-source owners remain separate. See
+[finite step evidence](research/cf04-current-step.md) and
+[enclosing consumer evidence](research/cf04-enclosing-consumer.md).
 
 Represented row-value `BETWEEN`/`NOT BETWEEN` uses ordinary field comparison
 semantics (including NULL, affinity and COLLATE), saves the left once, and

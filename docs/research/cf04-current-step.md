@@ -47,8 +47,10 @@ Run with explicit `SQLF_NATIVE_LIBRARY` and Node24 `--experimental-strip-types
 the admitted TS5.9.3 typegate. Exact commands/results, input authentication and
 packet identities are recorded in [[card:card-t-c]] status (not inferred here).
 
-Remaining: specialized enclosing consumer admission/manual result assembly,
-retained/literal/derived/group/window/compound consumers, expression-owned WITH
+Remaining specialized enclosing compound/group/window/multiple-recursive owners
+remain separate. Ordinary enclosing consumer assembly has subsequently migrated
+to resolved SELECT/coroutine ownership; see [successor evidence](cf04-enclosing-consumer.md).
+Retained/literal/derived/group/window/compound consumers, expression-owned WITH
 and correlated-IN lifecycle remain original T/C/D obligations. No generic
 multi-source recursive admission, universal scheduling/cancellation or runtime
 resource parity is asserted. Independent assessment/adoption is separate.

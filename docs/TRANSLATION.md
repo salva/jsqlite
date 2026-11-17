@@ -488,6 +488,12 @@ feeds the existing SELECT WHERE/EList/destination owner from a positioned regist
 row (pinned wherecode.c Case 6: no Rewind/Next on Current). Body ORDER/LIMIT remain
 queue-owned; the removed private spelling binder is not a second evaluator.
 See [finite CF04 evidence and remaining callers](research/cf04-current-step.md).
+The ordinary enclosing single-recursive-source consumer now receives the body
+through the existing coroutine source carrier and resolved table SELECT producer;
+WHERE/EList/DISTINCT/sort/outer LIMIT belong to that consumer, not the Queue loop.
+The displaced joined-literal projection/bindOutput loop is removed. Specialized
+compound/group/window/multiple-recursive consumers retain their separate owners.
+See [enclosing consumer evidence](research/cf04-enclosing-consumer.md).
 A declaration joined
 to physical tables or repeated aliases uses bounded retained insertion-order input
 with independent readers feeding shared WHERE/AggInfo. This is a bounded physical

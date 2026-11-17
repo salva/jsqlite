@@ -2739,7 +2739,7 @@ function computeLimitRegisters(select:SelectNode,ops:Op[],allocate:()=>number,pa
  return {count,...(offset===undefined?{}:{offset}),combined,capacity,ifZero};
 }
 
-export function compileRecursiveCteSelect(select:SelectNode,encoding:DatabaseEncoding,maxWorkUnits=10_000_000,maxResultBytes=1_000_000_000,privateStateLimits:PrivateStateLimits=DEFAULT_PRIVATE_STATE_LIMITS,maxRows=Number.MAX_SAFE_INTEGER,producerOnly=false, shared?:{builder:SelectProgramBuilder<Op>; destination:SelectDest;parameters?:ParameterBuilder;schema?:SchemaGraph;database?:BtreeDatabase}):Program{
+export function compileRecursiveCteSelect(select:SelectNode,encoding:DatabaseEncoding,maxWorkUnits=10_000_000,maxResultBytes=1_000_000_000,privateStateLimits:PrivateStateLimits=DEFAULT_PRIVATE_STATE_LIMITS,maxRows=Number.MAX_SAFE_INTEGER,producerOnly=false, shared?:{builder:SelectProgramBuilder<Op>; destination:SelectDest;parameters?:ParameterBuilder;schema?:SchemaGraph;database?:BtreeDatabase;recursivePlan?:ReturnType<typeof prepareRecursiveSource>}):Program{
  const owner=select.with?.ctes.find(cte=>cte.select.arms.some(arm=>arm.from.items.some(item=>item.databaseName===null&&sqliteIdentifierEqual(item.tableName,cte.name))));
  if(!owner)throw new JSQLiteError("unsupported","recursive common table expressions are not implemented",{unsupportedClassification:"temporary"});
  const body=owner.select,arms=body.arms,width=arms[0]?.result.length??0;
@@ -2760,18 +2760,17 @@ export function compileRecursiveCteSelect(select:SelectNode,encoding:DatabaseEnc
   if(references.length>1)throw new JSQLiteError("sqlite",`multiple references to recursive table: ${owner.name}`,{code:1});
   if(references.length!==1||recursive.from.items.length!==1||recursive.hasGroupBy||recursive.hasHaving||recursive.hasDistinct)throw new JSQLiteError("unsupported","this recursive common table expression shape is not implemented",{unsupportedClassification:"temporary"});
  }
- const outerRecursiveIndex=select.from.items.findIndex(item=>item.databaseName===null&&sqliteIdentifierEqual(item.tableName,owner.name));
- const joinedDerived=select.from.items.length===2&&outerRecursiveIndex===0&&select.from.derived?.index===1&&!select.from.derived.select.from.items.length&&!select.from.derived.select.where&&!select.from.derived.select.hasCompound&&!select.from.derived.select.hasGroupBy&&!select.from.derived.select.hasHaving&&!select.from.derived.select.hasDistinct&&!select.from.derived.select.limit&&!select.from.derived.select.offset;
- const currentPlan=shared?.schema?prepareRecursiveSource(select,owner,shared.schema):undefined;
- const consumerPlan=!producerOnly?currentPlan?.expanded:undefined;
- if(!producerOnly&&(((select.from.items.length!==1||outerRecursiveIndex!==0)&&!joinedDerived)||select.where||select.hasCompound||select.hasGroupBy||select.hasHaving||select.hasDistinct||select.hasOrderBy))throw new JSQLiteError("unsupported","this recursive common table expression consumer is not implemented",{unsupportedClassification:"temporary"});
+ const currentPlan=shared?.recursivePlan??(shared?.schema?prepareRecursiveSource(select,owner,shared.schema):undefined);
+ if(!producerOnly){
+  if(!shared?.schema||!shared.database)throw new JSQLiteError('unsupported','recursive consumer requires resolved database context',{unsupportedClassification:'temporary'});
+  return compileRecursiveConsumer(select,owner,currentPlan!,shared.database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,shared);
+ }
  const names=owner.columns??arms[0]!.result.map(expressionName);const lookup=(name:string)=>names.findIndex(candidate=>sqliteIdentifierEqual(candidate,sqlName(name.split(".").at(-1)!)));
  const selectProgramBuilder=shared?.builder??new SelectProgramBuilder<Op>();const ops=selectProgramBuilder.ops,parameters:ParameterBuilder=shared?.parameters??{maximum:0,names:[],named:new Map()};// Cursor 0 is reserved by the current recursive VM convention. Keep Queue
  // and Distinct adjacent, as generateWithRecursiveQuery requires.
  if(!shared)selectProgramBuilder.cursor();const queue=selectProgramBuilder.cursor(),history=distinct?selectProgramBuilder.cursor():undefined;
  const allocate=()=>selectProgramBuilder.register();
  // Outer SELECT limits its destination, independently of queue-body LIMIT.
- const consumerLimit=producerOnly?undefined:computeLimitRegisters(select,ops,allocate,parameters);
  const limit=computeLimitRegisters(body,ops,allocate,parameters);
  const seedCollation=(index:number):BuiltinCollation=>{
   const expression=arms[0]!.result[index]!;
@@ -2795,29 +2794,11 @@ export function compileRecursiveCteSelect(select:SelectNode,encoding:DatabaseEnc
    compileTableSelectProducer(setup,shared.schema,shared.database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder:selectProgramBuilder,parameters,destination:queueDestination});
   }else compileScalarSelect(setup,encoding,maxWorkUnits,maxResultBytes,privateStateLimits,shared?.schema,shared?.database,maxRows,{builder:selectProgramBuilder,parameters,destination:queueDestination,emitRow:enqueue});
  }
- let joinedStart:number|undefined,joinedNames:readonly string[]=[];
- if(joinedDerived){const derived=select.from.derived!.select;joinedNames=derived.result.map(expression=>expression.alias??expressionName(expression));joinedStart=selectProgramBuilder.range(derived.result.length);derived.result.forEach((expression,index)=>{const value=compileExpression(expression,ops,allocate,parameters);ops.push({code:"Copy",p1:value.register,p2:joinedStart!+index});});}
  const current=selectProgramBuilder.range(width);const loop=ops.length,breakLabel=selectProgramBuilder.label();selectProgramBuilder.jump(breakLabel,order.length?{code:"PriorityShift",p1:queue,p2:current,count:width,emptyJump:0}:{code:"FifoShift",p1:queue,p2:current,count:width,emptyJump:0},(op,pc)=>({...op,emptyJump:pc}));
  let offsetSkip:number|undefined;if(limit?.offset!==undefined){offsetSkip=ops.length;ops.push({code:"IfPos",p1:limit.offset,p2:0,p3:1});}
- const bindOutput=(expression:ExprNode):Expression=>{
-  if(!expression.reduction)throw new JSQLiteError('internal','recursive consumer lost reduction');
-  if(!consumerPlan)throw new JSQLiteError('internal','recursive consumer requires linked resolution');
-  const binding:ResolvedExpressionBinding={policy:'scalar',location:ref=>{
-   const sourceIndex=consumerPlan.sources.indexOf(ref.source);
-   const start=sourceIndex===outerRecursiveIndex?current:joinedDerived&&sourceIndex===1?joinedStart:undefined;
-   if(start===undefined||ref.columnIndex<0)throw new JSQLiteError('unsupported','recursive consumer rowid is not implemented',{unsupportedClassification:'temporary'});
-   return {kind:'register',register:start+ref.columnIndex,phase:'source-row'};
-  }};
-  return bindResolvedExpression(expressionFromReduction(expression.reduction),resolvedExpressionCarrier(consumerPlan,expression.reduction as Reduction),source=>source.cursorId,true,binding);
- };
- let consumerSkip:number|undefined;if(joinedDerived&&select.from.items[1]!.on?.reduction){const predicate=compileExpressionTree(bindOutput(select.from.items[1]!.on!),ops,allocate,parameters,undefined,'false-or-null');consumerSkip=ops.length;ops.push({code:"IfNot",p1:predicate,p2:0});}
- let consumerOffsetSkip:number|undefined;if(consumerLimit?.offset!==undefined){consumerOffsetSkip=ops.length;ops.push({code:"IfPos",p1:consumerLimit.offset,p2:0,p3:1});}
- const outputWidth=producerOnly?width:select.result.length,output=selectProgramBuilder.range(outputWidth);if(producerOnly){for(let index=0;index<width;index++)ops.push({code:"Copy",p1:current+index,p2:output+index});}else select.result.forEach((expression,index)=>{if(!expression.reduction)throw new JSQLiteError("internal","recursive result lost expression");const value=compileExpressionTree(bindOutput(expression),ops,allocate,parameters);ops.push({code:"Copy",p1:value,p2:output+index});});emitSelectDestination(ops,shared?.destination??{kind:"output"},output,outputWidth);
- let consumerBreak:number|undefined;if(consumerLimit){consumerBreak=ops.length;ops.push({code:"DecrJumpZero",p1:consumerLimit.count,p2:0});}
- // Skipping an outer row still consumes the body row and runs its recursive step.
- if(consumerOffsetSkip!==undefined)(ops[consumerOffsetSkip] as {p2:number}).p2=ops.length;
+ emitSelectDestination(ops,shared?.destination??{kind:'output'},current,width);
  let limitBreak:number|undefined;if(limit){limitBreak=ops.length;ops.push({code:"DecrJumpZero",p1:limit.count,p2:0});}
- const recursiveStart=ops.length;if(offsetSkip!==undefined)(ops[offsetSkip] as {p2:number}).p2=recursiveStart;if(consumerSkip!==undefined)(ops[consumerSkip] as {p2:number}).p2=recursiveStart;
+ const recursiveStart=ops.length;if(offsetSkip!==undefined)(ops[offsetSkip] as {p2:number}).p2=recursiveStart;
  if(!shared?.schema||!shared.database)throw new JSQLiteError('unsupported','recursive step requires resolved database context',{unsupportedClassification:'temporary'});
  const currentSchema=currentPlan!.transient;
  for(const recursive of recursiveArms){
@@ -2831,8 +2812,7 @@ export function compileRecursiveCteSelect(select:SelectNode,encoding:DatabaseEnc
   compileInnerTableSelect(step,expanded,shared.database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder:selectProgramBuilder,ops,parameters,destination:queueDestination,positionedRows:new Map([[source,{first:current}]])});
  }
  ops.push({code:"Goto",p2:loop});selectProgramBuilder.mark(breakLabel);const done=ops.length;if(!shared)ops.push({code:"Halt"});if(limit){(ops[limit.ifZero] as {p2:number}).p2=done;if(limitBreak!==undefined)(ops[limitBreak] as {p2:number}).p2=done;}
- if(consumerLimit){(ops[consumerLimit.ifZero] as {p2:number}).p2=done;if(consumerBreak!==undefined)(ops[consumerBreak] as {p2:number}).p2=done;}
- return Object.freeze({ops:shared?ops:selectProgramBuilder.finish(),registers:selectProgramBuilder.registers,columns:Object.freeze(producerOnly?names.map(name=>Object.freeze({name,declaredType:null,database:null,table:null,origin:null})):select.result.map((expression,index)=>{const descriptor=consumerPlan?.result[index]?.descriptor;return Object.freeze({name:descriptor?.name??expression.alias??names[index]??expressionName(expression),declaredType:descriptor?.declaredType??null,database:descriptor?.database??null,table:descriptor?.table??null,origin:descriptor?.origin??null});})),parameters:Object.freeze(parameters.names.map(name=>Object.freeze({name}))),maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,encoding,...(shared?.database?{database:shared.database}:{})});
+ return Object.freeze({ops:shared?ops:selectProgramBuilder.finish(),registers:selectProgramBuilder.registers,columns:Object.freeze(names.map(name=>Object.freeze({name,declaredType:null,database:null,table:null,origin:null}))),parameters:Object.freeze(parameters.names.map(name=>Object.freeze({name}))),maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,encoding,...(shared?.database?{database:shared.database}:{})});
 }
 
 
@@ -2841,6 +2821,21 @@ export function compileRecursiveCteSelect(select:SelectNode,encoding:DatabaseEnc
  * finalization in the same builder; no completed Program addresses are copied. */
 // Existing recursive-window semantic source description, shared by consumers.
 // This is NameContext column metadata only, never a synthetic OpenRead producer.
+function compileRecursiveConsumer(select:SelectNode,cte:NonNullable<SelectNode['with']>['ctes'][number],plan:ReturnType<typeof prepareRecursiveSource>,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner:{builder:SelectProgramBuilder<Op>;parameters?:ParameterBuilder;destination:SelectDest;schema?:SchemaGraph}):Program {
+ if(select.hasCompound||select.hasGroupBy||select.hasHaving||selectHasAggregate(select)||selectHasWindow(select))throw new JSQLiteError('unsupported','this recursive consumer requires its specialized SELECT owner',{unsupportedClassification:'temporary'});
+ const source=plan.expanded.sources.find(source=>sqliteIdentifierEqual(source.table.name,cte.name));
+ if(!source)throw new JSQLiteError('unsupported','recursive consumer source is not implemented',{unsupportedClassification:'temporary'});
+ const builder=owner.builder,ops=builder.ops,parameters=owner.parameters??{maximum:0,names:[],named:new Map<string,number>()};
+ builder.reserveCursorsThrough(Math.max(...plan.expanded.sources.map(source=>source.cursorId)));
+ const register=builder.register(),first=builder.range(source.table.columns.length),skip=ops.length;
+ ops.push({code:'InitCoroutine',p1:register,p2:0,p3:skip+1});const entry=ops.length;
+ compileRecursiveCteSelect(select,database.encoding,maxWorkUnits,maxResultBytes,privateStateLimits,maxRows,true,{builder,parameters,destination:{kind:'coroutine',register,first},schema:owner.schema!,database,recursivePlan:plan});
+ ops.push({code:'EndCoroutine',p1:register,p2:0});(ops[skip] as {p2:number}).p2=ops.length;
+ // select.c tag-select-0482: the outer SELECT owns WHERE/EList/sort/LIMIT;
+ // generateWithRecursiveQuery owns only the body queue and its LIMIT.
+ return compileResolvedTableProducer(select,plan.transient,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,parameters,destination:owner.destination,plan:plan.expanded,sourceProducers:new Map([[source,{coroutine:{register,first,entry}}]])});
+}
+
 function prepareRecursiveSource(select:SelectNode,owner:NonNullable<SelectNode['with']>['ctes'][number],schema:SchemaGraph):{transient:SchemaGraph;expanded:ReturnType<typeof expandAndResolveSelect>} {
  const names=owner.columns??owner.select.arms[0]!.result.map(expressionName);
  const anchor=owner.select.arms[0]!;
@@ -6634,7 +6629,7 @@ function compileRetainedFilter(select:SelectNode,schema:SchemaGraph,database:Btr
 /** select.c tags0482/0488: install retained sources in the caller's VDBE.
  * Physical sources keep their resolved cursor identities; retained readers and
  * coroutine locations are mapped by ResolvedSource identity, not EList text. */
-function compileResolvedTableProducer(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner?:{builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest;plan?:ReturnType<typeof expandAndResolveSelect>;expressionBinding?:ResolvedExpressionBinding;scalarPrepared?:boolean;sharedLimit?:LimitRegisters;projectedRow?:(first:number,count:number)=>void}):Program {
+function compileResolvedTableProducer(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner?:{builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest;plan?:ReturnType<typeof expandAndResolveSelect>;expressionBinding?:ResolvedExpressionBinding;scalarPrepared?:boolean;sharedLimit?:LimitRegisters;projectedRow?:(first:number,count:number)=>void;sourceProducers?:ReadonlyMap<ResolvedSource,{coroutine?:{register:number;first:number;entry:number};materialize?:{register:number;entry:number}}> }):Program {
  const sources=select.from.cteDerived?.length?select.from.cteDerived:select.from.derivedSources?.length?select.from.derivedSources:select.from.derived?[select.from.derived]:[];
  const builder=owner?.builder??new SelectProgramBuilder<Op>(),ops=builder.ops,parameters:ParameterBuilder=owner?.parameters??{maximum:0,names:[],named:new Map()},destination:SelectDest=owner?.destination??{kind:'output'};
  const tables=new Map<number,TableNode>();
@@ -6643,7 +6638,7 @@ function compileResolvedTableProducer(select:SelectNode,schema:SchemaGraph,datab
  try{expanded=owner?.plan??expandAndResolveSelect(select,schema,null,builder.cursors,tables);}catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}
  builder.reserveCursorsThrough(Math.max(...expanded.sources.map(source=>source.cursorId)));
  const readers=new Map<ResolvedSource,number>(expanded.sources.map(source=>[source,builder.cursor()]));
- const sourceProducers=new Map<ResolvedSource,{coroutine?:{register:number;first:number;entry:number};materialize?:{register:number;entry:number}}>();
+ const sourceProducers=new Map<ResolvedSource,{coroutine?:{register:number;first:number;entry:number};materialize?:{register:number;entry:number}}>(owner?.sourceProducers);
  retainSelectParameters(select,parameters,sources.map(source=>source.select));
  // sqlite3Select dispatches SF_Aggregate, including GROUP without an EList
  // aggregate, inside the retained destination before the caller's WHERE.
