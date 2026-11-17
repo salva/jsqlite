@@ -163,6 +163,17 @@ for zero keys and preserves the already positioned all-skip prefix before
 WhereEnd restart/exit patching.
 [Direction/end and no-start controls](research/card-s-g/IMPLEMENTATION.md#notnull-linked-range-repair-continuation).
 
+### Ordinary ordered physical scalar Mem
+
+`expr.c` sqlite3CodeSubselect3888–3965 -> `resolvedScalarSubqueryEmitter`
+ordinary ordered physical dispatch -> `compileWideSubquery` Once/NULL/scalar
+LIMIT/OFFSET/childBinding -> `compileInnerTableSelect` KeyInfo and
+`createSelectDelivery` innerLoop/sortTail. `select.c` SRT_Mem1422ff and
+generateSortTail1734ff/1844ff own ordered payload delivery/offset/first row.
+Controls: `aggregate-scalar-mem-owner.test.mjs` ordinary ordered rows and bound
+reset/clear/rebind, with `sqlf0004-native.py` optional same-statement integer
+bindings. [Scope and residuals](research/ordinary-ordered-mem-owner.md).
+
 ### Aggregate lexical scalar Mem
 
 `expr.c3841–3990 sqlite3CodeSubselect`, `select.c1418–1445 SRT_Mem` and

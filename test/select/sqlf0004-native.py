@@ -10,6 +10,8 @@ for name, args, result in [
     ('prepare_v2', [C.c_void_p, C.c_char_p, C.c_int, C.POINTER(C.c_void_p), C.c_void_p], C.c_int),
     ('step', [C.c_void_p], C.c_int), ('reset', [C.c_void_p], C.c_int),
     ('finalize', [C.c_void_p], C.c_int), ('close', [C.c_void_p], C.c_int),
+    ('clear_bindings', [C.c_void_p], C.c_int),
+    ('bind_int64', [C.c_void_p,C.c_int,C.c_longlong], C.c_int),
     ('column_count', [C.c_void_p], C.c_int), ('column_type', [C.c_void_p,C.c_int], C.c_int),
     ('column_bytes', [C.c_void_p,C.c_int], C.c_int),
     ('column_blob', [C.c_void_p,C.c_int], C.c_void_p),
@@ -50,8 +52,15 @@ for case in json.load(sys.stdin):
                             value=['blob',raw.hex()] if t==4 else ['text',raw.decode()]
                         row.append(value)
                     out.append(row)
-            first=rows(); assert lib.sqlite3_reset(stmt)==0
-            output.append({'metadata':metadata,'rows':first,'reset':rows()})
+            executions=[]
+            for values in case.get('bindings',[[]]):
+                assert lib.sqlite3_reset(stmt)==0
+                assert lib.sqlite3_clear_bindings(stmt)==0
+                for i,value in enumerate(values,1):
+                    assert lib.sqlite3_bind_int64(stmt,i,int(value))==0
+                first=rows(); assert lib.sqlite3_reset(stmt)==0
+                executions.append({'metadata':metadata,'rows':first,'reset':rows()})
+            output.append(executions if 'bindings' in case else executions[0])
         finally: assert lib.sqlite3_finalize(stmt)==0
     finally: assert lib.sqlite3_close(db)==0
 json.dump(output,sys.stdout)

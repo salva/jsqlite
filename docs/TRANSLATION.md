@@ -464,6 +464,19 @@ that substitution. Existing admission restrictions (including ORDER) remain;
 this does not certify every EXISTS composition. See
 [finite repair evidence](research/aggregate-exists-owner.md).
 
+## Ordinary ordered physical scalar/Mem composition
+
+Ordinary non-DISTINCT physical ordered scalar children now dispatch from
+`resolvedScalarSubqueryEmitter` to `compileWideSubquery` before residual local
+cursor/Once/NULL/LIMIT assembly. The shared CodeSubselect-shaped owner preserves
+linked correlation, outer saved/positioned bindings and finalized aggregateOutput,
+normalizes scalar LIMIT with retained OFFSET, and passes Mem to the existing
+physical SELECT/createSelectDelivery sorter and first-row tail. No second sorter
+or result cache is introduced. Residual DISTINCT, source-free, derived, compound
+and Exists branches retain their existing preparation; their shared-looking code
+is not dead merely because ordinary ordered callers no longer execute it.
+[Finite source/behavior evidence](research/ordinary-ordered-mem-owner.md).
+
 ## Aggregate lexical scalar/Mem ownership
 
 The lexical aggregate scalar branch delegates to `compileWideSubquery`

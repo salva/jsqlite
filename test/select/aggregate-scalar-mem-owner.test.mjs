@@ -8,6 +8,13 @@ import {fileURLToPath} from 'node:url';
 import {open} from '../../src/index.ts';
 // Independently authored lexical scalar/Mem controls, not historical witnesses.
 const queries=[
+ 'SELECT o.a,(SELECT r.v FROM rhs r WHERE r.v>=o.a ORDER BY r.v DESC LIMIT -1 OFFSET 1) FROM outer_rows o ORDER BY o.a',
+ 'SELECT o.a,(SELECT r.v FROM rhs r WHERE r.v=99 ORDER BY r.v) FROM outer_rows o ORDER BY o.a',
+ 'SELECT o.a,(SELECT r.v FROM rhs r ORDER BY r.v COLLATE nocase DESC NULLS LAST, r.rowid LIMIT 0) FROM outer_rows o ORDER BY o.a',
+ 'SELECT o.a,(SELECT r.v FROM rhs r ORDER BY r.v COLLATE nocase ASC NULLS LAST, r.rowid LIMIT -1 OFFSET 2) FROM outer_rows o ORDER BY o.a',
+ 'SELECT o.a,(SELECT r.v FROM rhs r ORDER BY r.v DESC NULLS FIRST,r.rowid LIMIT 1 OFFSET 9) FROM outer_rows o ORDER BY o.a',
+ 'SELECT o.a,(SELECT r.v FROM rhs r WHERE r.v=o.a ORDER BY r.v,r.rowid) FROM outer_rows o JOIN rhs x ON x.v=o.a ORDER BY o.a',
+ 'SELECT x.a,(SELECT r.v FROM rhs r WHERE r.v>=x.a ORDER BY r.v,r.rowid) FROM (SELECT a FROM outer_rows ORDER BY a LIMIT 9) x ORDER BY x.a',
  'SELECT o.a,(SELECT (SELECT sum(o.a) FROM rhs s) FROM rhs r WHERE r.v=99) FROM outer_rows o GROUP BY o.a ORDER BY o.a',
  'SELECT o.a,(SELECT (SELECT sum(o.a) FROM rhs s LIMIT 0) FROM rhs r) FROM outer_rows o GROUP BY o.a ORDER BY o.a',
  'SELECT o.a,(SELECT (SELECT sum(o.a) FROM rhs s WHERE s.v=2.5) FROM rhs r WHERE r.v=2.5) FROM outer_rows o GROUP BY o.a ORDER BY o.a',
@@ -41,6 +48,13 @@ const queries=[
  'SELECT count(*) FILTER (WHERE (SELECT r.v FROM rhs r WHERE r.v=o.a LIMIT 1)>1) FROM outer_rows o',
 ];
 const dir=mkdtempSync(join(tmpdir(),'lexical-mem-'));
+test('ordinary ordered physical Mem dispatch precedes residual preparation',()=>{
+ const source=readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');
+ const body=source.slice(source.indexOf('function resolvedScalarSubqueryEmitter'),source.indexOf('function jsonColumnDemand'));
+ const route=body.indexOf("if(expression.kind==='scalar-subquery'&&!expression.exists&&expression.select.hasOrderBy");
+ assert.ok(route>=0&&route<body.indexOf('const localCursors='));
+ assert.match(body.slice(route,body.indexOf('\n',route)),/return compileWideSubquery\(expression,expression.resolved/);
+});
 test('aggregate scalar production has no private accumulator scan',()=>{
  const source=readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');
  const body=source.slice(source.indexOf(' const compileAggregateSubquery='),source.indexOf('\n type Entry=',source.indexOf(' const compileAggregateSubquery=')));
@@ -62,6 +76,13 @@ for(const encoding of ['utf8','utf16le','utf16be']){
   for(const sql of ['SELECT o.a,(SELECT sum(o.a)+sum(r.v) FROM rhs r) FROM outer_rows o GROUP BY o.a','SELECT o.a,(SELECT sum(o.a) FROM rhs r LIMIT 1 OFFSET 1) FROM outer_rows o GROUP BY o.a']){
    await run('SELECT 1',async()=>{const old=globalThis.fetch;let db;try{globalThis.fetch=async()=>new Response(bytes);db=await open('https://fixture.invalid/refusal.db');globalThis.fetch=old;assert.throws(()=>db.prepare(sql),/mixed lexical|subquery shape/)}finally{globalThis.fetch=old;db?.closeDeferred()}});
   }
+ });
+ test(`ordinary ordered Mem ${encoding} reset rebind clear`,{timeout:80000},async()=>{
+  const sql='SELECT o.a,(SELECT r.v FROM rhs r WHERE r.v>=o.a ORDER BY r.v DESC,r.rowid LIMIT ?1 OFFSET ?2) FROM outer_rows o ORDER BY o.a';
+  const values=[[1n,0n],[-1n,1n],[0n,0n],[1n,9n]];
+  // Native and public TS reuse one statement with reset/clear/rebind.
+  const expected=JSON.parse(python('sqlf0004-native.py',JSON.stringify([{file,sql,bindings:values.map(pair=>pair.map(String))}])))[0];
+  await run(sql,async s=>{for(const [i,[a,b]] of values.entries()){s.reset();s.clearBindings();s.bind(1,a);s.bind(2,b);const metadata=Array.from({length:s.columnCount},(_,j)=>s.columnMetadata(j));const first=await rows(s);s.reset();assert.deepEqual({metadata,rows:first,reset:await rows(s)},expected[i])}});
  });
  test(`lexical Mem ${encoding} reset rebind clear`,{timeout:80000},async()=>{
   const sql='SELECT o.a,(SELECT sum(o.a) FROM rhs r WHERE r.v=?1 LIMIT ?2) FROM outer_rows o GROUP BY o.a ORDER BY o.a',values=[[2n,1n],[99n,1n],[2n,0n],[2n,-1n]];
