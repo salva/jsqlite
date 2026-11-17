@@ -1,5 +1,40 @@
 # Aggregate lexical scalar/Mem owner
 
+## Aggregate-only retirement on f54d49d9ea6cdf2ffb59fd67e12b16f447753d7d
+
+The old final private binder/Once/scan/AggStep/AggFinal is displaced, not a newly
+reproduced wrong-result bug. Dispatch proof: a plain root aggregate that passes
+its final finite guards has one physical source, no ORDER/OFFSET/DISTINCT/GROUP/
+HAVING/compound/VALUES, and no distinct/filter/aggregate-order. If its linked
+aggregateUses are local (or absent), the earlier local scalar guard delegates to
+resolvedScalarSubqueryEmitter, whose aggregate guard invokes compileWideSubquery
+and compileAggregateSelect. If the root function belongs to the enclosing
+NameContext, enrollNested registers it before stepping and hasLexicalOutput
+selects the shared finalized-output handoff. A plain root function has no other
+aggregate function to make mixed ownership pass its final guards. Functions
+owned by a farther enclosing context are not the immediate owner's private
+accumulator responsibility. Such residual contexts must not be re-aggregated
+locally; the retained finite rejection is honest rather than private evaluation.
+
+Thus remove the displaced private machinery and its sole cursor allocator;
+retain the existing final unsupported classification and earlier admission/error
+ordering. Do not widen or redirect already-correct local/lexical branches.
+Pinned resolve.c1355–1385 assigns function NameContext ownership; expr.c CodeSubselect
+initializes Once/NULL and calls SELECT/SRT_Mem; select.c6667ff/8873–8918 owns
+reset, update, empty/nonempty finalization and publication. No browser-specific
+algorithm substitution is needed. Ordinary emitter specializations remain live.
+
+Eight independently authored SQL controls added to aggregate-scalar-mem-owner
+cover local count, correlated count/sum, empty count-versus-sum, HAVING/group
+ORDER, NOCASE/text/BLOB min/max, LIMIT0/negative and aggregate argument/FILTER
+callers. Native captures precede TS execution for each encoding, with typed
+rows, five metadata fields and reset. Existing lexical, retained, limits, mixed
+ownership guards and reset/rebind/clear controls remain; bound comparisons use
+native equivalent literals, not native binding API parity. All81 focused tests
+passed on the original f54d runtime before retirement. Execution, commit/export
+identities and post-change checks belong to the current card status. This source
+partition is not inferred merely from those matching examples.
+
 ## Ordered successor on a714898062055660d959d47926ab7e062a40ad99
 
 The ordered composite/literal-LIMIT1 callback now enters the same linked shared
@@ -82,8 +117,8 @@ binding API parity. Existing ordered/OFFSET, ordinary empty/local aggregate and
 IN/EXISTS/recursive/expression neighbors retain their owners. Detailed command,
 authentication and export evidence belongs to C status.
 
-Live residuals: final aggregate-only AggStep/AggFinal/Once fallback, ordinary scalar emitter specializations,
-plus broader R63/R1 producer chains. These are not deleted or certified here.
+Historical residual at the no-ORDER increment (aggregate-only fallback retired above): ordinary scalar emitter specializations,
+plus broader R63/R1 producer chains remain live.
 Mixed lexical guard, original OFFSET refusal and outer input versus saved/group
 location distinctions remain. This bounded author evidence is not independent
 acceptance or whole-VM/error/resource equivalence; T owns independent assessment,

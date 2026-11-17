@@ -175,7 +175,12 @@ and `test/select/aggregate-scalar-mem-owner.test.mjs` plus
 `test/select/aggregate-ordered-scalar-owner.test.mjs`. Ordered Mem uses shared
 `select.c pushOntoSorter/generateSortTail` ownership; `parse.y927–934` direct
 sortlist append maps to `parse.ts selectAction` → `sortTermsForWindow`, excluding
-nested SELECT sortlists. Aggregate-only private fallback remains live.
+nested SELECT sortlists. Local aggregate-only children map through
+`resolvedScalarSubqueryEmitter` → `compileWideSubquery` → `compileAggregateSelect`
+to `select.c resetAccumulator/updateAccumulator/finalizeAggFunctions` and Mem;
+the displaced private aggregate scalar scan is removed. Local/outer, count/sum,
+empty-input and enclosing argument/FILTER/HAVING/ORDER controls are in
+`test/select/aggregate-scalar-mem-owner.test.mjs`.
 
 ### Aggregate expression IN
 

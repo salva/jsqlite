@@ -8,6 +8,14 @@ import {fileURLToPath} from 'node:url';
 import {open} from '../../src/index.ts';
 // Independently authored lexical scalar/Mem controls, not historical witnesses.
 const queries=[
+ 'SELECT o.a,(SELECT count(*) FROM rhs r) FROM outer_rows o GROUP BY o.a ORDER BY o.a',
+ 'SELECT o.a,(SELECT count(r.v) FROM rhs r WHERE r.v=o.a),(SELECT sum(r.v) FROM rhs r WHERE r.v=o.a) FROM outer_rows o GROUP BY o.a ORDER BY o.a',
+ 'SELECT count(*),(SELECT count(*) FROM rhs r WHERE r.v=99),(SELECT sum(r.v) FROM rhs r WHERE r.v=99) FROM outer_rows o',
+ 'SELECT o.a,count(*) FROM outer_rows o GROUP BY o.a HAVING (SELECT count(r.v) FROM rhs r)>0 ORDER BY (SELECT sum(r.v) FROM rhs r),o.a',
+ 'SELECT count(*),(SELECT min(r.v COLLATE nocase) FROM rhs r),(SELECT max(r.v) FROM rhs r) FROM outer_rows o',
+ 'SELECT count(*),(SELECT sum(r.v) FROM rhs r LIMIT 0),(SELECT count(*) FROM rhs r LIMIT -1) FROM outer_rows o',
+ 'SELECT sum((SELECT count(*) FROM rhs r)) FROM outer_rows o',
+ 'SELECT count(*) FILTER (WHERE (SELECT sum(r.v) FROM rhs r WHERE r.v=o.a)>0) FROM outer_rows o',
  'SELECT o.a,(SELECT sum(o.a) FROM rhs r) FROM outer_rows o GROUP BY o.a ORDER BY o.a',
  'SELECT o.a,(SELECT sum(o.a)+r.v FROM rhs r WHERE r.v=2) FROM outer_rows o GROUP BY o.a ORDER BY o.a',
  'SELECT o.a,(SELECT sum(o.a) FROM rhs r WHERE r.v=o.a) FROM outer_rows o GROUP BY o.a ORDER BY o.a',
@@ -27,6 +35,13 @@ const queries=[
  'SELECT count(*) FILTER (WHERE (SELECT r.v FROM rhs r WHERE r.v=o.a LIMIT 1)>1) FROM outer_rows o',
 ];
 const dir=mkdtempSync(join(tmpdir(),'lexical-mem-'));
+test('aggregate scalar production has no private accumulator scan',()=>{
+ const source=readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');
+ const body=source.slice(source.indexOf(' const compileAggregateSubquery='),source.indexOf('\n type Entry=',source.indexOf(' const compileAggregateSubquery=')));
+ assert.match(body,/return delegatedScalar\(expression\)/);
+ assert.match(body,/return compileWideSubquery\(expression,nestedPlan/);
+ assert.doesNotMatch(body,/code:'(?:Once|OpenRead|Rewind|AggStep|AggFinal|Next)'/);
+});
 const python=(script,input,args=[])=>{const p=spawnSync('/usr/bin/python3.12',['-B',fileURLToPath(new URL(script,import.meta.url)),process.env.SQLF_NATIVE_LIBRARY,...args],{input,encoding:'utf8',timeout:80000});assert.equal(p.status,0,p.stderr);return p.stdout};
 python('correlated-in-fixture.py',undefined,[dir]);
 for(const encoding of ['utf8','utf16le','utf16be']){

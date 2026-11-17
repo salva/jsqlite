@@ -475,8 +475,10 @@ producer classifier uses linked aggregate-use depth rather than treating an
 outer-owned function as a child aggregate. Mixed local/outer aggregates still
 reject. Existing no-OFFSET/single-physical-source admission is unchanged; the
 ordered branch retains its composite-expression/literal-LIMIT1 guard and delegates
-sorting/top-N/first-row selection to the same SELECT owner. Aggregate-only private
-fallback remains a live migration obligation, not a browser exception. ORDER BY
+sorting/top-N/first-row selection to the same SELECT owner. Local aggregate-only
+children already delegate through the ordinary emitter to shared SELECT/AggInfo;
+the displaced private binder/Once/scan/AggStep/AggFinal fallback is removed.
+Rejected shapes retain the finite guard rather than another accumulator owner. ORDER BY
 construction walks only the direct sortlist spine (parse.y ExprList append), so a
 nested SELECT's ORDER terms never leak into its parent's resolver or sorter.
 [Branch map and controls](research/aggregate-scalar-mem-owner.md).

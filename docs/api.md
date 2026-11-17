@@ -781,7 +781,10 @@ existence: an empty/rejected child or LIMIT0 yields NULL; otherwise the first
 accepted row supplies the scalar value. Outer finalized aggregate values are not
 re-aggregated over child input. The represented lexical branches use the shared
 Mem destination without expanding their existing no-OFFSET/single-source admission;
-ordered lexical composites still require literal LIMIT1. Ordinary ordered scalar
+ordinary local aggregate-only children use shared SELECT/AggInfo reset, step,
+finalization (including empty count versus sum) and Mem publication. Retiring the
+displaced private scan does not expand admission or change scalar lifetime.
+Ordered lexical composites still require literal LIMIT1. Ordinary ordered scalar
 LIMIT0/negative/bound/OFFSET support retains its existing owner and contract.
 [Finite control evidence](research/aggregate-scalar-mem-owner.md).
 

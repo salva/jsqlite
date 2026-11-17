@@ -9296,7 +9296,6 @@ const outputStart=selectProgramBuilder.range(select.result.length);
  // this producer in the parent Program preserves shared work/control budgets.
  // Reserve the still-fixed parent source, sorter, distinct, and modifier ranges
  // before any expression subquery takes a cursor from the enclosing builder.
- const aggregateSubqueryCursor=()=>selectProgramBuilder.cursor();
  const lexicalAggregateRegisters=new Map<Reduction,number>();
  const compileAggregateSubquery=(expression:SubqueryExpression):number=>{
   const delegatedScalar=resolvedScalarSubqueryEmitter(aggregatePlan,selectProgramBuilder,parameters,{database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits},resultLocation);
@@ -9354,24 +9353,10 @@ const outputStart=selectProgramBuilder.range(select.result.length);
    // row existence, scalar initialization/limits and the Mem destination.
    return compileWideSubquery(expression,nestedPlan,selectProgramBuilder,ops,parameters,{database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,...(schema?{schema}:{})},binding,compileAggregateSubquery);
   }
-  if(nested.limit)throw new JSQLiteError('unsupported','this aggregate expression subquery shape is not implemented',{unsupportedClassification:'temporary'});
-
-  if(tree.kind!=='aggregate'||tree.distinct||tree.filter||tree.orderBy.length)throw new JSQLiteError('unsupported','this aggregate expression subquery shape is not implemented',{unsupportedClassification:'temporary'});
-  if(nested.where)throw new JSQLiteError('unsupported','this aggregate expression subquery shape is not implemented',{unsupportedClassification:'temporary'});
-  const cursor=aggregateSubqueryCursor(),result=allocate(),once=nestedPlan.correlated?undefined:allocate();
-  const binding:ResolvedExpressionBinding={policy:'ordinary-aggregate',location:(reference,depth)=>{
-   if(nestedPlan.sources.includes(reference.source))return{kind:'cursor',cursor};
-   return resultLocation.location(reference,depth);
-  }};
-  if(item.reduction.kind!=='reduction')throw new JSQLiteError('internal','aggregate scalar lost expression reduction');
-  const bound=bindResolvedExpression(tree,resolvedExpressionCarrier(nestedPlan,item.reduction),ref=>ref.cursorId,true,binding);
-  if(bound.kind!=='aggregate')throw new JSQLiteError('internal','aggregate scalar lost aggregate expression');
-  const onceAt=once===undefined?-1:ops.length;
-  if(once!==undefined)ops.push({code:'Once',p1:once,p2:0});
-  // sqlite3Select resetAccumulator: each correlated invocation owns fresh state,
-  // including the empty-input AggFinal path. Once retains uncorrelated state.
-  ops.push({code:'Null',p2:result},{code:'OpenRead',p1:sourceTable.rootPage,p2:cursor});
-  const rewind=ops.length;ops.push({code:'Rewind',p1:cursor,p2:0});const loop=ops.length,args=bound.args.map(arg=>compileExpressionTree(arg,ops,allocate,parameters,compileAggregateSubquery));ops.push({code:'AggStep',name:bound.name,args,p2:result,collation:bound.collation},{code:'Next',p1:cursor,p2:loop});(ops[rewind] as {p2:number}).p2=ops.length;ops.push({code:'AggFinal',name:bound.name,p1:result});if(onceAt>=0)(ops[onceAt] as {p2:number}).p2=ops.length;return result;
+  // Local aggregate functions already delegate above to SELECT/AggInfo;
+  // outer-owned functions use the enrolled lexical output handoff. Do not
+  // retain a third private binder/scan/accumulator owner for rejected shapes.
+  throw new JSQLiteError('unsupported','this aggregate expression subquery shape is not implemented',{unsupportedClassification:'temporary'});
  };
  type Entry={name:string;args:Expression[];collation:BuiltinCollation;register:number;distinct:boolean;filter:Expression|null;orderBy:AggregateOrderTerm[];phase?:ResolvedAggregatePhaseCarrier;distinctCursor?:number;orderCursor?:number};const entries:Entry[]=[];
  // Original and alias-substituted expressions share linked phase lowering.
