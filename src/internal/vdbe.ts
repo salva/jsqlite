@@ -4248,7 +4248,7 @@ function compileWideSubquery(expression:SubqueryExpression,plan:ReturnType<typeo
  else if(!selectedDestination&&!isIn)for(let i=0;i<width;i++)ops.push({code:'Null',p2:result+i});
  const dest:SelectDest=selectedDestination??(isIn?{kind:'set',cursor,width,affinities,packedRegister:builder.register()}:isExists?{kind:'exists',register:result}:{kind:'mem',register:result,width});
  const local=new Map(plan?.sources.map(ref=>[ref,builder.cursor()])??[]),cursorFor=(ref:ResolvedSource)=>local.get(ref)??ref.cursorId;
- const childBinding:ResolvedExpressionBinding|undefined=binding?{policy:binding.policy,positionedSources:binding.positionedSources??new Set(),location:ref=>local.has(ref.source)?{kind:'cursor',cursor:cursorFor(ref.source)}:binding.location(ref,0)}:undefined;
+ const childBinding:ResolvedExpressionBinding|undefined=binding?{policy:binding.policy,...(binding.aggregateOutput?{aggregateOutput:binding.aggregateOutput}:{}),positionedSources:binding.positionedSources??new Set(),location:ref=>local.has(ref.source)?{kind:'cursor',cursor:cursorFor(ref.source)}:binding.location(ref,0)}:undefined;
  const owner={builder,ops,parameters,destination:dest,cursorFor,...(childBinding?{expressionBinding:childBinding}:{})};
  // Scalar SELECTs install LIMIT 1, vector IN retains its own child LIMIT.
  const child=selected;
@@ -4274,7 +4274,9 @@ function compileWideSubquery(expression:SubqueryExpression,plan:ReturnType<typeo
   compileScalarSelect(child,environment.database.encoding,environment.maxWorkUnits,environment.maxResultBytes,environment.privateStateLimits,environment.schema,environment.database,environment.maxRows,{builder,parameters,destination:dest,...(preparedLimit?{sharedLimit:preparedLimit,scalarPrepared:true}:{}),...(plan?{linkedPlan:plan}:{}),...(childBinding?{expressionBinding:childBinding}:{}),emitRow:(first,count)=>{emitSelectDestination(ops,dest,first,count);if(!isIn){stops.push(ops.length);ops.push({code:'Goto',p2:0});}}});
   for(const stop of stops)(ops[stop] as {p2:number}).p2=ops.length;
  }
- else if(selectHasAggregate(child)||child.hasGroupBy)compileAggregateSelect(child,environment.schema,environment.database,environment.maxRows,environment.maxWorkUnits,environment.maxResultBytes,environment.privateStateLimits,{...preparedOwner,...(plan?{linkedPlan:plan}:{})});
+ // resolve.c assigns functions to their owning NameContext. Outer AggInfo
+ // values do not make this child's physical input an aggregate SELECT.
+ else if(child.hasGroupBy||(selectHasAggregate(child)&&!(childBinding?.aggregateOutput&&plan?.aggregateUses?.size&&[...plan.aggregateUses.values()].every(depth=>depth>0))))compileAggregateSelect(child,environment.schema,environment.database,environment.maxRows,environment.maxWorkUnits,environment.maxResultBytes,environment.privateStateLimits,{...preparedOwner,...(plan?{linkedPlan:plan}:{})});
  else if(plan?.sources.length===1&&plan.sources[0]!.table.kind==='metadata-module'&&environment.schema)compileTableSelect(child,environment.schema,environment.database,environment.maxRows,environment.maxWorkUnits,environment.maxResultBytes,environment.privateStateLimits,{...preparedOwner,linkedPlan:plan});
  else if(child.from.derived&&environment.schema)compileResolvedTableProducer(child,environment.schema,environment.database,environment.maxRows,environment.maxWorkUnits,environment.maxResultBytes,environment.privateStateLimits,{...preparedOwner,plan:plan!});
  else compileInnerTableSelect(child,plan!,environment.database,environment.maxRows,environment.maxWorkUnits,environment.maxResultBytes,environment.privateStateLimits,preparedOwner);
@@ -9337,26 +9339,15 @@ const outputStart=selectProgramBuilder.range(select.result.length);
   const carrier=resolvedExpressionCarrier(nestedPlan,item.reduction);
   const hasLexicalOutput=(part:ResolvedExpressionCarrier):boolean=>lexicalAggregateRegisters.has(part.reduction)||part.children.some(hasLexicalOutput);
   if(!nested.hasOrderBy&&hasLexicalOutput(carrier)){
-   const cursor=aggregateSubqueryCursor(),result=allocate();
+   if([...(nestedPlan.aggregateUses?.values()??[])].some(depth=>depth===0))throw new JSQLiteError('unsupported','mixed lexical aggregate scalar ownership is not implemented',{unsupportedClassification:'temporary'});
    const binding:ResolvedExpressionBinding={policy:'ordinary-aggregate',aggregateOutput:reduction=>{
     const output=lexicalAggregateRegisters.get(reduction);
     if(output===undefined)throw new JSQLiteError('unsupported','mixed lexical aggregate scalar ownership is not implemented',{unsupportedClassification:'temporary'});
     return output;
-   },location:(reference,depth)=>nestedPlan.sources.includes(reference.source)?{kind:'cursor',cursor}:resultLocation.location(reference,depth)};
-   const value=bindResolvedExpression(tree,carrier,ref=>ref.cursorId,true,binding);
-   const predicate=nested.where?.reduction?bindResolvedExpression(expressionFromReduction(nested.where.reduction),resolvedExpressionCarrier(nestedPlan,nested.where.reduction as Reduction),ref=>ref.cursorId,true,binding):null;
-   ops.push({code:'Null',p2:result});
-   let limitSkip:number|undefined;
-   const scalarLimit=computeScalarLimitRegisters(nested,ops,allocate,parameters,compileAggregateSubquery);limitSkip=scalarLimit?.ifZero;
-   ops.push({code:'OpenRead',p1:sourceTable.rootPage,p2:cursor});
-   const empty=ops.length;ops.push({code:'Rewind',p1:cursor,p2:0});const loop=ops.length;
-   let reject:number|undefined;
-   if(predicate){const test=compileExpressionTree(predicate,ops,allocate,parameters,compileAggregateSubquery,'false-or-null');reject=ops.length;ops.push({code:'IfNot',p1:test,p2:0});}
-   const output=compileExpressionTree(value,ops,allocate,parameters,compileAggregateSubquery);
-   ops.push({code:'Copy',p1:output,p2:result});const found=ops.length;ops.push({code:'Goto',p2:0});
-   const next=ops.length;if(reject!==undefined)(ops[reject] as {p2:number}).p2=next;
-   ops.push({code:'Next',p1:cursor,p2:loop});const end=ops.length;
-   (ops[empty] as {p2:number}).p2=end;(ops[found] as {p2:number}).p2=end;if(limitSkip!==undefined)(ops[limitSkip] as {p2:number}).p2=end;return result;
+   },location:(reference,depth)=>resultLocation.location(reference,depth)};
+   // Keep aggregate-value ownership lexical; SELECT owns child binding,
+   // row existence, scalar initialization/limits and the Mem destination.
+   return compileWideSubquery(expression,nestedPlan,selectProgramBuilder,ops,parameters,{database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,...(schema?{schema}:{})},binding,compileAggregateSubquery);
   }
   if(nested.hasOrderBy||nested.limit){
    // expr.c:sqlite3CodeSubselect initializes SRT_Mem to NULL, guards an

@@ -464,6 +464,19 @@ that substitution. Existing admission restrictions (including ORDER) remain;
 this does not certify every EXISTS composition. See
 [finite repair evidence](research/aggregate-exists-owner.md).
 
+## Aggregate lexical scalar/Mem ownership
+
+The no-ORDER lexical aggregate scalar branch delegates to `compileWideSubquery`
+with its linked child plan and finalized AggInfo register callback. Shared SELECT
+owns local cursors, predicate/EList binding, NULL initialization, normalized scalar
+LIMIT and first-row Mem exit; only outer aggregate values and saved/group locations
+remain aggregate-owned. The shared binding carries `aggregateOutput`, and the
+producer classifier uses linked aggregate-use depth rather than treating an
+outer-owned function as a child aggregate. Mixed local/outer aggregates still
+reject. Existing no-OFFSET/single-physical-source admission is unchanged; ordered
+and aggregate-only private fallbacks remain live migration obligations, not
+browser exceptions. [Branch map and controls](research/aggregate-scalar-mem-owner.md).
+
 ## Aggregates and expression subqueries
 
 `select.c` AggInfo and expr.c scalar/Exists/Set destinations own these consumers.

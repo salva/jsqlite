@@ -163,6 +163,17 @@ for zero keys and preserves the already positioned all-skip prefix before
 WhereEnd restart/exit patching.
 [Direction/end and no-start controls](research/card-s-g/IMPLEMENTATION.md#notnull-linked-range-repair-continuation).
 
+### Aggregate lexical scalar Mem
+
+`expr.c3841–3990 sqlite3CodeSubselect`, `select.c1418–1445 SRT_Mem` and
+`resolve.c1355–1385` map to the no-ORDER lexical branch of
+`compileAggregateSelect.compileAggregateSubquery` → `compileWideSubquery` →
+`compileInnerTableSelect`/shared Mem destination in `src/internal/vdbe.ts`.
+Outer AggInfo supplies register values; linked aggregate-use depth selects the
+physical child producer. See [branch map](research/aggregate-scalar-mem-owner.md)
+and `test/select/aggregate-scalar-mem-owner.test.mjs`. Ordered/private aggregate
+fallbacks remain separate live residuals.
+
 ### Aggregate expression IN
 
 `expr.c:sqlite3CodeRhsOfIN` → `vdbe.ts:compileAggregateSubquery` →

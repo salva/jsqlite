@@ -776,4 +776,11 @@ Bounded ordinary single-source compound arms admit expanded multi-column project
 
 ## Reconciliation provenance
 
+Lexical scalar subqueries consuming an outer aggregate retain local SELECT row
+existence: an empty/rejected child or LIMIT0 yields NULL; otherwise the first
+accepted row supplies the scalar value. Outer finalized aggregate values are not
+re-aggregated over child input. The no-ORDER represented branch uses the shared
+Mem destination without expanding its existing no-OFFSET/single-source admission.
+[Finite control evidence](research/aggregate-scalar-mem-owner.md).
+
 Complete pre-reconciliation text, staged/work deltas and exact layer identities are preserved in the [G56 historical archive](research/merge-provenance/g56-doc-layers.md). Historical statements do not override current contracts. Proposal adoption and root dirty-intent disposition remain separate.
