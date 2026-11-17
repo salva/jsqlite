@@ -353,7 +353,11 @@ expr.c sqlite3CodeSubselect). Ordinary single-table retained LIMIT sources now
 compose parent WHERE, complete EList and multi-term ORDER through the existing
 positioned SELECT consumer before legacy flattening/admission. Child first/next,
 parent filtering, sorter drain and LIMIT/OFFSET remain separate owning phases;
-no WHERE planner or VM opcode implementation is replaced. Other specialized
+no WHERE planner or VM opcode implementation is replaced. Non-result ORDER
+expressions use the same positioned linked subquery emitter as predicates and
+projection (select.c pushOntoSorter/expr.c sqlite3CodeSubselect), including physical
+callers; raw source-free scalar fallback is not a correlated row binding.
+Other specialized
 admission boundaries remain. CF05 controls:
 `test/select/retained-parent-expression.test.mjs`.
 

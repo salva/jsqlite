@@ -36,6 +36,35 @@ Both materialization/coroutine initialization and first/next remain their owning
 SELECT/WHERE routines, not Btree recovery patches. Empty source, offset past end,
 zero limit, nested scalar and restart cases preserve NULL/first-row semantics.
 
+## F1 positioned ORDER expression consumer
+
+Independent T-G v2 rejected f425's broader complete-expression claim: exact
+`SELECT t.a FROM (SELECT a FROM t1 ORDER BY a LIMIT 2) t ORDER BY (SELECT t.a) DESC`
+yields native INTEGER3,1 but TS1,3, all encodings/initial/reset; optional WHERE
+preserves failure, plain key matches. C reproduction proc-4031b9253341 retained
+nine comparisons in `work:///cards/card-t-c/shell/cf05-order-f1-red.json`.
+Unlike predicate/projection, non-result ORDER key emission omitted its linked
+scalar callback. select.c781 pushOntoSorter uses ordinary sqlite3ExprCodeExprList;
+expr.c3841–3978 retains correlation, NULL initialization, Once independence and
+FIRST. Passing the existing positioned emitter restores that owner, not sorting
+or payload patches. Physical table ORDER key emission had the same omission
+(and omitted parameter builder); it now passes its existing scalar emitter too.
+The enclosing physical retained-scalar caller also wrongly rejected parent/child
+ORDER before the already translated shared producer. Removing those two ORDER
+gates preserves its remaining ordinary single-source constraints and linked
+binding; specialized admission remains with compileDerivedProducer.
+
+First one-site repair failed expanded physical enclosing control with `this
+derived expression subquery shape is not implemented` (proc-fb9916ab886f, three
+failures). Correcting the actual caller and physical key consumer passes all
+three encodings (proc-c31b8419e463); final verification identities live in current
+card status. Regression now adds ORDER-only direct/nested/arithmetic, WHERE,
+NULL scalar, independent scalar FIRST/OFFSET, physical keys/enclosing correlation
+and public sort-factor bind/reset/rebind/clear. Native binding parity and exact
+retained-coroutine cancellation/counter equivalence are not claimed. T-G's six
+unordered-child comparisons are neither defects nor passes; no undefined LIMIT
+membership repair is attempted. Original D0/D1/D304 controls remain intact.
+
 ## Verification
 
 Explicit Node `/opt/node-v24.18.0-linux-x64/bin/node`; admitted compiler all132

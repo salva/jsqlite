@@ -322,6 +322,11 @@ original CF05 D0/D1 and correlated enclosing physical/OFFSET controls across
 three encodings. Ordinary single-table retained LIMIT parent WHERE/EList/ORDER
 also routes here before flattening; its positioned consumer owns predicate,
 projection and sorter/LIMIT drain rather than output-index reconstruction.
+`select.c:pushOntoSorter` → positioned ORDER key `compileExpressionTree` passes
+`compileJoinSubquery` (physical caller: `compileExpressionSubquery`), sharing
+linked correlation/NULL/FIRST ownership with predicate/projection. F1 direct,
+nested, arithmetic ORDER-only scalars and physical enclosing controls are in the
+same regression; see [causal evidence](research/cf05-retained-parent-expression.md).
 
 ## Derived sources, CTE and windows
 

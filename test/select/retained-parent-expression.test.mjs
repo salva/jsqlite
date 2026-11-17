@@ -9,6 +9,18 @@ import {open} from '../../src/index.ts';
 // Original CF05 D0/D1 fixture, not a replacement database. The enclosing
 // physical correlated control catches child cursor zero clobbering its caller.
 const queries = [
+ // F1: ORDER-only scalar keys retain linked positioned source identity.
+ 'SELECT t.a FROM (SELECT a FROM t1 ORDER BY a LIMIT 2) t ORDER BY (SELECT t.a) DESC',
+ 'SELECT t.a FROM (SELECT a FROM t1 ORDER BY a LIMIT 2) t WHERE t.a>0 ORDER BY (SELECT t.a) DESC',
+ 'SELECT t.a FROM (SELECT a FROM t1 ORDER BY a LIMIT 2) t ORDER BY (SELECT (SELECT t.a)) DESC',
+ 'SELECT t.a FROM (SELECT a FROM t1 ORDER BY a LIMIT 2) t ORDER BY (SELECT t.a+1)*-1',
+ 'SELECT t.a FROM (SELECT a FROM t1 ORDER BY a LIMIT 2) t ORDER BY t.a DESC',
+ 'SELECT a FROM t1 ORDER BY (SELECT t1.a) DESC',
+ 'SELECT a FROM t1 ORDER BY (SELECT (SELECT t1.a+1))*-1',
+ 'SELECT a FROM t1 ORDER BY (SELECT t1.a WHERE 0), a DESC',
+ 'SELECT (SELECT t.a FROM (SELECT a FROM t1 ORDER BY a LIMIT 2) t ORDER BY (SELECT t.a+outer_t.a) DESC) FROM t1 outer_t',
+ 'SELECT t.a FROM (SELECT a FROM t1 ORDER BY a LIMIT 2) t ORDER BY (SELECT t.a WHERE 0), t.a DESC',
+ 'SELECT t.a FROM (SELECT a FROM t1 ORDER BY a LIMIT 2) t ORDER BY (SELECT t1.a FROM t1 ORDER BY a DESC LIMIT 1 OFFSET 1)+t.a DESC',
  'SELECT (SELECT (SELECT t.a)) FROM (SELECT a FROM t1 LIMIT 2) t ORDER BY 1',
  'SELECT a FROM (SELECT a FROM t1 LIMIT 2) t ORDER BY 1',
  'SELECT t.a+1 FROM (SELECT a FROM t1 LIMIT 2) t ORDER BY 1',
@@ -68,6 +80,16 @@ for (const [encoding, hash] of fixtures) test(`CF05 retained expression consumer
    bound.clearBindings();bound.bind(1,0n);bound.bind(2,0n);
    assert.equal(await bound.step(),'row');assert.equal(bound.column(0),1n);
   }finally{bound.finalize();}
+  const ordered=db.prepare('SELECT t.a FROM (SELECT a FROM t1 ORDER BY a LIMIT 2) t ORDER BY (SELECT t.a*?1) DESC').statement;
+  try{
+   for(const [factor,values] of [[1n,[3n,1n]],[-1n,[1n,3n]]]){
+    ordered.bind(1,factor);const actual=[];
+    while(await ordered.step()==='row')actual.push(ordered.column(0));
+    assert.deepEqual(actual,values);ordered.reset();
+   }
+   ordered.clearBindings();ordered.bind(1,1n);
+   assert.equal(await ordered.step(),'row');assert.equal(ordered.column(0),3n);
+  }finally{ordered.finalize();}
   assert.throws(()=>db.prepare('SELECT (SELECT missing.a) FROM (SELECT a FROM t1 LIMIT 2) t'),e=>e.kind==='sqlite'&&e.code===1&&e.message==='no such column: missing.a');
  }finally{globalThis.fetch=oldFetch;db?.closeDeferred();}
 });
