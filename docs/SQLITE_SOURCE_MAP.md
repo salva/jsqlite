@@ -311,6 +311,15 @@ FILTER, DISTINCT/ORDER/private storage. Physical column ordinal is not payload/i
 SELECT destination; EXISTS validates but does not evaluate EList. See seam matrix
 above, not blanket baseline missing-subquery predictions.
 
+Aggregate expression EXISTS maps `expr.c3841–3990 sqlite3CodeSubselect`,
+`resolve.c1399–1415` correlation and `select.c1202/1412` SRT_Exists to
+`compileAggregateSubquery` → `compileWideSubquery` with AggInfo resultLocation.
+Shared SELECT owns Once/init/limits/iteration; private correlation-key semijoin
+and local-level walker are displaced. `select.c7326 existsToJoin` is not this
+FILTER/output caller. Navigator/tests:
+[aggregate EXISTS owner](research/aggregate-exists-owner.md),
+`test/select/aggregate-exists-owner.test.mjs`.
+
 ## Retained aggregate input ownership
 
 `select.c` flatten restriction9/SRT_Coroutine and AggInfo → retained derived

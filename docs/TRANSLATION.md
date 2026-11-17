@@ -451,6 +451,19 @@ intermediate errors, work, storage or suspension schedules. This remains an
 browser necessity. [Finite disposition](record:///status.md?card=card-t&v=96)
 is not all-compound parity, a materialization ban or a refactor authorization here.
 
+## Aggregate expression EXISTS ownership
+
+The aggregate expression callback delegates its represented physical EXISTS
+children to `compileWideSubquery` with the linked plan and AggInfo `resultLocation`.
+Shared SELECT owns local cursors, conditional Once/false initialization,
+scalar-normalized LIMIT/OFFSET, non-evaluation of EList and first-row exit.
+The displaced private loops and correlation-key semijoin are removed: the latter
+ignored child LIMIT/OFFSET in aggregate FILTER. SQLite's `existsToJoin` is a
+parent-WHERE optimization with a no-child-LIMIT restriction, not authority for
+that substitution. Existing admission restrictions (including ORDER) remain;
+this does not certify every EXISTS composition. See
+[finite repair evidence](research/aggregate-exists-owner.md).
+
 ## Aggregates and expression subqueries
 
 `select.c` AggInfo and expr.c scalar/Exists/Set destinations own these consumers.

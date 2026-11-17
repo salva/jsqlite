@@ -9312,76 +9312,12 @@ const outputStart=selectProgramBuilder.range(select.result.length);
   }
   const nested=expression.select,item=nested.result[0];
   if(expression.kind==='scalar-subquery'&&expression.exists){
-   // expr.c:sqlite3CodeSubselect(SRT_Exists) emits correlated loops in the
-   // parent VDBE. Inner cursors are disjoint; linked outer references retain
-   // the aggregate consumer's source/sorter/saved phase, not an exhausted cursor.
+   // Preserve this caller's finite admission while replacing its producer.
    if(nested.from.items.length<1||nested.from.items.some((source,index)=>index>0&&(source.joinFromLeft.left||source.joinFromLeft.right||source.joinFromLeft.cross))||nested.hasDistinct||nested.hasGroupBy||nested.hasHaving||nested.hasOrderBy||nested.hasCompound||nested.hasValues)throw new JSQLiteError('unsupported','this aggregate EXISTS subquery shape is not implemented',{unsupportedClassification:'temporary'});
-   const sources=nested.from.items.map(source=>{const name=sqlName(source.tableName),table=schema?.findTable(name);if(!table)throw new JSQLiteError('sqlite',`no such table: ${name}`,{code:1});if(table.withoutRowid)throw new JSQLiteError('unsupported','this table storage shape is not implemented',{unsupportedClassification:'temporary'});return{source,table,cursor:aggregateSubqueryCursor()};});
-   const nestedPlan=aggregatePlan.nested.find(plan=>plan.source===nested);
-   if(!nestedPlan)throw new JSQLiteError('internal','aggregate EXISTS lost linked select context');
-   const binding:ResolvedExpressionBinding={policy:'ordinary-aggregate',location:(reference,depth)=>{
-    const local=nestedPlan.sources.indexOf(reference.source);
-    if(local>=0)return{kind:'cursor',cursor:sources[local]!.cursor};
-    // analyzeAggregate walks correlated columns with the enclosing AggInfo.
-    // The existing parent binding supplies its source/sorter/saved phase owner.
-    return resultLocation.location(reference,depth);
-   }};
-   const bind=(reduction:LemonValue<SqlToken>):Expression=>{if(reduction.kind!=="reduction")throw new JSQLiteError("internal","aggregate EXISTS lost expression reduction");return bindResolvedExpression(expressionFromReduction(reduction),resolvedExpressionCarrier(nestedPlan,reduction),ref=>ref.cursorId,true,binding);};
-   const where=nested.where?.reduction?bind(nested.where.reduction):null;
-   const isLocal=(node:Expression):boolean=>node.kind==='column'&&sources.some(source=>source.cursor===node.cursor),isOuter=(node:Expression):boolean=>node.kind==='column'&&aggregateSources.some(source=>source.cursor===node.cursor);
-   if(where?.kind==='binary'&&['=','=='].includes(where.op)&&((isLocal(where.left)&&isOuter(where.right))||(isLocal(where.right)&&isOuter(where.left)))){
-    // where.c may implement this semijoin with an index. This bounded VDBE uses
-    // the existing typed ephemeral b-tree: materialize inner correlation keys
-    // once, then probe it for each aggregate input row. The rewrite is valid
-    // only for a sole equality correlation predicate; all inner JOIN predicates
-    // still run before insertion.
-    const local=(isLocal(where.left)?where.left:where.right) as Extract<Expression,{kind:'column'}>,outer=(isOuter(where.left)?where.left:where.right) as Extract<Expression,{kind:'column'}>,set=aggregateSubqueryCursor(),once=allocate(),result=allocate(),onceAt=ops.length;
-    ops.push({code:'Once',p1:once,p2:0},{code:'OpenEphemeral',p1:set,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:1,keyFieldCount:1,terms:[{collation:collation(local)}]})});
-    const joinOn=sources.length===2&&sources[1]!.source.on?.reduction?bind(sources[1]!.source.on!.reduction!):null;
-    const sourceIndex=(node:Expression):number=>node.kind==='column'?sources.findIndex(source=>source.cursor===node.cursor):-1;
-    const indexedJoin=joinOn?.kind==='binary'&&['=','==','IS'].includes(joinOn.op)&&sourceIndex(joinOn.left)>=0&&sourceIndex(joinOn.right)>=0&&sourceIndex(joinOn.left)!==sourceIndex(joinOn.right);
-    if(indexedJoin){
-      // The pinned where.c path probes the joined table instead of executing a
-      // cartesian product. Preserve that bounded shape with a typed transient
-      // index: build the right join-key set once, then scan the correlation-key
-      // owner and insert only rows having a join partner.
-      const leftJoin=(sourceIndex(joinOn.left)===0?joinOn.left:joinOn.right) as Extract<Expression,{kind:'column'}>;
-      const rightJoin=(sourceIndex(joinOn.left)===1?joinOn.left:joinOn.right) as Extract<Expression,{kind:'column'}>;
-      const joinSet=aggregateSubqueryCursor(),joinResult=allocate();
-      ops.push({code:'OpenEphemeral',p1:joinSet,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:1,keyFieldCount:1,terms:[{collation:binaryCollation(leftJoin,rightJoin)}]})},{code:'OpenRead',p1:sources[1]!.table.rootPage,p2:sources[1]!.cursor});
-      const rightRewind=ops.length;ops.push({code:'Rewind',p1:sources[1]!.cursor,p2:0});
-      const rightLoop=ops.length,rightKey=compileExpressionTree(rightJoin,ops,allocate,parameters,compileAggregateSubquery);
-      emitSelectDestination(ops,{kind:'set',cursor:joinSet,packedRegister:allocate()},rightKey,1);ops.push({code:'Next',p1:sources[1]!.cursor,p2:rightLoop});
-      (ops[rightRewind] as {p2:number}).p2=ops.length;
-      ops.push({code:'OpenRead',p1:sources[0]!.table.rootPage,p2:sources[0]!.cursor});
-      const leftRewind=ops.length;ops.push({code:'Rewind',p1:sources[0]!.cursor,p2:0});
-      const leftLoop=ops.length,leftKey=compileExpressionTree(leftJoin,ops,allocate,parameters,compileAggregateSubquery);
-      ops.push({code:'InSet',p1:joinSet,key:leftKey,output:joinResult,affinity:expressionAffinity(leftJoin)??'numeric',negated:false});
-      const reject=ops.length;ops.push({code:'IfNot',p1:joinResult,p2:0});
-      const key=compileExpressionTree(local,ops,allocate,parameters,compileAggregateSubquery);
-      emitSelectDestination(ops,{kind:'set',cursor:set,packedRegister:allocate()},key,1);
-      const next=ops.length;ops.push({code:'Next',p1:sources[0]!.cursor,p2:leftLoop});
-      (ops[leftRewind] as {p2:number}).p2=ops.length;(ops[reject] as {p2:number}).p2=next;
-    }else{
-      for(const source of sources)ops.push({code:'OpenRead',p1:source.table.rootPage,p2:source.cursor});
-      const rewinds:number[]=[],bodies:number[]=[],rejects:{at:number;level:number}[]=[];
-      for(let level=0;level<sources.length;level++){const source=sources[level]!;rewinds[level]=ops.length;ops.push({code:'Rewind',p1:source.cursor,p2:0});bodies[level]=ops.length;if(source.source.on?.reduction){const test=compileExpressionTree(bind(source.source.on.reduction),ops,allocate,parameters,compileAggregateSubquery,'false-or-null');const at=ops.length;ops.push({code:'IfNot',p1:test,p2:0});rejects.push({at,level});}}
-      const key=compileExpressionTree(local,ops,allocate,parameters,compileAggregateSubquery);emitSelectDestination(ops,{kind:'set',cursor:set,packedRegister:allocate()},key,1);
-      const nextAt:number[]=[];for(let level=sources.length-1;level>=0;level--){nextAt[level]=ops.length;ops.push({code:'Next',p1:sources[level]!.cursor,p2:bodies[level]!});}
-      const end=ops.length;for(let level=0;level<sources.length;level++)(ops[rewinds[level]!] as {p2:number}).p2=level===0?end:nextAt[level-1]!;for(const reject of rejects)(ops[reject.at] as {p2:number}).p2=nextAt[reject.level]!;
-    }
-    const end=ops.length;(ops[onceAt] as {p2:number}).p2=end;
-    const probe=compileExpressionTree(outer,ops,allocate,parameters,compileAggregateSubquery);ops.push({code:'InSet',p1:set,key:probe,output:result,affinity:expressionAffinity(local)??'numeric',negated:false});return result;
-   }
-   const result=allocate();ops.push({code:'Integer',p1:0n,p2:result});
-   // expr.c:sqlite3CodeSubselect preserves LIMIT zero in the enclosing Vdbe.
-   const childLimit=computeLimitRegisters(nested,ops,allocate,parameters);
-   for(const source of sources)ops.push({code:'OpenRead',p1:source.table.rootPage,p2:source.cursor});
-   const localLevel=(node:Expression):number=>{let level=node.kind==='column'?sources.findIndex(source=>source.cursor===node.cursor):-1;const take=(child:Expression)=>{level=Math.max(level,localLevel(child));};if(node.kind==='unary'||node.kind==='cast'||node.kind==='collate')take(node.value);else if(node.kind==='binary'){take(node.left);take(node.right);}else if(node.kind==='call'){node.args.forEach(take);}else if(node.kind==='case'){if(node.operand)take(node.operand);for(const [a,b] of node.pairs){take(a);take(b);}if(node.otherwise)take(node.otherwise);}return level;};
-   const whereLevel=Math.max(0,where?localLevel(where):0),rewinds:number[]=[],bodies:number[]=[],rejects:{at:number;level:number}[]=[];for(let level=0;level<sources.length;level++){const source=sources[level]!;rewinds[level]=ops.length;ops.push({code:'Rewind',p1:source.cursor,p2:0});bodies[level]=ops.length;if(source.source.on?.reduction){const test=compileExpressionTree(bind(source.source.on.reduction),ops,allocate,parameters,compileAggregateSubquery,'false-or-null');const at=ops.length;ops.push({code:'IfNot',p1:test,p2:0});rejects.push({at,level});}if(where&&level===whereLevel){const test=compileExpressionTree(where,ops,allocate,parameters,compileAggregateSubquery,'false-or-null');const at=ops.length;ops.push({code:'IfNot',p1:test,p2:0});rejects.push({at,level});}}
-   const offsetSkip=childLimit?.offset===undefined?-1:ops.length;
-   if(childLimit?.offset!==undefined)ops.push({code:'IfPos',p1:childLimit.offset,p2:0,p3:1});
-   ops.push({code:'Integer',p1:1n,p2:result});const found=ops.length;ops.push({code:'Goto',p2:0});const nextAt:number[]=[];for(let level=sources.length-1;level>=0;level--){nextAt[level]=ops.length;ops.push({code:'Next',p1:sources[level]!.cursor,p2:bodies[level]!});}const end=ops.length;if(childLimit)(ops[childLimit.ifZero] as {p2:number}).p2=end;if(offsetSkip>=0)(ops[offsetSkip] as {p2:number}).p2=nextAt[sources.length-1]!;(ops[found] as {p2:number}).p2=end;for(let level=0;level<sources.length;level++)(ops[rewinds[level]!] as {p2:number}).p2=level===0?end:nextAt[level-1]!;for(const reject of rejects)(ops[reject.at] as {p2:number}).p2=nextAt[reject.level]!;return result;
+   // expr.c sqlite3CodeSubselect delegates SRT_Exists production to SELECT.
+   // Keep resolved saved/input AggInfo locations, while shared SELECT owns
+   // correlation/Once, false initialization, LIMIT/OFFSET and early exit.
+   return compileWideSubquery(expression,expression.resolved??aggregatePlan.nested.find(plan=>plan.source===nested),selectProgramBuilder,ops,parameters,{database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,...(schema?{schema}:{})},resultLocation,compileAggregateSubquery);
   }
   if(expression.kind==='in-subquery'){
    // expr.c:sqlite3CodeRhsOfIN delegates the linked SELECT to SRT_Set.

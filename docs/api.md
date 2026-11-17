@@ -320,8 +320,12 @@ output IN callers use the same linked SELECT/Set producer and comparison descrip
 with outer references reading finalized group state; correlated RHS storage rebuilds
 per invocation and uncorrelated Once state is reset on statement reset.
 EXISTS is
-INTEGER0/1 and does not evaluate an unused projection, but still resolves it;
-scalar empty results are NULL. LIMIT/OFFSET names do not bind local or outer
+INTEGER0/1 and does not evaluate an unused projection, but still resolves it.
+Represented aggregate FILTER/output physical EXISTS children use the linked
+shared producer: LIMIT zero and exhausting OFFSET remain false, including across
+reset/rebind. The existing aggregate-child ORDER and other admission restrictions
+are unchanged; this is not general EXISTS composition certification.
+Scalar empty results are NULL. LIMIT/OFFSET names do not bind local or outer
 columns, including through a nested clause SELECT; independent clause SELECT
 sources remain valid. Represented source-free and ordinary table/joined EXISTS
 producers skip unused projection evaluation, but preserve predicate/clause errors
