@@ -315,7 +315,11 @@ JSON table columns; do not normalize it to null. Origin fields require the trans
 metadata support.
 
 For represented linked scalar/vector/EXISTS/IN subqueries, expanded result width
-and original field metadata are retained through the shared producer. EXISTS is
+and original field metadata are retained through the shared producer. Aggregate
+output IN callers use the same linked SELECT/Set producer and comparison descriptors,
+with outer references reading finalized group state; correlated RHS storage rebuilds
+per invocation and uncorrelated Once state is reset on statement reset.
+EXISTS is
 INTEGER0/1 and does not evaluate an unused projection, but still resolves it;
 scalar empty results are NULL. LIMIT/OFFSET names do not bind local or outer
 columns, including through a nested clause SELECT; independent clause SELECT

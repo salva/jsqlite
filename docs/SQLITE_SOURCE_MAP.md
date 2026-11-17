@@ -163,6 +163,16 @@ for zero keys and preserves the already positioned all-skip prefix before
 WhereEnd restart/exit patching.
 [Direction/end and no-start controls](research/card-s-g/IMPLEMENTATION.md#notnull-linked-range-repair-continuation).
 
+### Aggregate expression IN
+
+`expr.c:sqlite3CodeRhsOfIN` → `vdbe.ts:compileAggregateSubquery` →
+`compileWideSubquery` → linked SELECT producer/Set destination, then packed
+`InSet`. `resultLocation` retains finalized AggInfo source identity; shared
+comparison descriptors own affinity/binary collation, correlated rebuild and Once.
+The former aggregate-private physical RHS scan is removed.
+Controls: `test/select/correlated-in-owner.test.mjs`; independent fixture recipe:
+`correlated-in-fixture.py`. [Scope/evidence](research/aggregate-in-owner.md).
+
 ### Selected SELECT-IN LOOP
 
 `wherecode.c:removeUnindexableInClauseTerms`/`codeEqualityTerm` and

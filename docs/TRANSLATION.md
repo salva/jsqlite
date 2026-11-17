@@ -377,6 +377,19 @@ retained JOIN/recursive arms retain their own admission, not arbitrary compositi
 [JOIN contracts](research/join-retained-compound-contracts-evidence.md),
 [expanded widths](research/compound-expanded-width-evidence.md).
 
+### Aggregate expression IN ownership
+
+Aggregate output IN now passes its linked RHS plan and finalized AggInfo binding
+to `compileWideSubquery`, the shared SELECT/Set owner, rather than emitting a
+second physical scan in `compileAggregateSubquery`. This follows expr.c's
+sqlite3CodeRhsOfIN → sqlite3Select/SRT_Set edge. Comparison affinity and binary
+collation belong to the shared descriptors; correlated OpenEphemeral/rebuild
+remains inside each invocation, uncorrelated initialization inside Once. Packed
+InSet's empty-first/probe/nullable fallback remains a representation adaptation,
+not a new evaluator or nullable-cache repair. See [finite source and behavioral
+evidence](research/aggregate-in-owner.md). This does not close the unidentified
+historical correlated-IN witness or the specialized SELECT owner backlog.
+
 ### Surviving finite materialization adaptation
 
 The source-free scalar Mem homogeneous ordered ALL/UNION/EXCEPT/INTERSECT callers and

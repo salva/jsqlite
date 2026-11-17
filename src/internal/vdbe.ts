@@ -9384,21 +9384,10 @@ const outputStart=selectProgramBuilder.range(select.result.length);
    ops.push({code:'Integer',p1:1n,p2:result});const found=ops.length;ops.push({code:'Goto',p2:0});const nextAt:number[]=[];for(let level=sources.length-1;level>=0;level--){nextAt[level]=ops.length;ops.push({code:'Next',p1:sources[level]!.cursor,p2:bodies[level]!});}const end=ops.length;if(childLimit)(ops[childLimit.ifZero] as {p2:number}).p2=end;if(offsetSkip>=0)(ops[offsetSkip] as {p2:number}).p2=nextAt[sources.length-1]!;(ops[found] as {p2:number}).p2=end;for(let level=0;level<sources.length;level++)(ops[rewinds[level]!] as {p2:number}).p2=level===0?end:nextAt[level-1]!;for(const reject of rejects)(ops[reject.at] as {p2:number}).p2=nextAt[reject.level]!;return result;
   }
   if(expression.kind==='in-subquery'){
-   if(!item?.reduction||nested.result.length!==1||nested.from.items.length!==1||nested.where||nested.hasDistinct||nested.hasGroupBy||nested.hasHaving||nested.hasOrderBy||nested.hasCompound||nested.hasValues)throw new JSQLiteError('unsupported','this aggregate IN subquery shape is not implemented',{unsupportedClassification:'temporary'});
-   const sourceName=sqlName(nested.from.items[0]!.tableName),sourceTable=schema?.findTable(sourceName);if(!sourceTable)throw new JSQLiteError('sqlite',`no such table: ${sourceName}`,{code:1});
-   const tree=expressionFromReduction(item.reduction);if(tree.kind!=='column')throw new JSQLiteError('unsupported','this aggregate IN subquery shape is not implemented',{unsupportedClassification:'temporary'});
-   const nestedPlan=aggregatePlan.nested.find(plan=>plan.source===nested);
-   if(!nestedPlan||item.reduction.kind!=='reduction')throw new JSQLiteError('internal','aggregate IN lost linked select context');
-   const cursor=aggregateSubqueryCursor();
-   const binding:ResolvedExpressionBinding={policy:'ordinary-aggregate',location:(reference,depth)=>{
-    if(nestedPlan.sources.includes(reference.source))return{kind:'cursor',cursor};
-    return resultLocation.location(reference,depth);
-   }};
-   const value=bindResolvedExpression(tree,resolvedExpressionCarrier(nestedPlan,item.reduction),ref=>ref.cursorId,true,binding);
-   const result=allocate(),once=nestedPlan.correlated?undefined:allocate(),set=aggregateSubqueryCursor(),onceAt=once===undefined?-1:ops.length;
-   if(once!==undefined)ops.push({code:'Once',p1:once,p2:0});
-   // expr.c sqlite3CodeRhsOfIN: correlated RHS rebuilds the set per invocation.
-   ops.push({code:'OpenEphemeral',p1:set,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:1,keyFieldCount:1,terms:[{collation:collation(expression.left)}]})});const childLimit=computeLimitRegisters(nested,ops,allocate,parameters);ops.push({code:'OpenRead',p1:sourceTable.rootPage,p2:cursor});const rewind=ops.length;ops.push({code:'Rewind',p1:cursor,p2:0});const loop=ops.length,cell=compileExpressionTree(value,ops,allocate,parameters,compileAggregateSubquery);const offsetSkip=childLimit?.offset===undefined?-1:ops.length;if(childLimit?.offset!==undefined)ops.push({code:'IfPos',p1:childLimit.offset,p2:0,p3:1});emitSelectDestination(ops,{kind:'set',cursor:set,packedRegister:allocate()},cell,1);const limitStop=childLimit===undefined?-1:ops.length;if(childLimit)ops.push({code:'DecrJumpZero',p1:childLimit.count,p2:0});const next=ops.length;ops.push({code:'Next',p1:cursor,p2:loop});const end=ops.length;if(childLimit){(ops[childLimit.ifZero] as {p2:number}).p2=end;(ops[limitStop] as {p2:number}).p2=end;}if(offsetSkip>=0)(ops[offsetSkip] as {p2:number}).p2=next;(ops[rewind] as {p2:number}).p2=end;if(onceAt>=0)(ops[onceAt] as {p2:number}).p2=end;const left=compileExpressionTree(expression.left,ops,allocate,parameters,compileAggregateSubquery);ops.push({code:'InSet',p1:set,key:left,output:result,affinity:expressionAffinity(value)??'numeric',negated:expression.negated});return result;
+   // expr.c:sqlite3CodeRhsOfIN delegates the linked SELECT to SRT_Set.
+   // Shared production owns iteration, limits, comparison KeyInfo and rebuild;
+   // resultLocation keeps outer references in their finalized AggInfo phase.
+   return compileWideSubquery(expression,expression.resolved??aggregatePlan.nested.find(plan=>plan.source===nested),selectProgramBuilder,ops,parameters,{database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,...(schema?{schema}:{})},resultLocation,compileAggregateSubquery);
   }
   if(expression.exists)throw new JSQLiteError('unsupported','this aggregate expression subquery shape is not implemented',{unsupportedClassification:'temporary'});
   if(!item?.reduction||nested.result.length!==1||nested.from.items.length!==1||nested.hasDistinct||nested.hasGroupBy||nested.hasHaving||nested.hasCompound||nested.hasValues||nested.offset)throw new JSQLiteError('unsupported','this aggregate expression subquery shape is not implemented',{unsupportedClassification:'temporary'});
