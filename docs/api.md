@@ -328,7 +328,12 @@ EXISTS also uses this preparation owner, including grouped saved-output callers;
 irrelevant ordering and unused projections are not evaluated. Other aggregate-child
 admission restrictions remain; this is not general EXISTS composition certification.
 [Bounded source and behavior evidence](research/ordinary-ordered-exists-owner.md).
-Scalar empty results are NULL. LIMIT/OFFSET names do not bind local or outer
+Scalar empty results are NULL. Ordinary source-free single-arm scalar/EXISTS
+children preserve enclosing references through nested and saved output locations;
+WHERE rejection and OFFSET exclusion skip unused projection evaluation. Singleton
+ORDER terms are resolved but need no sorting or key evaluation. See
+[source-free producer evidence](research/source-free-scalar-owner.md).
+LIMIT/OFFSET names do not bind local or outer
 columns, including through a nested clause SELECT; independent clause SELECT
 sources remain valid. Represented source-free and ordinary table/joined EXISTS
 producers skip unused projection evaluation, but preserve predicate/clause errors

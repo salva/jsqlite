@@ -8,6 +8,16 @@ import {fileURLToPath} from 'node:url';
 import {open} from '../../src/index.ts';
 // NEW independent source-derived EXISTS controls, not historical corpus reconstruction.
 const queries=[
+ 'SELECT o.a,(SELECT o.a ORDER BY 1),EXISTS(SELECT o.a WHERE o.a IS NOT NULL ORDER BY 1) FROM outer_rows o ORDER BY o.a',
+ "SELECT o.a,(SELECT NULL ORDER BY 1),(SELECT 2.5 ORDER BY 1),(SELECT 'é' ORDER BY 1),(SELECT x'0078' ORDER BY 1) FROM outer_rows o ORDER BY o.a",
+ 'SELECT o.a,(SELECT abs(-9223372036854775808) LIMIT 1 OFFSET 1) FROM outer_rows o ORDER BY o.a',
+ 'SELECT o.a,(SELECT abs(-9223372036854775808) ORDER BY 1 LIMIT 1 OFFSET 1) FROM outer_rows o ORDER BY o.a',
+ 'SELECT o.a,EXISTS(SELECT abs(-9223372036854775808) ORDER BY abs(-9223372036854775808)) FROM outer_rows o ORDER BY o.a',
+ 'SELECT o.a,(SELECT o.a WHERE 0 ORDER BY 1),EXISTS(SELECT o.a WHERE NULL ORDER BY 1) FROM outer_rows o ORDER BY o.a',
+ 'SELECT o.a,(SELECT o.a ORDER BY 1 LIMIT 0),EXISTS(SELECT o.a ORDER BY 1 LIMIT -1 OFFSET -1) FROM outer_rows o ORDER BY o.a',
+ 'SELECT o.a,(SELECT (SELECT o.a ORDER BY 1) ORDER BY 1) FROM outer_rows o ORDER BY o.a',
+ 'SELECT x.a,(SELECT x.a ORDER BY 1) FROM (SELECT a FROM outer_rows ORDER BY a LIMIT 9) x ORDER BY x.a',
+ 'SELECT o.a,count(*),(SELECT o.a ORDER BY 1) FROM outer_rows o GROUP BY o.a ORDER BY o.a',
  'SELECT o.a,(SELECT EXISTS(SELECT r.v FROM rhs r WHERE r.v=o.a ORDER BY r.v) FROM rhs s LIMIT 1) FROM outer_rows o ORDER BY o.a',
  'SELECT count(*),EXISTS(SELECT abs(-9223372036854775808) AS bad FROM rhs r ORDER BY bad) FROM outer_rows',
  'SELECT o.a,EXISTS(SELECT r.v FROM rhs r WHERE r.v COLLATE nocase=\'X\' AND o.a=2 ORDER BY r.v COLLATE nocase DESC) FROM outer_rows o ORDER BY o.a',
@@ -64,7 +74,7 @@ for(const encoding of ['utf8','utf16le','utf16be']){
   }finally{globalThis.fetch=old;db?.closeDeferred();}
  });
  test(`ordinary ordered EXISTS ${encoding} same-statement bindings`,{timeout:80000},async()=>{
-  const sql='SELECT o.a,EXISTS(SELECT r.v FROM rhs r WHERE r.v>=o.a ORDER BY r.v LIMIT ?1 OFFSET ?2) FROM outer_rows o ORDER BY o.a';
+  const sql='SELECT o.a,(SELECT o.a ORDER BY 1 LIMIT ?1 OFFSET ?2),EXISTS(SELECT o.a ORDER BY 1 LIMIT ?1 OFFSET ?2),EXISTS(SELECT r.v FROM rhs r WHERE r.v>=o.a ORDER BY r.v LIMIT ?1 OFFSET ?2) FROM outer_rows o ORDER BY o.a';
   const values=[[0n,0n],[1n,0n],[-1n,1n],[2n,9n],[-1n,-1n]];
   const n=spawnSync('/usr/bin/python3.12',['-B',fileURLToPath(new URL('sqlf0004-native.py',import.meta.url)),process.env.SQLF_NATIVE_LIBRARY],{input:JSON.stringify([{file,sql,bindings:values.map(pair=>pair.map(String))}]),encoding:'utf8',timeout:80000});
   assert.equal(n.status,0,n.stderr);const expected=JSON.parse(n.stdout)[0];
