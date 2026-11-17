@@ -336,6 +336,12 @@ child LIMIT stays child-owned. MATERIALIZED CteUse shares Once fill but independ
 OpenDup readers; window/set fallback rejects outer WHERE after resolution rather
 than omitting it. [Containment](research/cf01-containment.md),
 [retained composition](research/retained-constant-composition.md).
+Recursive `generateWithRecursiveQuery` → `compileRecursiveCteSelect` resolves
+single-reference step arms against shared Current schema; `wherecode.c` Case 6 →
+`compileInnerTableSelect.positionedRows` avoids Current Rewind/Next and binds
+sourceLocation registers, then shared SELECT delivery → Queue/history/priority.
+`test/select/recursive-current.test.mjs` covers original R0/R1 and affected paths;
+[revision evidence/boundaries](research/cf04-current-step.md).
 Recursive queue/dedup/LIMIT producers feed represented retained physical JOIN/
 AggInfo/merge consumers without changing producer queue order. General recursive
 composition is not implied.

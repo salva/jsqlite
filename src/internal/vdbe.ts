@@ -2762,10 +2762,10 @@ export function compileRecursiveCteSelect(select:SelectNode,encoding:DatabaseEnc
  }
  const outerRecursiveIndex=select.from.items.findIndex(item=>item.databaseName===null&&sqliteIdentifierEqual(item.tableName,owner.name));
  const joinedDerived=select.from.items.length===2&&outerRecursiveIndex===0&&select.from.derived?.index===1&&!select.from.derived.select.from.items.length&&!select.from.derived.select.where&&!select.from.derived.select.hasCompound&&!select.from.derived.select.hasGroupBy&&!select.from.derived.select.hasHaving&&!select.from.derived.select.hasDistinct&&!select.from.derived.select.limit&&!select.from.derived.select.offset;
- const consumerPlan=!producerOnly&&shared?.schema?prepareRecursiveSource(select,owner,shared.schema).expanded:undefined;
+ const currentPlan=shared?.schema?prepareRecursiveSource(select,owner,shared.schema):undefined;
+ const consumerPlan=!producerOnly?currentPlan?.expanded:undefined;
  if(!producerOnly&&(((select.from.items.length!==1||outerRecursiveIndex!==0)&&!joinedDerived)||select.where||select.hasCompound||select.hasGroupBy||select.hasHaving||select.hasDistinct||select.hasOrderBy))throw new JSQLiteError("unsupported","this recursive common table expression consumer is not implemented",{unsupportedClassification:"temporary"});
  const names=owner.columns??arms[0]!.result.map(expressionName);const lookup=(name:string)=>names.findIndex(candidate=>sqliteIdentifierEqual(candidate,sqlName(name.split(".").at(-1)!)));
- const bind=(tree:Expression,current:number):Expression=>{if(tree.kind==="column"){const index=lookup(tree.name);if(index<0)throw new JSQLiteError("sqlite",`no such column: ${tree.name}`,{code:1});return{kind:"register",index:current+index}}if(tree.kind==="unary"||tree.kind==="cast"||tree.kind==="collate")return{...tree,value:bind(tree.value,current)};if(tree.kind==="binary")return{...tree,left:bind(tree.left,current),right:bind(tree.right,current)};if(tree.kind==="between")return{...tree,value:bind(tree.value,current),lower:bind(tree.lower,current),upper:bind(tree.upper,current)};if(tree.kind==="call")return{...tree,args:tree.args.map(value=>bind(value,current))};if(tree.kind==="case")return{...tree,operand:tree.operand?bind(tree.operand,current):null,pairs:tree.pairs.map(([a,b])=>[bind(a,current),bind(b,current)]),otherwise:tree.otherwise?bind(tree.otherwise,current):null};return tree};
  const selectProgramBuilder=shared?.builder??new SelectProgramBuilder<Op>();const ops=selectProgramBuilder.ops,parameters:ParameterBuilder=shared?.parameters??{maximum:0,names:[],named:new Map()};// Cursor 0 is reserved by the current recursive VM convention. Keep Queue
  // and Distinct adjacent, as generateWithRecursiveQuery requires.
  if(!shared)selectProgramBuilder.cursor();const queue=selectProgramBuilder.cursor(),history=distinct?selectProgramBuilder.cursor():undefined;
@@ -2818,9 +2818,17 @@ export function compileRecursiveCteSelect(select:SelectNode,encoding:DatabaseEnc
  if(consumerOffsetSkip!==undefined)(ops[consumerOffsetSkip] as {p2:number}).p2=ops.length;
  let limitBreak:number|undefined;if(limit){limitBreak=ops.length;ops.push({code:"DecrJumpZero",p1:limit.count,p2:0});}
  const recursiveStart=ops.length;if(offsetSkip!==undefined)(ops[offsetSkip] as {p2:number}).p2=recursiveStart;if(consumerSkip!==undefined)(ops[consumerSkip] as {p2:number}).p2=recursiveStart;
+ if(!shared?.schema||!shared.database)throw new JSQLiteError('unsupported','recursive step requires resolved database context',{unsupportedClassification:'temporary'});
+ const currentSchema=currentPlan!.transient;
  for(const recursive of recursiveArms){
-  let skip:number|undefined;if(recursive.where?.reduction){const predicate=compileExpressionTree(bind(expressionFromReduction(recursive.where.reduction),current),ops,allocate,parameters,undefined,'false-or-null');skip=ops.length;ops.push({code:"IfNot",p1:predicate,p2:0});}
-  const next=selectProgramBuilder.range(width);recursive.result.forEach((expression,index)=>{if(!expression.reduction)throw new JSQLiteError("internal","recursive term lost expression");const value=compileExpressionTree(bind(expressionFromReduction(expression.reduction),current),ops,allocate,parameters);ops.push({code:"Copy",p1:value,p2:next+index});});enqueue(next);if(skip!==undefined)(ops[skip] as {p2:number}).p2=ops.length;
+  // generateWithRecursiveQuery detaches setup, then sqlite3Select(p,&destQueue).
+  // Current's shared transient schema identity is installed before resolving
+  // each arm; body ORDER/LIMIT stay on the enclosing recursive queue owner.
+  const step={...body,...recursive,arms:Object.freeze([recursive]),hasCompound:false,hasOrderBy:false,orderBy:Object.freeze([]),hasLimit:false,limit:null,offset:null,with:null} as SelectNode;
+  let expanded:ReturnType<typeof expandAndResolveSelect>;
+  try{expanded=expandAndResolveSelect(step,currentSchema,null,selectProgramBuilder.cursors);}catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}
+  const source=expanded.sources[0]!;
+  compileInnerTableSelect(step,expanded,shared.database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder:selectProgramBuilder,ops,parameters,destination:queueDestination,positionedRows:new Map([[source,{first:current}]])});
  }
  ops.push({code:"Goto",p2:loop});selectProgramBuilder.mark(breakLabel);const done=ops.length;if(!shared)ops.push({code:"Halt"});if(limit){(ops[limit.ifZero] as {p2:number}).p2=done;if(limitBreak!==undefined)(ops[limitBreak] as {p2:number}).p2=done;}
  if(consumerLimit){(ops[consumerLimit.ifZero] as {p2:number}).p2=done;if(consumerBreak!==undefined)(ops[consumerBreak] as {p2:number}).p2=done;}
@@ -4488,8 +4496,8 @@ function createSelectDelivery(builder:SelectProgramBuilder<Op>,row:{
 }
 
 function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof expandAndResolveSelect>,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits):Program;
-function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof expandAndResolveSelect>,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner:{builder:SelectProgramBuilder<Op>;ops:Op[];parameters:ParameterBuilder;destination:SelectDest;sharedLimit?:LimitRegisters;scalarPrepared?:boolean;expressionBinding?:ResolvedExpressionBinding;cursorFor?:(source:ResolvedSource)=>number;retainedCursors?:ReadonlySet<number>;sourceProducers?:ReadonlyMap<ResolvedSource,{coroutine?:{register:number;first:number;entry:number};materialize?:{register:number;entry:number}}>;sourceRowPolicy?:'all'|'modules';sourceRow?:(source:ResolvedSource,first:number,rowIdentity:number)=>void;consumeRow?:(columnAccess:(source:ResolvedSource,column:number)=>{cursor:number;physicalColumnIndex?:number})=>void;rightJoinDrain?:boolean;projectedRow?:(first:number,count:number)=>void;compoundLimit?:{registers:LimitRegisters|undefined;stops:number[]}}):NonNullable<Program["whereAccounting"]>;
-function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof expandAndResolveSelect>,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner?:{builder:SelectProgramBuilder<Op>;ops:Op[];parameters:ParameterBuilder;destination:SelectDest;sharedLimit?:LimitRegisters;scalarPrepared?:boolean;expressionBinding?:ResolvedExpressionBinding;cursorFor?:(source:ResolvedSource)=>number;retainedCursors?:ReadonlySet<number>;sourceProducers?:ReadonlyMap<ResolvedSource,{coroutine?:{register:number;first:number;entry:number};materialize?:{register:number;entry:number}}>;sourceRowPolicy?:'all'|'modules';sourceRow?:(source:ResolvedSource,first:number,rowIdentity:number)=>void;consumeRow?:(columnAccess:(source:ResolvedSource,column:number)=>{cursor:number;physicalColumnIndex?:number})=>void;rightJoinDrain?:boolean;projectedRow?:(first:number,count:number)=>void;compoundLimit?:{registers:LimitRegisters|undefined;stops:number[]}}):Program|NonNullable<Program["whereAccounting"]> {
+function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof expandAndResolveSelect>,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner:{builder:SelectProgramBuilder<Op>;ops:Op[];parameters:ParameterBuilder;destination:SelectDest;sharedLimit?:LimitRegisters;scalarPrepared?:boolean;expressionBinding?:ResolvedExpressionBinding;cursorFor?:(source:ResolvedSource)=>number;retainedCursors?:ReadonlySet<number>;sourceProducers?:ReadonlyMap<ResolvedSource,{coroutine?:{register:number;first:number;entry:number};materialize?:{register:number;entry:number}}>;sourceRowPolicy?:'all'|'modules';positionedRows?:ReadonlyMap<ResolvedSource,{first:number}>;sourceRow?:(source:ResolvedSource,first:number,rowIdentity:number)=>void;consumeRow?:(columnAccess:(source:ResolvedSource,column:number)=>{cursor:number;physicalColumnIndex?:number})=>void;rightJoinDrain?:boolean;projectedRow?:(first:number,count:number)=>void;compoundLimit?:{registers:LimitRegisters|undefined;stops:number[]}}):NonNullable<Program["whereAccounting"]>;
+function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof expandAndResolveSelect>,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner?:{builder:SelectProgramBuilder<Op>;ops:Op[];parameters:ParameterBuilder;destination:SelectDest;sharedLimit?:LimitRegisters;scalarPrepared?:boolean;expressionBinding?:ResolvedExpressionBinding;cursorFor?:(source:ResolvedSource)=>number;retainedCursors?:ReadonlySet<number>;sourceProducers?:ReadonlyMap<ResolvedSource,{coroutine?:{register:number;first:number;entry:number};materialize?:{register:number;entry:number}}>;sourceRowPolicy?:'all'|'modules';positionedRows?:ReadonlyMap<ResolvedSource,{first:number}>;sourceRow?:(source:ResolvedSource,first:number,rowIdentity:number)=>void;consumeRow?:(columnAccess:(source:ResolvedSource,column:number)=>{cursor:number;physicalColumnIndex?:number})=>void;rightJoinDrain?:boolean;projectedRow?:(first:number,count:number)=>void;compoundLimit?:{registers:LimitRegisters|undefined;stops:number[]}}):Program|NonNullable<Program["whereAccounting"]> {
   // select.c selectInnerLoop: a positioned module row feeds the same
   // destination and LIMIT registers as an ordinary table row. The selected
   // virtual loop owns argv; EList is evaluated only outside SRT_Exists.
@@ -4549,6 +4557,11 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
   builder.reserveCursorsThrough(Math.max(-1,...expanded.sources.map(source=>cursorFor(source))));
   const moduleRows=new Map(expanded.sources.filter(source=>source.table.kind==='json-module'||source.table.kind==='metadata-module').map(source=>[source,{first:range(source.table.columns.length),rowid:allocate(),cursor:builder.cursor(),columns:jsonColumnDemand(expanded,source)}]));
   const sourceLocation=(source:ResolvedSource,columnIndex:number):ReturnType<ResolvedExpressionBinding['location']>=>{
+    const positioned=owner?.positionedRows?.get(source);
+    if(positioned){
+      if(columnIndex<0)throw new JSQLiteError('unsupported','recursive Current rowid is not implemented',{unsupportedClassification:'temporary'});
+      return {kind:'register',register:positioned.first+columnIndex,phase:'source-row'};
+    }
     const coroutine=owner?.sourceProducers?.get(source)?.coroutine;
     if(coroutine)return {kind:'register',register:coroutine.first+columnIndex,phase:'source-row'};
     const row=moduleRows.get(source);
@@ -4658,6 +4671,8 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
   const multiOrderConsumed=rightLevels.length===0&&!owner?.scalarPrepared&&multiOrder.length===select.orderBy.length&&multiWhere.path?.orderTermsSatisfied===select.orderBy.length;
   const sorterCursor=builder.cursor(),distinctCursor=builder.cursor(),rightMatchCursor=builder.cursor();
   const selectedBySource=new Map(multiWhere.path?.loops.map(loop=>[loop.sourceOrdinal,loop])??[]),indexCursors=new Map<number,number>();
+  // wherecode.c Case 6 ignores access-path positioning for recursive Current.
+  for(const source of owner?.positionedRows?.keys()??[])selectedBySource.delete(expanded.sources.indexOf(source));
   const automaticLevels=new Map<number,{descriptor:AutomaticIndexDescriptor;cursor:number;filter:number|undefined}>();
   if(multiWhere.path){let ready=0n;const all=(1n<<BigInt(expanded.sources.length))-1n;
     for(const loop of multiWhere.path.loops){
@@ -4871,7 +4886,7 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
       if(at!==undefined){jumps.push({at,level});codedWhere.add(term.id);}
     }
   };
-  expanded.sources.forEach(source=>{if(moduleRows.has(source)||owner?.retainedCursors?.has(cursorFor(source)))return;const storage=physicalTable(source);ops.push((source.table.kind==='table'&&source.table.withoutRowid)?{code:'OpenIndex',p1:storage.rootPage,p2:cursorFor(source),physical:primaryFor(source)}:{code:'OpenRead',p1:storage.rootPage,p2:cursorFor(source)});});
+  expanded.sources.forEach(source=>{if(owner?.positionedRows?.has(source)||moduleRows.has(source)||owner?.retainedCursors?.has(cursorFor(source)))return;const storage=physicalTable(source);ops.push((source.table.kind==='table'&&source.table.withoutRowid)?{code:'OpenIndex',p1:storage.rootPage,p2:cursorFor(source),physical:primaryFor(source)}:{code:'OpenRead',p1:storage.rootPage,p2:cursorFor(source)});});
   // wherecode.c opens and advances the selected secondary cursor, then leaves
   // table positioning deferred until an uncovered read.  Keep cursor identity
   // distinct from source, sorter and RIGHT-join cursors.
@@ -5086,7 +5101,12 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
   for(let level=0;level<expanded.sources.length;level++){const source=expanded.sources[levels[level]!.iFrom]!,ordinal=levels[level]!.iFrom!,isLeft=level>0&&source.joinFromLeft.left,selected=levels[level]!.pWLoop,indexCursor=indexCursors.get(ordinal),scanCursor=indexCursor??cursorFor(source);if(isLeft){const nullPass=levels[level]!.nullPass!;ops.push({code:'Integer',p1:0n,p2:levels[level]!.iLeftJoin!},{code:'Integer',p1:0n,p2:nullPass});}const readyMask=levels.slice(0,level).map(state=>state.iFrom).reduce((mask,source)=>mask|(1n<<BigInt(source)),0n),rowEqCandidate=selected?.capability?.rowidEquality,rowEq=rowEqCandidate&&(rowEqCandidate.term.prereqRight&~readyMask)===0n?rowEqCandidate:null;
   const producer=owner?.sourceProducers?.get(source);
   if(producer?.materialize)ops.push({code:'Gosub',p1:producer.materialize.register,p2:producer.materialize.entry});
-  if(producer?.coroutine){
+  if(owner?.positionedRows?.has(source)){
+    // wherecode.c Case 6: Current has one already-positioned row. Never
+    // seek or rewind its pseudo-table, nor consume the recursive Queue here.
+    levels[level]!.rewind=ops.length;ops.push({code:'Goto',p2:ops.length+1});
+    levels[level]!.singleRow=true;
+  }else if(producer?.coroutine){
     ops.push({code:'InitCoroutine',p1:producer.coroutine.register,p2:0,p3:producer.coroutine.entry});
     levels[level]!.rewind=ops.length;ops.push({code:'Yield',p1:producer.coroutine.register,p2:0});levels[level]!.singleRow=false;
   }else if(selected?.kind==='metadata-module'){
@@ -5475,7 +5495,7 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
   const halt=delivery.finish();
   for(const [source,row] of moduleRows)ops.push({code:source.table.kind==='metadata-module'?'MetadataClose':'JsonTableClose',p1:row.cursor});
   if(!owner)ops.push({code:'Halt'});
-  for(let level=0;level<levels.length;level++){if(!(levels[level]!.prefixLoop?.seek===levels[level]!.rewind&&ops[levels[level]!.rewind!]!.code==="Goto"))(ops[levels[level]!.rewind!] as {p2:number}).p2=levels[level]!.inRestart?.advance??levels[level]!.prefixLoop?.restart??levels[level]!.rewindEmpty??(level===0?normalScanEnd:levels[level-1]!.nextAt!);if(levels[level]!.singleRow)(ops[levels[level]!.advanceAt!] as {p2:number}).p2=levels[level]!.rewindEmpty??(level===0?normalScanEnd:levels[level-1]!.nextAt!);}for(const guard of equalityNullGuards)(ops[guard.at] as {p2:number}).p2=levels[guard.level]!.rewindEmpty??(guard.level===0?normalScanEnd:levels[guard.level-1]!.nextAt!);for(const guard of startNullGuards)(ops[guard.at] as {p2:number}).p2=(ops[levels[guard.level]!.rewind!] as {p2:number}).p2;if(limit&&!owner?.compoundLimit)(ops[limit.ifZero] as {p2:number}).p2=halt;
+  for(let level=0;level<levels.length;level++){if(!owner?.positionedRows?.has(expanded.sources[levels[level]!.iFrom]!)&&!(levels[level]!.prefixLoop?.seek===levels[level]!.rewind&&ops[levels[level]!.rewind!]!.code==="Goto"))(ops[levels[level]!.rewind!] as {p2:number}).p2=levels[level]!.inRestart?.advance??levels[level]!.prefixLoop?.restart??levels[level]!.rewindEmpty??(level===0?normalScanEnd:levels[level-1]!.nextAt!);if(levels[level]!.singleRow)(ops[levels[level]!.advanceAt!] as {p2:number}).p2=levels[level]!.rewindEmpty??(level===0?normalScanEnd:levels[level-1]!.nextAt!);}for(const guard of equalityNullGuards)(ops[guard.at] as {p2:number}).p2=levels[guard.level]!.rewindEmpty??(guard.level===0?normalScanEnd:levels[guard.level-1]!.nextAt!);for(const guard of startNullGuards)(ops[guard.at] as {p2:number}).p2=(ops[levels[guard.level]!.rewind!] as {p2:number}).p2;if(limit&&!owner?.compoundLimit)(ops[limit.ifZero] as {p2:number}).p2=halt;
   // vdbeaux.c:sqlite3VdbeNoJumpsOutsideSubrtn: ordinary continuation
   // targets must stay inside the interior or reach its Return. Producer
   // Explicit producer stops may terminate early; ordinary escapes must reach

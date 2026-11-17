@@ -10,6 +10,13 @@ not arbitrary cross-feature composition. Historical contracts and runs remain in
 
 ## Expression and linked-result semantics
 
+Represented ordinary single-reference recursive steps use linked resolution and
+positioned Current registers through the shared SELECT WHERE/EList/Queue owner.
+Qualified names are resolved, not stripped to final spelling. Recursive
+aggregate/window/multiple-reference restrictions remain in force. This does not
+extend generic recursive FROM or enclosing consumer admission. See
+[finite author evidence](research/cf04-current-step.md).
+
 Represented row-value `BETWEEN`/`NOT BETWEEN` uses ordinary field comparison
 semantics (including NULL, affinity and COLLATE), saves the left once, and
 rejects incompatible widths. CASE/WHERE consume the same structured expression;

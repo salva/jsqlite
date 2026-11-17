@@ -482,7 +482,13 @@ Final parameter inventory publishes after deferred producer emission.
 [Derived aggregate evidence](research/retained-aggregate-delivery.md),
 [GROUP evidence](research/retained-group-delivery.md).
 
-Recursive producers retain lazy queue/dedup/LIMIT ownership. A declaration joined
+Recursive producers retain lazy queue/dedup/LIMIT ownership. Their ordinary
+single-reference step resolves against the shared transient Current schema and
+feeds the existing SELECT WHERE/EList/destination owner from a positioned register
+row (pinned wherecode.c Case 6: no Rewind/Next on Current). Body ORDER/LIMIT remain
+queue-owned; the removed private spelling binder is not a second evaluator.
+See [finite CF04 evidence and remaining callers](research/cf04-current-step.md).
+A declaration joined
 to physical tables or repeated aliases uses bounded retained insertion-order input
 with independent readers feeding shared WHERE/AggInfo. This is a bounded physical
 specialization; other retained routes keep their separate admission. Same-operator
