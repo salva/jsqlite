@@ -464,6 +464,17 @@ that substitution. Existing admission restrictions (including ORDER) remain;
 this does not certify every EXISTS composition. See
 [finite repair evidence](research/aggregate-exists-owner.md).
 
+## Ordinary ordered physical EXISTS composition
+
+Ordinary non-DISTINCT/nonderived ordered physical EXISTS now shares
+compileWideSubquery's correlation/Once/false/normalized LIMIT/OFFSET preparation.
+Physical SELECT drops irrelevant order keys for Exists (pinned select.c
+ tag-select-0100), preserves WHERE/OFFSET and stops at the first accepted row.
+The grouped saved-output caller delegates this same ordinary chain; other finite
+admission guards remain. Mem/IN sorting is unchanged. Live DISTINCT/source-free/
+derived/compound residual preparation is not dead or certified.
+[Source comparison and finite controls](research/ordinary-ordered-exists-owner.md).
+
 ## Ordinary ordered physical scalar/Mem composition
 
 Ordinary non-DISTINCT physical ordered scalar children now dispatch from
@@ -472,8 +483,9 @@ cursor/Once/NULL/LIMIT assembly. The shared CodeSubselect-shaped owner preserves
 linked correlation, outer saved/positioned bindings and finalized aggregateOutput,
 normalizes scalar LIMIT with retained OFFSET, and passes Mem to the existing
 physical SELECT/createSelectDelivery sorter and first-row tail. No second sorter
-or result cache is introduced. Residual DISTINCT, source-free, derived, compound
-and Exists branches retain their existing preparation; their shared-looking code
+or result cache is introduced. Residual DISTINCT, source-free, derived and compound
+branches retain their existing preparation; ordinary physical ordered Exists now
+uses the shared owner as described above. This residual code
 is not dead merely because ordinary ordered callers no longer execute it.
 [Finite source/behavior evidence](research/ordinary-ordered-mem-owner.md).
 

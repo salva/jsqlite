@@ -163,6 +163,17 @@ for zero keys and preserves the already positioned all-skip prefix before
 WhereEnd restart/exit patching.
 [Direction/end and no-start controls](research/card-s-g/IMPLEMENTATION.md#notnull-linked-range-repair-continuation).
 
+### Ordinary ordered physical Exists
+
+`expr.c3880–3968 CodeSubselect` -> ordinary ordered physical Exists dispatch
+in resolvedScalarSubqueryEmitter -> compileWideSubquery Once/false/scalar limits/
+childBinding -> compileInnerTableSelect/createSelectDelivery WHERE/OFFSET/first
+accepted row. `select.c7637–7653 tag-select-0100` -> physical orderTerms suppression
+for Exists; `select.c1412ff SRT_Exists` -> Integer1 destination and limit exit.
+Aggregate saved-output ordered ordinary caller delegates this same owner.
+Tests: aggregate-exists-owner.test.mjs, including same-statement int64 binding
+controls. [Branch/evidence map](research/ordinary-ordered-exists-owner.md).
+
 ### Ordinary ordered physical scalar Mem
 
 `expr.c` sqlite3CodeSubselect3888–3965 -> `resolvedScalarSubqueryEmitter`

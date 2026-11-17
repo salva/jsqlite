@@ -4332,7 +4332,8 @@ function resolvedScalarSubqueryEmitter(expanded:ReturnType<typeof expandAndResol
     if(selectHasAggregate(expression.select)||expression.select.hasGroupBy||expression.select.hasHaving)return compileWideSubquery(expression,expression.resolved??nestedPlans.get(expression.select)?.plan,builder,ops,parameters,environment,outerBinding,compileJoinSubquery);
     // expr.c CodeSubselect -> select.c SRT_Mem: ordinary ordered physical
     // children use the same Once/NULL/normalized-limit owner as unordered ones.
-    // Leave DISTINCT, source-free, compound, derived and Exists residuals here.
+    // Leave DISTINCT, source-free, compound and derived residuals here.
+    if(expression.kind==='scalar-subquery'&&expression.exists&&expression.select.hasOrderBy&&expression.select.from.items.length>0&&!expression.select.from.derived&&!expression.select.hasDistinct&&!expression.select.hasCompound&&!expression.select.hasValues&&!selectHasAggregate(expression.select)&&!expression.select.hasGroupBy&&!expression.select.hasHaving&&!selectHasWindow(expression.select))return compileWideSubquery(expression,expression.resolved??nestedPlans.get(expression.select)?.plan,builder,ops,parameters,environment,outerBinding,compileJoinSubquery);
     if(expression.kind==='scalar-subquery'&&!expression.exists&&expression.select.hasOrderBy&&expression.select.from.items.length>0&&!expression.select.from.derived&&!expression.select.hasDistinct&&!expression.select.hasCompound&&!expression.select.hasValues&&!selectHasAggregate(expression.select)&&!expression.select.hasGroupBy&&!expression.select.hasHaving&&!selectHasWindow(expression.select))return compileWideSubquery(expression,expression.resolved??nestedPlans.get(expression.select)?.plan,builder,ops,parameters,environment,outerBinding,compileJoinSubquery);
     if(expression.select.result.length!==1)throw new JSQLiteError('sqlite',`sub-select returns ${expression.select.result.length} columns - expected 1`,{code:1});
     const entry=nestedPlans.get(expression.select),item=expression.select.result[0];
@@ -4715,7 +4716,10 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
   for(const [ordinal,loop] of selectedBySource){const physical=loop.capability?.physicalIndex;if(loop.kind==='index'&&physical){const cursor=builder.cursor();indexCursors.set(ordinal,cursor);ops.push({code:'OpenIndex',p1:physical.index.rootPage,p2:cursor,physical});}}
   // Resolved result references are authoritative after projection. A null slot
   // means evaluate the linked expression, not reinterpret its ordinal spelling.
-  const orderTerms=(multiOrderConsumed?[]:select.orderBy).map((term,index)=>{
+  // select.c tag-select-0100 drops irrelevant ORDER BY for SRT_Exists.
+  // Keep resolution/source identity, but never evaluate order keys or sort
+  // unpublished EList registers for this presence-only destination.
+  const orderTerms=(owner?.destination.kind==='exists'||multiOrderConsumed?[]:select.orderBy).map((term,index)=>{
     const resultIndex=expanded.orderResultColumns[index]??-1;
     const clauseTree=expressionFromReduction(term.expr.reduction!);
     // resolve.c resolveAlias reapplies clause COLLATE to the result expression.
@@ -9317,7 +9321,10 @@ const outputStart=selectProgramBuilder.range(select.result.length);
   }
   const nested=expression.select,item=nested.result[0];
   if(expression.kind==='scalar-subquery'&&expression.exists){
-   // Preserve this caller's finite admission while replacing its producer.
+   // Ordinary ordered physical EXISTS shares the ordinary emitter's admission
+   // and preserves the saved/finalized outer binding through delegatedScalar.
+   if(nested.hasOrderBy&&!nested.from.derived&&!nested.hasDistinct&&!nested.hasGroupBy&&!nested.hasHaving&&!nested.hasCompound&&!nested.hasValues&&!selectHasAggregate(nested)&&!selectHasWindow(nested)&&nested.from.items.length>0)return delegatedScalar(expression);
+   // Preserve this caller's remaining finite admission.
    if(nested.from.items.length<1||nested.from.items.some((source,index)=>index>0&&(source.joinFromLeft.left||source.joinFromLeft.right||source.joinFromLeft.cross))||nested.hasDistinct||nested.hasGroupBy||nested.hasHaving||nested.hasOrderBy||nested.hasCompound||nested.hasValues)throw new JSQLiteError('unsupported','this aggregate EXISTS subquery shape is not implemented',{unsupportedClassification:'temporary'});
    // expr.c sqlite3CodeSubselect delegates SRT_Exists production to SELECT.
    // Keep resolved saved/input AggInfo locations, while shared SELECT owns

@@ -323,8 +323,11 @@ EXISTS is
 INTEGER0/1 and does not evaluate an unused projection, but still resolves it.
 Represented aggregate FILTER/output physical EXISTS children use the linked
 shared producer: LIMIT zero and exhausting OFFSET remain false, including across
-reset/rebind. The existing aggregate-child ORDER and other admission restrictions
-are unchanged; this is not general EXISTS composition certification.
+reset/rebind. Ordinary non-DISTINCT/nonderived nonaggregate physical ordered
+EXISTS also uses this preparation owner, including grouped saved-output callers;
+irrelevant ordering and unused projections are not evaluated. Other aggregate-child
+admission restrictions remain; this is not general EXISTS composition certification.
+[Bounded source and behavior evidence](research/ordinary-ordered-exists-owner.md).
 Scalar empty results are NULL. LIMIT/OFFSET names do not bind local or outer
 columns, including through a nested clause SELECT; independent clause SELECT
 sources remain valid. Represented source-free and ordinary table/joined EXISTS
