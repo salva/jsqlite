@@ -166,13 +166,16 @@ WhereEnd restart/exit patching.
 ### Aggregate lexical scalar Mem
 
 `expr.c3841–3990 sqlite3CodeSubselect`, `select.c1418–1445 SRT_Mem` and
-`resolve.c1355–1385` map to the no-ORDER lexical branch of
+`resolve.c1355–1385` map to the lexical scalar branch of
 `compileAggregateSelect.compileAggregateSubquery` → `compileWideSubquery` →
 `compileInnerTableSelect`/shared Mem destination in `src/internal/vdbe.ts`.
 Outer AggInfo supplies register values; linked aggregate-use depth selects the
 physical child producer. See [branch map](research/aggregate-scalar-mem-owner.md)
-and `test/select/aggregate-scalar-mem-owner.test.mjs`. Ordered/private aggregate
-fallbacks remain separate live residuals.
+and `test/select/aggregate-scalar-mem-owner.test.mjs` plus
+`test/select/aggregate-ordered-scalar-owner.test.mjs`. Ordered Mem uses shared
+`select.c pushOntoSorter/generateSortTail` ownership; `parse.y927–934` direct
+sortlist append maps to `parse.ts selectAction` → `sortTermsForWindow`, excluding
+nested SELECT sortlists. Aggregate-only private fallback remains live.
 
 ### Aggregate expression IN
 

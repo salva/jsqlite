@@ -779,8 +779,10 @@ Bounded ordinary single-source compound arms admit expanded multi-column project
 Lexical scalar subqueries consuming an outer aggregate retain local SELECT row
 existence: an empty/rejected child or LIMIT0 yields NULL; otherwise the first
 accepted row supplies the scalar value. Outer finalized aggregate values are not
-re-aggregated over child input. The no-ORDER represented branch uses the shared
-Mem destination without expanding its existing no-OFFSET/single-source admission.
+re-aggregated over child input. The represented lexical branches use the shared
+Mem destination without expanding their existing no-OFFSET/single-source admission;
+ordered lexical composites still require literal LIMIT1. Ordinary ordered scalar
+LIMIT0/negative/bound/OFFSET support retains its existing owner and contract.
 [Finite control evidence](research/aggregate-scalar-mem-owner.md).
 
 Complete pre-reconciliation text, staged/work deltas and exact layer identities are preserved in the [G56 historical archive](research/merge-provenance/g56-doc-layers.md). Historical statements do not override current contracts. Proposal adoption and root dirty-intent disposition remain separate.

@@ -9338,7 +9338,12 @@ const outputStart=selectProgramBuilder.range(select.result.length);
   if(item.reduction.kind!=='reduction')throw new JSQLiteError('internal','lexical scalar lost expression reduction');
   const carrier=resolvedExpressionCarrier(nestedPlan,item.reduction);
   const hasLexicalOutput=(part:ResolvedExpressionCarrier):boolean=>lexicalAggregateRegisters.has(part.reduction)||part.children.some(hasLexicalOutput);
-  if(!nested.hasOrderBy&&hasLexicalOutput(carrier)){
+  if(nested.hasOrderBy||hasLexicalOutput(carrier)){
+   // Retain ordered admission before shared SELECT takes production ownership.
+   if(nested.hasOrderBy){
+    const limit=nested.limit?.reduction?expressionFromReduction(nested.limit.reduction):null;
+    if(limit?.kind!=='literal'||limit.value!==1n||tree.kind==='aggregate')throw new JSQLiteError('unsupported','this aggregate expression subquery shape is not implemented',{unsupportedClassification:'temporary'});
+   }
    if([...(nestedPlan.aggregateUses?.values()??[])].some(depth=>depth===0))throw new JSQLiteError('unsupported','mixed lexical aggregate scalar ownership is not implemented',{unsupportedClassification:'temporary'});
    const binding:ResolvedExpressionBinding={policy:'ordinary-aggregate',aggregateOutput:reduction=>{
     const output=lexicalAggregateRegisters.get(reduction);
@@ -9349,25 +9354,7 @@ const outputStart=selectProgramBuilder.range(select.result.length);
    // row existence, scalar initialization/limits and the Mem destination.
    return compileWideSubquery(expression,nestedPlan,selectProgramBuilder,ops,parameters,{database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,...(schema?{schema}:{})},binding,compileAggregateSubquery);
   }
-  if(nested.hasOrderBy||nested.limit){
-   // expr.c:sqlite3CodeSubselect initializes SRT_Mem to NULL, guards an
-   // uncorrelated producer with Once, and replaces its limit with one row.
-   // Lower into this Program so sorter, Mem, cursor, and budgets are shared.
-   const limit=nested.limit?.reduction?expressionFromReduction(nested.limit.reduction):null;
-   if(!nested.hasOrderBy||limit?.kind!=='literal'||limit.value!==1n||tree.kind==='aggregate')throw new JSQLiteError('unsupported','this aggregate expression subquery shape is not implemented',{unsupportedClassification:'temporary'});
-   const nestedPlan=aggregatePlan.nested.find(plan=>plan.source===nested);
-   if(!nestedPlan)throw new JSQLiteError('internal','ordered aggregate scalar lost linked select context');
-   const cursor=aggregateSubqueryCursor(),sorter=aggregateSubqueryCursor(),result=allocate(),once=nestedPlan.correlated?undefined:allocate(),capacity=allocate();
-   const binding:ResolvedExpressionBinding={policy:'ordinary-aggregate',location:(reference,depth)=>{
-    if(nestedPlan.sources.includes(reference.source))return{kind:'cursor',cursor};
-    return resultLocation.location(reference,depth);
-   }};
-   const bind=(reduction:LemonValue<SqlToken>):Expression=>{if(reduction.kind!=='reduction')throw new JSQLiteError('internal','ordered aggregate scalar lost expression reduction');return bindResolvedExpression(expressionFromReduction(reduction),resolvedExpressionCarrier(nestedPlan,reduction),ref=>ref.cursorId,true,binding);};
-   const order=nested.orderBy.map(term=>({term,expression:bind(term.expr.reduction!)})),value=bind(item.reduction),predicate=nested.where?.reduction?bind(nested.where.reduction):null,onceAt=once===undefined?-1:ops.length;
-   if(once!==undefined)ops.push({code:'Once',p1:once,p2:0});
-   ops.push({code:'Null',p2:result},{code:'Integer',p1:1n,p2:capacity},{code:'SorterOpen',p1:sorter,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:order.length,keyFieldCount:order.length,terms:order.map(({term,expression})=>({collation:collation(expression),desc:term.descending,nullsLarge:term.nulls==='last'?!term.descending:term.nulls==='first'?term.descending:false}))})},{code:'OpenRead',p1:sourceTable.rootPage,p2:cursor});
-   const rewind=ops.length;ops.push({code:'Rewind',p1:cursor,p2:0});const loop=ops.length;let reject:number|undefined;if(predicate){const test=compileExpressionTree(predicate,ops,allocate,parameters,compileAggregateSubquery,'false-or-null');reject=ops.length;ops.push({code:'IfNot',p1:test,p2:0});}const keyStart=selectProgramBuilder.range(Math.max(1,order.length));order.forEach(({expression},index)=>{const key=compileExpressionTree(expression,ops,allocate,parameters,compileAggregateSubquery);ops.push({code:'Copy',p1:key,p2:keyStart+index});});const payload=compileExpressionTree(value,ops,allocate,parameters,compileAggregateSubquery);ops.push({code:'SorterInsert',p1:sorter,keyStart,keyCount:order.length,payload,payloadCount:1,topN:capacity});const next=ops.length;if(reject!==undefined)(ops[reject] as {p2:number}).p2=next;ops.push({code:'Next',p1:cursor,p2:loop});const sort=ops.length;(ops[rewind] as {p2:number}).p2=sort;ops.push({code:'SorterSort',p1:sorter,emptyJump:0},{code:'SorterData',p1:sorter,p2:result,count:1});const end=ops.length;(ops[sort] as {emptyJump:number}).emptyJump=end;if(onceAt>=0)(ops[onceAt] as {p2:number}).p2=end;return result;
-  }
+  if(nested.limit)throw new JSQLiteError('unsupported','this aggregate expression subquery shape is not implemented',{unsupportedClassification:'temporary'});
 
   if(tree.kind!=='aggregate'||tree.distinct||tree.filter||tree.orderBy.length)throw new JSQLiteError('unsupported','this aggregate expression subquery shape is not implemented',{unsupportedClassification:'temporary'});
   if(nested.where)throw new JSQLiteError('unsupported','this aggregate expression subquery shape is not implemented',{unsupportedClassification:'temporary'});

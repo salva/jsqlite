@@ -466,16 +466,20 @@ this does not certify every EXISTS composition. See
 
 ## Aggregate lexical scalar/Mem ownership
 
-The no-ORDER lexical aggregate scalar branch delegates to `compileWideSubquery`
+The lexical aggregate scalar branch delegates to `compileWideSubquery`
 with its linked child plan and finalized AggInfo register callback. Shared SELECT
 owns local cursors, predicate/EList binding, NULL initialization, normalized scalar
 LIMIT and first-row Mem exit; only outer aggregate values and saved/group locations
 remain aggregate-owned. The shared binding carries `aggregateOutput`, and the
 producer classifier uses linked aggregate-use depth rather than treating an
 outer-owned function as a child aggregate. Mixed local/outer aggregates still
-reject. Existing no-OFFSET/single-physical-source admission is unchanged; ordered
-and aggregate-only private fallbacks remain live migration obligations, not
-browser exceptions. [Branch map and controls](research/aggregate-scalar-mem-owner.md).
+reject. Existing no-OFFSET/single-physical-source admission is unchanged; the
+ordered branch retains its composite-expression/literal-LIMIT1 guard and delegates
+sorting/top-N/first-row selection to the same SELECT owner. Aggregate-only private
+fallback remains a live migration obligation, not a browser exception. ORDER BY
+construction walks only the direct sortlist spine (parse.y ExprList append), so a
+nested SELECT's ORDER terms never leak into its parent's resolver or sorter.
+[Branch map and controls](research/aggregate-scalar-mem-owner.md).
 
 ## Aggregates and expression subqueries
 
