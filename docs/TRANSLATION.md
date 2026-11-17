@@ -478,7 +478,10 @@ ordered branch retains its composite-expression/literal-LIMIT1 guard and delegat
 sorting/top-N/first-row selection to the same SELECT owner. Local aggregate-only
 children already delegate through the ordinary emitter to shared SELECT/AggInfo;
 the displaced private binder/Once/scan/AggStep/AggFinal fallback is removed.
-Rejected shapes retain the finite guard rather than another accumulator owner. ORDER BY
+Rejected shapes retain the finite guard rather than another accumulator owner.
+Finalized aggregateOutput is preserved through ordinary delegated scalar and
+physical nested bindings, including farther NameContext owners; the recursive
+AggInfo enrollment matches the function's recorded depth. ORDER BY
 construction walks only the direct sortlist spine (parse.y ExprList append), so a
 nested SELECT's ORDER terms never leak into its parent's resolver or sorter.
 [Branch map and controls](research/aggregate-scalar-mem-owner.md).

@@ -180,7 +180,10 @@ nested SELECT sortlists. Local aggregate-only children map through
 to `select.c resetAccumulator/updateAccumulator/finalizeAggFunctions` and Mem;
 the displaced private aggregate scalar scan is removed. Local/outer, count/sum,
 empty-input and enclosing argument/FILTER/HAVING/ORDER controls are in
-`test/select/aggregate-scalar-mem-owner.test.mjs`.
+`test/select/aggregate-scalar-mem-owner.test.mjs`. Farther-context functions use
+recursive `enrollNested` depth and retain `aggregateOutput` through the ordinary
+scalar delegate, physical `nestedBinding` and emitter cursor binding; no local
+reaggregation replaces the enclosing finalized AggInfo register.
 
 ### Aggregate expression IN
 

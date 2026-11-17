@@ -4339,7 +4339,7 @@ function resolvedScalarSubqueryEmitter(expanded:ReturnType<typeof expandAndResol
     // spelling across the inner and outer SrcLists (rowid is not a column).
     const localCursors=new Map(entry.plan.sources.map(ref=>[ref,ref===source?entry.cursor:builder.cursor()]));
     const cursorFor=(ref:ResolvedSource)=>localCursors.get(ref)??ref.cursorId;
-    const binding:ResolvedExpressionBinding|undefined=outerBinding?{policy:outerBinding.policy,...(outerBinding.positionedSources?{positionedSources:outerBinding.positionedSources}:{}),location:ref=>localCursors.has(ref.source)?{kind:'cursor',cursor:cursorFor(ref.source)}:outerBinding?.location(ref,0)??{kind:'cursor',cursor:ref.source.cursorId}}:undefined;
+    const binding:ResolvedExpressionBinding|undefined=outerBinding?{policy:outerBinding.policy,...(outerBinding.aggregateOutput?{aggregateOutput:outerBinding.aggregateOutput}:{}),...(outerBinding.positionedSources?{positionedSources:outerBinding.positionedSources}:{}),location:ref=>localCursors.has(ref.source)?{kind:'cursor',cursor:cursorFor(ref.source)}:outerBinding?.location(ref,0)??{kind:'cursor',cursor:ref.source.cursorId}}:undefined;
     const result=allocate(),once=entry.plan.correlated?undefined:allocate(),onceAt=once===undefined?-1:ops.length;if(once!==undefined)ops.push({code:'Once',p1:once,p2:0});ops.push(expression.exists?{code:'Integer',p1:0n,p2:result}:{code:'Null',p2:result});const limit=computeScalarLimitRegisters(expression.select,ops,allocate,parameters);
       // expr.c installs scalar LIMIT 1 (or X<>0), keeping OFFSET. Build
       // SELECT's sorter capacity from that prepared count, not raw child X.
@@ -4773,7 +4773,7 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
   // Lexical FROM membership alone must not make a future source usable by a
   // nested virtual BestIndex call in an earlier level's RHS or ON expression.
   const positionedSources=new Set(owner?.expressionBinding?.positionedSources??[]);
-  const nestedBinding:ResolvedExpressionBinding={policy:owner?.expressionBinding?.policy??'scalar',positionedSources,location:(ref,depth)=>expanded.sources.includes(ref.source)?sourceLocation(ref.source,ref.columnIndex):owner?.expressionBinding?.location(ref,depth)??{kind:'cursor',cursor:ref.source.cursorId}};
+  const nestedBinding:ResolvedExpressionBinding={...(owner?.expressionBinding?.aggregateOutput?{aggregateOutput:owner.expressionBinding.aggregateOutput}:{}),policy:owner?.expressionBinding?.policy??'scalar',positionedSources,location:(ref,depth)=>expanded.sources.includes(ref.source)?sourceLocation(ref.source,ref.columnIndex):owner?.expressionBinding?.location(ref,depth)??{kind:'cursor',cursor:ref.source.cursorId}};
   const compileJoinSubquery=resolvedScalarSubqueryEmitter(expanded,builder,parameters,{database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits},nestedBinding);
   const omittedMetadataConstraints=new Set<Reduction>();
   for(const loop of selectedBySource.values())if(loop.kind==='metadata-module')for(const arg of loop.arguments)if(arg.constraint)omittedMetadataConstraints.add(arg.constraint.reduction);
@@ -9298,7 +9298,7 @@ const outputStart=selectProgramBuilder.range(select.result.length);
  // before any expression subquery takes a cursor from the enclosing builder.
  const lexicalAggregateRegisters=new Map<Reduction,number>();
  const compileAggregateSubquery=(expression:SubqueryExpression):number=>{
-  const delegatedScalar=resolvedScalarSubqueryEmitter(aggregatePlan,selectProgramBuilder,parameters,{database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits},resultLocation);
+  const delegatedScalar=resolvedScalarSubqueryEmitter(aggregatePlan,selectProgramBuilder,parameters,{database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits},{...resultLocation,aggregateOutput:reduction=>lexicalAggregateRegisters.get(reduction)});
   const compileGrouped=expression.select;
   if(!compileGrouped.from.items.length&&compileGrouped.hasGroupBy&&!compileGrouped.hasCompound)return compileWideSubquery(expression,expression.resolved??aggregatePlan.nested.find(plan=>plan.source===compileGrouped),selectProgramBuilder,ops,parameters,{database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,...(schema?{schema}:{})},resultLocation,compileAggregateSubquery);
   if(expression.kind==='scalar-subquery'&&!expression.exists){

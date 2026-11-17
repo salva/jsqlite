@@ -1,5 +1,26 @@
 # Aggregate lexical scalar/Mem owner
 
+## Farther NameContext handoff correction
+
+A two-level scalar child exposed a real failure after the retirement candidate:
+`SELECT sum(o.a),(SELECT (SELECT sum(o.a) FROM rhs s) FROM rhs r WHERE r.v=2) FROM outer_rows o`
+returned native INTEGER6 versus TS NULL. Grouped and empty-count controls failed
+too (nine failures across three encodings). enrollNested recursively matches
+owner depth2 and allocates/finalizes the correct outer accumulator; the first
+causal divergence is its loss at delegated scalar binding. The ordinary middle
+SELECT contains no local aggregate and must propagate the finalized-output
+capability, not reaggregate the grandparent's source.
+
+compileAggregateSubquery now supplies lexicalAggregateRegisters to its ordinary
+delegate; compileInnerTableSelect's nestedBinding and the ordinary emitter's
+local-cursor binding preserve aggregateOutput. compileWideSubquery already
+preserves it and selects nonaggregate physical production when all function uses
+belong outside. No private scan is restored. Owner depth is compared with the
+recursive traversal depth, not assumed to be one. Local AggInfo remains local.
+Controls retain the native-first typed/metadata/reset comparison and include
+empty middle rows, empty inner input, LIMIT0 and REAL predicates. Detailed failed
+hypotheses, executions and stable export remain in the card status.
+
 ## Aggregate-only retirement on f54d49d9ea6cdf2ffb59fd67e12b16f447753d7d
 
 The old final private binder/Once/scan/AggStep/AggFinal is displaced, not a newly

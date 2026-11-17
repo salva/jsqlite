@@ -8,6 +8,12 @@ import {fileURLToPath} from 'node:url';
 import {open} from '../../src/index.ts';
 // Independently authored lexical scalar/Mem controls, not historical witnesses.
 const queries=[
+ 'SELECT o.a,(SELECT (SELECT sum(o.a) FROM rhs s) FROM rhs r WHERE r.v=99) FROM outer_rows o GROUP BY o.a ORDER BY o.a',
+ 'SELECT o.a,(SELECT (SELECT sum(o.a) FROM rhs s LIMIT 0) FROM rhs r) FROM outer_rows o GROUP BY o.a ORDER BY o.a',
+ 'SELECT o.a,(SELECT (SELECT sum(o.a) FROM rhs s WHERE s.v=2.5) FROM rhs r WHERE r.v=2.5) FROM outer_rows o GROUP BY o.a ORDER BY o.a',
+ 'SELECT o.a,(SELECT (SELECT sum(o.a) FROM rhs s) FROM rhs r) FROM outer_rows o GROUP BY o.a ORDER BY o.a',
+ 'SELECT o.a,(SELECT (SELECT count(o.a) FROM rhs s WHERE s.v=99) FROM rhs r WHERE r.v=o.a) FROM outer_rows o GROUP BY o.a ORDER BY o.a',
+ 'SELECT sum(o.a),(SELECT (SELECT sum(o.a) FROM rhs s) FROM rhs r WHERE r.v=2) FROM outer_rows o',
  'SELECT o.a,(SELECT count(*) FROM rhs r) FROM outer_rows o GROUP BY o.a ORDER BY o.a',
  'SELECT o.a,(SELECT count(r.v) FROM rhs r WHERE r.v=o.a),(SELECT sum(r.v) FROM rhs r WHERE r.v=o.a) FROM outer_rows o GROUP BY o.a ORDER BY o.a',
  'SELECT count(*),(SELECT count(*) FROM rhs r WHERE r.v=99),(SELECT sum(r.v) FROM rhs r WHERE r.v=99) FROM outer_rows o',
