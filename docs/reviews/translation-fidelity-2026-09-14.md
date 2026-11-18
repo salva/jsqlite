@@ -22,7 +22,8 @@ original applicability; none is a fresh execution.
   Mixed source-free/ordinary table RHS arms now compose those same linked callbacks
   (C811 author evidence); singleton predicates precede destination/coroutine Yield.
   DISTINCT/group/window/derived RHS and other consuming
-  owners remain open. See
+  owners remain open beyond the finite unordered single-arm physical DISTINCT IN
+  caller repair ([source/behavior evidence](../research/physical-distinct-in-owner.md)). See
   [bounded author evidence](../research/scalar-ordered-distinct-merge.md).
 
 - Physical-table projection compound IN now reaches the shared linked SRT_Set

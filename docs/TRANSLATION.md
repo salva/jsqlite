@@ -390,6 +390,16 @@ not a new evaluator or nullable-cache repair. See [finite source and behavioral
 evidence](research/aggregate-in-owner.md). This does not close the unidentified
 historical correlated-IN witness or the specialized SELECT owner backlog.
 
+### Physical DISTINCT IN admission
+
+Ordinary physical projection and linked nested/retained callers now send finite
+unordered single-arm DISTINCT IN to the same compileWideSubquery → SELECT/Set
+owner as non-DISTINCT IN. DISTINCT blocks direct-index optimization, not generic
+SRT_Set production. The producer retains DISTINCT equality before OFFSET/LIMIT
+and final comparison-affinity insertion; correlation retains rebuild versus Once.
+Only the two displaced admission exclusions are removed; physical scalar DISTINCT
+and broader RHS preparation stay live. [Caller/source/evidence map](research/physical-distinct-in-owner.md).
+
 ### Surviving finite materialization adaptation
 
 The source-free scalar Mem homogeneous ordered ALL/UNION/EXCEPT/INTERSECT callers and

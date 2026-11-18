@@ -314,6 +314,13 @@ An available declared type may legitimately be the empty string, including hidde
 JSON table columns; do not normalize it to null. Origin fields require the translated equivalent of SQLite column
 metadata support.
 
+Ordinary physical projection and linked nested/retained callers also admit
+single-arm unordered DISTINCT IN through shared SELECT/Set production (not
+arbitrary DISTINCT RHS composition). DISTINCT equality is consumed before child
+OFFSET/LIMIT and final IN comparison affinity. Correlated calls rebuild; ordinary
+reset/clear/rebind and sticky execution errors retain the public lifecycle.
+[Finite controls and remaining owner boundaries](research/physical-distinct-in-owner.md).
+
 For represented linked scalar/vector/EXISTS/IN subqueries, expanded result width
 and original field metadata are retained through the shared producer. Aggregate
 output IN callers use the same linked SELECT/Set producer and comparison descriptors,

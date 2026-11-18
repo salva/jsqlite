@@ -230,6 +230,17 @@ The former aggregate-private physical RHS scan is removed.
 Controls: `test/select/correlated-in-owner.test.mjs`; independent fixture recipe:
 `correlated-in-fixture.py`. [Scope/evidence](research/aggregate-in-owner.md).
 
+### Physical DISTINCT IN
+
+`expr.c:isCandidateForInOpt` (optimization only)/`sqlite3CodeRhsOfIN` →
+`vdbe.ts:compileExpressionSubquery` and `resolvedScalarSubqueryEmitter` →
+`compileWideSubquery` → `compileInnerTableSelect`/`createSelectDelivery` →
+`select-program.ts:emitSelectDestination` Set → packed InSet. Linked plan and
+outer binding preserve saved/positioned/AggInfo identities. DISTINCT membership
+precedes OFFSET/LIMIT and final Set affinity; Set is not IgnorableDistinct.
+Controls: `test/select/distinct-in-owner.test.mjs` using independent duplicate
+fixture; [branch/retirement/residual map](research/physical-distinct-in-owner.md).
+
 ### Selected SELECT-IN LOOP
 
 `wherecode.c:removeUnindexableInClauseTerms`/`codeEqualityTerm` and
