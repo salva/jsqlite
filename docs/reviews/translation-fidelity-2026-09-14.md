@@ -1,9 +1,10 @@
 # Translation fidelity audit — current reading index
 
-Finite unordered physical DISTINCT Mem preparation now shares CodeSubselect/SELECT
-ownership, including finalized grouped callers. Baseline grouped admission
-refusals are distinct from matching sampled rows and structural repair.
-Ordered/compound/derived preparation stays live.
+Finite ordered and unordered physical DISTINCT Mem preparation now shares
+CodeSubselect/SELECT ownership, including finalized grouped callers. Baseline
+grouped admission refusals are distinct from matching sampled rows and structural
+repair. Ordered delivery reuses SELECT's DISTINCT/sorter/drain contract.
+Compound/derived preparation stays live.
 [Source/caller/retirement evidence](../research/physical-distinct-mem-owner.md).
 
 This mutable finding index is not a compatibility certificate. SPEC remains scope

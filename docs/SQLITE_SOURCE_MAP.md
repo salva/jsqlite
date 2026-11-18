@@ -236,8 +236,11 @@ Controls: `test/select/correlated-in-owner.test.mjs`; independent fixture recipe
 `resolvedScalarSubqueryEmitter` and finalized `compileAggregateSubquery` →
 `compileWideSubquery` NULL/Mem/scalar-limit preparation →
 `compileInnerTableSelect`/`createSelectDelivery` DISTINCT-before-OFFSET → Mem.
+Ordered rows: `select.c:selectInnerLoop` SRT_Mem1422ff / `generateSortTail1673ff`
+→ DISTINCT membership before SorterInsert → sortTail OFFSET and Mem publication.
 Projection storage is separate from initialized destination. Controls:
-`test/select/physical-distinct-mem-owner.test.mjs`.
+`test/select/physical-distinct-mem-owner.test.mjs` and
+`test/select/ordered-distinct-mem-owner.test.mjs`.
 [Contract, retirement and residual owners](research/physical-distinct-mem-owner.md).
 
 ### Physical DISTINCT IN

@@ -338,10 +338,11 @@ admission restrictions remain; this is not general EXISTS composition certificat
 Scalar empty results are NULL. Ordinary source-free single-arm scalar/EXISTS
 children preserve enclosing references through nested and saved output locations;
 WHERE rejection skips unused projection evaluation. Non-DISTINCT OFFSET skips it
-as well; unordered single-arm physical DISTINCT Mem uses shared initialized
+as well; single-arm nonaggregate physical DISTINCT Mem uses shared initialized
 NULL/scalar-limit preparation (including finalized grouped callers), with separate
-projection/destination storage and DISTINCT membership before OFFSET. Ordered,
-compound and derived preparation remains a live translation obligation; see
+projection/destination storage and DISTINCT membership before OFFSET. Ordered
+rows insert distinct payloads into the sorter, then drain/OFFSET before publishing
+Mem. Compound and derived preparation remains a live translation obligation; see
 [the finite contract](research/physical-distinct-mem-owner.md).
 DISTINCT singleton Mem evaluates EList before OFFSET, while EXISTS drops
 DISTINCT/ORDER and does not evaluate EList. Singleton
