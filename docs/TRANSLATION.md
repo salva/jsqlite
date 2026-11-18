@@ -397,8 +397,11 @@ unordered single-arm DISTINCT IN to the same compileWideSubquery → SELECT/Set
 owner as non-DISTINCT IN. DISTINCT blocks direct-index optimization, not generic
 SRT_Set production. The producer retains DISTINCT equality before OFFSET/LIMIT
 and final comparison-affinity insertion; correlation retains rebuild versus Once.
-Only the two displaced admission exclusions are removed; physical scalar DISTINCT
-and broader RHS preparation stay live. [Caller/source/evidence map](research/physical-distinct-in-owner.md).
+Only the two displaced IN admission exclusions are removed. Unordered finite
+physical scalar DISTINCT now also uses shared SELECT/Mem preparation, including
+finalized grouped callers; ordered/compound/derived residual preparation stays
+live. [Mem contract and residual map](research/physical-distinct-mem-owner.md).
+[IN caller/source/evidence map](research/physical-distinct-in-owner.md).
 
 ### Surviving finite materialization adaptation
 

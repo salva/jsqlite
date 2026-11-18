@@ -1,5 +1,11 @@
 # Translation fidelity audit — current reading index
 
+Finite unordered physical DISTINCT Mem preparation now shares CodeSubselect/SELECT
+ownership, including finalized grouped callers. Baseline grouped admission
+refusals are distinct from matching sampled rows and structural repair.
+Ordered/compound/derived preparation stays live.
+[Source/caller/retirement evidence](../research/physical-distinct-mem-owner.md).
+
 This mutable finding index is not a compatibility certificate. SPEC remains scope
 authority; the [guide](../TRANSLATION.md) and [map](../SQLITE_SOURCE_MAP.md) own
 current contracts and consumers. The complete revision-labeled audit is preserved

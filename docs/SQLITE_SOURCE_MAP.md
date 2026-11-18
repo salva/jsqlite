@@ -230,6 +230,16 @@ The former aggregate-private physical RHS scan is removed.
 Controls: `test/select/correlated-in-owner.test.mjs`; independent fixture recipe:
 `correlated-in-fixture.py`. [Scope/evidence](research/aggregate-in-owner.md).
 
+### Physical DISTINCT Mem
+
+`expr.c:sqlite3CodeSubselect`/`resolve.c:NameContext` → physical projection,
+`resolvedScalarSubqueryEmitter` and finalized `compileAggregateSubquery` →
+`compileWideSubquery` NULL/Mem/scalar-limit preparation →
+`compileInnerTableSelect`/`createSelectDelivery` DISTINCT-before-OFFSET → Mem.
+Projection storage is separate from initialized destination. Controls:
+`test/select/physical-distinct-mem-owner.test.mjs`.
+[Contract, retirement and residual owners](research/physical-distinct-mem-owner.md).
+
 ### Physical DISTINCT IN
 
 `expr.c:isCandidateForInOpt` (optimization only)/`sqlite3CodeRhsOfIN` →
