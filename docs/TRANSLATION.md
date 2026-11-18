@@ -473,9 +473,12 @@ Physical SELECT drops irrelevant order keys for Exists (pinned select.c
 The grouped saved-output caller delegates this same ordinary chain; other finite
 admission guards remain. Mem/IN sorting is unchanged. Live DISTINCT/
 derived/compound residual preparation is not dead or certified. Ordinary
-non-DISTINCT source-free single-arm Mem/Exists now composes compileWideSubquery
-and compileScalarSelect too; singleton WHERE/OFFSET precedes projection and
-nested children retain the linked enclosing binding, including saved locations.
+non-DISTINCT and DISTINCT source-free single-arm Mem/Exists now compose compileWideSubquery
+and compileScalarSelect too. WHERE precedes projection; non-DISTINCT OFFSET also
+precedes projection, but DISTINCT UNIQUE evaluates EList before OFFSET. Exists
+eliminates DISTINCT/ORDER and EList. Nested children retain linked enclosing
+bindings, including saved locations. The displaced private no-source branch is
+removed; physical DISTINCT preparation remains a separate residual.
 See [source-free evidence](research/source-free-scalar-owner.md).
 [Source comparison and finite controls](research/ordinary-ordered-exists-owner.md).
 

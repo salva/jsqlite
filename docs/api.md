@@ -330,7 +330,9 @@ admission restrictions remain; this is not general EXISTS composition certificat
 [Bounded source and behavior evidence](research/ordinary-ordered-exists-owner.md).
 Scalar empty results are NULL. Ordinary source-free single-arm scalar/EXISTS
 children preserve enclosing references through nested and saved output locations;
-WHERE rejection and OFFSET exclusion skip unused projection evaluation. Singleton
+WHERE rejection skips unused projection evaluation. Non-DISTINCT OFFSET skips it
+as well; DISTINCT singleton Mem evaluates EList before OFFSET, while EXISTS drops
+DISTINCT/ORDER and does not evaluate EList. Singleton
 ORDER terms are resolved but need no sorting or key evaluation. See
 [source-free producer evidence](research/source-free-scalar-owner.md).
 LIMIT/OFFSET names do not bind local or outer

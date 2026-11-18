@@ -5,11 +5,13 @@
 expr.c sqlite3CodeSubselect → resolvedScalarSubqueryEmitter/compileWideSubquery
 (Once, initialized Mem/Exists, scalar LIMIT/OFFSET); select.c selectInnerLoop and
 where.c zero-FROM constant candidate → compileScalarSelect (WHERE then OFFSET
-then destination-dependent EList/delivery). resolve.c enclosing NameContext →
+then non-DISTINCT EList/delivery; DISTINCT UNIQUE EList precedes OFFSET).
+Exists eliminates DISTINCT/ORDER/EList. resolve.c enclosing NameContext →
 linkedPlan/expressionBinding through nested scalar callbacks; select.c columnType
 TK_SELECT → resolved aggregate result descriptor. Controls:
-aggregate-exists-owner.test.mjs; [finite evidence](research/source-free-scalar-owner.md).
-DISTINCT/derived/compound residuals remain separate.
+aggregate-exists-owner.test.mjs, distinct-scalar-owner.test.mjs;
+[finite evidence](research/source-free-scalar-owner.md).
+Physical DISTINCT/derived/compound residuals remain separate.
 
 ## Physical CASE boolean identity
 

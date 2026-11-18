@@ -6,6 +6,7 @@ import sys
 lib = C.CDLL(sys.argv[1])
 for name, args, result in [
     ('libversion', [], C.c_char_p), ('sourceid', [], C.c_char_p),
+    ('errmsg', [C.c_void_p], C.c_char_p),
     ('open_v2', [C.c_char_p, C.POINTER(C.c_void_p), C.c_int, C.c_char_p], C.c_int),
     ('prepare_v2', [C.c_void_p, C.c_char_p, C.c_int, C.POINTER(C.c_void_p), C.c_void_p], C.c_int),
     ('step', [C.c_void_p], C.c_int), ('reset', [C.c_void_p], C.c_int),
@@ -38,6 +39,9 @@ for case in json.load(sys.stdin):
                 while True:
                     rc=lib.sqlite3_step(stmt)
                     if rc==101: return out
+                    if rc!=100 and case.get('error'):
+                        assert rc==1,rc
+                        return {'error':lib.sqlite3_errmsg(db).decode()}
                     assert rc==100,rc
                     row=[]
                     for i in range(count):
@@ -58,9 +62,9 @@ for case in json.load(sys.stdin):
                 assert lib.sqlite3_clear_bindings(stmt)==0
                 for i,value in enumerate(values,1):
                     assert lib.sqlite3_bind_int64(stmt,i,int(value))==0
-                first=rows(); assert lib.sqlite3_reset(stmt)==0
+                first=rows(); assert lib.sqlite3_reset(stmt)==(1 if isinstance(first,dict) else 0)
                 executions.append({'metadata':metadata,'rows':first,'reset':rows()})
             output.append(executions if 'bindings' in case else executions[0])
-        finally: assert lib.sqlite3_finalize(stmt)==0
+        finally: assert lib.sqlite3_finalize(stmt)==(1 if case.get('error') else 0)
     finally: assert lib.sqlite3_close(db)==0
 json.dump(output,sys.stdout)

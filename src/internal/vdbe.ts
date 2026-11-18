@@ -4173,11 +4173,15 @@ export function compileScalarSelect(select: SelectNode, encoding: DatabaseEncodi
     whereSkip=ops.length;ops.push({code:'IfNot',p1:predicate,p2:0});
   }
   let offsetSkip:number|undefined;
-  if(limit?.offset!==undefined){offsetSkip=ops.length;ops.push({code:"IfPos",p1:limit.offset,p2:0,p3:1});}
+  const distinctBeforeOffset=select.hasDistinct&&owner?.destination?.kind!=='exists';
+  if(limit?.offset!==undefined&&!distinctBeforeOffset){offsetSkip=ops.length;ops.push({code:"IfPos",p1:limit.offset,p2:0,p3:1});}
   ops.push({code:"Goto",p2:scalarBody});
   (ops[bodyExit] as {p2:number}).p2=ops.length;
   // where.c:6945 zero-FROM ordinary SELECT is WHERE_DISTINCT_UNIQUE.
   // select.c:codeDistinct does not filter a sole candidate; ALL remains ALL.
+  // UNIQUE still evaluates EList before OFFSET; excluded rows must not publish
+  // over CodeSubselect's initialized NULL destination.
+  if(limit?.offset!==undefined&&distinctBeforeOffset){offsetSkip=ops.length;ops.push({code:'IfPos',p1:limit.offset,p2:0,p3:1});}
   const resultStart = selectProgramBuilder.range(expressions.length);
   if(owner?.destination?.kind!=='exists')expressions.forEach((expression, index) => ops.push({ code: "Copy", p1: expression.register, p2: resultStart + index }));
   if(owner)owner.emitRow(resultStart,expressions.length);else emitSelectDestination(ops,{kind:"output"},resultStart,expressions.length);
@@ -4334,7 +4338,7 @@ function resolvedScalarSubqueryEmitter(expanded:ReturnType<typeof expandAndResol
     if(selectHasAggregate(expression.select)||expression.select.hasGroupBy||expression.select.hasHaving)return compileWideSubquery(expression,expression.resolved??nestedPlans.get(expression.select)?.plan,builder,ops,parameters,environment,outerBinding,compileJoinSubquery);
     // Zero-source singletons compose the same CodeSubselect/SELECT owners as
     // unordered siblings; the linked plan retains enclosing NameContexts.
-    if(expression.kind==='scalar-subquery'&&!expression.select.from.items.length&&!expression.select.from.derived&&!expression.select.hasDistinct&&!expression.select.hasCompound&&!expression.select.hasValues&&!selectHasAggregate(expression.select)&&!expression.select.hasGroupBy&&!expression.select.hasHaving&&!selectHasWindow(expression.select))return compileWideSubquery(expression,expression.resolved??nestedPlans.get(expression.select)?.plan,builder,ops,parameters,environment,outerBinding,compileJoinSubquery);
+    if(expression.kind==='scalar-subquery'&&!expression.select.from.items.length&&!expression.select.from.derived&&!expression.select.hasCompound&&!expression.select.hasValues&&!selectHasAggregate(expression.select)&&!expression.select.hasGroupBy&&!expression.select.hasHaving&&!selectHasWindow(expression.select))return compileWideSubquery(expression,expression.resolved??nestedPlans.get(expression.select)?.plan,builder,ops,parameters,environment,outerBinding,compileJoinSubquery);
     // expr.c CodeSubselect -> select.c SRT_Mem: ordinary ordered physical
     // children use the same Once/NULL/normalized-limit owner as unordered ones.
     // Leave DISTINCT, compound and derived residuals here.
@@ -4397,18 +4401,7 @@ function resolvedScalarSubqueryEmitter(expanded:ReturnType<typeof expandAndResol
       // expr.c supplies the initialized Mem destination and normalized scalar
       // LIMIT; select.c owns projection, WHERE positioning and first-row exit.
       // Keep the linked NameContext/source objects, mapping only physical reads.
-      if(!source){
-        // select.c: a SELECT without SrcItems visits its inner loop once.
-        // Do not enter WHERE's physical-loop planner with an empty SrcList.
-        const bind=(reduction:Reduction)=>bindResolvedExpression(expressionFromReduction(reduction),resolvedExpressionCarrier(entry.plan,reduction),cursorFor,true,binding);
-        const end=builder.label();
-        if(expression.select.where){const predicate=compileExpressionTree(bind(expression.select.where.reduction! as Reduction),ops,allocate,parameters,compileJoinSubquery,'false-or-null');builder.jump(end,{code:'IfNot',p1:predicate,p2:0},(op,pc)=>({...op,p2:pc}));}
-        if(offset!==undefined)builder.jump(end,{code:'IfPos',p1:offset,p2:0,p3:1},(op,pc)=>({...op,p2:pc}));
-        // Resolution validated EList already; SRT_Exists observes presence only.
-        const value=expression.exists?0:compileExpressionTree(bind(item.reduction as Reduction),ops,allocate,parameters,compileJoinSubquery);
-        emitSelectDestination(ops,expression.exists?{kind:'exists',register:result}:{kind:'mem',register:result},value,1);
-        builder.mark(end);builder.resolveLabel(end);
-      }else       compileInnerTableSelect(expression.select,entry.plan,environment.database,environment.maxRows,environment.maxWorkUnits,environment.maxResultBytes,environment.privateStateLimits,{builder,ops,parameters,destination:expression.exists?{kind:'exists',register:result}:{kind:'mem',register:result},scalarPrepared:true,sharedLimit:preparedLimit,...(binding?{expressionBinding:binding}:{}),cursorFor});
+      compileInnerTableSelect(expression.select,entry.plan,environment.database,environment.maxRows,environment.maxWorkUnits,environment.maxResultBytes,environment.privateStateLimits,{builder,ops,parameters,destination:expression.exists?{kind:'exists',register:result}:{kind:'mem',register:result},scalarPrepared:true,sharedLimit:preparedLimit,...(binding?{expressionBinding:binding}:{}),cursorFor});
       // Patch both explicit LIMIT and the synthesized scalar LIMIT 1 guard.
       // Leaving the latter at pc0 escapes enclosing RIGHT continuations.
       (ops[preparedLimit.ifZero] as {p2:number}).p2=ops.length;
@@ -9314,6 +9307,7 @@ const outputStart=selectProgramBuilder.range(select.result.length);
   const delegatedScalar=resolvedScalarSubqueryEmitter(aggregatePlan,selectProgramBuilder,parameters,{database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits},{...resultLocation,aggregateOutput:reduction=>lexicalAggregateRegisters.get(reduction)});
   const compileGrouped=expression.select;
   if(!compileGrouped.from.items.length&&compileGrouped.hasGroupBy&&!compileGrouped.hasCompound)return compileWideSubquery(expression,expression.resolved??aggregatePlan.nested.find(plan=>plan.source===compileGrouped),selectProgramBuilder,ops,parameters,{database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,...(schema?{schema}:{})},resultLocation,compileAggregateSubquery);
+  if(expression.kind==='scalar-subquery'&&!compileGrouped.from.items.length&&compileGrouped.hasDistinct&&!compileGrouped.hasCompound&&!compileGrouped.hasValues&&!compileGrouped.hasGroupBy&&!compileGrouped.hasHaving&&!selectHasAggregate(compileGrouped)&&!selectHasWindow(compileGrouped))return delegatedScalar(expression);
   if(expression.kind==='scalar-subquery'&&!expression.exists){
    const nested=expression.select,item=nested.result[0],linked=aggregatePlan.nested.find(plan=>plan.source===nested);
    const local=!linked?.aggregateUses||[...linked.aggregateUses.values()].every(depth=>depth===0);
