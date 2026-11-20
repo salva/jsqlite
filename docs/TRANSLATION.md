@@ -448,7 +448,14 @@ scalar limit ownership retained there. Source-free WHERE arms use the same linke
 producer: singleton filtering runs before each destination (including coroutine
 Yield); WHERE alone no longer selects the independent table/CTE ALL owner.
 Linked ordinary single-table physical RHS arms also use these callbacks through
-compileResolvedTableProducer, which allocates independent readers and passes outer
+compileResolvedTableProducer. Nonderived/non-DISTINCT/nongroup/nonwindow joined
+UNION ALL arms now share this linked preparation and destination owner too,
+including nested, retained and finalized grouped Mem callers. Prepared unordered
+Mem uses the existing sequential coroutine tail so OFFSET continues the physical
+producer; Exists retains projection-free sequential delivery. Schema is carried
+through nested/retained emitters, along with saved/positioned/AggInfo identities.
+[Branch/caller/retirement and test evidence](research/compound-scalar-mem-owner.md).
+The producer allocates independent readers and passes outer
 expression bindings into its existing WhereBegin/full-row producer. This reuses
 the represented full-row table contract, not the legacy token-bound fixed-cursor
 single-table fast path; access-plan choices and work schedules of those two live

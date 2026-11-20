@@ -342,8 +342,13 @@ as well; single-arm nonaggregate physical DISTINCT Mem uses shared initialized
 NULL/scalar-limit preparation (including finalized grouped callers), with separate
 projection/destination storage and DISTINCT membership before OFFSET. Ordered
 rows insert distinct payloads into the sorter, then drain/OFFSET before publishing
-Mem. Compound and derived preparation remains a live translation obligation; see
-[the finite contract](research/physical-distinct-mem-owner.md).
+Mem. Nonderived/non-DISTINCT/nongroup/nonwindow joined UNION ALL scalar arms
+share that preparation, including nested/retained/finalized grouped consumers;
+unordered ALL retains final shared LIMIT/OFFSET, ordered ALL retains arm sorting
+and final merge. IN retains full count and Exists skips unused projections.
+Other compound and derived preparation remains a live translation obligation; see
+[compound boundaries/evidence](research/compound-scalar-mem-owner.md) and
+[the DISTINCT contract](research/physical-distinct-mem-owner.md).
 DISTINCT singleton Mem evaluates EList before OFFSET, while EXISTS drops
 DISTINCT/ORDER and does not evaluate EList. Singleton
 ORDER terms are resolved but need no sorting or key evaluation. See

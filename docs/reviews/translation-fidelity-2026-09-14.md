@@ -4,7 +4,12 @@ Finite ordered and unordered physical DISTINCT Mem preparation now shares
 CodeSubselect/SELECT ownership, including finalized grouped callers. Baseline
 grouped admission refusals are distinct from matching sampled rows and structural
 repair. Ordered delivery reuses SELECT's DISTINCT/sorter/drain contract.
-Compound/derived preparation stays live.
+Nonderived/non-DISTINCT/nongroup/nonwindow joined UNION ALL Mem preparation now
+also shares CodeSubselect/SELECT, including nested/retained/finalized grouped
+callers. Tests-first grouped/IN admission refusals, interim OFFSET/schema/Exists
+regressions and final593 author checks are revision-bound evidence, not blanket
+compatibility. Other compound/derived preparation stays live.
+[Compound source/caller/retirement evidence](../research/compound-scalar-mem-owner.md).
 [Source/caller/retirement evidence](../research/physical-distinct-mem-owner.md).
 
 This mutable finding index is not a compatibility certificate. SPEC remains scope

@@ -352,8 +352,15 @@ source-free compound arms also delegate to compileWideSubquery, preserving linke
 outer bindings and Mem/Exists initialization/normalized scalar limits. Source-free
 WHERE arms retain singleton predicate-before-destination filtering, including
 coroutine yield; WHERE alone does not select table/CTE ALL production.
-Linked ordinary single-table physical RHS arms use compileResolvedTableProducer
-from these same compound callbacks: independent reader allocation, linked arm
+Linked ordinary single-table physical RHS arms and nonderived/non-DISTINCT,
+nongroup/nonwindow joined UNION ALL RHS arms use compileResolvedTableProducer
+from these same compound callbacks. `sharedCompoundArms` and compileWideSubquery
+own admission/preparation; nested/retained/finalized grouped Mem callers preserve
+schema and linked saved/positioned/aggregate bindings. Prepared unordered Mem uses
+the sequential coroutine tail, Exists the projection-free sequential owner.
+See [branch/caller/retirement evidence](research/compound-scalar-mem-owner.md)
+and `test/select/compound-scalar-mem-owner.test.mjs`.
+Independent reader allocation, linked arm
 plan and outer expressionBinding pass through to existing compileInnerTableSelect
 WhereBegin/WHERE/EList/destination production. Physical callers dispatch before
 the scalar-only shape guard; compileWideSubquery retains Once and scalar/IN
