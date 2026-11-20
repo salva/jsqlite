@@ -356,8 +356,11 @@ Linked ordinary single-table physical RHS arms and nonderived/non-DISTINCT,
 nongroup/nonwindow joined UNION ALL RHS arms use compileResolvedTableProducer
 from these same compound callbacks. `sharedCompoundArms` and compileWideSubquery
 own admission/preparation; nested/retained/finalized grouped Mem callers preserve
-schema and linked saved/positioned/aggregate bindings. Prepared unordered Mem uses
-the sequential coroutine tail, Exists the projection-free sequential owner.
+schema and linked saved/positioned/aggregate bindings. For unordered ALL,
+`select.c:3005–3032,1168–1211` maps to `compileScalarSelect`'s shared arm bounds,
+`compileInnerTableSelect`'s qualified-row handoff and `createSelectDelivery`'s
+pre-EList skip to live scan continuation. Singleton WHERE uses the same OFFSET;
+Exists stays projection-free. Sorter and DISTINCT delivery retain their later OFFSET.
 See [branch/caller/retirement evidence](research/compound-scalar-mem-owner.md)
 and `test/select/compound-scalar-mem-owner.test.mjs`.
 Independent reader allocation, linked arm

@@ -8,7 +8,10 @@ Nonderived/non-DISTINCT/nongroup/nonwindow joined UNION ALL Mem preparation now
 also shares CodeSubselect/SELECT, including nested/retained/finalized grouped
 callers. Tests-first grouped/IN admission refusals, interim OFFSET/schema/Exists
 regressions and final593 author checks are revision-bound evidence, not blanket
-compatibility. Other compound/derived preparation stays live.
+compatibility. The review48 F1 repair replaces G87's projected-row suspension
+for this unordered ALL path: qualified OFFSET precedes EList and delivery spends
+the common count. Native-first overflow and continuation controls distinguish
+this from a row-only OFFSET check. Other compound/derived preparation stays live.
 [Compound source/caller/retirement evidence](../research/compound-scalar-mem-owner.md).
 [Source/caller/retirement evidence](../research/physical-distinct-mem-owner.md).
 

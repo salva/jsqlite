@@ -344,8 +344,10 @@ projection/destination storage and DISTINCT membership before OFFSET. Ordered
 rows insert distinct payloads into the sorter, then drain/OFFSET before publishing
 Mem. Nonderived/non-DISTINCT/nongroup/nonwindow joined UNION ALL scalar arms
 share that preparation, including nested/retained/finalized grouped consumers;
-unordered ALL retains final shared LIMIT/OFFSET, ordered ALL retains arm sorting
-and final merge. IN retains full count and Exists skips unused projections.
+unordered ALL uses shared LIMIT/OFFSET across arms. A qualified row skipped by
+unordered OFFSET in this partition does not evaluate the result expressions.
+Ordered ALL retains arm sorting and final merge; evaluated projection errors
+still propagate. IN retains full count and Exists skips unused projections.
 Other compound and derived preparation remains a live translation obligation; see
 [compound boundaries/evidence](research/compound-scalar-mem-owner.md) and
 [the DISTINCT contract](research/physical-distinct-mem-owner.md).

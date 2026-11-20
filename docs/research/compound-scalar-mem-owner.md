@@ -16,22 +16,26 @@ singleton nesting and retained table production explicitly forward schema to the
 existing emitter. Linked plans and location/positionedSources/aggregateOutput
 remain shared objects, not reconstructed names.
 
-`compileScalarSelect` sends prepared non-Exists linked ALL to the existing
-`emitScalarCompoundMerge` sequential tail; the tail's coroutine destination keeps
-each physical producer alive across rejected OFFSET rows. Ordered ALL uses the
-existing sorter/merge callbacks, honoring sorter versus coroutine destinations.
-The unordered tail does not sort. Exists stays on the sequential projection-free
-owner: using its coroutine output would evaluate irrelevant erroring ELists.
-IN keeps full count rather than scalar normalization.
+For linked unordered ALL, `compileScalarSelect` sequences every validated arm on
+one builder. Physical arms use `compileResolvedTableProducer` and the physical
+SELECT delivery owner. After qualification the skip jumps to that same scan's
+continuation **before** projection. Acceptance decrements shared count and an
+exhausted arm exits through its local cleanup before the compound tests count.
+A source-free arm tests WHERE before consuming the same OFFSET, then enters its
+EList only if accepted. Exists never emits EList; IN retains full count rather
+than scalar normalization. Ordered ALL still uses the sorter/merge callbacks.
 
 Pinned expr.c3888–3975 initializes NULL/false, normalizes scalar LIMIT and checks
 SELECT generation before publishing; resolve.c1394–1419 assigns correlation.
-select.c2990–3065 ALL shares destination/final LIMIT and skips the right producer
-on exhaustion; select.c3520–3588 ordered ALL copies ordering to children and
-allocates A/B coroutine capacities. Existing sequential-tail coroutines are a
-browser-safe suspension representation of serial left-then-right iteration, not
-an eager arm evaluation or a new evaluator. Existing Mem/Exists/Set destinations
-and WhereBegin/WhereEnd continue to own row positioning and cleanup.
+select.c3005–3032 shares the destination and limit registers, while
+select.c1168–1211 places `codeOffset` before EList on the unsorted non-DISTINCT
+path. G87's unordered coroutine handoff resumed EList before checking OFFSET:
+suspension preserved iteration but not projection/error order. Review48 F1's
+literal overflow now yields INTEGER 9 in all three encodings; OFFSET 0 and the
+ordered control still error. The native-first public tests also cover same-scan
+continuation, singleton qualification, nested Mem, Exists and Set count.
+Mixed set-prefix/ALL and retained/derived shape-specific producers are separate
+construction paths, not retired by this repair.
 
 Retired for this partition: private result/Once/normalized-limit and per-arm
 local binding assembly is unreachable from ordinary, nested, retained and grouped
@@ -43,10 +47,15 @@ compound/materialization/relocation obligations remain open, not excluded.
 
 New `compound-scalar-mem-owner.test.mjs` uses the admitted independent tiny fixture
 and native helper, all three encodings. Native runs before TS on identical DB,
-SQL, bindings and reset lifecycle. 57 checks cover typed values/five metadata
+SQL, bindings and reset lifecycle. The original 57 checks cover typed values/five metadata
 fields, empty/NULL/WHERE rejection/LIMIT0, unordered/ordered final limits/OFFSET,
 correlated/Once, nested/retained/finalized grouped callers, bound reset/clear/rebind,
 Mem/IN/Exists neighbors and overflow/reset/finalize stickiness.
+
+Review48 F1 adds 24 checks across the three encodings (81 total). The expanded
+file gets 66/81 on unmodified G87 production code and 81/81 with the repair.
+Literal and same-scan overflow are exercised through public prepare/step, not
+only bytecode inspection; evaluated errors retain code and lifecycle assertions.
 
 Baseline proc-5ca55145b7e9: 57/51/6, grouped and joined IN prepare refusals;
 ordinary Mem samples matched despite structural divergence. First migration

@@ -450,9 +450,11 @@ Yield); WHERE alone no longer selects the independent table/CTE ALL owner.
 Linked ordinary single-table physical RHS arms also use these callbacks through
 compileResolvedTableProducer. Nonderived/non-DISTINCT/nongroup/nonwindow joined
 UNION ALL arms now share this linked preparation and destination owner too,
-including nested, retained and finalized grouped Mem callers. Prepared unordered
-Mem uses the existing sequential coroutine tail so OFFSET continues the physical
-producer; Exists retains projection-free sequential delivery. Schema is carried
+including nested, retained and finalized grouped Mem callers. Unordered ALL
+passes shared LIMIT/OFFSET through sequential arm scans: a qualified skipped row
+jumps to that scan's continuation before EList; only accepted delivery spends
+count. Physical arms exit through local cleanup before the compound tests count.
+Exists retains projection-free delivery. Schema is carried
 through nested/retained emitters, along with saved/positioned/AggInfo identities.
 [Branch/caller/retirement and test evidence](research/compound-scalar-mem-owner.md).
 The producer allocates independent readers and passes outer
