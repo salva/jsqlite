@@ -35,22 +35,33 @@ db = P()
 encoding = sys.argv[2] if len(sys.argv) > 2 else 'utf8'
 assert encoding in ('utf8', 'utf16le', 'utf16be')
 assert lib.sqlite3_open_v2(str(root / f'test/fixtures/generations/{generation}/generated/subquery-{encoding}.db').encode(), C.byref(db), 1, None) == 0
+
+def read_metadata(stmt):
+    metadata = []
+    for i in range(lib.sqlite3_column_count(stmt)):
+        item = {}
+        for key, suffix in [('name', 'name'), ('declaredType', 'decltype'), ('database', 'database_name'), ('table', 'table_name'), ('origin', 'origin_name')]:
+            value = getattr(lib, 'sqlite3_column_' + suffix)(stmt, i)
+            item[key] = value.decode() if value is not None else None
+        metadata.append(item)
+    return metadata
+
+exact = json.loads(golden.read_text())
+invariants = json.loads(golden.with_name('window-ownership-invariants.json').read_text())
 out = []
 try:
-    for case in json.loads(golden.read_text()):
+    for case in exact + invariants:
         stmt = P()
         try:
             assert lib.sqlite3_prepare_v2(db, case['sql'].encode(), -1, C.byref(stmt), None) == 0
-            metadata = []
-            for i in range(lib.sqlite3_column_count(stmt)):
-                item = {}
-                for key, suffix in [('name', 'name'), ('declaredType', 'decltype'), ('database', 'database_name'), ('table', 'table_name'), ('origin', 'origin_name')]:
-                    value = getattr(lib, 'sqlite3_column_' + suffix)(stmt, i)
-                    item[key] = value.decode() if value else None
-                metadata.append(item)
-            for cycle in range(3):
+            invariant = 'rows' not in case
+            metadata = ([dict(name=name, declaredType=None, database=None, table=None, origin=None)
+                         for name in ('k', 'row_number() OVER (ORDER BY t1.a)')]
+                        if invariant else case['metadata'])
+            for cycle in range(12 if invariant else 3):
                 if cycle:
                     assert lib.sqlite3_reset(stmt) == 0
+                assert read_metadata(stmt) == metadata, (encoding, cycle, case['sql'])
                 rows = []
                 while True:
                     rc = lib.sqlite3_step(stmt)
@@ -75,8 +86,22 @@ try:
                             value = {'type': 'null', 'value': None}
                         row.append(value)
                     rows.append(row)
-                assert rows == case['rows'], f'{encoding} cycle {cycle}: {case["sql"]}'
-            out.append({'sql': case['sql'], 'metadata': metadata, 'rows': rows})
+                assert read_metadata(stmt) == metadata, (encoding, cycle, case['sql'])
+                context = f'{encoding} cycle {cycle}: {case["sql"]}'
+                if invariant:
+                    expected_ranks = case.get('ranks')
+                    assert len(rows) == (len(expected_ranks) if expected_ranks else case['count']), context
+                    assert all(k['type'] == case['type'] and n['type'] == 'integer' for k, n in rows), context
+                    ranks = sorted(int(n['value']) for _, n in rows)
+                    assert len(set(ranks)) == len(ranks) and all(1 <= n <= 4 for n in ranks), context
+                    if expected_ranks:
+                        assert ranks == expected_ranks, context
+                    keys = [int(k['value']) if case['type'] == 'integer' else k['value'] for k, _ in rows]
+                    assert keys == sorted(keys, reverse=case.get('desc', False)), context
+                else:
+                    assert rows == case['rows'], context
+            if not invariant:
+                out.append({'sql': case['sql'], 'metadata': metadata, 'rows': rows})
         finally:
             if stmt:
                 assert lib.sqlite3_finalize(stmt) == 0
@@ -100,8 +125,8 @@ try:
         assert lib.sqlite3_errmsg(db).decode() == error
 finally:
     assert lib.sqlite3_close(db) == 0
-assert out == json.loads(golden.read_text()), 'Native observations changed'
-print(f'Pinned SourceID; {encoding}: {len(out)} exact golden queries x 3 executions and 2 atomic negative controls matched')
+assert out == exact, 'Native observations changed'
+print(f'Pinned SourceID; {encoding}: {len(out)} exact golden queries x 3 executions + {len(invariants)} sorted-projection queries x 12 executions and 2 atomic negative controls matched')
 
 # The existing enrolled command validates every native fixture, bounded by the
 # runner's prerequisite watchdog; no native runtime is shipped to consumers.

@@ -1,6 +1,6 @@
 import type {LemonValue} from "./lemon-runtime.ts";
 import type {ExprNode, OrderTermNode, SelectNode} from "./parse.ts";
-import {resolvedExpressionCarrier, type ResolvedExpressionCarrier, expressionStructurallyEqual, type ResolvedColumnUse, type ResolvedResult, type ResolvedSelect, type ResolvedSource, type ResolvedWindow} from "./resolve.ts";
+import {effectiveOrderTerm, deferredLikelyArgument, sameSortFlags, resolvedExpressionCarrier, type ResolvedExpressionCarrier, expressionStructurallyEqual, type ResolvedColumnUse, type ResolvedResult, type ResolvedSelect, type ResolvedSource, type ResolvedWindow} from "./resolve.ts";
 import type {SqlToken} from "./tokenize.ts";
 import {productions, tokenIds} from "../generated/parser-tables.ts";
 
@@ -32,38 +32,63 @@ export interface WindowRewriteLayer {
 type WindowRewriteLayerState=Omit<WindowRewriteLayer,"producer">;
 export interface WindowRewriteGraph {
  readonly source:ResolvedSelect;readonly layers:readonly WindowRewriteLayer[];readonly root:WindowRewrittenSelect|null;
- readonly outer:Readonly<{orderBy:readonly OrderTermNode[];originalOrderBy:readonly OrderTermNode[];orderPrefixElided:boolean;limit:ExprNode|null;offset:ExprNode|null;result:readonly ResolvedResult[]}>;
+ readonly outer:Readonly<{orderBy:readonly OrderTermNode[];effectiveOrderBy:readonly ReturnType<typeof effectiveOrderTerm>[];originalOrderBy:readonly OrderTermNode[];orderPrefixElided:boolean;limit:ExprNode|null;offset:ExprNode|null;result:readonly ResolvedResult[]}>;
  readonly movedClauses:readonly ["from","where","groupBy","having"];readonly retainedClauses:readonly ["orderBy","limit","offset"];
  readonly multipleWindowPartitions:boolean;readonly frameExecution:"unsupported";
 }
 function leaves(node:LemonValue<SqlToken>):SqlToken[]{return node.kind==="terminal"?(node.value?[node.value]:[]):node.children.flatMap(leaves)}
 function expression(node:Reduction,alias?:string):ExprNode{return Object.freeze({kind:"tokens",tokens:Object.freeze(leaves(node)),reduction:node,...(alias===undefined?{}:{alias})})}
-function integerSortKey(value:ExprNode):boolean{
- const unwrap=(node:LemonValue<SqlToken>):LemonValue<SqlToken>=>{if(node.kind!=="reduction")return node;if(node.signature.startsWith("expr ::= LP expr RP")||node.signature.startsWith("expr ::= expr COLLATE")||node.signature==="expr ::= term"){const child=node.children.find(item=>item.kind==="reduction"&&(item.signature.startsWith("expr ::=")||item.signature.startsWith("term ::=")));return child?unwrap(child):node;}return node;};
- const node=value.reduction?unwrap(value.reduction):undefined;return !!node&&node.kind==="reduction"&&node.signature==="term ::= INTEGER";
+const expressionChild=(node:Reduction)=>node.children.find((child):child is Reduction=>child.kind==='reduction'&&child.signature.startsWith('expr ::='));
+/** expr.c:sqlite3ExprIsInteger(...,0). Lemon parentheses have no C Expr
+ * counterpart. Unary signs recurse, but do not make a wide literal inline. */
+function inlineInteger(node:Reduction,resolved:ResolvedSelect):boolean {
+ const alias=resolved.aliasUses?.get(node);
+ if(alias)return inlineInteger(alias,resolved);
+ if(node.signature==='expr ::= LP expr RP'||node.signature==='expr ::= PLUS|MINUS expr'){
+  const child=expressionChild(node);
+  return !!child&&inlineInteger(child,resolved);
+ }
+ const term=node.children[0];
+ if(node.signature!=='expr ::= term'||term?.kind!=='reduction'||term.signature!=='term ::= INTEGER')return false;
+ const literal=leaves(term)[0];
+ // parse.y (including QNUMBER) and util.c:sqlite3GetInt32 give decimal
+ // and hex INTEGER tokens EP_IntValue only for a nonnegative int32 magnitude.
+ return literal?.kind==='integer'&&BigInt(literal.text.replaceAll('_',''))<=0x7fffffffn;
 }
-const nullTermRule=productions.find(production=>production.signature==="term ::= NULL|FLOAT|BLOB")?.id;
-/** sqlite3ExprDup plus exprListAppendList's bIntToNull mutation. The generated
- * producer owns this tree; frame expressions remain immutable and unchanged. */
-function copySortExpression(value:ExprNode,integerToNull:boolean):ExprNode{
+function integerSortTarget(value:ExprNode,resolved:ResolvedSelect):Reduction|undefined {
+ let node=value.reduction;
+ while(node?.kind==='reduction'){
+  const next=resolved.aliasUses?.get(node)??deferredLikelyArgument(node)??
+   (node.signature==='expr ::= LP expr RP'||node.signature.startsWith('expr ::= expr COLLATE')?expressionChild(node):undefined);
+  if(!next)return inlineInteger(node,resolved)?node:undefined;
+  node=next;
+ }
+}
+const nullTermRule=productions.find(production=>production.signature==='term ::= NULL|FLOAT|BLOB')!.id;
+const exprTermRule=productions.find(production=>production.signature==='expr ::= term')!.id;
+/** window.c:exprListAppendList copies, then changes the selected Expr to
+ * TK_NULL, leaving enclosing COLLATE/likelihood and the original peer tree. */
+function copySortExpression(value:ExprNode,target:Reduction|undefined,resolved:ResolvedSelect):ExprNode {
  const copy=(node:LemonValue<SqlToken>):LemonValue<SqlToken>=>{
-  if(node.kind==="terminal")return Object.freeze({kind:"terminal" as const,tokenId:node.tokenId,value:Object.freeze({...node.value})});
-  if(integerToNull&&node.signature==="term ::= INTEGER"){
-   if(nullTermRule===undefined)throw new Error("generated parser lacks NULL term production");
-   const source=leaves(node)[0];if(!source)throw new Error("integer terminal lacks source token");
-   const token=Object.freeze({...source,kind:"keyword" as const,text:"NULL"});
-   return Object.freeze({kind:"reduction" as const,rule:nullTermRule,signature:"term ::= NULL|FLOAT|BLOB",children:Object.freeze([Object.freeze({kind:"terminal" as const,tokenId:tokenIds.NULL,value:token})])});
+  if(node.kind==='terminal')return Object.freeze({...node,value:Object.freeze({...node.value})});
+  const alias=target&&resolved.aliasUses?.get(node);
+  if(alias)return copy(alias);
+  if(node===target){
+   const token=Object.freeze({...leaves(node)[0]!,kind:'keyword' as const,text:'NULL'});
+   const leaf=Object.freeze({kind:'terminal' as const,tokenId:tokenIds.NULL,value:token});
+   const term=Object.freeze({kind:'reduction' as const,rule:nullTermRule,signature:'term ::= NULL|FLOAT|BLOB',children:Object.freeze([leaf])});
+   return Object.freeze({kind:'reduction' as const,rule:exprTermRule,signature:'expr ::= term',children:Object.freeze([term])});
   }
-  return Object.freeze({kind:"reduction" as const,rule:node.rule,signature:node.signature,children:Object.freeze(node.children.map(copy)),...(node.semantic===undefined?{}:{semantic:node.semantic})});
+  return Object.freeze({...node,children:Object.freeze(node.children.map(copy))});
  };
  const reduction=value.reduction?copy(value.reduction):undefined;
- return Object.freeze({kind:"tokens",tokens:Object.freeze(reduction?leaves(reduction):value.tokens.map(token=>Object.freeze({...token}))),...(reduction?{reduction}:{}),...(value.alias===undefined?{}:{alias:value.alias})});
+ return Object.freeze({kind:'tokens',tokens:Object.freeze(reduction?leaves(reduction):value.tokens.map(token=>Object.freeze({...token}))),...(reduction?.kind==='reduction'?{reduction}:{})});
 }
-function sameOrderTerm(parent:OrderTermNode,producer:WindowRewriteSortTerm,resolved:ResolvedSelect):boolean{
+function sameOrderTerm(parent:ReturnType<typeof effectiveOrderTerm>,producer:WindowRewriteSortTerm,resolved:ResolvedSelect):boolean{
  // expr.c:sqlite3ExprListCompare compares sort flags before sqlite3ExprCompare.
  // The generated sort is a deep copy, so parser-node identity is unavailable.
- return parent.descending===producer.descending&&parent.nulls===producer.nulls&&
-  expressionStructurallyEqual(parent.expr,producer.copiedIntegerToNull?producer.expression:producer.sourceExpression,resolved.source.from.items,false,resolved.columnUses);
+ return sameSortFlags(parent.term,producer)&&parent.override===undefined&&
+  expressionStructurallyEqual(parent.expression,producer.copiedIntegerToNull?producer.expression:producer.sourceExpression,resolved.source.from.items,false,resolved.columnUses);
 }
 function windowArguments(owner:ExprNode):readonly ExprNode[]{
  const call=owner.reduction;
@@ -135,13 +160,29 @@ function resolvedBinding(value:ExprNode,uses:ReadonlyMap<Reduction,ResolvedColum
 /** Immutable port of window.c:sqlite3WindowRewrite/sqlite3WindowCodeInit. */
 export function sqlite3WindowRewrite(resolved:ResolvedSelect,allocation?:{registers:number;cursors:number}):WindowRewriteGraph{
  const groups=new Map<number,ResolvedWindow[]>();for(const window of resolved.windows){const group=groups.get(window.compatibleGroup);if(group)group.push(window);else groups.set(window.compatibleGroup,[window]);}
- let nextCursor=Math.max(allocation?.cursors??0,Math.max(-1,...resolved.sources.map(source=>source.cursorId))+1),nextRegister=allocation?.registers??0;const layers:WindowRewriteLayerState[]=[];let parentOrder=resolved.source.orderBy;let prefixElided=false;
+ let nextCursor=Math.max(allocation?.cursors??0,Math.max(-1,...resolved.sources.map(source=>source.cursorId))+1),nextRegister=allocation?.registers??0;const layers:WindowRewriteLayerState[]=[];let parentOrder=resolved.source.orderBy.map((_,index)=>effectiveOrderTerm(resolved,index));let prefixElided=false;
  const uses=new Map<Reduction,ResolvedColumnUse>();const collectUses=(owner:ResolvedSelect):void=>{for(const use of owner.columnUses)uses.set(use.expression,use);owner.nested.forEach(collectUses);};collectUses(resolved);
  const groupEntries=[...groups.entries()];
  for(const [groupIndex,[compatibleGroup,windows]] of groupEntries.entries()){const main=windows[0]!;
-  const orderFlags=main.orderTerms;const producerOrderBy=Object.freeze([...main.partitionBy.map(value=>{const copiedIntegerToNull=integerSortKey(value);return Object.freeze({expression:copySortExpression(value,copiedIntegerToNull),sourceExpression:value,binding:resolvedBinding(value,uses),source:"partition" as const,copiedIntegerToNull,descending:false,nulls:null});}),...main.orderBy.map((value,index)=>{const copiedIntegerToNull=integerSortKey(value),flags=orderFlags[index]??{descending:false,nulls:null};return Object.freeze({expression:copySortExpression(value,copiedIntegerToNull),sourceExpression:value,binding:resolvedBinding(value,uses),source:"order" as const,copiedIntegerToNull,...flags});})]);
-  if(groupEntries.length===1&&layers.length===0&&parentOrder.length<=producerOrderBy.length&&parentOrder.every((term,index)=>sameOrderTerm(term,producerOrderBy[index]!,resolved))){parentOrder=Object.freeze([]);prefixElided=true;}
-  const terminalRewrite=liftExpressions([...resolved.result.map(result=>result.expression),...parentOrder.map(term=>{const index=resolved.orderResultColumns[resolved.source.orderBy.indexOf(term)];return index!==null&&index!==undefined?resolved.result[index]!.expression:term.expr;}),...groupEntries.slice(groupIndex+1).flatMap(([,pending])=>pending.flatMap(window=>[...window.partitionBy,...window.orderBy,...windowArguments(window.owner)]))],resolved,main),lifted=terminalRewrite.lifted,buffer:ExprNode[]=lifted.map(item=>item.expression),bufferBindings:(WindowExpressionBinding|null)[]=buffer.map(value=>resolvedBinding(value,uses));
+  const sortTerm=(value:ExprNode,source:WindowRewriteSortTerm['source'],flags:Pick<OrderTermNode,'descending'|'nulls'>={descending:false,nulls:null}):WindowRewriteSortTerm=>{
+   const target=integerSortTarget(value,resolved);
+   return Object.freeze({expression:copySortExpression(value,target,resolved),sourceExpression:value,binding:target?null:resolvedBinding(value,uses),source,copiedIntegerToNull:!!target,descending:flags.descending,nulls:flags.nulls});
+  };
+  const producerOrderBy=Object.freeze([...main.partitionBy.map(value=>sortTerm(value,'partition')),...main.orderBy.map((value,index)=>sortTerm(value,'order',main.orderTerms[index]))]);
+  // Only the last coroutine delivers rows to the root. Across layers, prove
+  // delivery for the unpartitioned cumulative schedules: vdbe returns the
+  // current ROWS input, or drains the completed peer in append order before
+  // accepting the next peer. Keep the outer sorter for other schedules.
+  const deliversOrdered=groupEntries.length===1||windows.every(win=>{
+   const frame=win.frame;
+   return win.partitionBy.length===0&&frame.start.kind==='unbounded'&&frame.end.kind==='current'&&frame.exclusion===null&&
+    (frame.type==='rows'||['sum','total','avg','count'].includes(win.functionName));
+  });
+  if(groupIndex===groupEntries.length-1&&(parentOrder.length===0||deliversOrdered)&&parentOrder.length<=producerOrderBy.length&&parentOrder.every((term,index)=>{
+   const producer=producerOrderBy[index]!;
+   return (groupEntries.length===1||producer.binding!==null)&&sameOrderTerm(term,producer,resolved);
+  })){parentOrder=[];prefixElided=true;}
+  const terminalRewrite=liftExpressions([...resolved.result.map(result=>result.expression),...parentOrder.map(term=>term.expression),...groupEntries.slice(groupIndex+1).flatMap(([,pending])=>pending.flatMap(window=>[...window.partitionBy,...window.orderBy,...windowArguments(window.owner)]))],resolved,main),lifted=terminalRewrite.lifted,buffer:ExprNode[]=lifted.map(item=>item.expression),bufferBindings:(WindowExpressionBinding|null)[]=buffer.map(value=>resolvedBinding(value,uses));
   for(const value of [...main.partitionBy,...main.orderBy]){buffer.push(value);bufferBindings.push(resolvedBinding(value,uses));}
   const functions=windows.map(window=>{const argumentColumn=buffer.length;for(const value of windowArguments(window.owner)){buffer.push(value);bufferBindings.push(resolvedBinding(value,uses));}const filterReduction=window.filter?.reduction;const filterExpr=filterReduction?.kind==='reduction'?filterReduction.children.find((child):child is Reduction=>child.kind==='reduction'&&child.signature.startsWith('expr ::=')):undefined;const filterCarrier=filterExpr?resolvedExpressionCarrier(resolved,filterExpr):null;const filterValue=filterExpr?expression(filterExpr):null;const filterColumn=filterValue?(buffer.push(filterValue),bufferBindings.push(resolvedBinding(filterValue,uses)),buffer.length-1):null;return Object.freeze({window,argumentColumn,filterColumn,filterCarrier,regAccum:++nextRegister,regResult:++nextRegister});});
   if(buffer.length===0){buffer.push(Object.freeze({kind:"tokens",tokens:Object.freeze([])}));bufferBindings.push(null);}
@@ -166,5 +207,5 @@ export function sqlite3WindowRewrite(resolved:ResolvedSelect,allocation?:{regist
   linked.push(layer);
   root=Object.freeze({compatibleGroup:layer.compatibleGroup,subquery:producer});
  }
- return Object.freeze({source:resolved,layers:Object.freeze(linked),root,outer:Object.freeze({orderBy:parentOrder,originalOrderBy:resolved.source.orderBy,orderPrefixElided:prefixElided,limit:resolved.source.limit,offset:resolved.source.offset,result:resolved.result}),movedClauses:Object.freeze(["from","where","groupBy","having"] as const),retainedClauses:Object.freeze(["orderBy","limit","offset"] as const),multipleWindowPartitions:resolved.multipleWindowPartitions,frameExecution:"unsupported"});
+ return Object.freeze({source:resolved,layers:Object.freeze(linked),root,outer:Object.freeze({orderBy:Object.freeze(parentOrder.map(({term})=>term)),effectiveOrderBy:Object.freeze(parentOrder),originalOrderBy:resolved.source.orderBy,orderPrefixElided:prefixElided,limit:resolved.source.limit,offset:resolved.source.offset,result:resolved.result}),movedClauses:Object.freeze(["from","where","groupBy","having"] as const),retainedClauses:Object.freeze(["orderBy","limit","offset"] as const),multipleWindowPartitions:resolved.multipleWindowPartitions,frameExecution:"unsupported"});
 }

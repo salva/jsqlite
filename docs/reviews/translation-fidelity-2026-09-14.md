@@ -103,6 +103,17 @@ original applicability; none is a fresh execution.
   [historical carrier companion](../research/merge-provenance/window-carrier-work-note.md)
   records the earlier submitted carrier, not replacement current policy.
 
+- The [A11 G91 follow-up](../research/window-owner-reconciliation.md#a11-follow-up-on-g91)
+  distinguishes passing original public witnesses from divergent emitted key
+  values and prefix flags. Independent c60 also found wrong row order when a
+  result alias shadowed a producer column. The successor uses effective
+  result keys before prefix proof in both layer counts, with native row-order,
+  collation and child-key controls. Independent c61 found a separate retained-
+  sorter error after resolution: distinct evaluations for key and payload.
+  The repair copies the projected slot into each result-owned key, verified
+  by emitted registers and a pinned sorted-projection invariant. Author
+  repair evidence is not independent or combined acceptance.
+
 - Preserve accepted bounded t/s/r/o/k outcomes and subsequent submitted corrections;
   no blanket first-SELECT, window, multi-source or JSON-unavailable gate remains.
 - Binding has no public input-byte ceiling; maxResultBytes is result-only. Native

@@ -153,14 +153,14 @@ export function expressionStructurallyEqual(left:ExprNode,right:ExprNode,sources
  };
  return compare(left.reduction as ExprReduction,right.reduction as ExprReduction);
 }
-function groupByInteger(expression:ExprNode):bigint|null{
+function groupByInteger(expression:ExprNode,skipCollate=true):bigint|null{
  const visit=(node:import('./lemon-runtime.ts').LemonValue<import('./tokenize.ts').SqlToken>):bigint|null=>{
   if(node.kind!=='reduction')return null;
-  if(node.signature.startsWith('expr ::= LP expr RP')||node.signature.startsWith('expr ::= expr COLLATE ')){
+  if(node.signature.startsWith('expr ::= LP expr RP')||skipCollate&&node.signature.startsWith('expr ::= expr COLLATE ')){
    const nested=node.children.find(child=>child.kind==='reduction'&&child.signature.startsWith('expr ::='));return nested?visit(nested):null;
   }
   if(node.signature==='expr ::= term'){const term=node.children[0];return term?visit(term):null;}
-  if(node.signature==='term ::= INTEGER'){const token=node.children.find(child=>child.kind==='terminal')?.value;return token?.kind==='integer'?BigInt(token.text):null;}
+  if(node.signature==='term ::= INTEGER'){const token=node.children.find(child=>child.kind==='terminal')?.value;if(token?.kind!=='integer')return null;const value=BigInt(skipCollate?token.text:token.text.replaceAll('_',''));return !skipCollate&&value>0x7fffffffn?null:value;}
   if(node.signature==='expr ::= PLUS|MINUS expr'){
    const sign=node.children.find(child=>child.kind==='terminal')?.value?.text,nested=node.children.find(child=>child.kind==='reduction'&&child.signature.startsWith('expr ::=')),value=nested?visit(nested):null;return value===null?null:sign==='-'?-value:value;
   }
@@ -168,7 +168,7 @@ function groupByInteger(expression:ExprNode):bigint|null{
  };
  return expression.reduction?visit(expression.reduction):null;
 }
-function bareName(expression:ExprNode):string|null{
+function bareName(expression:Pick<ExprNode,'reduction'>):string|null{
  const visit=(node:import('./lemon-runtime.ts').LemonValue<import('./tokenize.ts').SqlToken>):string|null=>{
   if(node.kind!=='reduction')return null;
   if(node.signature.startsWith('expr ::= LP expr RP')){const nested=node.children.find(child=>child.kind==='reduction'&&child.signature.startsWith('expr ::='));return nested?visit(nested):null;}
@@ -176,6 +176,24 @@ function bareName(expression:ExprNode):string|null{
   return null;
  };
  return expression.reduction?visit(expression.reduction):null;
+}
+// Parentheses have no C Expr counterpart. For ORDER ownership strip only
+// outer COLLATE nodes, never a value operator such as unary minus.
+// resolveOrderGroupBy runs before this term has resolved and acquired EP_Unlikely.
+function orderCore(expression:ExprNode,skipCollate:boolean):ExprReduction|undefined{
+ let node=expression.reduction;
+ while(node?.kind==='reduction'&&(node.signature==='expr ::= LP expr RP'||skipCollate&&node.signature.startsWith('expr ::= expr COLLATE ')))
+  node=node.children.find(child=>child.kind==='reduction'&&child.signature.startsWith('expr ::='));
+ return node?.kind==='reduction'?node:undefined;
+}
+/** Immutable resolveAlias: use the resolved result tree without cloning away
+ * its bindings; the original ORDER's outer COLLATE overrides that tree. */
+export function effectiveOrderTerm(plan:ResolvedSelect,index:number){
+ const term=plan.source.orderBy[index]!,resultIndex=plan.orderResultColumns[index]??null;
+ const expression=resultIndex===null?term.expr:plan.result[resultIndex]!.expression;
+ const outer=orderCore(term.expr,false);
+ const override=resultIndex!==null&&outer?.signature.startsWith('expr ::= expr COLLATE ')?resolvedExpressionCollation(outer,plan):undefined;
+ return Object.freeze({term,resultIndex,expression,override,collation:override??(expression.reduction?resolvedExpressionCollation(expression.reduction,plan):undefined)});
 }
 function collatedBareName(expression:ExprNode):string|null{
  let collated=false;
@@ -550,6 +568,11 @@ function frameForBuiltin(name:string,frame:WindowFrameNode):WindowFrameNode{
  const coerced=shape[name];if(!coerced)return frame;
  return Object.freeze({type:coerced[0],start:Object.freeze({kind:coerced[1],expr:name==='cume_dist'?Object.freeze({kind:'tokens',tokens:Object.freeze([{kind:'integer',text:'1',startByte:0,endByte:1}])} as ExprNode):null}),end:Object.freeze({kind:coerced[2],expr:null}),exclusion:null,implicit:frame.implicit});
 }
+/** expr.c:ExprListCompare compares DESC/BIGNULL, not syntactic bNulls. */
+export function sameSortFlags(a:Pick<OrderTermNode,'descending'|'nulls'>,b:Pick<OrderTermNode,'descending'|'nulls'>):boolean {
+ const bigNull=(term:typeof a)=>term.nulls==='last'?!term.descending:term.nulls==='first'?term.descending:false;
+ return a.descending===b.descending&&bigNull(a)===bigNull(b);
+}
 function collectResolvedWindows(select:SelectNode,definitions:readonly ResolvedWindowDefinition[],columnUses:readonly ResolvedColumnUse[]):{windows:readonly ResolvedWindow[];multiple:boolean}{
  const found:Omit<ResolvedWindow,'compatibleGroup'>[]=[];
  const reductions=(node:ExprReduction,prefix:string):ExprReduction|undefined=>{if(node.signature.startsWith(prefix))return node;for(const child of node.children)if(child.kind==='reduction'){const value=reductions(child,prefix);if(value)return value;}};
@@ -572,7 +595,11 @@ function collectResolvedWindows(select:SelectNode,definitions:readonly ResolvedW
      const window=reductions(over,'window ::=');if(!window)throw new NameResolutionError('generated window semantic is missing');
      const base=window.signature.startsWith('window ::= nm')?identifier(nodeTokens(window)[0]!.text):null;
      const definition=base?[...definitions].reverse().find(value=>sqliteIdentifierEqual(value.name,base)):undefined;if(base&&!definition)throw new NameResolutionError(`no such window: ${base}`);
-     const part=reductions(window,'nexprlist ::=');const order=reductions(window,'sortlist ::=');
+     // parse.y passes the window's own lists to sqlite3WindowAssemble.
+     // Descendant function argument lists are not PARTITION BY terms.
+     const directList=(node:ExprReduction,prefix:string)=>node.children.find((child):child is ExprReduction=>child.kind==='reduction'&&child.signature.startsWith(prefix));
+     const part=directList(window,'nexprlist ::='),orderOpt=directList(window,'orderby_opt ::=');
+     const order=directList(orderOpt??window,'sortlist ::=');
      const ownPart=part?expressionListForResolve(part):Object.freeze([]),ownTerms=order?sortTermsForWindow(order):Object.freeze([]),ownOrder=ownTerms.map(term=>term.expr);
      if(definition){if(ownPart.length)throw new NameResolutionError(`cannot override PARTITION clause of window: ${base}`);if(definition.orderBy.length&&ownOrder.length)throw new NameResolutionError(`cannot override ORDER BY clause of window: ${base}`);if(!definition.frame.implicit)throw new NameResolutionError(`cannot override frame specification of window: ${base}`);partitionBy=definition.partitionBy;orderBy=definition.orderBy.length?definition.orderBy:ownOrder;orderTerms=definition.orderBy.length?definition.orderTerms:ownTerms;}else{partitionBy=ownPart;orderBy=ownOrder;orderTerms=ownTerms;}
      frame=windowFrame(window);
@@ -587,10 +614,8 @@ function collectResolvedWindows(select:SelectNode,definitions:readonly ResolvedW
  };
  for(const owner of [...select.result,...select.orderBy.map(term=>term.expr),...(select.having?[select.having]:[])])if(owner.reduction)scan(owner,owner.reduction);
  const equalList=(a:readonly ExprNode[],b:readonly ExprNode[])=>a.length===b.length&&a.every((value,index)=>expressionStructurallyEqual(value,b[index]!,select.from.items,false,columnUses));
- // expr.c:ExprListCompare compares DESC/BIGNULL, not syntactic bNulls.
- const sortFlags=(term:OrderTermNode)=>[term.descending,term.nulls==='last'?!term.descending:term.nulls==='first'?term.descending:false] as const;
  const groups:typeof found=[];let multiple=false;
- const windows=found.map(value=>{let compatibleGroup=groups.findIndex(group=>group.frame.type===value.frame.type&&group.frame.start.kind===value.frame.start.kind&&group.frame.end.kind===value.frame.end.kind&&group.frame.exclusion===value.frame.exclusion&&((!group.frame.start.expr&&!value.frame.start.expr)||(!!group.frame.start.expr&&!!value.frame.start.expr&&expressionStructurallyEqual(group.frame.start.expr,value.frame.start.expr,select.from.items)))&&((!group.frame.end.expr&&!value.frame.end.expr)||(!!group.frame.end.expr&&!!value.frame.end.expr&&expressionStructurallyEqual(group.frame.end.expr,value.frame.end.expr,select.from.items)))&&equalList(group.partitionBy,value.partitionBy)&&equalList(group.orderBy,value.orderBy)&&group.orderTerms.every((term,i)=>sortFlags(term).every((flag,j)=>flag===sortFlags(value.orderTerms[i]!)[j])));if(compatibleGroup<0){if(groups.length&& !equalList(groups[0]!.partitionBy,value.partitionBy))multiple=true;compatibleGroup=groups.length;groups.push(value);}return Object.freeze({...value,compatibleGroup});});
+ const windows=found.map(value=>{let compatibleGroup=groups.findIndex(group=>group.frame.type===value.frame.type&&group.frame.start.kind===value.frame.start.kind&&group.frame.end.kind===value.frame.end.kind&&group.frame.exclusion===value.frame.exclusion&&((!group.frame.start.expr&&!value.frame.start.expr)||(!!group.frame.start.expr&&!!value.frame.start.expr&&expressionStructurallyEqual(group.frame.start.expr,value.frame.start.expr,select.from.items)))&&((!group.frame.end.expr&&!value.frame.end.expr)||(!!group.frame.end.expr&&!!value.frame.end.expr&&expressionStructurallyEqual(group.frame.end.expr,value.frame.end.expr,select.from.items)))&&equalList(group.partitionBy,value.partitionBy)&&equalList(group.orderBy,value.orderBy)&&group.orderTerms.every((term,i)=>sameSortFlags(term,value.orderTerms[i]!)));if(compatibleGroup<0){if(groups.length&& !equalList(groups[0]!.partitionBy,value.partitionBy))multiple=true;compatibleGroup=groups.length;groups.push(value);}return Object.freeze({...value,compatibleGroup});});
  return{windows:Object.freeze(windows),multiple};
 }
 function expressionListForResolve(node:LemonValue<SqlToken>):readonly ExprNode[]{const out:ExprNode[]=[];const walk=(part:LemonValue<SqlToken>):void=>{if(part.kind!=='reduction')return;for(const child of part.children)if(child.kind==='reduction'){if(child.signature.startsWith('nexprlist ::='))walk(child);else if(child.signature.startsWith('expr ::=')||child.signature.startsWith('term ::='))out.push(Object.freeze({kind:'tokens',tokens:Object.freeze(child.children.flatMap(function leaves(n):SqlToken[]{return n.kind==='terminal'?(n.value?[n.value]:[]):n.children.flatMap(leaves);})),reduction:child}));}};walk(node);return Object.freeze(out);}
@@ -787,12 +812,16 @@ export function expandAndResolveSelect(select:SelectNode,schema:ResolutionSchema
  if(select.offset)resolveAgainstSources(select.offset,[],[],false,true,true,select.windowNames,select.windowDefinitions,limitContext,(child,width)=>resolveNested(child,width,limitContext));
  const orderResultColumns:(number|null)[]=[];
  for(let i=0;i<select.orderBy.length;i++){
-  const expression=select.orderBy[i]!.expr,parsed=groupByInteger(expression);
+  const expression=select.orderBy[i]!.expr,core=orderCore(expression,true);
+  const parsed=select.hasCompound?groupByInteger(expression):core?groupByInteger({...expression,reduction:core},false):null;
   // resolve.c:resolveOrderGroupBy marks AS-name matches before ordinals and
   // source lookup. Keep the result ownership for immutable window rewrite.
-  const name=bareName(expression)??collatedBareName(expression);
-  const aliasIndex=name===null?-1:select.result.findIndex(item=>item.alias&&sqliteIdentifierEqual(item.alias,name));
+  const name=select.hasCompound?bareName(expression)??collatedBareName(expression):core?bareName({reduction:core}):null;
+  const aliasIndex=name===null?-1:select.hasCompound
+   ?select.result.findIndex(item=>item.alias&&sqliteIdentifierEqual(item.alias,name))
+   :output.findIndex(({expression:item})=>item.alias&&sqliteIdentifierEqual(item.alias,name));
   orderResultColumns.push(aliasIndex>=0?aliasIndex:parsed!==null&&parsed>=1n&&parsed<=BigInt(output.length)?Number(parsed)-1:null);
+  if(!select.hasCompound&&aliasIndex>=0)continue;
   if(parsed!==null&&parsed>=-2147483647n&&parsed<=2147483647n){const ordinal=Number(parsed);if(ordinal<1||ordinal>output.length){const n=i+1,suffix=n%100>=11&&n%100<=13?'th':n%10===1?'st':n%10===2?'nd':n%10===3?'rd':'th';throw new NameResolutionError(`${n}${suffix} ORDER BY term out of range - should be between 1 and ${output.length}`);}continue;}
   if(select.hasCompound){const collationAt=expression.tokens.map(token=>sqliteAsciiFold(token.text)).lastIndexOf('collate');if(collationAt>=0&&expression.tokens[collationAt+1]){const value=identifier(expression.tokens[collationAt+1]!.text);if(!['binary','nocase','rtrim'].some(item=>sqliteIdentifierEqual(item,value)))throw new NameResolutionError(`no such collation sequence: ${value}`,257);}const name=bareName(expression)??collatedBareName(expression),matchesAlias=name!==null&&select.arms.some(arm=>arm.result.some(item=>item.alias&&sqliteIdentifierEqual(item.alias,name))),matchesExpression=select.arms.some(arm=>arm.result.some(item=>expressionStructurallyEqual(item,expression,arm.from.items)));if(!matchesAlias&&!matchesExpression){const n=i+1,suffix=n%100>=11&&n%100<=13?'th':n%10===1?'st':n%10===2?'nd':n%10===3?'rd':'th';throw new NameResolutionError(`${n}${suffix} ORDER BY term does not match any column in the result set`);}}
   else resolveAgainstSources(expression,sources,select.result,false,false,false,select.windowNames,select.windowDefinitions,context,resolveNested);
@@ -858,7 +887,7 @@ export function resolvedImplicitCollation(expression:LemonValue<SqlToken>,plan:R
 // are absent in C Expr and are peeled here only as a Lemon representation step.
 // expr.c SQLITE_AFF_DEFER: resolved likelihood builtins inherit their first
 // argument, unlike ordinary functions. Function registration here is fixed.
-function deferredLikelyArgument(node:ExprReduction):ExprReduction|undefined{
+export function deferredLikelyArgument(node:ExprReduction):ExprReduction|undefined{
  if(!node.signature.startsWith('expr ::= ID|INDEXED|JOIN_KW LP'))return undefined;
  const token=node.children.find(child=>child.kind==='terminal');
  const name=token?.kind==='terminal'&&token.value?identifier(token.value.text).toLowerCase():'';

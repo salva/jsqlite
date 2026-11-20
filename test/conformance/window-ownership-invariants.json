@@ -1,0 +1,7 @@
+[
+  {"sql":"SELECT random() AS k, row_number() OVER (ORDER BY t1.a) FROM t1 ORDER BY k;","type":"integer","ranks":[1,2,3,4]},
+  {"sql":"SELECT random() AS k, row_number() OVER (ORDER BY t1.a) FROM t1 ORDER BY 1;","type":"integer","ranks":[1,2,3,4]},
+  {"sql":"SELECT hex(randomblob(16)) AS k, row_number() OVER (ORDER BY t1.a) FROM t1 ORDER BY k;","type":"text","ranks":[1,2,3,4]},
+  {"sql":"SELECT hex(randomblob(16)) AS k, row_number() OVER (ORDER BY t1.a) FROM t1 ORDER BY 1;","type":"text","ranks":[1,2,3,4]},
+  {"sql":"SELECT DISTINCT hex(randomblob(16)) AS k, row_number() OVER (ORDER BY t1.a) FROM t1 ORDER BY k COLLATE nocase DESC NULLS LAST,1 COLLATE binary ASC NULLS LAST,random() LIMIT 2 OFFSET 1;","type":"text","desc":true,"count":2}
+]

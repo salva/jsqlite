@@ -892,7 +892,14 @@ export function compileWindowSelectLowering(
       const cursor=owner?.cursorFor?.(binding.source)??binding.source.cursorId;
       if(column<0)ops.push({code:"Rowid",p1:cursor,p2:target});else ops.push({code:"Column",...columnDefault(binding.source.table.columns[column]),p1:column,p2:target,p3:cursor,affinity:binding.source.table.columns[column]!.affinity});
     };
-    const key=registers+1;registers+=terms.length;for(let term=0;term<terms.length;term++)emitProducerBinding(terms[term]!.binding,key+term,terms[term]!.expression,undefined,terms[term]!.sourceExpression);
+    const key=registers+1;registers+=terms.length;
+    for(let term=0;term<terms.length;term++){
+      const sort=terms[term]!;
+      // COLLATE/likelihood do not change the NULL value. It is owned by
+      // this generated sort slot, not the original grouped/child payload.
+      if(sort.copiedIntegerToNull)ops.push({code:"Null",p2:key+term});
+      else emitProducerBinding(sort.binding,key+term,sort.expression,undefined,sort.sourceExpression);
+    }
     const payload=registers+1;registers+=layer.bufferExpressions.length;
     for(let column=0;column<layer.bufferExpressions.length;column++)emitProducerBinding(layer.bufferBindings[column]!,payload+column,layer.bufferExpressions[column],column);
     const directCumulative=index>0&&terms.length===0&&layer.windows.every(win=>{const f=win.window.frame;return f.type==="rows"&&f.start.kind==="unbounded"&&f.end.kind==="current"&&(f.exclusion===null||f.exclusion==="no-others");});
@@ -1765,10 +1772,9 @@ export function compileWindowSelectLowering(
     catch(error){if(error instanceof JSQLiteError&&error.kind==='unsupported')return null;throw error;}
   };
   const outputEntries=outputLayer?resolved.result.map(result=>outputEntry(result.expression)):[];
-  const outerOrderEntries=outputLayer?rewrite.outer.orderBy.map(term=>{
-    const resultIndex=resolved.orderResultColumns[resolved.source.orderBy.indexOf(term)];
-    const entry=resultIndex!==null&&resultIndex!==undefined?outputEntries[resultIndex]:outputEntry(term.expr);
-    return entry?Object.freeze({...entry,term}):null;
+  const outerOrderEntries=outputLayer?rewrite.outer.effectiveOrderBy.map(({term,resultIndex,expression,collation})=>{
+    const entry=resultIndex===null?outputEntry(expression):outputEntries[resultIndex];
+    return entry?Object.freeze({...entry,term,collation,resultIndex}):null;
   }):[];
   const outputWindows=[...(outputLayer?.windows??[])];
   const boundedRowsOffset=(win:NonNullable<typeof outputWindows[number]>):number|null=>{const frame=win.window.frame;if(frame.type!=="rows"||frame.start.kind!=="preceding"||frame.end.kind!=="current"||frame.exclusion!==null||!frame.start.expr?.reduction)return null;return windowConstantInteger(expressionFromReduction(frame.start.expr.reduction));};
@@ -1816,7 +1822,7 @@ export function compileWindowSelectLowering(
   const outerLimit=owner?.sharedLimit??(emitsRows&&(rewrite.outer.limit!==null||rewrite.outer.offset!==null)?computeLimitRegisters(resolved.source,ops,()=>builder.register(),parameters):undefined);
   // Publish projection and consumer-limit allocations to remaining manual code.
   registers=builder.registers;
-  if(outerSorter!==null)ops.push({code:"SorterOpen",p1:outerSorter,keyInfo:new KeyInfo({encoding,totalFieldCount:outerOrderEntries.length+outputEntries.length,keyFieldCount:outerOrderEntries.length,terms:outerOrderEntries.map(entry=>({collation:collation(expressionFromReduction(entry!.term.expr.reduction!)),desc:entry!.term.descending,nullsLarge:entry!.term.nulls==="last"?!entry!.term.descending:entry!.term.nulls==="first"?entry!.term.descending:false}))})});
+  if(outerSorter!==null)ops.push({code:"SorterOpen",p1:outerSorter,keyInfo:new KeyInfo({encoding,totalFieldCount:outerOrderEntries.length+outputEntries.length,keyFieldCount:outerOrderEntries.length,terms:outerOrderEntries.map(entry=>({collation:requireCollation(sqliteAsciiFold(entry!.collation??"binary")),desc:entry!.term.descending,nullsLarge:entry!.term.nulls==="last"?!entry!.term.descending:entry!.term.nulls==="first"?entry!.term.descending:false}))})});
   // select.c's inner-loop output destination owns OFFSET before ResultRow and
   // LIMIT after it. Keep this in the VDBE stream for both direct and sorted
   // window output; Statement never slices host rows.
@@ -1827,7 +1833,17 @@ export function compileWindowSelectLowering(
   const outerDistinct=emitsRows&&resolved.source.hasDistinct?builder.cursor():null;
   if(outerDistinct!==null)ops.push({code:"OpenEphemeral",p1:outerDistinct,keyInfo:new KeyInfo({encoding,totalFieldCount:outputEntries.length,keyFieldCount:outputEntries.length,terms:resolvedResultKeyTerms(resolved)})});
   const rootInit=ops.length;ops.push({code:"InitCoroutine",p1:childCoroutine,p2:0,p3:childStart});const rootLoop=ops.length;ops.push({code:"Yield",p1:childCoroutine,p2:0});
-  if(emitsRows){const rootState=setup.at(-1),needsReady=scannedRowsLayer(compileLayers.at(-1)!)||outputWindows.some(win=>win!==null&&(directOffsetOutput(win)||currentFollowing(win)||followingFollowing(win)||precedingPreceding(win)||precedingFollowingOutput(win)||followingUnboundedOutput(win)||currentUnboundedOutput(win)||precedingUnboundedOutput(win)||wholePartitionOutput(win)||wholePartitionExcludeGroupOutput(win)||singlePeerGroupsOutput(win)||orderedCurrentGroupsOutput(win)||rangeCurrentPeerExclusionOutput(win)||rangeOffsetExcludeCurrentOutput(win)||groupsCumulativeExcludeCurrentOutput(win)||groupsOnePrecedingExcludeGroupOutput(win)||orderedCumulativePeerGroupsOutput(win)||(orderedCumulativePriorGroupsOutput(win)||orderedUnboundedEndPeerOutput(win))||cumulativePeerExclusion(win)||orderedSuffixGroupsOutput(win)||orderedFollowingGroupsOutput(win)||noOrderFollowingGroupsOutput(win)||orderedRangePrecedingCurrentOutput(win)||orderedAdjacentGroupsOutput(win)));let skip:number|undefined;if(needsReady&&rootState){skip=ops.length;ops.push({code:"IfNot",p1:rootState.regOutputReady,p2:0});}for(let index=0;index<outputEntries.length;index++){const entry=outputEntries[index]!;ops.push({code:"Copy",p1:entry.kind==="window"?entry.win.regResult:entry.kind==="column"?setup.at(-1)!.regNew+entry.bufferColumn:compileOutputExpression(entry.expression),p2:outputStart+index});}if(outerDistinct!==null)ops.push({code:"Found",p1:outerDistinct,keyStart:outputStart,keyCount:outputEntries.length,jump:rootLoop},{code:"IdxInsert",p1:outerDistinct,keyStart:outputStart,keyCount:outputEntries.length});if(outerSorter!==null){builder.registers=Math.max(builder.registers,registers);const keyStart=builder.range(outerOrderEntries.length);registers=builder.registers;for(let index=0;index<outerOrderEntries.length;index++){const entry=outerOrderEntries[index]!;ops.push({code:"Copy",p1:entry.kind==="window"?entry.win.regResult:entry.kind==="column"?setup.at(-1)!.regNew+entry.bufferColumn:compileOutputExpression(entry.expression),p2:keyStart+index});}ops.push({code:"SorterInsert",p1:outerSorter,keyStart,keyCount:outerOrderEntries.length,payload:outputStart,payloadCount:outputEntries.length});}else{const {offsetSkip}=emitOuterResult();if(offsetSkip!==null)(ops[offsetSkip] as {p2:number}).p2=ops.length;}if(skip!==undefined)(ops[skip] as {p2:number}).p2=ops.length;}
+  if(emitsRows){const rootState=setup.at(-1),needsReady=scannedRowsLayer(compileLayers.at(-1)!)||outputWindows.some(win=>win!==null&&(directOffsetOutput(win)||currentFollowing(win)||followingFollowing(win)||precedingPreceding(win)||precedingFollowingOutput(win)||followingUnboundedOutput(win)||currentUnboundedOutput(win)||precedingUnboundedOutput(win)||wholePartitionOutput(win)||wholePartitionExcludeGroupOutput(win)||singlePeerGroupsOutput(win)||orderedCurrentGroupsOutput(win)||rangeCurrentPeerExclusionOutput(win)||rangeOffsetExcludeCurrentOutput(win)||groupsCumulativeExcludeCurrentOutput(win)||groupsOnePrecedingExcludeGroupOutput(win)||orderedCumulativePeerGroupsOutput(win)||(orderedCumulativePriorGroupsOutput(win)||orderedUnboundedEndPeerOutput(win))||cumulativePeerExclusion(win)||orderedSuffixGroupsOutput(win)||orderedFollowingGroupsOutput(win)||noOrderFollowingGroupsOutput(win)||orderedRangePrecedingCurrentOutput(win)||orderedAdjacentGroupsOutput(win)));let skip:number|undefined;if(needsReady&&rootState){skip=ops.length;ops.push({code:"IfNot",p1:rootState.regOutputReady,p2:0});}for(let index=0;index<outputEntries.length;index++){const entry=outputEntries[index]!;ops.push({code:"Copy",p1:entry.kind==="window"?entry.win.regResult:entry.kind==="column"?setup.at(-1)!.regNew+entry.bufferColumn:compileOutputExpression(entry.expression),p2:outputStart+index});}if(outerDistinct!==null)ops.push({code:"Found",p1:outerDistinct,keyStart:outputStart,keyCount:outputEntries.length,jump:rootLoop},{code:"IdxInsert",p1:outerDistinct,keyStart:outputStart,keyCount:outputEntries.length});if(outerSorter!==null){builder.registers=Math.max(builder.registers,registers);const keyStart=builder.range(outerOrderEntries.length);registers=builder.registers;
+    // select.c's iOrderByCol refers to the projected value, not another evaluation.
+    // Keep the full payload for DISTINCT and destination delivery; copy into each key slot.
+    for(let index=0;index<outerOrderEntries.length;index++){
+      const entry=outerOrderEntries[index]!;
+      const source=entry.resultIndex!==null?outputStart+entry.resultIndex:
+        entry.kind==="window"?entry.win.regResult:
+        entry.kind==="column"?setup.at(-1)!.regNew+entry.bufferColumn:compileOutputExpression(entry.expression);
+      ops.push({code:"Copy",p1:source,p2:keyStart+index});
+    }
+    ops.push({code:"SorterInsert",p1:outerSorter,keyStart,keyCount:outerOrderEntries.length,payload:outputStart,payloadCount:outputEntries.length});}else{const {offsetSkip}=emitOuterResult();if(offsetSkip!==null)(ops[offsetSkip] as {p2:number}).p2=ops.length;}if(skip!==undefined)(ops[skip] as {p2:number}).p2=ops.length;}
   ops.push({code:"Goto",p2:rootLoop});const outerDrain=ops.length;(ops[rootLoop] as {p2:number}).p2=outerDrain;if(outerSorter===null&&outerLimit){(ops[outerLimit.ifZero] as {p2:number}).p2=outerDrain;for(const op of ops)if(op.code==="DecrJumpZero"&&op.p1===outerLimit.count&&op.p2===0)(op as {p2:number}).p2=outerDrain;}if(outerSorter!==null){const sort=ops.length;ops.push({code:"SorterSort",p1:outerSorter,emptyJump:0},{code:"SorterData",p1:outerSorter,p2:outputStart,count:outputEntries.length});const {offsetSkip,limitDone}=emitOuterResult();const next=ops.length;if(offsetSkip!==null)(ops[offsetSkip] as {p2:number}).p2=next;ops.push({code:"SorterNext",p1:outerSorter,p2:sort+1});const done=ops.length;(ops[sort] as {emptyJump:number}).emptyJump=done;if(limitDone!==null)(ops[limitDone] as {p2:number}).p2=done;if(outerLimit)(ops[outerLimit.ifZero] as {p2:number}).p2=done;}const ownerExit=ops.length;if(owner?.exitLabel!==undefined)builder.jump(owner.exitLabel,{code:"Goto",p2:0},(op,pc)=>({...op,p2:pc}));else ops.push(owner?{code:"Goto",p2:0}:{code:"Halt"});
   // The builder is the caller's builder when nested: cursor() has already
   // advanced its shared counter, including outerDistinct. The reservations

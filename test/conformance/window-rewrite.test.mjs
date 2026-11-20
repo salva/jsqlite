@@ -1563,3 +1563,175 @@ test('window ExprList sort flags are per-term semantic carriers through named in
 test('window sharing compares normalized DESC BIGNULL flags, not NULL spelling',()=>{
  const r=resolve('SELECT sum(a) OVER (ORDER BY b),count(a) OVER (ORDER BY b ASC NULLS FIRST),sum(a) OVER (ORDER BY b DESC),count(a) OVER (ORDER BY b DESC NULLS LAST) FROM t1');assert.equal(r.windows[0].compatibleGroup,r.windows[1].compatibleGroup);assert.equal(r.windows[2].compatibleGroup,r.windows[3].compatibleGroup);assert.notEqual(r.windows[0].compatibleGroup,r.windows[2].compatibleGroup);
 });
+
+// Trace the value actually submitted to the producer sorter, not just its AST.
+// This deliberately follows only the constant/variable and hint-copy paths in
+// the finite cases below, not arbitrary bytecode.
+function sorterInput(ops, before, register) {
+  for (let i = before - 1; i >= 0; i--) {
+    const op = ops[i];
+    if (op.p2 !== register) continue;
+    if (op.code === 'Copy') return sorterInput(ops, i, op.p1);
+    if (op.code === 'Null') return null;
+    if (op.code === 'Integer') return op.p1;
+    if (op.code === 'Variable') return `?${op.p1}`;
+    if (op.code === 'Function' && ['likely', 'unlikely', 'likelihood'].includes(op.name)) {
+      return sorterInput(ops, i, op.args[0]);
+    }
+  }
+  assert.fail(`no source for sorter register ${register}`);
+}
+
+// Expectations from pinned 3.53.4 EXPLAIN's first SorterInsert/MakeRecord.
+for (const [key, payload, converted] of [
+  ['1', 1n, true], ['+1', 1n, true], ['-1', -1n, true],
+  ['2147483647', 2147483647n, true], ['-2147483647', -2147483647n, true],
+  ['2147483648', 2147483648n, false], ['-2147483648', -2147483648n, false],
+  ['-2147483649', -2147483649n, false],
+  ['0x7fffffff', 2147483647n, true], ['0x80000000', 2147483648n, false],
+  ['1_0', 10n, true], ['2_147_483_648', 2147483648n, false],
+  ['((+1) COLLATE nocase)', 1n, true], ['likely((+1 COLLATE nocase))', 1n, true],
+  ['likelihood(-1,0.25)', -1n, true], ['unlikely(+1)', 1n, true],
+  ['+(1 COLLATE nocase)', 1n, false], ['+likely(1)', 1n, false], ['?1', '?1', false],
+]) test(`A11 emitted Window key: ${key}`, () => {
+  const resolved = resolve(`SELECT row_number() OVER (ORDER BY ${key}) FROM t1 ORDER BY a`);
+  const {program, rewrite} = compileWindow(resolved, 'utf-8');
+  const layer = rewrite.layers[0];
+  const source = resolved.windows[0].orderBy[0];
+  const term = layer.producerOrderBy[0];
+  const at = program.ops.findIndex(op => op.code === 'SorterInsert');
+  const insert = program.ops[at];
+  const peerColumn = layer.bufferExpressions.indexOf(source);
+  assert.ok(peerColumn >= 0 && peerColumn < insert.payloadCount);
+  assert.equal(term.sourceExpression, source);
+  assert.equal(sorterInput(program.ops, at, insert.payload + peerColumn), payload, 'original peer payload');
+  assert.equal(sorterInput(program.ops, at, insert.keyStart), converted ? null : payload, 'emitted key');
+  assert.equal(term.copiedIntegerToNull, converted);
+});
+
+for (const [windowOrder, parentOrder, elided] of [
+  ['a,b', 'a', true], ['a,b', 'a ASC NULLS FIRST', true], ['a,b', 'a ASC NULLS LAST', false],
+  ['a DESC,b', 'a DESC', true], ['a DESC,b', 'a DESC NULLS LAST', true],
+  ['a DESC,b', 'a DESC NULLS FIRST', false], ['a NULLS LAST,b', 'a NULLS LAST', true],
+  ['a NULLS FIRST,b', 'a', true],
+]) test(`A11 normalized Window prefix: ${windowOrder} -> ${parentOrder}`, () => {
+  const {rewrite,program} = compileWindow(resolve(
+    `SELECT row_number() OVER (ORDER BY ${windowOrder}) FROM t1 ORDER BY ${parentOrder}`), 'utf-8');
+  assert.equal(program.ops.filter(op => op.code === 'SorterOpen').length, elided ? 1 : 2);
+  assert.equal(rewrite.outer.orderPrefixElided, elided);
+});
+
+for (const [lastOrder, elided] of [['b', false], ['a', true]]) {
+  test(`A11 final Window delivery: a -> ${lastOrder}`, () => {
+    const {rewrite,program} = compileWindow(resolve(
+      `SELECT row_number() OVER (ORDER BY a),sum(a) OVER (ORDER BY ${lastOrder}) FROM t1 ORDER BY a`), 'utf-8');
+    const sorters = program.ops.filter(op => op.code === 'SorterOpen');
+    assert.equal(rewrite.layers.length, 2);
+    assert.equal(rewrite.root.compatibleGroup, rewrite.layers[1].compatibleGroup);
+    assert.equal(sorters.length, elided ? 2 : 3);
+    assert.equal(rewrite.outer.orderPrefixElided, elided);
+  });
+}
+
+test('A11 final Window delivery: retain sorter for an unproven expression payload', () => {
+  const {rewrite,program} = compileWindow(resolve(
+    'SELECT row_number() OVER (ORDER BY b),sum(a) OVER (ORDER BY a+0) FROM t1 ORDER BY a+0'), 'utf-8');
+  assert.equal(rewrite.layers.length, 2);
+  assert.equal(rewrite.layers[1].producerOrderBy[0].binding, null);
+  assert.equal(rewrite.outer.orderPrefixElided, false);
+  assert.equal(program.ops.filter(op => op.code === 'SorterOpen').length, 3);
+});
+
+test('A11 final Window delivery: retain sorter on bounded frame schedule', () => {
+  const {rewrite,program} = compileWindow(resolve(
+    'SELECT row_number() OVER (ORDER BY b),sum(a) OVER (ORDER BY a ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM t1 ORDER BY a'), 'utf-8');
+  assert.equal(rewrite.layers.length, 2);
+  assert.ok(rewrite.layers[1].producerOrderBy[0].binding);
+  assert.equal(rewrite.outer.orderPrefixElided, false);
+  assert.equal(program.ops.filter(op => op.code === 'SorterOpen').length, 3);
+});
+
+for (const [layers, terms] of [
+  ['row_number() OVER (ORDER BY t1.a)', 1],
+  ['row_number() OVER (ORDER BY b),sum(a) OVER (ORDER BY t1.a)', 2],
+]) {
+  for (const [projection, order, elided] of [
+    ['-a AS a', 'a', false],
+    ['-a AS a', 'a ASC NULLS FIRST', false],
+    ['-a AS a', 'a ASC NULLS LAST', false],
+    ['-a AS a', 't1.a ASC NULLS FIRST', true],
+    ['-a AS a', '1', false],
+    ['-a AS a', 'likely((a))', false],
+    ['t1.a AS k', 'k ASC NULLS FIRST', true],
+    ['t1.a AS k', '1 ASC NULLS FIRST', true],
+  ]) {
+    test(`A11 effective ORDER (${terms} layers): ${projection} / ${order}`, () => {
+      const {rewrite, program} = compileWindow(resolve(`SELECT ${projection},${layers} FROM t1 ORDER BY ${order}`), 'utf-8');
+      assert.equal(rewrite.outer.orderPrefixElided, elided);
+      assert.equal(program.ops.filter(op => op.code === 'SorterOpen').length, terms + Number(!elided));
+    });
+  }
+}
+
+for (const ordinal of [1, 2]) test(`A11 final sorter receives the y occurrence (ORDER BY ${ordinal})`, () => {
+  const {rewrite, program, setup, loopBindings} = compileWindow(resolve(
+    'SELECT x.a,y.a,row_number() OVER (ORDER BY x.a),sum(y.a) OVER (ORDER BY y.a) ' +
+    `FROM t1 x,t1 y WHERE x.a+y.a=8 ORDER BY ${ordinal} ASC NULLS FIRST`), 'utf-8');
+  const child = rewrite.layers[0];
+  const final = rewrite.layers[1];
+  const key = final.producerOrderBy[0].binding;
+  const col = child.bufferBindings.findIndex(binding => binding?.source.cursorId === key.source.cursorId && binding.columnIndex === key.columnIndex);
+  assert.equal(key.source.alias, 'y');
+  assert.ok(col >= 0);
+  const at = program.ops.findIndex(op => op.code === 'SorterInsert' && op.p1 === loopBindings[1].sorterCursor);
+  assert.ok(at >= 0);
+  const insert = program.ops[at];
+  const write = program.ops.slice(0, at).findLast(op => op.code === 'Copy' && op.p2 === insert.keyStart);
+  assert.equal(write?.p1, setup[0].regNew + col);
+  assert.equal(rewrite.outer.orderPrefixElided, ordinal === 2);
+  assert.equal(program.ops.filter(op => op.code === 'SorterOpen').length, ordinal === 2 ? 2 : 3);
+});
+
+for (const [projection, functions] of [
+  ['random()', ['random']],
+  ['hex(randomblob(16))', ['randomblob', 'hex']],
+]) for (const order of ['k', '2']) test(`A11 retained Window value: ${projection} / ${order}`, () => {
+  const {rewrite, program} = compileWindow(resolve(
+    `SELECT row_number() OVER (ORDER BY t1.a),${projection} AS k FROM t1 ORDER BY ${order}`), 'utf-8');
+  assert.equal(rewrite.outer.effectiveOrderBy[0].resultIndex, 1);
+  assert.equal(rewrite.outer.orderPrefixElided, false);
+  const at = program.ops.findLastIndex(op => op.code === 'SorterInsert');
+  assert.ok(at >= 0);
+  const insert = program.ops[at];
+  const emitted = program.ops.filter(op => op.code === 'Function' && functions.includes(op.name));
+  assert.deepEqual(emitted.map(op => op.name), functions, 'evaluate projection only once');
+  const write = register => program.ops.slice(0, at).findLast(op => op.code === 'Copy' && op.p2 === register);
+  assert.equal(write(insert.payload + 1)?.p1, emitted.at(-1).p2);
+  assert.equal(write(insert.keyStart)?.p1, insert.payload + 1);
+});
+
+test('A11 retained Window value: repeated result terms and independent ORDER expression', () => {
+  const {rewrite, program} = compileWindow(resolve(
+    'SELECT DISTINCT hex(randomblob(16)) AS k,row_number() OVER (ORDER BY t1.a) FROM t1 ' +
+    'ORDER BY k COLLATE nocase DESC NULLS LAST,1 COLLATE binary ASC NULLS LAST,random() LIMIT 2 OFFSET 1'), 'utf-8');
+  assert.deepEqual(rewrite.outer.effectiveOrderBy.map(term => term.resultIndex), [0, 0, null]);
+  const at = program.ops.findLastIndex(op => op.code === 'SorterInsert');
+  assert.ok(at >= 0);
+  const insert = program.ops[at];
+  const open = program.ops.find(op => op.code === 'SorterOpen' && op.p1 === insert.p1);
+  assert.deepEqual(open.keyInfo.terms.map(term => [term.collation, term.desc, term.nullsLarge]), [
+    ['nocase', true, false], ['binary', false, true], ['binary', false, false],
+  ]);
+  assert.equal(insert.keyCount, 3);
+  assert.equal(insert.payloadCount, 2);
+  const before = program.ops.slice(0, at);
+  const found = before.findLastIndex(op => op.code === 'Found' && op.keyStart === insert.payload);
+  assert.ok(found >= 0);
+  const write = register => before.findLastIndex(op => op.code === 'Copy' && op.p2 === register);
+  assert.ok(write(insert.keyStart) > found && write(insert.keyStart + 1) > found);
+  assert.equal(before[write(insert.keyStart)].p1, insert.payload);
+  assert.equal(before[write(insert.keyStart + 1)].p1, insert.payload);
+  const random = before.findIndex(op => op.code === 'Function' && op.name === 'random');
+  assert.ok(random > found && random < write(insert.keyStart + 2));
+  assert.equal(before[write(insert.keyStart + 2)].p1, before[random].p2);
+});

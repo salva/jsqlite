@@ -622,6 +622,17 @@ AggInfo payload, not raw retained rows. DISTINCT belongs to outer result tuple
 before ORDER/OFFSET/LIMIT, never input dedup before window evaluation.
 [Original DISTINCT evidence](research/sqlf0003-window-distinct.md).
 
+Window producer sort keys are copies, separate from peer and argument payload.
+Inline integer conversion changes only the copied key. Enclosing ORDER uses the
+resolved result expression for aliases and ordinals, not the clause spelling.
+Both prefix checks compare the effective key with normalized DESC/BIGNULL flags;
+a retained sorter copies result-owned keys from their already evaluated result
+slots and otherwise evaluates the ORDER expression. Each term keeps its effective
+collation and flags, and the sorter keeps the complete result payload. Result-owned
+terms with an outer COLLATE override retain the sorter. Across distinct layers,
+only final-coroutine direct-column prefixes on unpartitioned cumulative delivery
+schedules qualify. [Source comparison and controls](research/window-owner-reconciliation.md#a11-follow-up-on-g91).
+
 Physical/JSON each/tree and metadata module singleton/joined inputs use the same
 Window rewrite and WHERE coroutine where admitted, including represented LEFT/
 correlated routes. Independent rowid is lifted separately from visible fields.

@@ -462,6 +462,18 @@ composition is not implied.
 
 `window.c` sqlite3WindowRewrite/sqlite3WindowCodeStep and `select.c` coroutine input
 → compileWindowSelectLowering with lifted sourceRow/rowid and grouped payload.
+`parse.y:window` → `collectResolvedWindows` takes only the production's own
+PARTITION and ORDER lists. `window.c:exprListAppendList` → `integerSortTarget` /
+`copySortExpression` → generated `SorterInsert` key slots, not buffered peers.
+`expr.c:sqlite3ExprIsInteger`, `sqlite3SkipCollateAndLikely`, and
+`sqlite3ExprListCompare` map to copied-key eligibility and the enclosing prefix
+check, using resolver `sameSortFlags`. `resolve.c:resolveOrderGroupBy` and
+`resolveAlias` map to resolved result slots and `effectiveOrderTerm`; both
+rewrite prefix checks and the outer window sorter consume that term.
+`select.c:selectInnerLoop` / `pushOntoSorter` and `expr.c:sqlite3ExprCodeExprList`
+map `iOrderByCol` to a copy from the projected slot in the retained sorter.
+The full payload remains separate, with per-key collation and flags intact. See [A11](research/window-owner-reconciliation.md#a11-follow-up-on-g91)
+for the final-coroutine delivery boundary and affected-path controls.
 Outer DISTINCT uses complete result Found/IdxInsert before ORDER/OFFSET/LIMIT;
 not pre-window input dedup. [Original corpus](research/sqlf0003-window-distinct.md).
 Direct and mixed physical/JSON Window input use the same owner:
