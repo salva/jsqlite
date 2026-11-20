@@ -1,6 +1,6 @@
 # SQLite file-format reading design
 
-Status: Stage 3 storage-slice design with acquisition/header/page-source, record primitives, and internal known-root table/index b-tree reading implemented. A later Stage 3 tranche now implements bounded internal schema discovery and generated SQL parsing; resolver/compiler/VDBE execution remains unimplemented. Source identity is SQLite 3.53.4 from `reference/sqlite/manifest.json`. Assertions in `test/conformance/cases/stage3-storage.json` remain fixture/backlog evidence and grant no SQL-conformance TS credit.
+Status: Stage 3 storage-slice design with acquisition/header/page-source, record primitives, and internal known-root table/index b-tree reading implemented. Later tranches implement bounded schema discovery, generated parsing, resolution, compilation and VDBE execution; their supported SQL surface and evidence are tracked separately in TRANSLATION and the conformance contracts. This storage review grants no general SQL/schema acceptance. Source identity is SQLite 3.53.4 from `reference/sqlite/manifest.json`. Assertions in `test/conformance/cases/stage3-storage.json` remain fixture/backlog evidence and grant no SQL-conformance TS credit.
 
 ## Immutable ownership and numeric bounds
 
