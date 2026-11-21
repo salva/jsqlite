@@ -440,6 +440,13 @@ same regression; see [causal evidence](research/cf05-retained-parent-expression.
 
 ## Derived sources, CTE and windows
 
+`build.c:sqlite3ViewGetColumnNames` supplies exposed columns;
+`select.c:sqlite3GenerateColumnNames` runs before `flattenSubquery`. For direct
+qualified projections in the bounded single-source immutable-view path,
+`flattenImmutableView` preserves the outer display name separately from the
+substituted reduction and tokens. Resolved descriptors publish the display name
+without changing the ordinary projection lookup key. See `qualified-view-metadata.test.mjs`.
+
 `select.c` flattenSubquery/fromClauseTermCanBeCoroutine/SRT_Coroutine → retained
 producer and consumer ownership; hidden ORDER demands retain producer fields,
 child LIMIT stays child-owned. MATERIALIZED CteUse shares Once fill but independent

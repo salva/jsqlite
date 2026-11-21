@@ -3,7 +3,7 @@ import { lemonTables, tokenIds, productions } from "../generated/parser-tables.t
 import { keywordTable } from "../generated/keyword-table.ts";
 import { lemonParse, type LemonTrace, type LemonValue } from "./lemon-runtime.ts";
 
-export type ExprNode={readonly kind:"tokens";readonly tokens:readonly SqlToken[];readonly reduction?:LemonValue<SqlToken>;readonly alias?:string;readonly sourceText?:string};
+export type ExprNode={readonly kind:"tokens";readonly tokens:readonly SqlToken[];readonly reduction?:LemonValue<SqlToken>;readonly alias?:string;readonly sourceText?:string;/** Pre-flatten result metadata, not a lexical alias. */readonly resultDisplayName?:string};
 export type WindowFrameType="range"|"rows"|"groups";
 export type WindowFrameBoundaryKind="unbounded"|"preceding"|"current"|"following";
 export type WindowFrameExclusion="no-others"|"current-row"|"group"|"ties"|null;

@@ -571,6 +571,11 @@ parent EList before transient names. Derived hidden ORDER keys retain demanded
 producer fields, not visible projection alone. Retained VALUES is a coroutine
 producer, not persistent Btree scanning of a transient table.
 
+For an already-admitted flattened single-source immutable view, a direct
+qualified projection keeps the exposed column's canonical display name (unless
+explicitly aliased). The substituted expression still supplies the binding and
+origin. The preserved display name is not an alias or an ORDER BY lookup key.
+
 Explicit MATERIALIZED noncompound source-free SELECT/VALUES and single physical/
 aggregate producers use linked WHERE/expressions, LEFT completion and final
 ORDER/OFFSET/LIMIT; repeated CteUse aliases share Once fill with independent OpenDup

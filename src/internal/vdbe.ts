@@ -7210,6 +7210,12 @@ function compileDerivedProducer(select:SelectNode,schema:SchemaGraph,database:Bt
 }
 
 type ExprReduction=Extract<LemonValue<SqlToken>,{kind:"reduction"}>;
+function qualifiedViewColumn(node:ExprReduction,columns:ReadonlyMap<string,ExprNode>,qualifier:string):ExprNode|undefined{
+  // Lemon nm reductions can wrap terminals in multiple layers.
+  if(node.signature!=='expr ::= nm DOT nm')return undefined;
+  const names=exprLeaves(node).map(token=>sqlName(token.text));
+  return names.length===3&&names[1]==='.'&&sqliteIdentifierEqual(names[0]!,qualifier)?columns.get(sqliteAsciiFold(names[2]!)):undefined;
+}
 /** Bounded select.c:flattenSubquery substitution over generated reductions. */
 function substituteViewExpression(expression:SelectNode["result"][number],columns:ReadonlyMap<string,SelectNode["result"][number]>,qualifier?:string,qualifiedOnly=false,producerQualifier?:string):SelectNode["result"][number]{
   const directName=expression.tokens.length===1?sqlName(expression.tokens[0]!.text):null;
@@ -7234,11 +7240,7 @@ function substituteViewExpression(expression:SelectNode["result"][number],column
       return Object.freeze({...node,semantic:Object.freeze({...nested,result,where,groupBy,having,orderBy,arms})});
     }
     if(qualifier&&node.signature==='expr ::= nm DOT nm'){
-      // The Lemon nm reductions can wrap terminal tokens in multiple layers.
-      // Read leaves in source order, as expressionFromReduction does, rather
-      // than assuming the terminal is an immediate nm child.
-      const names=exprLeaves(node).map(token=>sqlName(token.text));
-      const replacement=names.length===3&&names[1]==='.'&&sqliteIdentifierEqual(names[0]!,qualifier)?columns.get(sqliteAsciiFold(names[2]!)):undefined;
+      const replacement=qualifiedViewColumn(node,columns,qualifier);
       if(replacement?.reduction){
         // Keep the substituted source's lexical qualifier inside a child
         // NameContext; a bare `a` would bind to the child's local table.
@@ -7286,7 +7288,19 @@ function flattenImmutableView(select:SelectNode,view:ViewNode):SelectNode{
   const columns=new Map(exposed.map((expression,index)=>[sqliteAsciiFold(names[index]!),expression]));
   const bareStar=select.result.length===1&&select.result[0]!.tokens.length===1&&select.result[0]!.tokens[0]!.text==='*';
   const exposedQualifier=source.alias??source.tableName;
-  const result=bareStar?exposed:select.result.map(expression=>substituteViewExpression(expression,columns,exposedQualifier));
+  const result=bareStar?exposed:select.result.map(expression=>{
+    // select.c:sqlite3GenerateColumnNames runs before flattenSubquery. Read
+    // the canonical exposed name before replacing the qualified reference.
+    let displayName=expression.resultDisplayName;
+    if(displayName===undefined&&expression.alias===undefined){
+      let direct=expression.reduction;
+      while(direct?.kind==='reduction'&&direct.signature==='expr ::= LP expr RP')direct=descendantExprs(direct)[0];
+      const column=direct?.kind==='reduction'&&qualifiedViewColumn(direct,columns,exposedQualifier);
+      if(column&&column.reduction)displayName=column.alias;
+    }
+    const substituted=substituteViewExpression(expression,columns,exposedQualifier);
+    return displayName===undefined?substituted:Object.freeze({...substituted,resultDisplayName:displayName});
+  });
   const where=andViewPredicates(inner.where,select.where?substituteViewExpression(select.where,columns,exposedQualifier):null);
   const groupBy=select.groupBy.map(expression=>substituteViewExpression(expression,columns,exposedQualifier));
   const having=select.having?substituteViewExpression(select.having,columns):null;
@@ -8211,6 +8225,7 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
   // Resolve functions (including arity failures) before rejecting later planning
   // features, as resolve.c does during SELECT preparation.
   select.result.filter(x=>x.reduction&&!expanded.result.some(item=>item.expression===x&&item.columnIndex!==null)).forEach(x=>resolveExpression(x));
+  // Keep the existing ORDER BY projection match independent of display names.
   const projected: { column?: number; rowid?:boolean; expression?:Expression; name: string; realAffinity?: boolean }[] = [];
   for (const item of expanded.result) {
     const expression=item.expression;
@@ -8219,7 +8234,7 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
     while(resultNode?.kind==='reduction'&&['expr ::= LP expr RP','expr ::= term'].includes(resultNode.signature))resultNode=descendantExprs(resultNode)[0];
     // A direct-column binding is not permission to discard its COLLATE wrapper:
     // ORDER alias/ordinal substitution must retain the original result Expr.
-    if(item.columnIndex!==null&&!(resultNode?.kind==='reduction'&&resultNode.signature==='expr ::= expr COLLATE ID|STRING')){if(item.columnIndex<0)projected.push({rowid:true,name:item.name});else projected.push({column:item.columnIndex,name:item.name,realAffinity:columnDeclaredAffinity(table.columns[item.columnIndex]!.declaredType??"")==="real"});}
+    if(item.columnIndex!==null&&!(resultNode?.kind==='reduction'&&resultNode.signature==='expr ::= expr COLLATE ID|STRING')){if(item.columnIndex<0)projected.push({rowid:true,name:item.projectionLookupName});else projected.push({column:item.columnIndex,name:item.projectionLookupName,realAffinity:columnDeclaredAffinity(table.columns[item.columnIndex]!.declaredType??"")==="real"});}
     else { try { const column = resolve(expression.tokens); projected.push({ column, name: expression.alias ?? table.columns[column]!.name, realAffinity: column>=0&&columnDeclaredAffinity(table.columns[column]!.declaredType??"")==="real" }); }
     catch(error){if(!expression.reduction)throw error;projected.push({expression:resolveExpression(expression),name:expressionName(expression)});} }
   }
@@ -8684,7 +8699,7 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
     let descriptor=x.descriptor;
     const expression=projected[i]?.expression;
     if(x.resolution==='expression'&&expression?.kind==='scalar-subquery'&&!expression.exists){const inner=scalarPlans.get(expression.select)?.result[0]?.descriptor;if(inner)descriptor=inner;}
-    return Object.freeze({name:x.resolution==='expression'?projected[i]!.name:descriptor.name,declaredType:descriptor.declaredType,database:descriptor.database,table:descriptor.table,origin:descriptor.origin});
+    return Object.freeze({name:x.expression.resultDisplayName!==undefined?x.name:x.resolution==='expression'?projected[i]!.name:descriptor.name,declaredType:descriptor.declaredType,database:descriptor.database,table:descriptor.table,origin:descriptor.origin});
   });
   builder.registers=Math.max(builder.registers,...ops.filter((op):op is Extract<Op,{code:"Variable"}>=>op.code==="Variable").map(op=>op.p2),0);
   return Object.freeze({ops,registers:builder.registers,encoding:database.encoding,columns:Object.freeze(columns),parameters:Object.freeze(parameters.names.map(name=>Object.freeze({name}))),table,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,whereAccounting});
@@ -9583,7 +9598,7 @@ const outputStart=selectProgramBuilder.range(select.result.length);
   const advance=ops.length;if(groupCoroutine!==undefined)ops.push({code:'Yield',p1:groupCoroutine,p2:0});else ops.push({code:"SorterNext",p1:sorter,p2:advance+2},{code:"Goto",p2:0},{code:"SorterData",p1:sorter,p2:sortedBase,count:keyCount+width});ops.push({code:"CompareGroup",left:sortedBase,right:savedBase,count:keyCount,keyInfo,jump:stepAt});
   const emitGroup=()=>{let earlyOffset:number|undefined;columnOwner.directMode=false;emitFinals();let reject=-1;if(having){const test=compileExpressionTree(having,ops,allocate,parameters,compileAggregateSubquery,'false-or-null');reject=ops.length;ops.push({code:"IfNot",p1:test,p2:0})}if(resultSorter===undefined&&distinctResultCursor===undefined&&groupLimit?.offset!==undefined){earlyOffset=ops.length;ops.push({code:'IfPos',p1:groupLimit.offset,p2:0,p3:1});}if(parent?.destination.kind!=='exists')outputs.forEach((tree,index)=>{const value=compileExpressionTree(tree,ops,allocate,parameters,compileAggregateSubquery);ops.push({code:"Copy",p1:value,p2:outputStart+index})});let duplicate=-1;if(distinctResultCursor!==undefined){duplicate=ops.length;ops.push({code:"Found",p1:distinctResultCursor,keyStart:outputStart,keyCount:outputs.length,jump:0},{code:"IdxInsert",p1:distinctResultCursor,keyStart:outputStart,keyCount:outputs.length});}if(resultSorter!==undefined){const keyStart=selectProgramBuilder.range(Math.max(1,orderKeys.length));orderKeys.forEach((key,index)=>{const value='result' in key!?outputStart+key.result:'group' in key!?savedBase+key.group:compileExpressionTree(orderExpressions[index]!,ops,allocate,parameters,compileAggregateSubquery);ops.push({code:"Copy",p1:value,p2:keyStart+index});});ops.push({code:"SorterInsert",p1:resultSorter,keyStart,keyCount:orderKeys.length,payload:outputStart,payloadCount:outputs.length,...(groupLimit?{topN:groupLimit.capacity}:{})});}else{let offsetAt:number|undefined;if(earlyOffset===undefined&&groupLimit?.offset!==undefined){offsetAt=ops.length;ops.push({code:"IfPos",p1:groupLimit.offset,p2:0,p3:1});}emitSelectDestination(ops,parent?.destination??{kind:"output"},outputStart,outputs.length);if(groupLimit){groupLimitJumps.push(ops.length);ops.push({code:"DecrJumpZero",p1:groupLimit.count,p2:0});}if(offsetAt!==undefined)(ops[offsetAt] as {p2:number}).p2=ops.length;}if(earlyOffset!==undefined)(ops[earlyOffset] as {p2:number}).p2=ops.length;if(duplicate>=0)(ops[duplicate] as {jump:number}).jump=ops.length;if(reject>=0)(ops[reject] as {p2:number}).p2=ops.length;};
   emitGroup();ops.push({code:"AggReset",registers:accumulatorRegisters});ops.push({code:'Integer',p1:0n,p2:seen});if(change!==undefined)ops.push({code:'Integer',p1:1n,p2:change});for(const entry of entries){if(entry.distinctCursor!==undefined)ops.push({code:"ClearEphemeral",p1:entry.distinctCursor});if(entry.orderCursor!==undefined)ops.push({code:"ClearSorter",p1:entry.orderCursor});}for(let i=0;i<keyCount+width;i++)ops.push({code:"Copy",p1:sortedBase+i,p2:savedBase+i});ops.push({code:"Goto",p2:stepAt});const finalAt=ops.length;(ops[groupCoroutine!==undefined?advance:advance+1] as {p2:number}).p2=finalAt;emitGroup();let resultSortAt:number|undefined,resultOffsetAt:number|undefined,resultLimitAt:number|undefined;if(resultSorter!==undefined){resultSortAt=ops.length;ops.push({code:"SorterSort",p1:resultSorter,emptyJump:0},{code:"SorterData",p1:resultSorter,p2:outputStart,count:outputs.length});if(groupLimit?.offset!==undefined){resultOffsetAt=ops.length;ops.push({code:"IfPos",p1:groupLimit.offset,p2:0,p3:1});}emitSelectDestination(ops,parent?.destination??{kind:"output"},outputStart,outputs.length);if(groupLimit){resultLimitAt=ops.length;ops.push({code:"DecrJumpZero",p1:groupLimit.count,p2:0});}const resultNext=ops.length;ops.push({code:"SorterNext",p1:resultSorter,p2:resultSortAt+1});if(resultOffsetAt!==undefined)(ops[resultOffsetAt] as {p2:number}).p2=resultNext;}const halt=ops.length;if(!parent)ops.push({code:"Halt"});if(groupCoroutine!==undefined)(ops[groupFirstAt] as {p2:number}).p2=halt;else (ops[groupFirstAt] as {emptyJump:number}).emptyJump=halt;if(resultSortAt!==undefined)(ops[resultSortAt] as {emptyJump:number}).emptyJump=halt;if(resultLimitAt!==undefined)(ops[resultLimitAt] as {p2:number}).p2=halt;if(parent?.compoundLimit)parent.compoundLimit.stops.push(...groupLimitJumps);else for(const at of groupLimitJumps)(ops[at] as {p2:number}).p2=halt;if(groupLimit&&!parent?.compoundLimit)(ops[groupLimit.ifZero] as {p2:number}).p2=halt;
-  const columns=select.result.map((expression,i)=>{if(parent?.linkedPlan||parent?.input||groupedStream||trees[i]?.kind==='scalar-subquery'||trees[i]?.kind==="column"&&(trees[i] as Extract<Expression,{kind:"column"}>).index<0){const result=aggregatePlan.result[i]!;return Object.freeze({name:result.name,declaredType:result.descriptor.declaredType,database:result.descriptor.database,table:result.descriptor.table,origin:result.descriptor.origin});}const tree=trees[i]!;if(tree.kind==="column"){const source=aggregateSources.find(item=>item.cursor===(tree.cursor??0))!,columnIndex=tree.index<0?(tree.payloadIndex??source.base)-source.base:tree.index,c=source.table.columns[columnIndex]!;return Object.freeze({name:expression.alias??c.name,declaredType:c.declaredType,database:"main",table:source.table.name,origin:c.name})}return Object.freeze({name:expressionName(expression),declaredType:null,database:null,table:null,origin:null})});return Object.freeze({ops:parent?ops:Object.freeze(ops),registers:selectProgramBuilder.registers,columns:Object.freeze(columns),parameters:Object.freeze(parameters.names.map(name=>Object.freeze({name}))),database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,...(whereAccounting?{whereAccounting}:{}),encoding:database.encoding});
+  const columns=select.result.map((expression,i)=>{if(parent?.linkedPlan||parent?.input||groupedStream||trees[i]?.kind==='scalar-subquery'||trees[i]?.kind==="column"&&(trees[i] as Extract<Expression,{kind:"column"}>).index<0){const result=aggregatePlan.result[i]!;return Object.freeze({name:result.name,declaredType:result.descriptor.declaredType,database:result.descriptor.database,table:result.descriptor.table,origin:result.descriptor.origin});}const tree=trees[i]!;if(tree.kind==="column"){const source=aggregateSources.find(item=>item.cursor===(tree.cursor??0))!,columnIndex=tree.index<0?(tree.payloadIndex??source.base)-source.base:tree.index,c=source.table.columns[columnIndex]!;return Object.freeze({name:expression.resultDisplayName!==undefined?aggregatePlan.result[i]!.name:expression.alias??c.name,declaredType:c.declaredType,database:"main",table:source.table.name,origin:c.name})}return Object.freeze({name:expression.resultDisplayName!==undefined?aggregatePlan.result[i]!.name:expressionName(expression),declaredType:null,database:null,table:null,origin:null})});return Object.freeze({ops:parent?ops:Object.freeze(ops),registers:selectProgramBuilder.registers,columns:Object.freeze(columns),parameters:Object.freeze(parameters.names.map(name=>Object.freeze({name}))),database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,...(whereAccounting?{whereAccounting}:{}),encoding:database.encoding});
  }
  // select.c:resetAccumulator precedes WHERE positioning on every invocation.
  // Standalone execution starts NULL too, but linked correlated production does not.
