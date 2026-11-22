@@ -4,7 +4,7 @@ import {JSQLiteError} from '../index.ts';
 import {METADATA_MODULE_COLUMNS,metadataHiddenColumns,metadataColumnDeclaredType} from './pragma.ts';
 import {jsonTableDeclaration} from './json-table-plan.ts';
 import {SchemaGraph,integerPrimaryKeyColumn,freezeTransientTable,findSchemaTable} from './schema.ts';
-import {sortTermsForWindow,windowFrame,type OrderTermNode,type ExprNode,type SelectNode,type SourceItem,type WindowDefinitionNode,type WindowFrameNode} from './parse.ts';
+import {chainWindow,findWindowDefinition,sortTermsForWindow,windowFrame,type WindowDefinitionNode,type OrderTermNode,type ExprNode,type SelectNode,type SourceItem,type WindowFrameNode} from './parse.ts';
 import type {ColumnNode,TableNode,ViewNode} from './schema.ts';
 import {sqliteAsciiFold,sqliteIdentifierEqual} from './sqlite-case.ts';
 import type {LemonValue} from './lemon-runtime.ts';
@@ -21,12 +21,16 @@ export class NameResolutionError extends Error {
  readonly extendedCode:number;
  constructor(message:string,extendedCode=1){super(message);this.extendedCode=extendedCode;}
 }
-// select.c:sqlite3ColumnsFromExprList installs unique names on the transient
-// subquery Table before resolve.c:lookupName walks linked NameContexts.
-export function transientColumnNames(names:readonly string[]):readonly string[]{
+// select.c:sqlite3ColumnsFromExprList installs names on the transient Table
+// before resolve.c:lookupName. It does not change the producer's result aliases.
+export function transientColumnNames(names:readonly (string|null)[]):readonly string[]{
  const used=new Set<string>(),result:string[]=[];
- for(const original of names){
-  let name=original,counter=0;
+ for(const [index,original] of names.entries()){
+  // select.c:2287–2291 applies sqlite3IsTrueOrFalse before uniqueness,
+  // including for explicit names supplied as an ExprList.
+  const folded=original===null?null:sqliteAsciiFold(original);
+  let name=original===null||folded==='true'||folded==='false'?`column${index+1}`:original;
+  let counter=0;
   while(used.has(sqliteAsciiFold(name))){
    counter=(counter+1)>>>0;
    name=`${name.replace(/:\d*$/, '')}:${counter}`;
@@ -59,12 +63,12 @@ export interface ResultColumnDescriptor {readonly name:string;readonly declaredT
 export interface ResolvedColumnRef {readonly source:ResolvedSource;readonly columnIndex:number;readonly name:string}
 export interface ResolvedResult {readonly name:string;readonly projectionLookupName:string;readonly expression:ExprNode;readonly source:ResolvedSource|null;readonly columnIndex:number|null;readonly mergedSources:readonly ResolvedColumnRef[]|null;readonly resolution:'direct'|'coalesce'|'expression';readonly descriptor:ResultColumnDescriptor}
 export interface ResolvedWindow {readonly functionName:string;readonly argumentCount:number;readonly owner:ExprNode;readonly filter:ExprNode|null;readonly definitionName:string|null;readonly partitionBy:readonly ExprNode[];readonly orderBy:readonly ExprNode[];readonly orderTerms:readonly OrderTermNode[];readonly frame:WindowFrameNode;readonly compatibleGroup:number}
-export interface ResolvedWindowDefinition {readonly name:string;readonly partitionBy:readonly ExprNode[];readonly orderBy:readonly ExprNode[];readonly orderTerms:readonly OrderTermNode[];readonly frame:WindowFrameNode}
 export interface ResolvedColumnUse {readonly expression:ExprReduction;readonly source:ResolvedSource;readonly columnIndex:number;readonly selectDepth:number;readonly mergedSources?:readonly ResolvedColumnRef[]|null}
 // resolve.c TK_AGG_FUNCTION.op2: lexical depth relative to this SELECT.
-export interface ResolvedSelect {readonly valuesRowPlans?:readonly ResolvedSelect[];readonly metadataSchema?:SchemaGraph;readonly compoundArms?:readonly ResolvedSelect[];readonly aggregateUses?:ReadonlyMap<ExprReduction,number>;readonly aliasUses?:ReadonlyMap<ExprReduction,ExprReduction>;readonly orderResultColumns:readonly (number|null)[];readonly source:SelectNode;readonly sources:readonly ResolvedSource[];readonly result:readonly ResolvedResult[];readonly correlated:boolean;readonly nested:readonly ResolvedSelect[];readonly columnUses:readonly ResolvedColumnUse[];readonly windowDefinitions:readonly ResolvedWindowDefinition[];readonly windows:readonly ResolvedWindow[];readonly multipleWindowPartitions:boolean}
+export interface ResolvedSelect {readonly valuesRowPlans?:readonly ResolvedSelect[];readonly metadataSchema?:SchemaGraph;readonly compoundArms?:readonly ResolvedSelect[];readonly aggregateUses?:ReadonlyMap<ExprReduction,number>;readonly aliasUses?:ReadonlyMap<ExprReduction,ExprReduction>;readonly orderResultColumns:readonly (number|null)[];readonly source:SelectNode;readonly sources:readonly ResolvedSource[];readonly result:readonly ResolvedResult[];readonly correlated:boolean;readonly nested:readonly ResolvedSelect[];readonly columnUses:readonly ResolvedColumnUse[];readonly windowDefinitions:readonly WindowDefinitionNode[];readonly windows:readonly ResolvedWindow[];readonly multipleWindowPartitions:boolean}
 /** Transient resolve.c NameContext frame; never attached to immutable schema AST. */
-interface NameContext {readonly aggregateUses?:Map<ExprReduction,number>;readonly aliasUses?:Map<ExprReduction,ExprReduction>;readonly sources:readonly ResolvedSource[];readonly pNext:NameContext|null;readonly columnUses:ResolvedColumnUse[];nRef:number}
+type ResolvedWindowOccurrence = Omit<ResolvedWindow,'compatibleGroup'>;
+interface NameContext {readonly windowUses?:Map<ExprReduction,ResolvedWindowOccurrence>;readonly aggregateUses?:Map<ExprReduction,number>;readonly aliasUses?:Map<ExprReduction,ExprReduction>;readonly sources:readonly ResolvedSource[];readonly pNext:NameContext|null;readonly columnUses:ResolvedColumnUse[];nRef:number}
 type ExprReduction=LemonValue<SqlToken>&{readonly kind:'reduction'};
 export function expressionStructurallyEqual(left:ExprNode,right:ExprNode,sources:SelectNode['arms'][number]['from']['items'],ignoreTopLevelCollate=true,columnUses?:readonly ResolvedColumnUse[]):boolean{
  if(!left.reduction||!right.reduction)return false;
@@ -392,17 +396,31 @@ function reductionWidth(node:ExprReduction):number {
  }
  return 1;
 }
-function resolveAgainstSources(expression:ExprNode,sources:readonly ResolvedSource[],aliases:readonly ExprNode[]=[],rejectAliasAggregate=false,rejectAggregateFunctions=false,rejectWindowFunctions=false,selectWindowNames:readonly string[]=[],windowDefinitions:readonly WindowDefinitionNode[]=[],context:NameContext={sources,pNext:null,columnUses:[],nRef:0},resolveNested?:(select:SelectNode,expectedWidth?:number|null)=>number):void{
+function resolveAgainstSources(expression:ExprNode,sources:readonly ResolvedSource[],aliases:readonly ExprNode[]=[],rejectAliasAggregate=false,rejectAggregateFunctions=false,rejectWindowFunctions=false,windowDefinitions:readonly WindowDefinitionNode[]=[],context:NameContext={sources,pNext:null,columnUses:[],nRef:0},resolveNested?:(select:SelectNode,expectedWidth?:number|null)=>number):void{
  const linkedWidths=new Map<ExprReduction,number>();
  // resolveExprStep records window misuse in nNcErr but continues the walk.
  // A later aborting name error owns the diagnostic; never publish this carrier
  // if traversal completed with a recorded error.
  let recordedFunctionError:NameResolutionError|undefined;
+ const abortClause=Symbol();
+ const isOperand=(part:LemonValue<SqlToken>):part is ExprReduction=>part.kind==='reduction'&&part.signature.startsWith('expr ::=');
+ const unwrapOperand=(expr:ExprReduction,collate=false):ExprReduction=>{
+  while(expr.signature==='expr ::= LP expr RP'||(collate&&expr.signature.startsWith('expr ::= expr COLLATE ')))expr=expr.children.find(isOperand)!;
+  return expr;
+ };
+ let clauseDepth=0;
  let argumentWindowDepth=0;
  let argumentAggregateDepth=0;
  const tokens=(node:import('./lemon-runtime.ts').LemonValue<import('./tokenize.ts').SqlToken>):import('./tokenize.ts').SqlToken[]=>node.kind==='terminal'?(node.value?[node.value]:[]):node.children.flatMap(tokens);
- const walk=(node:import('./lemon-runtime.ts').LemonValue<import('./tokenize.ts').SqlToken>,consumerWidth:number|null=1):void=>{
-  if(node.kind==='terminal')return;
+ // resolveExprStep's default exit is WRC_Abort on existing parse errors.
+ // The function/identifier callbacks have explicit exits instead. Keep this
+ // abort inside the Window clause walk, not across the separate clause calls.
+ const walkClause=(body:()=>void):void=>{
+  clauseDepth++;
+  try{body();}catch(error){if(error!==abortClause){if(!(error instanceof NameResolutionError))throw error;recordedFunctionError=error;}}finally{clauseDepth--;}
+ };
+ const walk=(node:import('./lemon-runtime.ts').LemonValue<import('./tokenize.ts').SqlToken>,consumerWidth:number|null=1,boundLeaf?:ExprReduction):void=>{
+  if(node.kind==='terminal'||node===boundLeaf)return;
   // A generated scalar SELECT owns a new NameContext. Never resolve its leaves
   // in the parent frame (resolveSelectStep descends with pNext instead).
   if(node.signature==='expr ::= LP select RP'||node.signature==='expr ::= EXISTS LP select RP'||node.signature==='expr ::= expr in_op LP select RP'){
@@ -413,8 +431,13 @@ function resolveAgainstSources(expression:ExprNode,sources:readonly ResolvedSour
    if(nested&&typeof nested==='object'&&'kind' in nested&&nested.kind==='select'){
     const left=node.children.find((child):child is ExprReduction=>child.kind==='reduction'&&child.signature.startsWith('expr ::='));
     const isIn=node.signature==='expr ::= expr in_op LP select RP';
+    const inOp=node.children.find(child=>child.kind==='reduction'&&child.signature.startsWith('in_op ::='));
+    // NOT IN (SELECT ...) has a TK_NOT wrapper. TK_IN itself walks
+    // x.pSelect before the default exit can abort the pLeft traversal.
+    if(clauseDepth&&recordedFunctionError&&inOp?.kind==='reduction'&&inOp.signature==='in_op ::= NOT IN')throw abortClause;
     const expected=isIn||node.signature==='expr ::= EXISTS LP select RP'?null:consumerWidth;
     const width=resolveNested?.(nested as SelectNode,expected);
+    if(clauseDepth&&recordedFunctionError)throw abortClause;
     if(isIn&&left){
      walk(left,null);
      const leftWidth=linkedWidths.get(left)??reductionWidth(left);
@@ -427,7 +450,16 @@ function resolveAgainstSources(expression:ExprNode,sources:readonly ResolvedSour
   // resolve.c walks only Window.pPartition and Window.pOrderBy here. Frame
   // boundary expressions are validated later by window lowering, not NameContext.
   if(node.signature.startsWith('frame_bound'))return;
-  if(node.signature.startsWith('expr ::= ID|INDEXED|JOIN_KW LP')){
+  // parse.y lowers LIKE-family and PTR syntax to TK_FUNCTION. Route the
+  // lowered arguments through the same callback as explicit calls, with a
+  // default-exit TK_NOT wrapper for the negated LIKE form.
+  const like=node.children.find(child=>child.kind==='reduction'&&child.signature.startsWith('likeop ::='));
+  const pointer=node.signature==='expr ::= expr PTR expr';
+  const infix=Boolean(like)||pointer;
+  if(infix||node.signature.startsWith('expr ::= ID|INDEXED|JOIN_KW LP')){
+   if(clauseDepth&&recordedFunctionError&&like?.kind==='reduction'&&like.signature==='likeop ::= NOT LIKE_KW|MATCH')throw abortClause;
+   const operands=infix?node.children.filter(isOperand):undefined;
+   const args=operands&&like?[operands[1]!,operands[0]!,...operands.slice(2)]:operands;
    const filterOver=node.children.find(child=>child.kind==='reduction'&&child.signature.startsWith('filter_over ::='));
    const filter=filterOver?.kind==='reduction'?filterOver.children.find(child=>child.kind==='reduction'&&child.signature.startsWith('filter_clause ::=')):undefined;
    const over=filterOver?.kind==='reduction'?filterOver.children.find(child=>child.kind==='reduction'&&child.signature.startsWith('over_clause ::=')):undefined;
@@ -435,22 +467,11 @@ function resolveAgainstSources(expression:ExprNode,sources:readonly ResolvedSour
    const ownerToken=ownerChild?.kind==='terminal'?ownerChild.value:undefined;
    const ownerName=ownerToken?sqliteAsciiFold(identifier(ownerToken.text)):'';
    const ownerCount=functionArgumentCount(node);
-   const ownerDistinct=node.children.some(child=>child.kind==='reduction'&&child.signature==='distinct ::= DISTINCT');
-   if(over?.kind==='reduction'&&over.signature==='over_clause ::= OVER LP window RP'){
-    const findReduction=(part:import('./lemon-runtime.ts').LemonValue<import('./tokenize.ts').SqlToken>,prefix:string):import('./lemon-runtime.ts').LemonValue<import('./tokenize.ts').SqlToken>|undefined=>part.kind==='reduction'&&part.signature.startsWith(prefix)?part:part.kind==='reduction'?part.children.map(child=>findReduction(child,prefix)).find(Boolean):undefined;
-    const window=findReduction(over,'window ::='),baseToken=window?.kind==='reduction'&&window.signature.startsWith('window ::= nm')?tokens(window)[0]:undefined;
-    if(baseToken){const baseName=identifier(baseToken.text),base=[...windowDefinitions].reverse().find(candidate=>sqliteIdentifierEqual(candidate.name,baseName));if(!base)throw new NameResolutionError(`no such window: ${baseName}`);const hasPartition=window?.kind==='reduction'&&window.signature.includes(' PARTITION BY '),hasOrder=window?.kind==='reduction'&&window.signature.includes(' ORDER BY ');if(hasPartition)throw new NameResolutionError(`cannot override PARTITION clause of window: ${baseName}`);if(base.orderBy.length&&hasOrder)throw new NameResolutionError(`cannot override ORDER BY clause of window: ${baseName}`);if(base.hasFrame)throw new NameResolutionError(`cannot override frame specification of window: ${baseName}`);}
-    const frame=findReduction(over,'frame_opt ::=');
-    if(frame?.kind==='reduction'&&frame.signature.startsWith('frame_opt ::= range_or_rows BETWEEN')){const bounds=frame.children.filter(child=>child.kind==='reduction'&&(child.signature.startsWith('frame_bound_s ::=')||child.signature.startsWith('frame_bound_e ::='))),words=bounds.map(bound=>tokens(bound).map(item=>item.text.toUpperCase()));const start=words[0]??[],end=words[1]??[];if((start.includes('CURRENT')&&end.includes('PRECEDING'))||(start.includes('FOLLOWING')&&(end.includes('PRECEDING')||end.includes('CURRENT'))))throw new NameResolutionError('unsupported frame specification');}
-    const range=frame&&tokens(frame).some(item=>item.text.toUpperCase()==='RANGE'),offset=frame&&findReduction(frame,'frame_bound ::= expr PRECEDING|FOLLOWING');
-    if(range&&offset){const sort=findReduction(over,'sortlist ::='),countSort=(part:import('./lemon-runtime.ts').LemonValue<import('./tokenize.ts').SqlToken>):number=>part.kind==='reduction'&&part.signature.startsWith('sortlist ::= sortlist COMMA')?countSort(part.children[0]!)+1:1;if(!sort||countSort(sort)!==1)throw new NameResolutionError('RANGE with offset PRECEDING/FOLLOWING requires one ORDER BY expression');}
-   }
-   if(over?.kind==='reduction'&&over.signature==='over_clause ::= OVER nm'){const nameToken=tokens(over).at(-1),name=nameToken?identifier(nameToken.text):'';if(!selectWindowNames.some(candidate=>sqliteIdentifierEqual(candidate,name)))throw new NameResolutionError(`no such window: ${name}`);}
-   if(over&&ownerDistinct)throw new NameResolutionError('DISTINCT is not supported for window functions');
    const ownerArityValid=ownerCount!==null?(['row_number','rank','dense_rank','percent_rank','cume_dist'].includes(ownerName)?ownerCount===0:ownerName==='ntile'?ownerCount===1:['lag','lead'].includes(ownerName)?ownerCount>=1&&ownerCount<=3:['first_value','last_value'].includes(ownerName)?ownerCount===1:ownerName==='nth_value'?ownerCount===2:true):true;
    // Function lookup diagnostics are recorded before argument traversal,
    // matching resolveExprStep; aborting argument names still supersede them.
-   const token=node.children.find(child=>child.kind==='terminal')?.value,count=functionArgumentCount(node);
+   const functionToken=like?.kind==='reduction'?like.children.at(-1):pointer?node.children[1]:ownerChild;
+   const token=functionToken?.kind==='terminal'?functionToken.value:undefined,count=args?.length??functionArgumentCount(node);
    // resolve.c / callback.c: descriptor-owned scalar lookup supplies name and
    // arity policy. min/max at one argument select the exact aggregate overload;
    // all other matching arities use the scalar descriptor. Keep child errors
@@ -464,8 +485,10 @@ function resolveAgainstSources(expression:ExprNode,sources:readonly ResolvedSour
    if(!over&&ownerArityValid&&ownerToken&&ownerCount!==null&&['row_number','rank','dense_rank','percent_rank','cume_dist','ntile','lag','lead','first_value','last_value','nth_value'].includes(ownerName))recordedFunctionError=new NameResolutionError(`misuse of window function ${identifier(ownerToken.text)}()`);
    if(ownerName==='likelihood'&&ownerCount===2){let argumentList=node.children.find(child=>child.kind==='reduction'&&child.signature.startsWith('exprlist ::='));if(argumentList?.kind==='reduction'&&argumentList.signature==='exprlist ::= nexprlist')argumentList=argumentList.children[0];const allArguments:(typeof argumentList)[]=[];const collectArguments=(part:typeof argumentList):void=>{if(part?.kind!=='reduction')return;if(part.signature.includes('::= nexprlist COMMA')){collectArguments(part.children[0]);allArguments.push(part.children.at(-1));}else allArguments.push(part.children.find(child=>child.kind==='reduction'&&child.signature.startsWith('expr ::=')));};collectArguments(argumentList);const second=allArguments[1];let probabilityNode=second;while(probabilityNode?.kind==='reduction'&&probabilityNode.signature==='expr ::= LP expr RP')probabilityNode=probabilityNode.children[1];const probabilityTokens=probabilityNode?tokens(probabilityNode):[],probabilityToken=probabilityTokens.length===1&&probabilityTokens[0]?.kind==='float'?probabilityTokens[0]:undefined,probability=probabilityToken?Number(probabilityToken.text.replaceAll('_','')):NaN;if(!Number.isFinite(probability)||probability<0||probability>1)recordedFunctionError=new NameResolutionError(`second argument to ${identifier(ownerToken!.text)}() must be a constant between 0.0 and 1.0`);}
    const probabilityDiagnostic=ownerName==='likelihood'&&ownerCount===2?recordedFunctionError:undefined;
+   // func.c's per-connection MATCH placeholder and json.c's PTR functions
+   // participate in this resolution; their runtime owners are unchanged.
    let functionKnown=false;
-   if(token&&count!==null){const name=sqliteAsciiFold(identifier(token.text)),known=['avg','count','group_concat','string_agg','sum','total','load_extension','json_parse','json_group_array','jsonb_group_array','json_group_object','jsonb_group_object','median','percentile','percentile_cont','percentile_disc','sqlite_offset','row_number','rank','dense_rank','percent_rank','cume_dist','ntile','lag','lead','first_value','last_value','nth_value'].includes(name)||scalarDefinition!==undefined;functionKnown=known;if(!known)recordedFunctionError=new NameResolutionError(`no such function: ${identifier(token.text)}`);}
+   if(token&&count!==null){const name=sqliteAsciiFold(identifier(token.text)),known=pointer||(infix&&name==='match'&&count===2)||['avg','count','group_concat','string_agg','sum','total','load_extension','json_parse','json_group_array','jsonb_group_array','json_group_object','jsonb_group_object','median','percentile','percentile_cont','percentile_disc','sqlite_offset','row_number','rank','dense_rank','percent_rank','cume_dist','ntile','lag','lead','first_value','last_value','nth_value'].includes(name)||scalarDefinition!==undefined;functionKnown=known;if(!known)recordedFunctionError=new NameResolutionError(`no such function: ${identifier(token.text)}`);}
    // resolve.c checks a found descriptor's xValue before descending arguments.
    if(over&&token&&count!==null&&functionKnown){const name=sqliteAsciiFold(identifier(token.text)),window=(!scalarDefinition||exactMinMaxAggregate)&&['row_number','rank','dense_rank','percent_rank','cume_dist','ntile','lag','lead','first_value','last_value','nth_value','avg','count','group_concat','string_agg','sum','total','min','max','json_group_array','jsonb_group_array','json_group_object','jsonb_group_object','median','percentile','percentile_cont','percentile_disc'].includes(name);if(!window)recordedFunctionError=new NameResolutionError(`${identifier(token.text)}() may not be used as a window function`);}
    const aggregateOwner=exactFunctionArity&&(!scalarDefinition||exactMinMaxAggregate)&&hasAggregate({kind:'tokens',tokens:[],reduction:node});
@@ -483,25 +506,37 @@ function resolveAgainstSources(expression:ExprNode,sources:readonly ResolvedSour
    // Record scalar misuse before arguments; aborting argument names supersede it.
    if(filter&&!over&&functionKnown&&exactFunctionArity&&!aggregateOwner&&(!recordedFunctionError||recordedFunctionError===probabilityDiagnostic)&&token)recordedFunctionError=new NameResolutionError(`FILTER may not be used with non-aggregate ${identifier(token.text)}()`);
    if(argumentOrder&&functionKnown&&(exactFunctionArity||Boolean(over&&scalarDefinition))&&!aggregateOwner&&!windowCapable&&(!recordedFunctionError||recordedFunctionError===probabilityDiagnostic||Boolean(over&&scalarDefinition))&&token)recordedFunctionError=new NameResolutionError(`ORDER BY may not be used with non-aggregate ${identifier(token.text)}()`);
-   try{node.children.filter(child=>child!==filterOver&&child!==argumentOrder).forEach(child=>walk(child));}catch(error){if(!(error instanceof NameResolutionError))throw error;recordedFunctionError=error;}finally{if(restrictArgumentWindows)argumentWindowDepth--;if(restrictArgumentAggregates)argumentAggregateDepth--;}
+   try{(args??node.children.filter(child=>child!==filterOver&&child!==argumentOrder)).forEach(child=>walk(child));}catch(error){if(error!==abortClause){if(!(error instanceof NameResolutionError))throw error;recordedFunctionError=error;}}finally{if(restrictArgumentWindows)argumentWindowDepth--;if(restrictArgumentAggregates)argumentAggregateDepth--;}
    // resolve.c1335-1338: aggregate ORDER has its own ignored abort return.
    if(argumentOrder&&(aggregateOwner||windowCapable)&&!aggregateMisuse&&!windowMisuse){
     if(restrictArgumentWindows)argumentWindowDepth++;
     if(restrictArgumentAggregates)argumentAggregateDepth++;
-    try{walk(argumentOrder);}catch(error){if(!(error instanceof NameResolutionError))throw error;recordedFunctionError=error;}finally{if(restrictArgumentWindows)argumentWindowDepth--;if(restrictArgumentAggregates)argumentAggregateDepth--;}
+    try{walk(argumentOrder);}catch(error){if(error!==abortClause){if(!(error instanceof NameResolutionError))throw error;recordedFunctionError=error;}}finally{if(restrictArgumentWindows)argumentWindowDepth--;if(restrictArgumentAggregates)argumentAggregateDepth--;}
    }
-   // resolve.c1340: prior argument errors skip partition/order, but FILTER
-   // still walks on the error path (1359). Keep the same diagnostic carrier.
-   if(over&&!recordedFunctionError){argumentWindowDepth++;try{walk(over);}catch(error){if(!(error instanceof NameResolutionError))throw error;recordedFunctionError=error;}finally{argumentWindowDepth--;}}
-   const builtinFilterError=filter&&over&&!recordedFunctionError&&['row_number','rank','dense_rank','percent_rank','cume_dist','ntile','lag','lead','first_value','last_value','nth_value'].includes(ownerName)?new NameResolutionError('FILTER clause may only be used with aggregate window functions'):undefined;
-   const specialWindow=['row_number','rank','dense_rank','percent_rank','cume_dist','ntile','lag','lead','first_value','last_value','nth_value'].includes(ownerName);
-   let filterAborted=false;
-   if(filter&&(aggregateOwner||windowCapable)&&!aggregateMisuse&&!windowMisuse&&!(specialWindow&&recordedFunctionError)){
-    argumentWindowDepth++;
+   // resolve.c:1340–1362. WindowUpdate runs only after successful arguments.
+   // Its diagnostic does not abort any of the three subsequent clause walks.
+
+   if((aggregateOwner||windowCapable)&&!aggregateMisuse&&!windowMisuse){
+    if(restrictArgumentWindows)argumentWindowDepth++;
     if(restrictArgumentAggregates)argumentAggregateDepth++;
-    try{walk(filter);}catch(error){if(!(error instanceof NameResolutionError))throw error;recordedFunctionError=error;filterAborted=true;}finally{argumentWindowDepth--;if(restrictArgumentAggregates)argumentAggregateDepth--;}
+    try{
+     let updated:ResolvedWindowOccurrence|undefined;
+     if(over?.kind==='reduction'&&windowCapable&&!recordedFunctionError){
+      const update=updateWindow(node,over,filter?.kind==='reduction'?filter:undefined,ownerName,count!,windowDefinitions);
+      updated=update.window;
+      recordedFunctionError=update.error;
+      for(const list of [updated.partitionBy,updated.orderBy])walkClause(()=>{
+       for(const term of list)if(term.reduction)walk(term.reduction);
+      });
+     }
+     // The aggregate/error branch still visits FILTER, but not PARTITION/ORDER.
+     if(filter)walkClause(()=>walk(filter));
+     if(updated&&!recordedFunctionError)context.windowUses?.set(node,updated);
+    }finally{
+     if(restrictArgumentWindows)argumentWindowDepth--;
+     if(restrictArgumentAggregates)argumentAggregateDepth--;
+    }
    }
-   if(builtinFilterError&&!filterAborted)recordedFunctionError=builtinFilterError;
    // resolve.c1356: arguments determine the nearest referenced SrcList.
    // Publish depth on the function, not on its independently bound columns.
    if(!over&&token&&count!==null){
@@ -515,54 +550,62 @@ function resolveAgainstSources(expression:ExprNode,sources:readonly ResolvedSour
      context.aggregateUses?.set(node,owner?depth:0);
     }
    }
-   if(filter&&!recordedFunctionError&&token&&count!==null){const name=sqliteAsciiFold(identifier(token.text)),aggregate=['avg','count','group_concat','string_agg','sum','total','json_group_array','jsonb_group_array','json_group_object','jsonb_group_object','median','percentile','percentile_cont','percentile_disc'].includes(name)||(['min','max'].includes(name)&&count===1);if(over&&!aggregate)throw new NameResolutionError('FILTER clause may only be used with aggregate window functions');if(!over&&!aggregate)throw new NameResolutionError(`FILTER may not be used with non-aggregate ${identifier(token.text)}()`);}
    return;
   }
-  // resolve.c1348-1350 walks partition and order lists separately, ignoring
-  // each abort return. Do not let a partition abort suppress the order list.
-  if(node.signature.startsWith('window ::=')){
-   for(const child of node.children){
-    try{walk(child);}catch(error){if(!(error instanceof NameResolutionError))throw error;recordedFunctionError=error;}
-   }
-   return;
-  }
-  // expr.c AddCollateToken annotates; comparator consumers validate availability.
-  if(node.signature.startsWith('expr ::= expr COLLATE ')){node.children.forEach(child=>walk(child));return;}
   if(node.signature.startsWith('expr ::= nm DOT nm DOT nm')){lookupName({kind:'tokens',tokens:tokens(node)},{sources,pNext:context.pNext,columnUses:context.columnUses,nRef:0},context,node);return;}
   if(node.signature.startsWith('expr ::= nm DOT nm')){lookupName({kind:'tokens',tokens:tokens(node)},{sources,pNext:context.pNext,columnUses:context.columnUses,nRef:0},context,node);return;}
   if(node.signature.startsWith('expr ::= ID')||node.signature.startsWith('expr ::= INDEXED')||node.signature.startsWith('expr ::= JOIN_KW')){const tokens=node.children.flatMap(child=>child.kind==='terminal'&&child.value?[child.value]:[]);if(tokens.length){try{const match=lookupName({kind:'tokens',tokens},{sources,pNext:context.pNext,columnUses:context.columnUses,nRef:0},context,node);
  // lookupName's literal fallback must follow result-alias lookup, as in
  // resolve.c. A null direct match has not produced any column provenance.
  if(!match&&aliases.some(item=>item.alias&&sqliteIdentifierEqual(item.alias,identifier(tokens[0]!.text))))throw new NameResolutionError(`no such column: ${identifier(tokens[0]!.text)}`);
- }catch(error){if(!(error instanceof NameResolutionError)||!error.message.startsWith('no such column: '))throw error;const name=identifier(tokens[0]!.text),matches=aliases.filter(item=>item.alias&&sqliteIdentifierEqual(item.alias,name));if(!matches[0])throw error;if(rejectAliasAggregate){const aggregate=firstAggregateName(matches[0]);if(aggregate)throw new NameResolutionError(`misuse of aggregate: ${aggregate}()`);}if(argumentAggregateDepth>0&&firstAggregateName(matches[0])){const error=new NameResolutionError(`misuse of aliased aggregate ${name}`);throw error;}if((rejectWindowFunctions||argumentWindowDepth>0)&&firstWindowName(matches[0])){const error=new NameResolutionError(`misuse of aliased window function ${name}`);throw error;}if(matches[0].reduction)context.aliasUses?.set(node,matches[0].reduction as ExprReduction);resolveAgainstSources(matches[0],sources,[],rejectAliasAggregate,rejectAggregateFunctions,rejectWindowFunctions,selectWindowNames,windowDefinitions,context,resolveNested);}return;}}
+ }catch(error){if(!(error instanceof NameResolutionError)||!error.message.startsWith('no such column: '))throw error;const name=identifier(tokens[0]!.text),matches=aliases.filter(item=>item.alias&&sqliteIdentifierEqual(item.alias,name));if(!matches[0])throw error;if(rejectAliasAggregate){const aggregate=firstAggregateName(matches[0]);if(aggregate)throw new NameResolutionError(`misuse of aggregate: ${aggregate}()`);}if(argumentAggregateDepth>0&&firstAggregateName(matches[0])){const error=new NameResolutionError(`misuse of aliased aggregate ${name}`);throw error;}if((rejectWindowFunctions||argumentWindowDepth>0)&&firstWindowName(matches[0])){const error=new NameResolutionError(`misuse of aliased window function ${name}`);throw error;}if(matches[0].reduction)context.aliasUses?.set(node,matches[0].reduction as ExprReduction);resolveAgainstSources(matches[0],sources,[],rejectAliasAggregate,rejectAggregateFunctions,rejectWindowFunctions,windowDefinitions,context,resolveNested);}return;}}
+  let resolvedIsRhs:ExprReduction|undefined;
+  const isComparison=/^expr ::= expr IS(?: NOT)?(?: DISTINCT FROM)? expr$/.test(node.signature);
+  const postfixNull=node.signature==='expr ::= expr ISNULL|NOTNULL'||node.signature==='expr ::= expr NOT NULL';
+  if(isComparison||postfixNull){
+   const [left,right]=node.children.filter(isOperand);
+   // parse.y:sqlite3PExprIs folds IS [NOT] NULL to a unary callback.
+   // resolve.c walks the unary child even with an existing parse error.
+   const unwrapped=right&&unwrapOperand(right);
+   const nullRight=unwrapped?.signature==='expr ::= term'&&sqliteAsciiFold(tokens(unwrapped)[0]?.text??'')==='null';
+   if(clauseDepth&&recordedFunctionError&&(postfixNull||nullRight)){walkClause(()=>walk(left!));return;}
+   if(right&&!nullRight){
+    // resolve.c:1429 resolves RHS ID/TRUEFALSE before the default exit,
+    // irrespective of nErr. Parentheses are transparent, COLLATE is skipped;
+    // EP_Unlikely is set by function resolution, not by a fresh RHS's syntax.
+    const rhs=unwrapOperand(right,true);
+    if(rhs.signature==='expr ::= ID|INDEXED|JOIN_KW'){
+     const text=tokens(rhs)[0]!.text;
+     const uses=context.columnUses.length;
+     walk(rhs);
+     // Native mutates the ID in place; preserve that identity/provenance
+     // without rebinding the immutable reduction on ordinary descent.
+     resolvedIsRhs=rhs;
+     if(['true','false'].includes(sqliteAsciiFold(text))&&context.columnUses.length===uses&&!context.aliasUses?.has(rhs)){
+      // TK_TRUTH bypasses the comparison's default exit and visits its LHS.
+      walk(left!,null);
+      if(clauseDepth&&recordedFunctionError)throw abortClause;
+      return;
+     }
+    }
+   }
+  }
+  // Grammar parentheses are transparent; other ordinary Expr callbacks
+  // may abort before visiting operands even though a direct function or
+  // identifier root would still be visited (resolve.c:1503, walker.c:63).
+  if(clauseDepth&&recordedFunctionError&&node.signature.startsWith('expr ::=')&&node.signature!=='expr ::= LP expr RP')throw abortClause;
+  // expr.c AddCollateToken annotates; comparator consumers validate availability.
+  if(node.signature.startsWith('expr ::= expr COLLATE ')){node.children.forEach(child=>walk(child,1,boundLeaf));return;}
   // expr.c codeVectorCompare consumes all fields of a SELECT operand;
   // scalar callers retain expected1 and EXISTS ignores its unused EList.
   const vectorComparison=/^expr ::= expr (?:EQ|NE|LT|LE|GT|GE|IS|IS NOT|LT\|GT\|GE\|LE|EQ\|NE) expr$/.test(node.signature);
   const vectorBetween=node.signature==='expr ::= expr between_op expr AND expr';
-  for(const child of node.children)walk(child,node.signature==='expr ::= LP expr RP'?consumerWidth:vectorComparison||vectorBetween?null:1);
+  for(const child of node.children)walk(child,node.signature==='expr ::= LP expr RP'?consumerWidth:vectorComparison||vectorBetween?null:1,resolvedIsRhs??boundLeaf);
  };
  if(expression.reduction)walk(expression.reduction);
  if(recordedFunctionError)throw recordedFunctionError;
 }
 const builtinWindowArity:Readonly<Record<string,readonly number[]>>=Object.freeze({row_number:[0],dense_rank:[0],rank:[0],percent_rank:[0],cume_dist:[0],ntile:[1],last_value:[1],nth_value:[2],first_value:[1],lead:[1,2,3],lag:[1,2,3]});
-const aggregateWindowNames=new Set(['avg','count','group_concat','string_agg','sum','total','min','max','json_group_array','jsonb_group_array','json_group_object','jsonb_group_object','median','percentile','percentile_cont','percentile_disc']);
-function resolvedWindowDefinitions(select:SelectNode):readonly ResolvedWindowDefinition[]{
- const out:ResolvedWindowDefinition[]=[];
- for(const definition of select.windowDefinitions){
-  if(definition.frameError)throw new NameResolutionError(definition.frameError);
-  let partitionBy=definition.partitionBy,orderBy=definition.orderBy,orderTerms=definition.orderTerms;
-  if(definition.baseName){
-   const base=[...out].reverse().find(candidate=>sqliteIdentifierEqual(candidate.name,definition.baseName!));
-   if(!base)throw new NameResolutionError(`no such window: ${definition.baseName}`);
-   if(definition.partitionBy.length)throw new NameResolutionError(`cannot override PARTITION clause of window: ${definition.baseName}`);
-   if(base.orderBy.length&&definition.orderBy.length)throw new NameResolutionError(`cannot override ORDER BY clause of window: ${definition.baseName}`);
-   if(!base.frame.implicit)throw new NameResolutionError(`cannot override frame specification of window: ${definition.baseName}`);
-   partitionBy=base.partitionBy;if(base.orderBy.length){orderBy=base.orderBy;orderTerms=base.orderTerms;}
-  }
-  out.push(Object.freeze({name:definition.name,partitionBy:Object.freeze([...partitionBy]),orderBy:Object.freeze([...orderBy]),orderTerms,frame:definition.frame}));
- }
- return Object.freeze(out);
-}
 function frameForBuiltin(name:string,frame:WindowFrameNode):WindowFrameNode{
  const shape:Readonly<Record<string,readonly [WindowFrameNode['type'],WindowFrameNode['start']['kind'],WindowFrameNode['end']['kind']]>>={row_number:['rows','unbounded','current'],dense_rank:['range','unbounded','current'],rank:['range','unbounded','current'],percent_rank:['groups','current','unbounded'],cume_dist:['groups','following','unbounded'],ntile:['rows','current','unbounded'],lead:['rows','unbounded','unbounded'],lag:['rows','unbounded','current']};
  const coerced=shape[name];if(!coerced)return frame;
@@ -573,49 +616,49 @@ export function sameSortFlags(a:Pick<OrderTermNode,'descending'|'nulls'>,b:Pick<
  const bigNull=(term:typeof a)=>term.nulls==='last'?!term.descending:term.nulls==='first'?term.descending:false;
  return a.descending===b.descending&&bigNull(a)===bigNull(b);
 }
-function collectResolvedWindows(select:SelectNode,definitions:readonly ResolvedWindowDefinition[],columnUses:readonly ResolvedColumnUse[]):{windows:readonly ResolvedWindow[];multiple:boolean}{
- const found:Omit<ResolvedWindow,'compatibleGroup'>[]=[];
- const reductions=(node:ExprReduction,prefix:string):ExprReduction|undefined=>{if(node.signature.startsWith(prefix))return node;for(const child of node.children)if(child.kind==='reduction'){const value=reductions(child,prefix);if(value)return value;}};
- const nodeTokens=(node:LemonValue<SqlToken>):SqlToken[]=>node.kind==='terminal'?(node.value?[node.value]:[]):node.children.flatMap(nodeTokens);
- const scan=(owner:ExprNode,node:LemonValue<SqlToken>):void=>{
-  if(node.kind==='terminal')return;
-  if(node.signature==='expr ::= LP select RP'||node.signature==='expr ::= EXISTS LP select RP'||node.signature==='expr ::= expr in_op LP select RP')return;
-  if(node.signature.startsWith('expr ::= ID|INDEXED|JOIN_KW LP')){
-   const filterOver=node.children.find(child=>child.kind==='reduction'&&child.signature.startsWith('filter_over ::='));
-   const over=filterOver?.kind==='reduction'?filterOver.children.find(child=>child.kind==='reduction'&&child.signature.startsWith('over_clause ::=')):undefined;
-   if(over?.kind==='reduction'){
-    const terminal=node.children.find((child):child is Extract<LemonValue<SqlToken>,{kind:'terminal'}>=>child.kind==='terminal'&&!!child.value);const token=terminal?.value;if(!token)return;
-    const functionName=sqliteAsciiFold(identifier(token.text)),argumentCount=functionArgumentCount(node)??0;
-    const allowed=builtinWindowArity[functionName];if(allowed&&!allowed.includes(argumentCount))throw new NameResolutionError(`wrong number of arguments to function ${identifier(token.text)}()`);
-    const filterReduction=filterOver?.kind==='reduction'?filterOver.children.find(child=>child.kind==='reduction'&&child.signature.startsWith('filter_clause ::=')):undefined;
-    let definitionName:string|null=null,partitionBy:readonly ExprNode[]=Object.freeze([]),orderBy:readonly ExprNode[]=Object.freeze([]),orderTerms:readonly OrderTermNode[]=Object.freeze([]),frame:WindowFrameNode;
-    if(over.signature==='over_clause ::= OVER nm'){
-     const nameToken=nodeTokens(over).at(-1)!;definitionName=identifier(nameToken.text);const definition=[...definitions].reverse().find(value=>sqliteIdentifierEqual(value.name,definitionName!));if(!definition)throw new NameResolutionError(`no such window: ${definitionName}`);({partitionBy,orderBy,orderTerms,frame}=definition);
-    }else{
-     const window=reductions(over,'window ::=');if(!window)throw new NameResolutionError('generated window semantic is missing');
-     const base=window.signature.startsWith('window ::= nm')?identifier(nodeTokens(window)[0]!.text):null;
-     const definition=base?[...definitions].reverse().find(value=>sqliteIdentifierEqual(value.name,base)):undefined;if(base&&!definition)throw new NameResolutionError(`no such window: ${base}`);
-     // parse.y passes the window's own lists to sqlite3WindowAssemble.
-     // Descendant function argument lists are not PARTITION BY terms.
-     const directList=(node:ExprReduction,prefix:string)=>node.children.find((child):child is ExprReduction=>child.kind==='reduction'&&child.signature.startsWith(prefix));
-     const part=directList(window,'nexprlist ::='),orderOpt=directList(window,'orderby_opt ::=');
-     const order=directList(orderOpt??window,'sortlist ::=');
-     const ownPart=part?expressionListForResolve(part):Object.freeze([]),ownTerms=order?sortTermsForWindow(order):Object.freeze([]),ownOrder=ownTerms.map(term=>term.expr);
-     if(definition){if(ownPart.length)throw new NameResolutionError(`cannot override PARTITION clause of window: ${base}`);if(definition.orderBy.length&&ownOrder.length)throw new NameResolutionError(`cannot override ORDER BY clause of window: ${base}`);if(!definition.frame.implicit)throw new NameResolutionError(`cannot override frame specification of window: ${base}`);partitionBy=definition.partitionBy;orderBy=definition.orderBy.length?definition.orderBy:ownOrder;orderTerms=definition.orderBy.length?definition.orderTerms:ownTerms;}else{partitionBy=ownPart;orderBy=ownOrder;orderTerms=ownTerms;}
-     frame=windowFrame(window);
-    }
-    if(frame!.type==='range'&&(frame!.start.expr||frame!.end.expr)&&orderBy.length!==1)throw new NameResolutionError('RANGE with offset PRECEDING/FOLLOWING requires one ORDER BY expression');
-    if(filterReduction&&allowed)throw new NameResolutionError('FILTER clause may only be used with aggregate window functions');
-    frame=frameForBuiltin(functionName,frame!);
-    found.push({functionName,argumentCount,owner:Object.freeze({kind:'tokens' as const,tokens:Object.freeze(nodeTokens(node)),reduction:node}),filter:filterReduction?Object.freeze({kind:'tokens',tokens:Object.freeze(nodeTokens(filterReduction)),reduction:filterReduction}):null,definitionName,partitionBy,orderBy,orderTerms,frame});
-   }
+function updateWindow(node:ExprReduction,over:ExprReduction,filter:ExprReduction|undefined,functionName:string,argumentCount:number,definitions:readonly WindowDefinitionNode[]):{window:ResolvedWindowOccurrence;error:NameResolutionError|undefined}{
+ const direct=(parent:ExprReduction,prefix:string)=>parent.children.find((child):child is ExprReduction=>child.kind==='reduction'&&child.signature.startsWith(prefix));
+ const leaves=(part:LemonValue<SqlToken>):SqlToken[]=>part.kind==='terminal'?(part.value?[part.value]:[]):part.children.flatMap(leaves);
+ const expression=(part:ExprReduction):ExprNode=>Object.freeze({kind:'tokens',tokens:Object.freeze(leaves(part)),reduction:part});
+ const named=over.signature==='over_clause ::= OVER nm';
+ const spec=direct(over,'window ::=');
+ const definitionName=named?leaves(over)[1]!.text:null;
+ let partitionBy:readonly ExprNode[]=Object.freeze([]),orderTerms:readonly OrderTermNode[]=Object.freeze([]);
+ let frame=windowFrame(spec),error:NameResolutionError|undefined;
+ if(definitionName!==null){
+  const definition=findWindowDefinition(definitions,definitionName);
+  if(definition)({partitionBy,orderTerms,frame}=definition);
+  else error=new NameResolutionError(`no such window: ${definitionName}`);
+ }else if(spec){
+  // Only the Window's direct Lemon lists, never descendant function arguments.
+  const partition=direct(spec,'nexprlist ::='),sort=direct(direct(spec,'orderby_opt ::=')??spec,'sortlist ::=');
+  if(partition)partitionBy=expressionListForResolve(partition);
+  if(sort)orderTerms=sortTermsForWindow(sort);
+  if(spec.signature.startsWith('window ::= nm')){
+   const baseName=leaves(spec)[0]!.text;
+   const chain=chainWindow(baseName,findWindowDefinition(definitions,baseName),partitionBy,orderTerms);
+   if('error' in chain)error=new NameResolutionError(chain.error);
+   else ({partitionBy,orderTerms}=chain);
   }
-  node.children.forEach(child=>scan(owner,child));
- };
- for(const owner of [...select.result,...select.orderBy.map(term=>term.expr),...(select.having?[select.having]:[])])if(owner.reduction)scan(owner,owner.reduction);
+ }
+ // window.c:665–719. Missing direct names return early; a chain diagnostic
+ // instead leaves the occurrence's own lists for the remaining checks/walks.
+ if(!named||!error){
+  if(frame.type==='range'&&(frame.start.expr||frame.end.expr)&&orderTerms.length!==1)
+   error=new NameResolutionError('RANGE with offset PRECEDING/FOLLOWING requires one ORDER BY expression');
+  else if(Object.hasOwn(builtinWindowArity,functionName)){
+   if(filter)error=new NameResolutionError('FILTER clause may only be used with aggregate window functions');
+   else frame=frameForBuiltin(functionName,frame);
+  }
+ }
+ return{window:{functionName,argumentCount,owner:expression(node),filter:filter?expression(filter):null,definitionName,partitionBy,orderBy:Object.freeze(orderTerms.map(term=>term.expr)),orderTerms,frame},error};
+}
+// Finish sqlite3WindowLink's grouping after all containing SELECT names have
+// been bound. No second WindowUpdate or independent graph validation pass.
+function groupResolvedWindows(select:SelectNode,found:Iterable<ResolvedWindowOccurrence>,columnUses:readonly ResolvedColumnUse[]):{windows:readonly ResolvedWindow[];multiple:boolean}{
  const equalList=(a:readonly ExprNode[],b:readonly ExprNode[])=>a.length===b.length&&a.every((value,index)=>expressionStructurallyEqual(value,b[index]!,select.from.items,false,columnUses));
- const groups:typeof found=[];let multiple=false;
- const windows=found.map(value=>{let compatibleGroup=groups.findIndex(group=>group.frame.type===value.frame.type&&group.frame.start.kind===value.frame.start.kind&&group.frame.end.kind===value.frame.end.kind&&group.frame.exclusion===value.frame.exclusion&&((!group.frame.start.expr&&!value.frame.start.expr)||(!!group.frame.start.expr&&!!value.frame.start.expr&&expressionStructurallyEqual(group.frame.start.expr,value.frame.start.expr,select.from.items)))&&((!group.frame.end.expr&&!value.frame.end.expr)||(!!group.frame.end.expr&&!!value.frame.end.expr&&expressionStructurallyEqual(group.frame.end.expr,value.frame.end.expr,select.from.items)))&&equalList(group.partitionBy,value.partitionBy)&&equalList(group.orderBy,value.orderBy)&&group.orderTerms.every((term,i)=>sameSortFlags(term,value.orderTerms[i]!)));if(compatibleGroup<0){if(groups.length&& !equalList(groups[0]!.partitionBy,value.partitionBy))multiple=true;compatibleGroup=groups.length;groups.push(value);}return Object.freeze({...value,compatibleGroup});});
+ const groups:ResolvedWindowOccurrence[]=[];let multiple=false;
+ const windows=Array.from(found,value=>{let compatibleGroup=groups.findIndex(group=>group.frame.type===value.frame.type&&group.frame.start.kind===value.frame.start.kind&&group.frame.end.kind===value.frame.end.kind&&group.frame.exclusion===value.frame.exclusion&&((!group.frame.start.expr&&!value.frame.start.expr)||(!!group.frame.start.expr&&!!value.frame.start.expr&&expressionStructurallyEqual(group.frame.start.expr,value.frame.start.expr,select.from.items)))&&((!group.frame.end.expr&&!value.frame.end.expr)||(!!group.frame.end.expr&&!!value.frame.end.expr&&expressionStructurallyEqual(group.frame.end.expr,value.frame.end.expr,select.from.items)))&&equalList(group.partitionBy,value.partitionBy)&&equalList(group.orderBy,value.orderBy)&&group.orderTerms.every((term,i)=>sameSortFlags(term,value.orderTerms[i]!)));if(compatibleGroup<0){if(groups.length&& !equalList(groups[0]!.partitionBy,value.partitionBy))multiple=true;compatibleGroup=groups.length;groups.push(value);}return Object.freeze({...value,compatibleGroup});});
  return{windows:Object.freeze(windows),multiple};
 }
 function expressionListForResolve(node:LemonValue<SqlToken>):readonly ExprNode[]{const out:ExprNode[]=[];const walk=(part:LemonValue<SqlToken>):void=>{if(part.kind!=='reduction')return;for(const child of part.children)if(child.kind==='reduction'){if(child.signature.startsWith('nexprlist ::='))walk(child);else if(child.signature.startsWith('expr ::=')||child.signature.startsWith('term ::='))out.push(Object.freeze({kind:'tokens',tokens:Object.freeze(child.children.flatMap(function leaves(n):SqlToken[]{return n.kind==='terminal'?(n.value?[n.value]:[]):n.children.flatMap(leaves);})),reduction:child}));}};walk(node);return Object.freeze(out);}
@@ -677,12 +720,13 @@ export function expandAndResolveSelect(select:SelectNode,schema:ResolutionSchema
  const limitContext:NameContext={sources:[],pNext:null,columnUses:[],nRef:0};
  // resolve.c resolveSelectStep resolves LIMIT/OFFSET with an empty context:
  // neither this SELECT's sources nor an outer correlated frame is visible.
- for(const expression of [select.limit,select.offset])if(expression)resolveAgainstSources(expression,[],[],false,true,true,[],[],limitContext);
+ for(const expression of [select.limit,select.offset])if(expression)resolveAgainstSources(expression,[],[],false,true,true,[],limitContext);
  const bound=select.from.items.map((item,cursorOffset)=>{const cursorId=cursorBase+cursorOffset;if(item.databaseName&&!sqliteIdentifierEqual(item.databaseName,'main'))throw new NameResolutionError(`no such table: ${item.databaseName}.${item.tableName}`);const view=schema.views?.get(sqliteAsciiFold(item.tableName));const catalogTable=findSchemaTable(schema,item.tableName);if(item.arguments!==null&&!transientTables.has(cursorOffset)&&(catalogTable&&!schemaSourceProvenance.has(catalogTable)||view))throw new NameResolutionError(`'${item.tableName}' is not a function`);const table=transientTables.get(cursorOffset)??catalogTable??(view?resolvedViewTable(view,schema):moduleSourceSchema(item.tableName));if(!table)throw new NameResolutionError(`no such table: ${item.databaseName?`${item.databaseName}.`:''}${item.tableName}`);if(table.kind!=='table'&&(item.arguments?.length??0)>2)throw new NameResolutionError(`too many arguments on ${item.tableName}() - max 2`);if(item.indexedBy!==null&&(table.kind!=='table'||!table.indexes.some(index=>sqliteIdentifierEqual(index.name,item.indexedBy!))))throw new NameResolutionError(`no such index: ${item.indexedBy}`);return {...item,cursorId,table} as ResolvedSource;});
  for(let i=1;i<bound.length;i++){const source=bound[i]!,left=bound.slice(0,i);if(source.joinFromLeft.natural){if(source.on||source.using)throw new NameResolutionError('a NATURAL join may not have an ON or USING clause');(source as unknown as {using:readonly string[]}).using=Object.freeze(source.table.columns.filter(column=>!column.hidden&&left.some(candidate=>candidate.table.columns.some(c=>!c.hidden&&sqliteIdentifierEqual(c.name,column.name)))).map(column=>column.name));}if(source.using)for(const name of source.using){if(!source.table.columns.some(c=>sqliteIdentifierEqual(c.name,name))||!left.some(candidate=>candidate.table.columns.some(c=>sqliteIdentifierEqual(c.name,name))))throw new NameResolutionError(`cannot join using column ${name} - column not present in both tables`);try{direct({kind:'tokens',tokens:Object.freeze([{kind:'id',text:name,startByte:0,endByte:name.length}])},left);}catch(error){if(error instanceof NameResolutionError&&error.message.startsWith('ambiguous column name:'))throw new NameResolutionError(`ambiguous reference to ${name} in USING()`);throw error;}}}
  const sources=Object.freeze(bound.map(source=>Object.freeze(source)));
  const columnUses:ResolvedColumnUse[]=[];
- const context:NameContext={sources,pNext:outer,columnUses,aliasUses:new Map(),aggregateUses:new Map(),nRef:0},nested:ResolvedSelect[]=[];
+ const windowUses=new Map<ExprReduction,ResolvedWindowOccurrence>();
+ const context:NameContext={sources,pNext:outer,columnUses,windowUses,aliasUses:new Map(),aggregateUses:new Map(),nRef:0},nested:ResolvedSelect[]=[];
  let nextCursor=cursorBase+sources.length;
  const lastCursor=(resolved:ResolvedSelect):number=>Math.max(-1,...resolved.sources.map(source=>source.cursorId),...resolved.nested.map(lastCursor));
  const seenNested=new Set<SelectNode>();
@@ -748,18 +792,12 @@ export function expandAndResolveSelect(select:SelectNode,schema:ResolutionSchema
  if(expectedWidth!==null&&resolved.result.length!==expectedWidth)throw new NameResolutionError(`sub-select returns ${resolved.result.length} columns - expected ${expectedWidth}`);
  nested.push(resolved);nextCursor=Math.max(nextCursor,lastCursor(resolved)+1);return resolved.result.length;};
  const output:ResolvedResult[]=[];
- const windowDefinitions=resolvedWindowDefinitions(select);
- for(let i=0;i<select.windowDefinitions.length;i++){const definition=select.windowDefinitions[i]!;if(definition.frameError)throw new NameResolutionError(definition.frameError);if(definition.baseName){let base:typeof definition|undefined;for(let j=i-1;j>=0;j--){const candidate=select.windowDefinitions[j]!;if(sqliteIdentifierEqual(candidate.name,definition.baseName)){base=candidate;break;}}if(base){if(base.hasFrame)throw new NameResolutionError(`cannot override frame specification of window: ${definition.baseName}`);if(base.partitionBy.length&&definition.partitionBy.length)throw new NameResolutionError(`cannot override PARTITION clause of window: ${definition.baseName}`);if(base.orderBy.length&&definition.orderBy.length)throw new NameResolutionError(`cannot override ORDER BY clause of window: ${definition.baseName}`);}}}
- const activeWindowDefinitions=new Set<WindowDefinitionNode>();
- const activateWindow=(name:string):void=>{const definition=[...select.windowDefinitions].reverse().find(candidate=>sqliteIdentifierEqual(candidate.name,name));if(!definition||activeWindowDefinitions.has(definition))return;activeWindowDefinitions.add(definition);if(definition.baseName)activateWindow(definition.baseName);};
- const scanWindowReferences=(node:import('./lemon-runtime.ts').LemonValue<import('./tokenize.ts').SqlToken>):void=>{if(node.kind==='terminal')return;if(node.signature==='over_clause ::= OVER nm'){const token=node.children.flatMap(child=>child.kind==='reduction'?child.children:[]).find(child=>child.kind==='terminal'&&child.value);if(token?.kind==='terminal'&&token.value)activateWindow(identifier(token.value.text));}else if(node.signature==='over_clause ::= OVER LP window RP'){const window=node.children.find(child=>child.kind==='reduction'&&child.signature.startsWith('window ::='));if(window?.kind==='reduction'&&window.signature.startsWith('window ::= nm')){const token=window.children.flatMap(child=>child.kind==='reduction'?child.children:[]).find(child=>child.kind==='terminal'&&child.value);if(token?.kind==='terminal'&&token.value)activateWindow(identifier(token.value.text));}}node.children.forEach(scanWindowReferences);};
- for(const expression of [...select.result,...select.groupBy,...select.orderBy.map(term=>term.expr),...(select.where?[select.where]:[]),...(select.having?[select.having]:[])])if(expression.reduction)scanWindowReferences(expression.reduction);
- for(const definition of activeWindowDefinitions){for(const expression of definition.partitionBy){const nested=firstWindowName(expression);if(nested)throw new NameResolutionError(`misuse of window function ${nested}()`);resolveAgainstSources(expression,sources,[],false,false,false,select.windowNames,select.windowDefinitions,context,resolveNested);}for(const expression of definition.orderBy){const nested=firstWindowName(expression);if(nested)throw new NameResolutionError(`misuse of window function ${nested}()`);resolveAgainstSources(expression,sources,[],false,false,false,select.windowNames,select.windowDefinitions,context,resolveNested);}}
- for(const expression of select.result){const tokens=expression.tokens,star=tokens.length===1&&tokens[0]!.text==='*',qualifiedStar=tokens.length===3&&tokens[1]!.text==='.'&&tokens[2]!.text==='*';if(star||qualifiedStar){const qualifier=qualifiedStar?identifier(tokens[0]!.text):null,selected=qualifier===null?sources:sources.filter(s=>sqliteIdentifierEqual(s.alias??s.table.name,qualifier));if(!selected.length)throw new NameResolutionError(`no such table: ${qualifier}`);for(const source of selected)source.table.columns.forEach((column,columnIndex)=>{if(column.hidden)return;if(qualifier===null&&source.using?.some(name=>sqliteIdentifierEqual(name,column.name)))return;const participates=sources.slice(1).some(rhs=>rhs.joinFromLeft.right&&rhs.using?.some(name=>sqliteIdentifierEqual(name,column.name)));if(participates){const match=direct({kind:'tokens',tokens:Object.freeze([{...tokens[0]!,text:column.name,kind:'id' as const}])},sources);if(match){output.push(result(expression,match.resolved,column.name,match.mergedSources));return;}}output.push(result(expression,{source,columnIndex:columnIndex===integerPrimaryKeyIndex(source.table)?-1:columnIndex,name:column.name},column.name));});continue;}const match=lookupName(expression,context,context,expression.reduction as ExprReduction|undefined);if(!match)resolveAgainstSources(expression,sources,[],false,false,false,select.windowNames,select.windowDefinitions,context,resolveNested);const resolved=match?.resolved??null,name=expression.alias??(resolved&&resultMetadataIsColumn(expression)?resolvedResultColumnName(resolved):null)??expression.sourceText??tokens.map(t=>t.text).join(' ');output.push(result(expression,resolved,name,match?.mergedSources??null));}
- if(select.having){if(!select.groupBy.length&&!select.result.some(hasAggregate))throw new NameResolutionError('HAVING clause on a non-aggregate query');resolveAgainstSources(select.having,sources,select.result,false,false,true,select.windowNames,select.windowDefinitions,context,resolveNested);}
+ const {windowDefinitions}=select;
+ for(const expression of select.result){const tokens=expression.tokens,star=tokens.length===1&&tokens[0]!.text==='*',qualifiedStar=tokens.length===3&&tokens[1]!.text==='.'&&tokens[2]!.text==='*';if(star||qualifiedStar){const qualifier=qualifiedStar?identifier(tokens[0]!.text):null,selected=qualifier===null?sources:sources.filter(s=>sqliteIdentifierEqual(s.alias??s.table.name,qualifier));if(!selected.length)throw new NameResolutionError(`no such table: ${qualifier}`);for(const source of selected)source.table.columns.forEach((column,columnIndex)=>{if(column.hidden)return;if(qualifier===null&&source.using?.some(name=>sqliteIdentifierEqual(name,column.name)))return;const participates=sources.slice(1).some(rhs=>rhs.joinFromLeft.right&&rhs.using?.some(name=>sqliteIdentifierEqual(name,column.name)));if(participates){const match=direct({kind:'tokens',tokens:Object.freeze([{...tokens[0]!,text:column.name,kind:'id' as const}])},sources);if(match){output.push(result(expression,match.resolved,column.name,match.mergedSources));return;}}output.push(result(expression,{source,columnIndex:columnIndex===integerPrimaryKeyIndex(source.table)?-1:columnIndex,name:column.name},column.name));});continue;}const match=lookupName(expression,context,context,expression.reduction as ExprReduction|undefined);if(!match)resolveAgainstSources(expression,sources,[],false,false,false,windowDefinitions,context,resolveNested);const resolved=match?.resolved??null,name=expression.alias??(resolved&&resultMetadataIsColumn(expression)?resolvedResultColumnName(resolved):null)??expression.sourceText??tokens.map(t=>t.text).join(' ');output.push(result(expression,resolved,name,match?.mergedSources??null));}
+ if(select.having){if(!select.groupBy.length&&!select.result.some(hasAggregate))throw new NameResolutionError('HAVING clause on a non-aggregate query');resolveAgainstSources(select.having,sources,select.result,false,false,true,windowDefinitions,context,resolveNested);}
  // resolve.c retains NC_AllowAgg after aggregate result/GROUP classification.
  // A WHERE aggregate without AggInfo then fails at expr.c codegen, not here.
- if(select.where)resolveAgainstSources(select.where,sources,select.result,true,!select.groupBy.length&&!select.result.some(hasAggregate),true,select.windowNames,select.windowDefinitions,context,resolveNested);
+ if(select.where)resolveAgainstSources(select.where,sources,select.result,true,!select.groupBy.length&&!select.result.some(hasAggregate),true,windowDefinitions,context,resolveNested);
  // resolve.c:resolveSelectStep resolves pFuncArg in this SELECT's linked
  // NameContext after WHERE. Argument-only outer references must mark the
  // child correlated before expr.c chooses Once versus per-row execution.
@@ -773,13 +811,13 @@ export function expandAndResolveSelect(select:SelectNode,schema:ResolutionSchema
  };
  for(const [ordinal,source] of sources.entries())for(const argument of source.arguments??[]){
   const useStart=context.columnUses.length,childStart=nested.length;
-  resolveAgainstSources(argument,sources,select.result,!select.groupBy.length&&!select.result.some(hasAggregate),!select.groupBy.length&&!select.result.some(hasAggregate),true,select.windowNames,select.windowDefinitions,context,resolveNested);
+  resolveAgainstSources(argument,sources,select.result,!select.groupBy.length&&!select.result.some(hasAggregate),!select.groupBy.length&&!select.result.some(hasAggregate),true,windowDefinitions,context,resolveNested);
   if(source.joinFromLeft.left||source.joinFromLeft.right||source.joinFromLeft.outer)checkJoinUses(ordinal,context.columnUses.slice(useStart),nested.slice(childStart),'table-function argument');
  }
  for(let i=1;i<sources.length;i++){
   const source=sources[i]!;if(!source.on)continue;
   const useStart=context.columnUses.length,childStart=nested.length;
-  resolveAgainstSources(source.on,sources,select.result,true,true,true,select.windowNames,select.windowDefinitions,context,resolveNested);
+  resolveAgainstSources(source.on,sources,select.result,true,true,true,windowDefinitions,context,resolveNested);
   if(source.joinFromLeft.left||source.joinFromLeft.right||source.joinFromLeft.outer||sources.some(item=>item.joinFromLeft.right))checkJoinUses(i,context.columnUses.slice(useStart),nested.slice(childStart),'ON clause');
  }
  for(let i=0;i<select.groupBy.length;i++){
@@ -797,7 +835,7 @@ export function expandAndResolveSelect(select:SelectNode,schema:ResolutionSchema
    if(expression.reduction?.kind==='reduction'&&selected?.kind==='reduction')context.aliasUses!.set(expression.reduction,selected);
    continue;
   }
-  resolveAgainstSources(expression,sources,select.result,bareName(expression)===null&&collatedBareName(expression)===null,false,true,select.windowNames,select.windowDefinitions,context,resolveNested);
+  resolveAgainstSources(expression,sources,select.result,bareName(expression)===null&&collatedBareName(expression)===null,false,true,windowDefinitions,context,resolveNested);
   const collatedAlias=collatedBareName(expression);
   if(collatedAlias){const alias=select.result.find(item=>item.alias&&sqliteIdentifierEqual(item.alias,collatedAlias));if(alias&&firstWindowName(alias))throw new NameResolutionError(`misuse of aliased window function ${collatedAlias}`);const aggregate=alias?firstAggregateName(alias):null;if(aggregate)throw new NameResolutionError(`misuse of aggregate: ${aggregate}()`);}
   let groupHasAggregate=hasAggregate(expression);
@@ -808,8 +846,8 @@ export function expandAndResolveSelect(select:SelectNode,schema:ResolutionSchema
   }
   if(groupHasAggregate)throw new NameResolutionError('aggregate functions are not allowed in the GROUP BY clause');
  }
- if(select.limit)resolveAgainstSources(select.limit,[],[],false,true,true,select.windowNames,select.windowDefinitions,limitContext,(child,width)=>resolveNested(child,width,limitContext));
- if(select.offset)resolveAgainstSources(select.offset,[],[],false,true,true,select.windowNames,select.windowDefinitions,limitContext,(child,width)=>resolveNested(child,width,limitContext));
+ if(select.limit)resolveAgainstSources(select.limit,[],[],false,true,true,windowDefinitions,limitContext,(child,width)=>resolveNested(child,width,limitContext));
+ if(select.offset)resolveAgainstSources(select.offset,[],[],false,true,true,windowDefinitions,limitContext,(child,width)=>resolveNested(child,width,limitContext));
  const orderResultColumns:(number|null)[]=[];
  for(let i=0;i<select.orderBy.length;i++){
   const expression=select.orderBy[i]!.expr,core=orderCore(expression,true);
@@ -824,14 +862,14 @@ export function expandAndResolveSelect(select:SelectNode,schema:ResolutionSchema
   if(!select.hasCompound&&aliasIndex>=0)continue;
   if(parsed!==null&&parsed>=-2147483647n&&parsed<=2147483647n){const ordinal=Number(parsed);if(ordinal<1||ordinal>output.length){const n=i+1,suffix=n%100>=11&&n%100<=13?'th':n%10===1?'st':n%10===2?'nd':n%10===3?'rd':'th';throw new NameResolutionError(`${n}${suffix} ORDER BY term out of range - should be between 1 and ${output.length}`);}continue;}
   if(select.hasCompound){const collationAt=expression.tokens.map(token=>sqliteAsciiFold(token.text)).lastIndexOf('collate');if(collationAt>=0&&expression.tokens[collationAt+1]){const value=identifier(expression.tokens[collationAt+1]!.text);if(!['binary','nocase','rtrim'].some(item=>sqliteIdentifierEqual(item,value)))throw new NameResolutionError(`no such collation sequence: ${value}`,257);}const name=bareName(expression)??collatedBareName(expression),matchesAlias=name!==null&&select.arms.some(arm=>arm.result.some(item=>item.alias&&sqliteIdentifierEqual(item.alias,name))),matchesExpression=select.arms.some(arm=>arm.result.some(item=>expressionStructurallyEqual(item,expression,arm.from.items)));if(!matchesAlias&&!matchesExpression){const n=i+1,suffix=n%100>=11&&n%100<=13?'th':n%10===1?'st':n%10===2?'nd':n%10===3?'rd':'th';throw new NameResolutionError(`${n}${suffix} ORDER BY term does not match any column in the result set`);}}
-  else resolveAgainstSources(expression,sources,select.result,false,false,false,select.windowNames,select.windowDefinitions,context,resolveNested);
+  else resolveAgainstSources(expression,sources,select.result,false,false,false,windowDefinitions,context,resolveNested);
   const aggregate=hasAggregate(expression)?firstAggregateName(expression):null;
   // expr.c reports unbound AggInfo only when SELECT demands a sort key.
   // where.c:6945 satisfies all ORDER terms for a zero-source constant row;
   // select.c:8310 drops that demand (compileScalarSelect likewise emits none).
   if(aggregate&&sources.length>0&&!select.groupBy.length&&!select.result.some(hasAggregate))throw new NameResolutionError(`misuse of aggregate: ${aggregate}()`);
  }
- const resolvedWindowGraph=collectResolvedWindows(select,windowDefinitions,columnUses);
+ const resolvedWindowGraph=groupResolvedWindows(select,windowUses.values(),columnUses);
  const plan:ResolvedSelect=Object.freeze({...(schema instanceof SchemaGraph?{metadataSchema:schema}:{}),aggregateUses:context.aggregateUses!,aliasUses:context.aliasUses!,orderResultColumns:Object.freeze(orderResultColumns),source:select,sources,result:Object.freeze(output),correlated:context.nRef>0,nested:Object.freeze(nested),columnUses:Object.freeze(columnUses),windowDefinitions,windows:resolvedWindowGraph.windows,multipleWindowPartitions:resolvedWindowGraph.multiple});
  const metadataResults=plan.result.map(item=>{
   const expression=item.expression.reduction;
@@ -1173,7 +1211,7 @@ export function resolvedIndexExpressionCarrier(source:ResolvedSource,expression:
  // comparator, as do query annotations. Index/ordering/comparison consumers
  // own availability (expr.c AddCollateToken/ExprCollSeq, build.c CreateIndex).
  const context:NameContext={sources:[source],pNext:null,columnUses:[],nRef:0};
- resolveAgainstSources({...expression,reduction},[source],[],false,true,true,[],[],context);
+ resolveAgainstSources({...expression,reduction},[source],[],false,true,true,[],context);
  let carrier=resolvedExpressionCarrier({columnUses:context.columnUses},reduction);
  while(carrier.reduction.signature.startsWith('expr ::= expr COLLATE ')&&carrier.children[0])carrier=carrier.children[0];
  return carrier;
@@ -1182,7 +1220,7 @@ export function resolvedGeneratedExpressionCarrier(source:ResolvedSource,columnI
  const expression=source.table.columns[columnIndex]?.generatedExpr;
  if(!expression?.reduction||expression.reduction.kind!=='reduction')throw new NameResolutionError('generated column lost reduction');
  const context:NameContext={sources:[source],pNext:null,columnUses:[],nRef:0};
- resolveAgainstSources(expression,[source],[],false,true,true,[],[],context);
+ resolveAgainstSources(expression,[source],[],false,true,true,[],context);
  const mark=(carrier:ResolvedExpressionCarrier):ResolvedExpressionCarrier=>{
   // resolve.c:resolveExprStep checks registrations even in unreached branches.
   // Conditional date purity is instead checked at the reached PureFunc call.

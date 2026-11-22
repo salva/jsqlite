@@ -1,6 +1,6 @@
 import { ImmutableStorage, StorageLimitError, StorageClosedError, StorageCorruptError, StorageUnsupportedError, storageOwner, type StorageOwnerCarrier } from "./internal/storage.ts";
 import { parseSql, SqlParseError, SqlUnsupportedError } from "./internal/parse.ts";
-import { aggregateShapeSupported, rejectDistinctWindowFunctions, selectHasAggregate, selectHasWindow, VdbeStatement } from "./internal/vdbe.ts";
+import { aggregateShapeSupported, selectHasAggregate, selectHasWindow, VdbeStatement } from "./internal/vdbe.ts";
 import { compilePragma, pragmaNeedsSchema, setMetadataDatabases } from "./internal/pragma.ts";
 import type {Program} from "./internal/vdbe.ts";
 import { compileSelect } from "./internal/select-compiler.ts";
@@ -206,7 +206,6 @@ class OpenConnection implements Connection, StorageOwnerCarrier {
       }else{
         const recursiveOwner = recursiveCteOwner(parsed.statement);
         const selected = recursiveOwner===null ? (lowerOrdinaryCtes(parsed.statement) ?? parsed.statement) : parsed.statement;
-        if(selectHasWindow(selected)) rejectDistinctWindowFunctions(selected);
         if (recursiveOwner===null && selectGraphContainsWith(selected, schema)) {
           failure("unsupported", "common table expressions are not implemented", { unsupportedClassification: "temporary" });
         }

@@ -192,6 +192,52 @@ Descriptor-owned lookup and shared SELECT entry/destination must be consumed by
 the real callers, not exist beside manual evaluators.
 [Finite SELECT seam matrix](research/card-t-a-select-seams.md).
 
+The function production attaches OVER before adding argument ORDER BY
+(`parse.y:1306–1314`). Window DISTINCT is a construction error, not a
+resolver check. Argument ORDER BY on a nonempty OVER call supersedes that
+attachment error; FILTER without OVER remains an ordinary aggregate case.
+Initial public prepare and saved-SQL reprepare both use that same reduction,
+before selecting or lowering CTEs. Neither scans the SELECT for independent
+DISTINCT and OVER descendants: they can belong to different calls. Reprepare
+compiles before replacing the existing VDBE program on the same handle.
+
+The generated WINDOW list reductions (`parse.y:1985–1998`) carry the first
+member through unchanged. Each comma append chains against the preceding list
+before linking, so a bad base or override fails before source resolution.
+Window names retain token spelling, including quotes, like the native
+`sqlite3DbStrNDup` carriers used by `windowFind`. The immutable predecessor
+links preserve native lookup order; SELECT exposes
+its own list in declaration order. No declaration expression prewalk runs for
+ordinary SELECT (`resolve.c:2029ff`). As in `resolve.c:1333–1362`, successful
+arguments gate `window.c:sqlite3WindowUpdate`: direct named OVER copies the
+matched fields without following its base, whereas inline OVER chains against
+the completed list. Both check effective RANGE before rejecting special
+builtin FILTER or coercing the frame. PARTITION, ORDER and FILTER are separate
+walks with the consuming function's permissions. A recorded update error does
+not skip those calls: a direct name/function callback can replace it, while
+an ordinary operator can abort its own walk before descending. This follows
+native expression callbacks, not just Lemon signatures: affirmative LIKE-family
+and PTR forms share the function callback with native argument order; NOT LIKE
+and NOT IN preserve their outer NOT. The shared IS/IS NOT callback resolves a
+bare RHS identifier under parentheses/COLLATE before ordinary descent, even
+with no prior error (`resolve.c:1429–1484`, `walker.c:65–85`). A bound RHS leaf
+is not looked up twice; an unbound TRUE/FALSE literal takes the TK_TRUTH left
+walk, while an ordinary comparison still uses the default exit/child order.
+Derived sources expose the transient Table's column names, not the result
+aliases verbatim. `select.c:sqlite3ColumnsFromExprList` assigns `column<N>`
+to a missing or ASCII case-insensitive TRUE/FALSE name before uniquifying it.
+The resolver and compiler share that step for SELECT-derived sources and
+CTE/view column lists; physical columns and standalone result aliases are
+unchanged. A bare RHS can therefore take the literal fallback where a
+physical column of the same spelling would bind.
+ISNULL and IN(subquery) retain their explicit child visits. The
+prior-argument-error branch still visits FILTER for a classified aggregate.
+TS reuses immutable Lemon expressions instead of duplicating C ExprLists;
+NameContext records successful Window occurrences and grouping consumes those
+links after binding, without repeating update or validation. Failed resolution
+still precedes Program/public handle creation. This does not extend runtime
+Window or percentile admission.
+
 `integer-literal.ts` translates util.c conversion statuses and expr.c codeInteger
 negFlag. Hex SQL tokens carry signed64 bit identity, distinct from decimal overflow
 or decimal-text CAST. Grouped probes propagate SQLite diagnostics rather than
@@ -573,8 +619,10 @@ producer, not persistent Btree scanning of a transient table.
 
 For an already-admitted flattened single-source immutable view, a direct
 qualified projection keeps the exposed column's canonical display name (unless
-explicitly aliased). The substituted expression still supplies the binding and
-origin. The preserved display name is not an alias or an ORDER BY lookup key.
+explicitly aliased). This is the name after transient fallback and collision
+handling, including for explicit view column lists. The substituted expression
+still supplies the binding and physical origin. The preserved display name is
+not an alias or an ORDER BY lookup key.
 
 Explicit MATERIALIZED noncompound source-free SELECT/VALUES and single physical/
 aggregate producers use linked WHERE/expressions, LEFT completion and final

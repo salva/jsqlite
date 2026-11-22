@@ -9,6 +9,10 @@ test('select.c unique transient names share resolver and producer owner',()=>{
  assert.deepEqual(transientColumnNames(['x:9','x:9']),['x:9','x:1']);
  assert.deepEqual(transientColumnNames(['Ä','ä','A','a']),['Ä','ä','A','a:1']);
 });
+test('SQLite assigns 1-based fallback names before collision handling',()=>{
+ assert.deepEqual(transientColumnNames(['COLUMN2','TrUe',null,'false','column4','true:1']),
+  ['COLUMN2','column2:1','column3','column4','column4:1','true:1']);
+});
 test('select.c randomizes after suffix four and wraps unsigned counter',t=>{
  let calls=0,seed=100;
  t.mock.method(globalThis.crypto,'getRandomValues',array=>{calls++;array[0]=seed;return array;});

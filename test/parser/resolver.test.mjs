@@ -7,6 +7,58 @@ const column=(name,declaredType=null,affinity='blob',collation=null)=>Object.fre
 const table=(name,columns,primaryKey=[])=>{columns=Object.freeze(columns);return Object.freeze({kind:'table',name,tableName:name,rootPage:2,sql:'',columns,indexes:Object.freeze([]),withoutRowid:false,primaryKey:Object.freeze(primaryKey.map(i=>columns[i])),storageKey:Object.freeze([])})};
 const schema={tables:new Map([['a',table('a',[column('x','INTEGER','integer'),column('same','TEXT','text','NOCASE')])],['b',table('b',[column('x','REAL','real'),column('y','TEXT','text'),column('same','TEXT','text')])],['t1',table('t1',[column('a','INTEGER','integer'),column('b','INTEGER','integer')])],['t2',table('t2',[column('x','INTEGER','integer'),column('y','INTEGER','integer')])],['booleans',table('booleans',[column('true'),column('false')])],['quoted',table('quoted',[column('foo'),column('x')])],['ident',table('ident',[column('x"y'),column('x`y'),column('x y'),column('Ä'),column('É'),column('z')])]])};
 const resolve=sql=>expandAndResolveSelect(parseSql(sql).statement,schema);
+test('derived source names determine the prior-error IS continuation',()=>{
+ const outer='FILTER clause may only be used with aggregate window functions';
+ for(const [sql,message] of [
+  ['SELECT lag(x) FILTER (WHERE missing IS true) OVER () FROM (SELECT x AS true,x FROM a)','no such column: missing'],
+  ['SELECT lag(x) FILTER (WHERE missing IS false) OVER () FROM (SELECT x AS false,x FROM a)','no such column: missing'],
+  ['SELECT lag(x) FILTER (WHERE missing IS q.true) OVER () FROM (SELECT x AS true,x FROM a) AS q',outer],
+  ['SELECT lag(x) FILTER (WHERE missing IS other) OVER () FROM (SELECT x AS other,x FROM a)',outer],
+  ['SELECT lag(x) FILTER (WHERE missing IS column1) OVER () FROM (SELECT x AS true,x FROM a)',outer],
+  ['SELECT lag(true) FILTER (WHERE missing IS true) OVER () FROM booleans',outer],
+  ['SELECT sum(x) FILTER (WHERE missing IS true) OVER () FROM (SELECT x AS true,x FROM a)','no such column: missing'],
+  ['SELECT q.true FROM (SELECT x AS true,x FROM a) AS q','no such column: q.true'],
+ ])assert.throws(()=>resolve(sql),error=>error.message===message,sql);
+ assert.equal(resolve('SELECT q.column1 FROM (SELECT x AS TRUE,x FROM a) AS q').result[0].name,'column1');
+ assert.equal(resolve('SELECT x AS true FROM a').result[0].name,'true');
+});
+test('window clause walks follow native expression callbacks rather than the Lemon wrapper',()=>{
+ const outer='FILTER clause may only be used with aggregate window functions';
+ for(const [expr,message] of [
+  ['missing LIKE other','no such column: other'],
+  ['x LIKE x ESCAPE missing','no such column: missing'],
+  ['missing NOT LIKE other',outer],
+  ['x REGEXP x','no such function: REGEXP'],
+  ['missing REGEXP other','no such column: other'],
+  ['x -> missing','no such column: missing'],
+  ['missing IS NULL','no such column: missing'],
+  ['missing IS NOT NULL','no such column: missing'],
+  ['missing ISNULL','no such column: missing'],
+  ['missing IS other COLLATE binary','no such column: other'],
+  ['missing IS (true COLLATE binary)','no such column: missing'],
+  ['missing IS x',outer],
+  ['missing IN (SELECT x)',outer],
+  ['missing IN (SELECT other)','no such column: other'],
+  ['missing NOT IN (SELECT other)',outer],
+  ['missing + other',outer],
+ ])assert.throws(()=>resolve(`SELECT lag(x) FILTER (WHERE ${expr}) OVER () FROM a`),{message},expr);
+});
+test('IS resolves a bare RHS before ordinary descent even without a Window error',()=>{
+ for(const [expr,missing] of [
+  ['missing IS other','other'],
+  ['missing IS NOT other','other'],
+  ['missing IS (other COLLATE nocase)','other'],
+  ['missing IS (other+1)','missing'],
+  ['missing+other','missing'],
+  ['missing IS TRUE','missing'],
+ ])assert.throws(()=>resolve(`SELECT sum(x) FILTER (WHERE ${expr}) OVER () FROM a`),{message:`no such column: ${missing}`},expr);
+ assert.throws(()=>resolve('SELECT missing IS other FROM a'),{message:'no such column: other'});
+});
+test('IS pre-descent binds a column once and does not treat its name as a truth literal',()=>{
+ const plan=resolve('SELECT count(*) FILTER (WHERE 2 IS (true COLLATE nocase)) OVER () FROM booleans');
+ assert.deepEqual(plan.columnUses.map(use=>[use.source.table.name,use.columnIndex,use.selectDepth]),[['booleans',0,0]]);
+ assert.throws(()=>resolve('SELECT lag(true) FILTER (WHERE missing IS true) OVER () FROM booleans'),{message:'FILTER clause may only be used with aggregate window functions'});
+});
 test('selected projection preserves removed ORDER/GROUP expressions and remaps repeated slots',()=>{
  for(const sql of ['SELECT x AS chosen,y FROM t2 GROUP BY 2 ORDER BY chosen,2','SELECT x AS chosen,y FROM t2 UNION ALL SELECT a,b FROM t1 ORDER BY 1,2']){
   const root=resolve(sql);
@@ -183,11 +235,11 @@ test('lookupName applies aliases, qualification, ambiguity, no-such-column, and 
  assert.doesNotThrow(()=>resolve('SELECT sum(a.x) OVER w FROM a WINDOW w AS (ORDER BY a.x RANGE 1 PRECEDING)'));
  assert.throws(()=>resolve('SELECT sum(a.x) OVER w FROM a WINDOW w AS (ROWS BETWEEN CURRENT ROW AND 1 PRECEDING)'),e=>e instanceof SqlParseError&&e.message==='unsupported frame specification');
  assert.doesNotThrow(()=>resolve('SELECT sum(a.x) OVER w2 FROM a WINDOW w1 AS (ORDER BY a.x),w1 AS (PARTITION BY a.x),w2 AS (w1 ORDER BY a.x)'));
- assert.throws(()=>resolve('SELECT sum(a.x) OVER w2 FROM a WINDOW w1 AS (PARTITION BY a.x),w1 AS (ORDER BY a.x),w2 AS (w1 ORDER BY a.x)'),e=>e instanceof NameResolutionError&&e.message==='cannot override ORDER BY clause of window: w1');
- assert.throws(()=>resolve('SELECT sum(a.x) OVER w2 FROM a WINDOW w1 AS (ROWS CURRENT ROW),w2 AS (w1)'),e=>e instanceof NameResolutionError&&e.message==='cannot override frame specification of window: w1');
+ assert.throws(()=>parseSql('SELECT sum(a.x) OVER w2 FROM a WINDOW w1 AS (PARTITION BY a.x),w1 AS (ORDER BY a.x),w2 AS (w1 ORDER BY a.x)'),e=>e instanceof SqlParseError&&e.message==='cannot override ORDER BY clause of window: w1');
+ assert.throws(()=>parseSql('SELECT sum(a.x) OVER w2 FROM a WINDOW w1 AS (ROWS CURRENT ROW),w2 AS (w1)'),e=>e instanceof SqlParseError&&e.message==='cannot override frame specification of window: w1');
  assert.doesNotThrow(()=>resolve('SELECT sum(a.x) OVER w2 FROM a WINDOW w1 AS (ORDER BY a.x),w2 AS (w1 ROWS CURRENT ROW)'));
- assert.throws(()=>resolve('SELECT sum(a.x) OVER w2 FROM a WINDOW w1 AS (ORDER BY a.x),w2 AS (w1 ORDER BY a.x)'),e=>e instanceof NameResolutionError&&e.message==='cannot override ORDER BY clause of window: w1');
- assert.throws(()=>resolve('SELECT sum(a.x) OVER w2 FROM a WINDOW w1 AS (PARTITION BY a.x),w2 AS (w1 PARTITION BY a.x)'),e=>e instanceof NameResolutionError&&e.message==='cannot override PARTITION clause of window: w1');
+ assert.throws(()=>parseSql('SELECT sum(a.x) OVER w2 FROM a WINDOW w1 AS (ORDER BY a.x),w2 AS (w1 ORDER BY a.x)'),e=>e instanceof SqlParseError&&e.message==='cannot override ORDER BY clause of window: w1');
+ assert.throws(()=>parseSql('SELECT sum(a.x) OVER w2 FROM a WINDOW w1 AS (PARTITION BY a.x),w2 AS (w1 PARTITION BY a.x)'),e=>e instanceof SqlParseError&&e.message==='cannot override PARTITION clause of window: w1');
  assert.doesNotThrow(()=>resolve('SELECT sum(a.x) OVER w2 FROM a WINDOW w1 AS (PARTITION BY a.x),w2 AS (w1 ORDER BY a.x)'));
  assert.throws(()=>resolve('SELECT sum(a.x) OVER w FROM a WINDOW w AS (PARTITION BY missing)'),e=>e instanceof NameResolutionError&&e.message==='no such column: missing');
  assert.throws(()=>resolve('SELECT sum(a.x) OVER w FROM a WINDOW w AS (ORDER BY missing)'),e=>e instanceof NameResolutionError&&e.message==='no such column: missing');
@@ -205,8 +257,6 @@ test('lookupName applies aliases, qualification, ambiguity, no-such-column, and 
  assert.doesNotThrow(()=>resolve('SELECT sum(a.x) OVER (ROWS BETWEEN missing PRECEDING AND CURRENT ROW) FROM a'));
  assert.throws(()=>resolve('SELECT sum(a.x) OVER (PARTITION BY missing) FROM a'),e=>e instanceof NameResolutionError&&e.message==='no such column: missing');
  assert.throws(()=>resolve('SELECT sum(a.x) OVER (ORDER BY missing) FROM a'),e=>e instanceof NameResolutionError&&e.message==='no such column: missing');
- assert.throws(()=>resolve('SELECT sum(DISTINCT missing) OVER () FROM a'),e=>e instanceof NameResolutionError&&e.message==='DISTINCT is not supported for window functions');
- assert.throws(()=>resolve('SELECT lag(DISTINCT missing) OVER () FROM a'),e=>e instanceof NameResolutionError&&e.message==='DISTINCT is not supported for window functions');
  assert.throws(()=>resolve('SELECT median(json_group_array(x) OVER ()) OVER () FROM a'),e=>e instanceof NameResolutionError&&e.message==='misuse of window function json_group_array()');
  assert.throws(()=>resolve('SELECT row_number(missing) OVER () FROM a'),e=>e instanceof NameResolutionError&&e.message==='no such column: missing');
  assert.throws(()=>resolve('SELECT nosuch(row_number() OVER ()) OVER () FROM a'),e=>e instanceof NameResolutionError&&e.message==='no such function: nosuch');
@@ -225,7 +275,7 @@ test('lookupName applies aliases, qualification, ambiguity, no-such-column, and 
  assert.doesNotThrow(()=>resolve('SELECT median(x) FILTER (WHERE x) OVER (), percentile(x,50) FILTER (WHERE x) OVER () FROM a'));
  assert.throws(()=>resolve('SELECT row_number(1) FILTER (WHERE a.x) OVER () FROM a'),e=>e instanceof NameResolutionError&&e.message==='wrong number of arguments to function row_number()');
  assert.throws(()=>resolve('SELECT lag() FILTER (WHERE missing) OVER () FROM a'),e=>e instanceof NameResolutionError&&e.message==='wrong number of arguments to function lag()');
- assert.throws(()=>resolve('SELECT lag(missing) FILTER (WHERE a.x) OVER () FROM a'),e=>e instanceof NameResolutionError&&e.message==='FILTER clause may only be used with aggregate window functions');
+ assert.throws(()=>resolve('SELECT lag(missing) FILTER (WHERE a.x) OVER () FROM a'),e=>e instanceof NameResolutionError&&e.message==='no such column: missing');
  assert.throws(()=>resolve('SELECT row_number() FILTER (WHERE missing) OVER () FROM a'),e=>e instanceof NameResolutionError&&e.message==='no such column: missing');
  assert.throws(()=>resolve('SELECT row_number() FILTER (WHERE a.x) OVER () FROM a'),e=>e instanceof NameResolutionError&&e.message==='FILTER clause may only be used with aggregate window functions');
  assert.throws(()=>resolve('SELECT lag(a.x) FILTER (WHERE a.x) OVER () FROM a'),e=>e instanceof NameResolutionError&&e.message==='FILTER clause may only be used with aggregate window functions');
@@ -248,8 +298,6 @@ test('lookupName applies aliases, qualification, ambiguity, no-such-column, and 
  assert.doesNotThrow(()=>resolve('SELECT sum(a.x) FILTER (WHERE a.x) FROM a HAVING 1'));
  assert.doesNotThrow(()=>resolve('SELECT json_group_array(a.x) FILTER (WHERE a.x) FROM a HAVING 1'));
  assert.doesNotThrow(()=>resolve('SELECT percentile(a.x,50) FILTER (WHERE a.x) FROM a HAVING 1'));
- assert.throws(()=>resolve('SELECT json_group_array(DISTINCT x,x) OVER () FROM a'),e=>e instanceof NameResolutionError&&e.message==='DISTINCT is not supported for window functions');
- assert.throws(()=>resolve('SELECT percentile(DISTINCT x) OVER () FROM a'),e=>e instanceof NameResolutionError&&e.message==='DISTINCT is not supported for window functions');
  assert.doesNotThrow(()=>resolve('SELECT sum(sum(x)) OVER () FROM a'));
  assert.doesNotThrow(()=>resolve('SELECT json_group_array(median(x)) OVER () FROM a'));
  assert.throws(()=>resolve('SELECT sum(a.x) OVER () FROM a HAVING 1'),e=>e instanceof NameResolutionError&&e.message==='HAVING clause on a non-aggregate query');
@@ -274,7 +322,9 @@ test('lookupName applies aliases, qualification, ambiguity, no-such-column, and 
  assert.throws(()=>resolve('SELECT sum() FROM a'),e=>e instanceof NameResolutionError&&e.message==='wrong number of arguments to function sum()');
  assert.throws(()=>resolve('SELECT sum(a.x,a.x) FROM a'),e=>e instanceof NameResolutionError&&e.message==='wrong number of arguments to function sum()');
  assert.doesNotThrow(()=>resolve('SELECT min(DISTINCT a.x,a.x),coalesce(DISTINCT a.x,a.x) FROM a'));
- assert.throws(()=>resolve('SELECT group_concat(DISTINCT a.x,a.x) FROM a'),e=>e instanceof NameResolutionError&&e.message==='DISTINCT aggregates must have exactly one argument');
+ // select.c:resetAccumulator diagnoses this after resolution. Public prepare
+ // rejection is covered by select-entry-context.test.mjs.
+ assert.doesNotThrow(()=>resolve('SELECT group_concat(DISTINCT a.x,a.x) FROM a'));
  assert.throws(()=>resolve('SELECT group_concat(a.x,a.x,a.x) FROM a'),e=>e instanceof NameResolutionError&&e.message==='wrong number of arguments to function group_concat()');
  assert.throws(()=>resolve('SELECT a.x FROM a WHERE sum(a.x)>0'),e=>e instanceof NameResolutionError&&e.message==='misuse of aggregate function sum()');
  assert.throws(()=>resolve('SELECT a.x FROM a JOIN b ON count(*)>0'),e=>e instanceof NameResolutionError&&e.message==='misuse of aggregate function count()');
@@ -657,4 +707,26 @@ test('nested SELECT width follows generated consumer through parentheses',()=>{
  for(const sql of ['SELECT ((SELECT x,y FROM t2))=((SELECT x,y FROM t2))',
   'SELECT (SELECT x,y FROM t2) IN (SELECT x,y FROM t2)',
   'SELECT EXISTS(SELECT x,y FROM t2)'])assert.doesNotThrow(()=>resolve(sql));
+});
+
+test('WindowUpdate precedes separate effective-list walks and respects prior argument errors',()=>{
+ const cases=[
+  ['lag(x) FILTER (WHERE missing) OVER (PARTITION BY p ORDER BY q)','no such column: missing'],
+  ['lag(x) FILTER (WHERE missing) OVER (ORDER BY rank() OVER ())','no such column: missing'],
+  ['lag(x) FILTER (WHERE row_number() OVER ()) OVER (w)','misuse of window function row_number()', 'ORDER BY x'],
+  ['lag(x) FILTER (WHERE missing) OVER w','no such column: missing','ORDER BY p'],
+  ['lag(missing) OVER w','no such column: missing','ORDER BY p'],
+  ['abs(x) OVER w','abs() may not be used as a window function','ORDER BY p'],
+  ['lag(missing) FILTER (WHERE other) OVER (ORDER BY p)','no such column: other'],
+  ['lag(x) FILTER (WHERE missing) OVER absent','no such column: missing'],
+  ['lag(x) FILTER (WHERE 1) OVER (absent ORDER BY x)','FILTER clause may only be used with aggregate window functions'],
+  ['lag(x) OVER (ORDER BY q RANGE 1 PRECEDING)','no such column: q'],
+ ];
+ for(const [expression,message,window] of cases){
+  const sql=`SELECT ${expression} FROM a${window?` WINDOW w AS (${window})`:''}`;
+  assert.throws(()=>resolve(sql),{message},sql);
+ }
+ const inherited=resolve('SELECT sum(x) OVER (w RANGE 1 PRECEDING) FROM a WINDOW w AS (ORDER BY x)').windows[0];
+ assert.equal(inherited.orderBy[0].tokens[0].text,'x');
+ assert.equal(inherited.frame.type,'range');
 });

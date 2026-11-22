@@ -3,6 +3,23 @@ import test from 'node:test';
 import {readFileSync} from 'node:fs';
 import {parseSql, SqlParseError} from '../../src/internal/parse.ts';
 
+test('function construction rejects Window DISTINCT before name resolution', () => {
+  for (const query of [
+    'SELECT sum(DISTINCT missing) OVER () FROM a',
+    'SELECT lag(DISTINCT missing) OVER () FROM a',
+    'SELECT json_group_array(DISTINCT x,x) OVER () FROM a',
+    'SELECT percentile(DISTINCT x) OVER () FROM a',
+    'SELECT missing FROM a ORDER BY sum(DISTINCT x) OVER ()',
+    'SELECT missing FROM a WHERE lag(DISTINCT x) OVER ()',
+  ]) assert.throws(() => parseSql(query), {constructor: SqlParseError,
+    message: 'DISTINCT is not supported for window functions'});
+  for (const query of [
+    'SELECT sum(DISTINCT x ORDER BY x) FILTER (WHERE x) OVER () FROM a',
+    'SELECT sum(x ORDER BY x) OVER () FROM a',
+  ]) assert.throws(() => parseSql(query), {constructor: SqlParseError,
+    message: 'ORDER BY may not be used with non-aggregate sum()'});
+  assert.equal(parseSql('SELECT sum(DISTINCT x ORDER BY x) FILTER (WHERE x) FROM a').statement.kind, 'select');
+});
 // parse.y frame_opt -> sqlite3WindowAlloc validates boundary types before
 // containing SELECT/DDL resolution. Zero offsets retain their original kinds.
 // Pinned native receipt: docs/research/card-e-h-delivery/main/window-allocation-native.json.

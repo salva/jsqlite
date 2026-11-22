@@ -2365,19 +2365,6 @@ export function selectHasWindow(select:SelectNode):boolean {
  const expressions=[...select.result,...select.groupBy,...select.orderBy.map(term=>term.expr),...(select.where?[select.where]:[]),...(select.having?[select.having]:[])];return expressions.some(expression=>expression.reduction!==undefined&&visit(expression.reduction));
 }
 
-/** window.c:sqlite3WindowAttach rejects DISTINCT while attaching the OVER
- * clause, before source planning (including recursive-CTE planning). */
-export function rejectDistinctWindowFunctions(select:SelectNode):void {
- const contains=(node:LemonValue<SqlToken>,prefix:string):boolean=>node.kind==="reduction"&&(node.signature.startsWith(prefix)||node.children.some(child=>contains(child,prefix)));
- const visit=(node:LemonValue<SqlToken>):void=>{
-  if(node.kind!=="reduction"||node.signature==="expr ::= LP select RP")return;
-  if(node.signature.startsWith("expr ::= ID|INDEXED|JOIN_KW LP")&&contains(node,"over_clause ::= OVER")&&contains(node,"distinct ::= DISTINCT"))throw new JSQLiteError("sqlite","DISTINCT is not supported for window functions",{code:1});
-  node.children.forEach(visit);
- };
- const expressions=[...select.result,...select.groupBy,...select.orderBy.map(term=>term.expr),...(select.where?[select.where]:[]),...(select.having?[select.having]:[])];
- expressions.forEach(expression=>{if(expression.reduction)visit(expression.reduction)});
-}
-
 function nestedRecursiveReferenceCount(select:SelectNode,name:string):number {
  const visitReduction=(node:LemonValue<SqlToken>):number=>{
   if(node.kind!=="reduction")return 0;

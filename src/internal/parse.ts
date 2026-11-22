@@ -1,5 +1,6 @@
 import { encodeSql, tokenize, type SqlToken } from "./tokenize.ts";
 import { lemonTables, tokenIds, productions } from "../generated/parser-tables.ts";
+import { sqliteIdentifierEqual } from "./sqlite-case.ts";
 import { keywordTable } from "../generated/keyword-table.ts";
 import { lemonParse, type LemonTrace, type LemonValue } from "./lemon-runtime.ts";
 
@@ -9,7 +10,7 @@ export type WindowFrameBoundaryKind="unbounded"|"preceding"|"current"|"following
 export type WindowFrameExclusion="no-others"|"current-row"|"group"|"ties"|null;
 export type WindowFrameBoundaryNode=Readonly<{kind:WindowFrameBoundaryKind;expr:ExprNode|null}>;
 export type WindowFrameNode=Readonly<{type:WindowFrameType;start:WindowFrameBoundaryNode;end:WindowFrameBoundaryNode;exclusion:WindowFrameExclusion;implicit:boolean}>;
-export type WindowDefinitionNode={readonly name:string;readonly baseName:string|null;readonly hasFrame:boolean;readonly frame:WindowFrameNode;readonly frameError:string|null;readonly partitionBy:readonly ExprNode[];readonly orderBy:readonly ExprNode[];readonly orderTerms:readonly OrderTermNode[]};
+export type WindowDefinitionNode={readonly name:string;readonly baseName:string|null;readonly frame:WindowFrameNode;readonly partitionBy:readonly ExprNode[];readonly orderBy:readonly ExprNode[];readonly orderTerms:readonly OrderTermNode[]};
 export type OrderTermNode={readonly expr:ExprNode;readonly descending:boolean;readonly nulls:"first"|"last"|null};
 export type CompoundOperator="union-all"|"union"|"intersect"|"except";
 export type CteMaterialization="any"|"materialized"|"not-materialized";
@@ -307,7 +308,11 @@ function selectAction(semantic:SelectSemantic,all:readonly SqlToken[],sqlBytes:U
  const hasDistinct=(()=>{const node=direct(one,"distinct ::=");return node?.kind==="reduction"&&node.signature==="distinct ::= DISTINCT";})();
  const present=(prefix:string,empty:string)=>{const node=direct(one,prefix);return node?.kind==="reduction"&&node.signature!==empty;};
  const groupNode=direct(one,"groupby_opt ::="),groupList=groupNode?direct(groupNode,"nexprlist ::="):undefined,groupBy=groupList?expressionList(groupList):Object.freeze([] as ExprNode[]),havingNode=direct(one,"having_opt ::="),havingExpr=havingNode?direct(havingNode,"expr ::="):undefined;
- const windowClause=direct(one,"window_clause ::="),windowDefinitions=windowClause?findAll(windowClause,s=>s.startsWith("windowdefn ::=")).map(node=>{const window=direct(node,"window ::="),partList=window?direct(window,"nexprlist ::="):undefined,order=window?direct(window,"orderby_opt ::="):undefined,sort=order?direct(order,"sortlist ::="):window?direct(window,"sortlist ::="):undefined;const orderTerms=sort?sortTermsForWindow(sort):Object.freeze([]),orderBy=orderTerms.map(term=>term.expr);const windowLeaves=window?leaves(window):[],baseToken=window?.kind==="reduction"&&window.signature.startsWith("window ::= nm")?windowLeaves[0]:undefined;return Object.freeze({name:sqlIdentifier(leaves(node)[0]!),baseName:baseToken?sqlIdentifier(baseToken):null,hasFrame:(()=>{const frame=window?direct(window,"frame_opt ::="):undefined;return frame?.kind==='reduction'&&frame.signature!=="frame_opt ::=";})(),frame:windowFrame(window),frameError:(()=>{const frame=window?direct(window,"frame_opt ::="):undefined;if(frame?.kind!=="reduction")return null;const frameWords=leaves(frame).map(token=>token.text.toUpperCase());if(frame.signature.startsWith("frame_opt ::= range_or_rows BETWEEN")){const bounds=frame.children.filter(child=>child.kind==="reduction"&&(child.signature.startsWith("frame_bound_s ::=")||child.signature.startsWith("frame_bound_e ::="))),words=bounds.map(bound=>leaves(bound).map(token=>token.text.toUpperCase())),start=words[0]??[],end=words[1]??[];if((start.includes("CURRENT")&&end.includes("PRECEDING"))||(start.includes("FOLLOWING")&&(end.includes("PRECEDING")||end.includes("CURRENT"))))return "unsupported frame specification";}const offset=find(frame,s=>s==="frame_bound ::= expr PRECEDING|FOLLOWING");if(frameWords.includes("RANGE")&&offset&&orderBy.length!==1)return "RANGE with offset PRECEDING/FOLLOWING requires one ORDER BY expression";return null;})(),partitionBy:partList?expressionList(partList):Object.freeze([] as ExprNode[]),orderBy:Object.freeze(orderBy),orderTerms});}):[],windowNames=windowDefinitions.map(definition=>definition.name);
+ const windowClause=direct(one,"window_clause ::="),windowList=windowClause&&direct(windowClause,"windowdefn_list ::=");
+ const windowDefinitions:WindowDefinitionNode[]=[];
+ for(let link=windowList?semanticOf<WindowDefinitionLink>(windowList,"WINDOW list"):null;link;link=link.previous)windowDefinitions.push(link.definition);
+ windowDefinitions.reverse();
+ const windowNames=windowDefinitions.map(definition=>definition.name);
  const orderNode=direct(one,"orderby_opt ::="),sortList=orderNode?direct(orderNode,"sortlist ::="):undefined;
  // parse.y appends only this sortlist's direct items. Descendant SELECT
  // sortlists belong to their own NameContext, not the enclosing ORDER BY.
@@ -388,6 +393,24 @@ function canonicalNumericReduction(node:Extract<LemonValue<SqlToken>,{kind:'redu
  const production=numericProductions.get(signature)!;
  return {...node,rule:production.id,signature};
 }
+type WindowDefinitionLink={readonly definition:WindowDefinitionNode;readonly previous:WindowDefinitionLink|null};
+
+// window.c windowFind: the most recently linked declaration wins.
+export function findWindowDefinition(definitions:readonly WindowDefinitionNode[],name:string):WindowDefinitionNode|undefined{
+ for(let i=definitions.length-1;i>=0;i--)if(sqliteIdentifierEqual(definitions[i]!.name,name))return definitions[i];
+}
+
+// sqlite3WindowChain, shared by declaration append and inline OVER update.
+// Successful inheritance borrows immutable expression lists; the caller keeps
+// its own frame. Failure leaves the original lists untouched.
+export function chainWindow(baseName:string,base:WindowDefinitionNode|undefined,partitionBy:readonly ExprNode[],orderTerms:readonly OrderTermNode[]):
+ {error:string}|{partitionBy:readonly ExprNode[];orderTerms:readonly OrderTermNode[]}{
+ if(!base)return {error:`no such window: ${baseName}`};
+ const clause=partitionBy.length?"PARTITION clause":base.orderTerms.length&&orderTerms.length?"ORDER BY clause":!base.frame.implicit?"frame specification":null;
+ if(clause)return {error:`cannot override ${clause} of window: ${baseName}`};
+ return {partitionBy:base.partitionBy,orderTerms:base.orderTerms.length?base.orderTerms:orderTerms};
+}
+
 function productionAction(signature:string,children:readonly LemonValue<SqlToken>[],sqlBytes:Uint8Array):unknown{
  // parse.y -> expr.c sqlite3ExprFunction: construction precedes resolution.
  // ORDER BY and FILTER/OVER are not ExprList arguments. No internal nested
@@ -398,7 +421,17 @@ function productionAction(signature:string,children:readonly LemonValue<SqlToken
    if(item.signature.startsWith("expr ::=")||item.signature.startsWith("term ::="))count++;
    else if(item.signature.startsWith("exprlist ::=")||item.signature.startsWith("nexprlist ::="))stack.push(...item.children);
   }
-  if(count>1000)throw new SqlParseError(`too many arguments on function ${leaves(children[0])[0]!.text}`);
+  const name=leaves(children[0])[0]!.text;
+  const filterOver=children.find(child=>child.kind==="reduction"&&child.signature.startsWith("filter_over ::="));
+  const over=filterOver&&direct(filterOver,"over_clause ::=");
+  // parse.y:1306–1314 attaches the window after constructing the function.
+  // expr.c:sqlite3ExprAddFunctionOrderBy runs next and replaces an attachment
+  // error if this window call has both arguments and an argument ORDER BY.
+  if(over&&count&&signature.includes(" ORDER BY "))
+   throw new SqlParseError(`ORDER BY may not be used with non-aggregate ${sqlIdentifier(leaves(children[0])[0])}()`);
+  if(over&&children[2]?.kind==="reduction"&&children[2].signature==="distinct ::= DISTINCT")
+   throw new SqlParseError("DISTINCT is not supported for window functions");
+  if(count>1000)throw new SqlParseError(`too many arguments on function ${name}`);
  }
  // parse.y term ::= QNUMBER / util.c sqlite3DequoteNumber. Replace the
  // popped semantic terminal, not the lexical token; byte spans remain raw.
@@ -416,6 +449,35 @@ function productionAction(signature:string,children:readonly LemonValue<SqlToken
  // callbacks or containing SELECT/DDL construction. Validate inline and named
  // definitions alike; preserve offset types even when the expression is zero.
  if(signature.startsWith("window ::="))windowFrame(root);
+ // parse.y:1985–1998. Carry the first definition through unchanged; only
+ // a comma append chains against the predecessor list before linking it.
+ if(signature==="windowdefn ::= nm AS LP window RP"){
+  const window=children[3]!;
+  const partList=direct(window,"nexprlist ::="),order=direct(window,"orderby_opt ::=");
+  const sort=direct(order??window,"sortlist ::=");
+  const orderTerms=sort?sortTermsForWindow(sort):Object.freeze([]);
+  const baseToken=window.kind==="reduction"&&window.signature.startsWith("window ::= nm")?leaves(window.children[0])[0]:undefined;
+  // Window names use sqlite3DbStrNDup of the token, not identifier dequoting.
+  return Object.freeze({name:leaves(children[0])[0]!.text,baseName:baseToken?.text??null,
+   frame:windowFrame(window),partitionBy:partList?expressionList(partList):Object.freeze([]),
+   orderBy:Object.freeze(orderTerms.map(term=>term.expr)),orderTerms} satisfies WindowDefinitionNode);
+ }
+ if(signature==="windowdefn_list ::= windowdefn")return Object.freeze({definition:semanticOf<WindowDefinitionNode>(children[0],"WINDOW definition"),previous:null} satisfies WindowDefinitionLink);
+ if(signature==="windowdefn_list ::= windowdefn_list COMMA windowdefn"){
+  const previous=semanticOf<WindowDefinitionLink>(children[0],"WINDOW list");
+  let definition=semanticOf<WindowDefinitionNode>(children[2],"WINDOW definition");
+  const {baseName}=definition;
+  if(baseName!==null){
+   let base:WindowDefinitionNode|undefined;
+   for(let link:WindowDefinitionLink|null=previous;link;link=link.previous){
+    if(sqliteIdentifierEqual(link.definition.name,baseName)){base=link.definition;break;}
+   }
+   const chain=chainWindow(baseName,base,definition.partitionBy,definition.orderTerms);
+   if("error" in chain)throw new SqlParseError(chain.error);
+   definition=Object.freeze({...definition,...chain,baseName:null,orderBy:Object.freeze(chain.orderTerms.map(term=>term.expr))});
+  }
+  return Object.freeze({definition,previous} satisfies WindowDefinitionLink);
+ }
  // parse.y typetoken/typename lengths span raw SQL, not joined tokens.
  if(signature.startsWith("typetoken ::="))return exactSource(leaves(root),sqlBytes)??"";
  if(signature==="wqas ::= AS")return "any" satisfies CteMaterialization;

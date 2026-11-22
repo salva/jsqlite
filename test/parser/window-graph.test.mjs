@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {parseSql} from '../../src/internal/parse.ts';
+import {parseSql, SqlParseError} from '../../src/internal/parse.ts';
 
 const definition = (exclude) => {
   const statement = parseSql(
@@ -45,13 +45,38 @@ test('window update coerces built-ins and preserves distinct nesting groups', ()
   assert.equal(resolved.multipleWindowPartitions,true);
 });
 
-test('window chain and update retain source diagnostics', () => {
+test('Lemon carries the first declaration and chains only appended members', () => {
+  const {windowDefinitions:[head, appended]}=parseSql('SELECT 1 WINDOW w AS (missing ORDER BY 1), w2 AS (w)').statement;
+  assert.equal(head.baseName,'missing');
+  assert.equal(appended.baseName,null);
+  assert.strictEqual(appended.orderTerms,head.orderTerms);
+  const nested=parseSql('SELECT 1 WINDOW w AS (ORDER BY (SELECT 1 WINDOW inner_w AS (missing)))').statement;
+  assert.deepEqual(nested.windowNames,['w']);
+  for(const [sql,message] of [
+    ['SELECT 1 FROM nonexistent WINDOW preceding AS (), w AS (base ORDER BY x)','no such window: base'],
+    ['SELECT missing FROM nonexistent WINDOW base AS (ORDER BY x), w AS (base ORDER BY x)','cannot override ORDER BY clause of window: base'],
+    ['SELECT 1 WINDOW preceding AS (), w AS (base), base AS ()','no such window: base'],
+    ['SELECT 1 WINDOW w AS (ORDER BY a), w2 AS (w PARTITION BY b)','cannot override PARTITION clause of window: w'],
+    ['SELECT 1 WINDOW w AS (ROWS CURRENT ROW), w2 AS (w)','cannot override frame specification of window: w'],
+  ]) assert.throws(()=>parseSql(sql),error=>error instanceof SqlParseError&&error.message===message,sql);
+});
+
+test('consumers use effective expressions but do not follow a definition base', () => {
+  const direct=resolve('SELECT sum(a) OVER w2 FROM t1 WINDOW w2 AS (missing)');
+  assert.equal(direct.windows.length,1);
+  const inline=resolve('SELECT row_number() OVER (w ORDER BY a) FROM t1 WINDOW w AS (missing PARTITION BY b)');
+  assert.equal(inline.windows[0].partitionBy[0].tokens[0].text,'b');
+  assert.equal(inline.windows[0].frame.type,'rows');
+  assert.equal(resolve('SELECT 1 FROM t1 WINDOW w AS (missing ORDER BY absent)').windows.length,0);
+  assert.throws(()=>resolve('SELECT sum(a) OVER w FROM t1 WINDOW w AS (missing ORDER BY absent)'),
+    {message:'no such column: absent'});
+});
+
+test('consuming window chain and update retain source diagnostics', () => {
   const cases=[
     ['SELECT sum(a) OVER z FROM t1','no such window: z'],
-    ['SELECT sum(a) OVER w2 FROM t1 WINDOW w2 AS (missing)','no such window: missing'],
-    ['SELECT sum(a) OVER w2 FROM t1 WINDOW w AS (ORDER BY a), w2 AS (w PARTITION BY b)','cannot override PARTITION clause of window: w'],
-    ['SELECT sum(a) OVER w2 FROM t1 WINDOW w AS (ORDER BY a), w2 AS (w ORDER BY b)','cannot override ORDER BY clause of window: w'],
-    ['SELECT sum(a) OVER w2 FROM t1 WINDOW w AS (ROWS CURRENT ROW), w2 AS (w)','cannot override frame specification of window: w'],
+    ['SELECT sum(a) OVER (missing) FROM t1 WINDOW w2 AS (missing)','no such window: missing'],
+    ['SELECT sum(a) OVER (w ORDER BY b) FROM t1 WINDOW w AS (ORDER BY a)','cannot override ORDER BY clause of window: w'],
     ['SELECT row_number(1) OVER () FROM t1','wrong number of arguments to function row_number()'],
     ['SELECT row_number() FILTER (WHERE a) OVER () FROM t1','FILTER clause may only be used with aggregate window functions'],
     ['SELECT sum(a) OVER (RANGE 1 PRECEDING) FROM t1','RANGE with offset PRECEDING/FOLLOWING requires one ORDER BY expression'],

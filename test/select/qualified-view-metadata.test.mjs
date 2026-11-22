@@ -75,16 +75,31 @@ test('row checker distinguishes typed bags from ordered sequences', async () => 
     {code: 'ERR_ASSERTION'});
 });
 
-for (const [encoding, header] of [['UTF-8', 1], ['UTF-16le', 2], ['UTF-16be', 3]]) {
-  test(`flattened qualified view projection metadata (${encoding})`, async () => {
-    const bytes = readFileSync(new URL(`../fixtures/qualified-view/${encoding}.db`, import.meta.url));
+const transientCases = [
+  ['SELECT v."column2:1" FROM v', 'column2:1', 'unordered', [19n]],
+  ['SELECT w.column1 FROM w', 'column1', 'unordered', [19n]],
+  ['SELECT ordinary.exposed FROM ordinary', 'exposed', 'unordered', [19n]],
+  ['SELECT v."column2:1" AS label FROM v', 'label', 'unordered', [19n]],
+];
+const transientRejected = [
+  ['SELECT v.true FROM v', 'no such column: v.true'],
+  ['SELECT w.false FROM w', 'no such column: w.false'],
+  ['SELECT w.x FROM w', 'no such column: w.x'],
+];
+
+for (const [fixture, projections, failures] of [
+  ['qualified-view', cases, rejected],
+  ['qualified-view-transient', transientCases, transientRejected],
+]) for (const [encoding, header] of [['UTF-8', 1], ['UTF-16le', 2], ['UTF-16be', 3]]) {
+  test(`flattened qualified view projection metadata (${fixture}, ${encoding})`, async () => {
+    const bytes = readFileSync(new URL(`../fixtures/${fixture}/${encoding}.db`, import.meta.url));
     assert.equal(bytes.readUInt32BE(56), header);
     const server = createServer((_req, res) => res.writeHead(200, {'Content-Length': bytes.length}).end(bytes));
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     try {
       const db = await open(new Request(`http://127.0.0.1:${server.address().port}/db`));
       try {
-        for (const [sql, name, order, values] of cases) {
+        for (const [sql, name, order, values] of projections) {
           const stmt = db.prepare(sql).statement;
           try {
             assert.equal(stmt.columnCount, 1, sql);
@@ -103,7 +118,7 @@ for (const [encoding, header] of [['UTF-8', 1], ['UTF-16le', 2], ['UTF-16be', 3]
             await checkRows(stmt, values, order, sql);
           } finally { stmt.finalize(); }
         }
-        for (const [sql, message] of rejected) {
+        for (const [sql, message] of failures) {
           assert.throws(() => db.prepare(sql), {kind: 'sqlite', code: 1, message}, sql);
         }
         const recovery = db.prepare('SELECT 1').statement;

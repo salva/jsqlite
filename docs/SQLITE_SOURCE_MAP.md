@@ -51,12 +51,34 @@ This is bounded author evidence, not whole-window/R4 acceptance.
 - parse.y QNUMBER/util.c sqlite3DequoteNumber/expr.c sqlite3ExprCompare →
   normalized token identity and SELECT-bearing refusal; expression-select-identity
   and expression-subquery-composition tests.
-- select.c sqlite3ColumnsFromExprList → transientColumnNames unsigned suffix
-  sequencing/Web Crypto boundary; transient-column-names tests.
+- select.c sqlite3ColumnsFromExprList → shared resolver/compiler
+  transientColumnNames: ordinal fallback for null or sqlite3IsTrueOrFalse
+  names before unsigned suffix sequencing/Web Crypto; transient-column-names,
+  resolver and window-ownership tests.
 - vdbe.c OP_Column/OP_IdxInsert → decoded default/NullRow priority and explicit
   last-use carrier cleanup; vdbe-private-continuation, packed-record-consumption
   and record-pack tests.
-- window.c sqlite3WindowUpdate → RANGE validation before builtin replacement;
+- parse.y:1306–1314 / window.c sqlite3WindowAttach / expr.c
+  sqlite3ExprAddFunctionOrderBy → parse.ts function production; Window
+  DISTINCT and argument ORDER BY precedence before resolver callbacks,
+  with FILTER-only excluded. `index.ts` initial prepare and saved-SQL reprepare
+  both enter this reduction before CTE selection; no post-parse Window DISTINCT
+  scan. window-allocation-order and window-prepare-ownership tests.
+- parse.y:1985–1998 / window.c sqlite3WindowChain → parse.ts WINDOW list
+  reductions: first definition passes through; append inherits from predecessors
+  or raises a construction error. The SELECT reads its own constructed list;
+  the resolver never repeats declaration chaining. window-graph and
+  named-window-declaration tests.
+- resolve.c resolveExprStep / window.c sqlite3WindowChain, sqlite3WindowUpdate,
+  sqlite3WindowLink → resolve.ts consuming-function update (direct named copy
+  vs. inline chain using the shared chain helper), independent effective clause
+  walks and linked grouping. parse.y LIKE/PTR, IS-null and NOT wrappers
+  plus resolve.c IS/IN callbacks determine child traversal before the generic
+  error exit. resolve.c:1429–1484 → shared IS/IS NOT RHS identifier lookup
+  (including COLLATE) before descent regardless of prior errors, with
+  resolved-leaf reuse and TK_TRUTH left walk; walker.c:65–85 → ordinary
+  fallback descent. resolver, window-graph, select-entry-context
+  and window-ownership cover diagnostic order, graph and prepare publication;
   window-rewrite retains T controls plus independently reviewed O suffix.
 - func.c likeFunc → size/ESCAPE/NULL order; ordinary-scalars-pattern tests.
 
@@ -440,12 +462,14 @@ same regression; see [causal evidence](research/cf05-retained-parent-expression.
 
 ## Derived sources, CTE and windows
 
-`build.c:sqlite3ViewGetColumnNames` supplies exposed columns;
+`build.c:sqlite3ViewGetColumnNames` supplies explicit or inferred names through
+`select.c:sqlite3ColumnsFromExprList` → `transientColumnNames` (ordinal fallback
+before collision suffixes);
 `select.c:sqlite3GenerateColumnNames` runs before `flattenSubquery`. For direct
 qualified projections in the bounded single-source immutable-view path,
-`flattenImmutableView` preserves the outer display name separately from the
-substituted reduction and tokens. Resolved descriptors publish the display name
-without changing the ordinary projection lookup key. See `qualified-view-metadata.test.mjs`.
+`flattenImmutableView` preserves that exposed name in `resultDisplayName` before
+substitution. Resolved descriptors publish it without changing the physical origin
+or `projectionLookupName`. See `qualified-view-metadata.test.mjs`.
 
 `select.c` flattenSubquery/fromClauseTermCanBeCoroutine/SRT_Coroutine → retained
 producer and consumer ownership; hidden ORDER demands retain producer fields,
@@ -469,8 +493,9 @@ composition is not implied.
 
 `window.c` sqlite3WindowRewrite/sqlite3WindowCodeStep and `select.c` coroutine input
 → compileWindowSelectLowering with lifted sourceRow/rowid and grouped payload.
-`parse.y:window` → `collectResolvedWindows` takes only the production's own
-PARTITION and ORDER lists. `window.c:exprListAppendList` → `integerSortTarget` /
+`parse.y:window` → `updateWindow` takes only the production's own PARTITION and
+ORDER lists before inheritance; `groupResolvedWindows` consumes the bound graph.
+`window.c:exprListAppendList` → `integerSortTarget` /
 `copySortExpression` → generated `SorterInsert` key slots, not buffered peers.
 `expr.c:sqlite3ExprIsInteger`, `sqlite3SkipCollateAndLikely`, and
 `sqlite3ExprListCompare` map to copied-key eligibility and the enclosing prefix

@@ -114,6 +114,48 @@ original applicability; none is a fresh execution.
   by emitted registers and a pinned sorted-projection invariant. Author
   repair evidence is not independent or combined acceptance.
 
+- Window DISTINCT was still a resolver check on the initial sole-G93
+  replacement. Move it to the function reduction (`sqlite3WindowAttach`),
+  retaining the subsequent `sqlite3ExprAddFunctionOrderBy` error for a
+  nonempty OVER call. This restores construction timing even when an
+  earlier SELECT expression would otherwise fail name resolution. The linked
+  public caller correction removes the inherited independent descendant scans:
+  they could pair a nested aggregate's DISTINCT with an outer OVER before the
+  resolver ran. Both initial prepare and saved-SQL reprepare now rely on the
+  occurrence-local construction rule, with public CTE and expiring Window
+  controls in `window-prepare-ownership.test.mjs`.
+
+- c68 found that both G93 and a63 chained every WINDOW declaration in the
+  resolver after source lookup. That rejected valid first declarations and
+  let missing sources mask real append errors. `parse.y:1985–1998` carries
+  the first member through and chains only appends against predecessors.
+  The repair moves that operation to the generated reductions. Direct named
+  OVER still copies fields without following a base; inline OVER uses the
+  shared chain operation against the completed list. Ordinary resolution
+  walks only the effective expressions at use. The parser and three-encoding
+  public controls cover both masked errors and successful typed rows.
+
+- A separate resolver finding, reproduced on G93 (`8dc6c607`), concerned prepare diagnostic
+  precedence, not A11 sorter ownership. The repair moves effective Window
+  update and list resolution to the consuming function; the original nested
+  FILTER test and the composite-expression abort control distinguish those
+  branches. The callback distinction also applies to parser-lowered function
+  forms and explicit IS/IN child visits. A generic Lemon-operator cutoff
+  would hide applicable child diagnostics; an IS path limited to prior errors
+  would also miss RHS-first lookup for valid aggregate FILTER. The shared
+  callback binds the RHS leaf before the cutoff and preserves ordinary
+  fallback and literal-vs-column truth handling. Correct binding requires the
+  transient producer to expose `column<N>` for truth-like result names
+  (`select.c:2287–2291`), before collision handling. Keeping the original
+  alias there incorrectly bound the RHS and retained the prior FILTER error.
+  The bounded qualified-view caller then carries the computed exposed name
+  through the existing G93 pre-substitution display field. Retaining only the
+  substituted expression would report the physical name for explicit-list
+  collisions and inferred fallback alike. The same three-encoding metadata
+  test retains ordinary view, alias, origin and lifecycle controls. See the
+  [current source map](../SQLITE_SOURCE_MAP.md). These checks do not establish
+  percentile execution, broader view admission, or Window29 credit.
+
 - Preserve accepted bounded t/s/r/o/k outcomes and subsequent submitted corrections;
   no blanket first-SELECT, window, multi-source or JSON-unavailable gate remains.
 - Binding has no public input-byte ceiling; maxResultBytes is result-only. Native
