@@ -12,7 +12,8 @@ const oracleSets=[
  ['prefix EXCLUDE drains',JSON.parse(fs.readFileSync('test/conformance/cases/window-prefix-exclude-native.json')),5],
  ['bounded ROWS EXCLUDE drains',JSON.parse(fs.readFileSync('test/conformance/cases/window-bounded-exclude-native.json')),4],
  ['current-end NO OTHERS drains',JSON.parse(fs.readFileSync('test/conformance/cases/window-current-no-others-native.json')),6],
- ['fixed-end ROWS suffix drains',JSON.parse(fs.readFileSync('test/conformance/cases/window-suffix-no-others-native.json')),7]
+ ['fixed-end ROWS suffix drains',JSON.parse(fs.readFileSync('test/conformance/cases/window-suffix-no-others-native.json')),7],
+ ['finite same-direction ROWS drains',JSON.parse(fs.readFileSync('test/conformance/cases/window-finite-no-others-native.json')),13]
 ];
 function cell(stmt,i){
  const type=stmt.columnType(i),value=stmt.column(i);

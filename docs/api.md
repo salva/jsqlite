@@ -303,7 +303,11 @@ flush and apply an independently finalized frame to each output, including
 empty FOLLOWING tails. The shared frame-row cache is cleared when the
 producer finishes the flush, before any outer ORDER BY drain. These frames
 remain subject to the same private-state and work limits; they are not the
-implicit inverse/snapshot path.
+implicit inverse/snapshot path. The represented finite ROWS pairs with both
+bounds PRECEDING or both FOLLOWING and explicit `EXCLUDE NO OTHERS` likewise
+finalize an independent application per output, including empty frames,
+but can return during input once the schedule permits. This does not add
+other frame combinations.
 `maxResultBytes` bounds one TEXT/BLOB result connection-wide
 and cannot be relaxed per operation; output-growing functions preflight bounds
 where possible and verify encoded output. Exceeding it is `kind: "limit"` with

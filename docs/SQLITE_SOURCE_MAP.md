@@ -582,6 +582,15 @@ maps to the shared `ClearEphemeral` at rollover and before producer EOF; the
 aliases no longer retain frame rows when the caller continues. The implicit
 suffix drains remain separate.
 
+`window.c:2282–2358,2936–3107` maps explicit same-direction finite ROWS
+schedules to `explicitFiniteRowsLayer` and `emitExplicitFiniteRows`:
+first insertion, normal return, reversed empty return, rollover/EOF flush,
+and schedule-specific retirement. Rowid distances encode the positional
+countdowns; `windowFullScan` performs the inclusive application and Final
+before handoff. The finite owner and native-capture tests compare these
+paths with implicit schedules; the prefix-owner suite checks continuation
+and cache release.
+
 `vdbe.c` OP_MakeRecord affinity-before-size → `Mem.recordConversionBytes` and
 MakeRecord scratch admission before mutation/encoding. Packed KeyInfo selects
 BLOBKEY storage; consumeRecord IdxInsert refunds after awaited insert, including

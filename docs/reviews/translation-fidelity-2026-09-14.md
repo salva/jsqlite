@@ -117,8 +117,11 @@ original applicability; none is a fresh execution.
   seeking from the moving start and finalizing each output. On flush
   exhaustion the shared frame cache clears before producer EOF, not at
   statement teardown; a descending outer ORDER BY control checks the live
-  cache at the first published row. The implicit snapshot and inverse
-  controls remain separate. Other explicit
+  cache at the first published row. The finite same-direction ROWS
+  `NO OTHERS` paths likewise use independent applications for normal and
+  flush returns rather than the implicit inverse/snapshot owner. Typed
+  native, topology, and interruption controls cover the represented paths.
+  Other explicit
   schedules, surviving-group materialization, and independent compatibility
   acceptance are not established by these comparisons.
 - The [A11 G91 follow-up](../research/window-owner-reconciliation.md#a11-follow-up-on-g91)

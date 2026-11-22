@@ -49,6 +49,8 @@ for(const [label,frame,results,rowids,nexts,lastResult,key='i',deletesExpected,p
  ['current peer','GROUPS BETWEEN CURRENT ROW AND CURRENT ROW EXCLUDE NO OTHERS',[3n,3n,3n],[1n,1n,3n],5,3n,'i>2',2],
  ['current suffix','ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING EXCLUDE NO OTHERS',[6n,5n,3n],[1n,2n,3n],6,3n,'i',2],
  ['preceding suffix','ROWS BETWEEN 1 PRECEDING AND UNBOUNDED FOLLOWING EXCLUDE NO OTHERS',[6n,6n,5n],[1n,1n,2n],8,3n,'i',1],
+ ['finite following','ROWS BETWEEN 1 FOLLOWING AND 2 FOLLOWING EXCLUDE NO OTHERS',[5n,3n,null],[2n,3n,4n],3,null,'i',3],
+ ['finite preceding','ROWS BETWEEN 2 PRECEDING AND 1 PRECEDING EXCLUDE NO OTHERS',[null,1n,3n],[1n,1n,1n],3,null,'i',0],
 ])test(`${label} retains its application position across a host task and releases on interruption`,async()=>{
  const bytes=fs.readFileSync(new URL('../fixtures/aggregate-window/typed.db',import.meta.url));
  const server=http.createServer((req,res)=>{res.writeHead(200,{'Content-Length':bytes.length});res.end(bytes);});
@@ -86,13 +88,14 @@ for(const [label,frame,results,rowids,nexts,lastResult,key='i',deletesExpected,p
   const first=arm(), step=stmt.step();
   try{
    await Promise.race([first.reached,step.then(()=>assert.fail('row preceded application suspension'))]);
-   assert.deepEqual(seeks,[1n]);assert.equal(advances,0);assert.ok(privateAccounting(stmt).ownedBytes>0);
+   assert.deepEqual(seeks,rowids.slice(0,1));assert.equal(advances,0);assert.ok(privateAccounting(stmt).ownedBytes>0);
   }finally{first.release();}
   assert.equal(await step,'row');assert.equal(stmt.column(1),results[0]);
   for(const expected of results.slice(1)){assert.equal(await stmt.step(),'row');assert.equal(stmt.column(1),expected);}
   assert.deepEqual([seeks,advances],[rowids,nexts]);
-  if(deletesExpected!==undefined)assert.equal(deletes,deletesExpected);
+  if(deletesExpected!==undefined&&label!=='finite following')assert.equal(deletes,deletesExpected);
   assert.equal(await stmt.step(),'done');released();
+  if(label==='finite following')assert.equal(deletes,deletesExpected,'last returned row retires on resumption');
   stmt.reset();stmt.bind(1,1n);application=undefined;seeks=[];advances=0;
   const controller=new AbortController(), interrupted=arm();
   const pending=stmt.step({signal:controller.signal});
@@ -103,14 +106,30 @@ for(const [label,frame,results,rowids,nexts,lastResult,key='i',deletesExpected,p
    controller.abort();
   }finally{interrupted.release();}
   await rejected;await assert.rejects(stmt.step(),e=>e===saved);
-  assert.deepEqual([seeks,advances],[[1n],0]);released();assert.throws(()=>stmt.reset(),e=>e===saved);
-  if(label==='current suffix'){
+  assert.deepEqual([seeks,advances],[rowids.slice(0,1),0]);released();assert.throws(()=>stmt.reset(),e=>e===saved);
+  if(label==='current suffix'||label.startsWith('finite ')){
    // Exhaust the real VM work limit on a visited application-seek record,
    // not in the sorter. The injected charge is not a natural SQL threshold.
    application=undefined;seeks=[];advances=0;chargeSeek=true;
    await assert.rejects(stmt.step({maxWorkUnits:5000}),e=>{saved=e;return e.kind==='limit'&&e.message==='statement exceeds maxWorkUnits';});
    chargeSeek=false;
-   assert.deepEqual([seeks,advances],[[1n],0]);released();
+   assert.deepEqual([seeks,advances],[rowids.slice(0,1),0]);released();
+   await assert.rejects(stmt.step(),e=>e===saved);assert.throws(()=>stmt.reset(),e=>e===saved);
+  }
+  if(label.startsWith('finite ')){
+   // Advance the execution clock only after the real seek suspends.
+   application=undefined;seeks=[];advances=0;
+   const now=Date.now, deadline=arm();let elapsed=0;
+   Date.now=()=>now()+elapsed;
+   try{
+    const timed=assert.rejects(stmt.step({timeoutMs:60_000}),e=>{saved=e;return e.kind==='timeout';});
+    try{
+     await Promise.race([deadline.reached,timed.then(()=>assert.fail('timeout preceded application suspension'))]);
+     elapsed=60_000;
+    }finally{deadline.release();}
+    await timed;
+   }finally{Date.now=now;}
+   assert.deepEqual([seeks,advances],[rowids.slice(0,1),0]);released();
    await assert.rejects(stmt.step(),e=>e===saved);assert.throws(()=>stmt.reset(),e=>e===saved);
   }
   stmt.bind(1,2n);assert.equal(await stmt.step(),'row');assert.equal(stmt.column(1),lastResult);
@@ -121,7 +140,11 @@ for(const [label,frame,results,rowids,nexts,lastResult,key='i',deletesExpected,p
  }
 });
 
-test('suffix cache is cleared before the outer sorter publishes a row',async()=>{
+for(const [label,frame,expected] of [
+ ['suffix','1 PRECEDING AND UNBOUNDED FOLLOWING',5n],
+ ['finite preceding','2 PRECEDING AND 1 PRECEDING',3n],
+ ['finite following','1 FOLLOWING AND 2 FOLLOWING',null],
+])test(`${label} cache is cleared before the outer sorter publishes a row`,async()=>{
  const bytes=fs.readFileSync(new URL('../fixtures/aggregate-window/typed.db',import.meta.url));
  const server=http.createServer((req,res)=>{res.writeHead(200,{'Content-Length':bytes.length});res.end(bytes);});
  await new Promise(r=>server.listen(0,'127.0.0.1',r));
@@ -130,9 +153,9 @@ test('suffix cache is cleared before the outer sorter publishes a row',async()=>
  EphemeralIndexCursor.prototype.seekRowid=function(...args){application=this;return seek.apply(this,args);};
  try{
   db=await open(new Request(`http://127.0.0.1:${server.address().port}/fixture`));
-  stmt=db.prepare('SELECT i,sum(i) OVER (ORDER BY i ROWS BETWEEN 1 PRECEDING AND UNBOUNDED FOLLOWING EXCLUDE NO OTHERS) FROM t ORDER BY i DESC').statement;
+  stmt=db.prepare(`SELECT i,sum(i) OVER (ORDER BY i ROWS BETWEEN ${frame} EXCLUDE NO OTHERS) FROM t ORDER BY i DESC`).statement;
   assert.equal(await stmt.step(),'row');
-  assert.deepEqual([stmt.column(0),stmt.column(1)],[3n,5n]);
+  assert.deepEqual([stmt.column(0),stmt.column(1)],[3n,expected]);
   assert.ok(privateAccounting(stmt).openCursors>0,'the outer destination still owns live state');
   assert.equal(application.size,0,'the shared frame cache no longer owns any rows');
   stmt.finalize();

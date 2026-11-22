@@ -794,6 +794,18 @@ the returned row after handoff, including in that tail. When the flush is
 exhausted, the shared row cache is cleared before the next partition or
 before signaling producer EOF to the outer destination.
 
+Explicit finite ROWS with two PRECEDING or two FOLLOWING bounds and
+`EXCLUDE NO OTHERS` use the same application scan, but can return during
+input as well as on flush. FOLLOWING gates return by its end offset;
+PRECEDING gates the application end and can return an empty leading frame.
+Checked distances between contiguous insertion rowids encode the native
+positional countdowns without extra retained state or an offset-sized
+walk in the browser VM. The seek/scan remains charged and suspendable.
+FOLLOWING compares distances before adding offsets and clamps the flush
+end. PRECEDING retires the spent start only on the normal path; known-positive
+FOLLOWING retires the returned row after handoff. Rollover and EOF drain
+before clearing the shared cache. Implicit versions remain incremental.
+
 Packed KeyInfo selects the private BLOBKEY arena, not all legacy cursors.
 MakeRecord owns its serialized snapshot and conditionally reserves conversion
 scratch before mutation; no-conversion values incur no conversion allowance.

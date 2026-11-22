@@ -438,6 +438,20 @@ function explicitBoundedRowsLayer(layer:WindowCodeLayer):boolean {
   });
 }
 
+function sameDirectionRows(win:WindowCodeLayer['windows'][number],kind:'preceding'|'following'):boolean {
+  const f=win.window.frame;
+  return f.type==='rows'&&f.start.kind===kind&&f.end.kind===kind&&!!f.start.expr?.reduction&&!!f.end.expr?.reduction;
+}
+
+function explicitFiniteRows(win:WindowCodeLayer['windows'][number]):boolean {
+  return win.window.frame.exclusion==='no-others'&&!!aggregateDefinition(win.window.functionName)
+    &&(sameDirectionRows(win,'preceding')||sameDirectionRows(win,'following'));
+}
+
+function explicitFiniteRowsLayer(layer:WindowCodeLayer):boolean {
+  return layer.windows.length>0&&layer.windows.every(explicitFiniteRows);
+}
+
 function explicitRowsSuffix(win:WindowCodeLayer['windows'][number]):boolean {
   const {frame:f,partitionBy,functionName}=win.window;
   return f.type==='rows'&&f.end.kind==='unbounded'&&f.exclusion==='no-others'&&!!aggregateDefinition(functionName)
@@ -972,8 +986,9 @@ export function compileWindowSelectLowering(
     if(index>0)ops.push({code:"Integer",p1:0n,p2:setup[index-1]!.regOutputReady});ops.push({code:"Goto",p2:childLoop});
     const childDone=ops.length;if(childNotReady!==null)(ops[childNotReady] as {p2:number}).p2=childLoop;(ops[yieldAt] as {p2:number}).p2=childDone;
     const following=layer.windows.length>0&&layer.windows.every(win=>{const frame=win.window.frame;return frame.type==="rows"&&frame.start.kind==="current"&&frame.end.kind==="following"&&!!frame.end.expr?.reduction&&(frame.exclusion===null||frame.exclusion==="no-others");});
-    const followingRange=layer.windows.length>0&&layer.windows.every(win=>{const frame=win.window.frame;return frame.type==="rows"&&frame.start.kind==="following"&&frame.end.kind==="following"&&!!frame.start.expr?.reduction&&!!frame.end.expr?.reduction&&(frame.exclusion===null||frame.exclusion==="no-others");});
-    const precedingRange=layer.windows.length>0&&layer.windows.every(win=>{const frame=win.window.frame;return frame.type==="rows"&&frame.start.kind==="preceding"&&frame.end.kind==="preceding"&&!!frame.start.expr?.reduction&&!!frame.end.expr?.reduction&&(frame.exclusion===null||frame.exclusion==="no-others");});
+    const explicitFinite=explicitFiniteRowsLayer(layer);
+    const followingRange=layer.windows.length>0&&layer.windows.every(win=>sameDirectionRows(win,'following')&&win.window.frame.exclusion===null);
+    const precedingRange=layer.windows.length>0&&layer.windows.every(win=>sameDirectionRows(win,'preceding')&&win.window.frame.exclusion===null);
     const precedingFollowing=layer.windows.length>0&&layer.windows.every(win=>{const frame=win.window.frame;return frame.type==="rows"&&frame.start.kind==="preceding"&&frame.end.kind==="following"&&!!frame.start.expr?.reduction&&!!frame.end.expr?.reduction&&(frame.exclusion===null||frame.exclusion==="no-others");});
     const followingUnbounded=layer.windows.length>0&&layer.windows.every(win=>{const frame=win.window.frame;return frame.type==="rows"&&frame.start.kind==="following"&&frame.end.kind==="unbounded"&&!!frame.start.expr?.reduction&&frame.exclusion===null;});
     // sqlite3WindowUpdate's ntile() frame has no bound expression. It uses the
@@ -1636,6 +1651,81 @@ export function compileWindowSelectLowering(
       const fill=ops.length;ops.push({code:"EphemeralAdvanceData",p1:layer.duplicateCursors[1],p2:followingState!.regNew,count:followingState!.inputRegisters.length,emptyJump:0});for(const win of layer.windows){emitStep(win,followingState!.regNew);emitStep(win,followingState!.regNew,true);}ops.push({code:"Goto",p2:fill});const output=ops.length;(ops[fill] as {emptyJump:number}).emptyJump=output;
       const outputLoop=ops.length;ops.push({code:"EphemeralAdvanceData",p1:layer.duplicateCursors[2],p2:followingState!.regNew,count:followingState!.inputRegisters.length,emptyJump:0});for(const win of layer.windows)ops.push({code:"AggValue",name:win.window.functionName,p1:win.regAccum,p2:win.regResult});ops.push({code:"Integer",p1:1n,p2:followingState!.regOutputReady},{code:"Yield",p1:producerCoroutine,p2:0},{code:"Goto",p2:outputLoop});const complete=ops.length;(ops[outputLoop] as {emptyJump:number}).emptyJump=complete;
     };
+    const emitExplicitFiniteRows=(flush:boolean):void=>{
+      const state=followingState!,frame=layer.windows[0]!.window.frame;
+      const follows=frame.start.kind==='following';
+      const startOffset=state.boundRegisters.start!,endOffset=state.boundRegisters.end!;
+      const output=layer.duplicateCursors[2],retire=layer.duplicateCursors[0],app=state.applicationCursor!;
+      builder.registers=Math.max(builder.registers,registers);
+      const current=builder.register(),start=builder.register(),end=builder.register(),edge=builder.register(),distance=builder.register(),candidate=builder.register();
+      const scanRow=builder.range(state.inputRegisters.length),temporary=layer.windows.map(()=>builder.register());
+      registers=builder.registers;
+      const bin=(op:'+'|'-',p1:number,p2:number,p3:number)=>ops.push({code:'Binary',op,p1,p2,p3,collation:'binary'});
+      const gt=(left:number,right:number)=>{const pc=ops.length;ops.push({code:'IfRegisterGt',left,right,jump:0});return pc;};
+      const go=()=>{const pc=ops.length;ops.push({code:'Goto',p2:0});return pc;};
+      const target=(pc:number)=>{(ops[pc] as {jump:number}).jump=ops.length;};
+      const patch=(pc:number)=>{(ops[pc] as {p2:number}).p2=ops.length;};
+      // window.c:2936–3054. First insertion positions the native cursors,
+      // later insertions leave the newest row as lookahead. Reversed bounds
+      // return an empty frame immediately and reset the cache after handoff.
+      const reversed=gt(follows?startOffset:endOffset,follows?endOffset:startOffset);
+      const done:number[]=[];
+      if(!flush){
+        bin('-',state.regRowid,state.regOne,edge);
+        const ready=follows?gt(edge,endOffset):gt(state.regRowid,state.regOne);
+        // PRECEDING needs a second insertion, not an end offset countdown
+        // at the return site. Its end offset gates only the application bound.
+        done.push(go());target(ready);
+      }else ops.push({code:'Copy',p1:state.regRowid,p2:edge});
+      const loop=ops.length;
+      const advance=ops.length;ops.push({code:'EphemeralAdvanceData',p1:output,p2:state.regNew,count:state.inputRegisters.length,emptyJump:0},
+        {code:'EphemeralRowid',p1:output,p2:current});
+      if(follows){
+        // Contiguous retained rowids encode the native end/start cursor
+        // countdowns without extra cursor walks. Compare before adding so
+        // a large offset cannot overflow into a non-integer rowid. Flush
+        // clamps the end and takes an empty application after start exhausts.
+        bin('-',edge,current,distance);
+        ops.push({code:'Copy',p1:edge,p2:end});
+        const cap=gt(endOffset,distance);bin('+',current,endOffset,end);target(cap);
+        bin('+',edge,state.regOne,start);
+        const exhausted=gt(startOffset,distance);bin('+',current,startOffset,start);target(exhausted);
+      }else{
+        bin('-',current,endOffset,end);
+        ops.push({code:'Copy',p1:state.regOne,p2:start});
+        const leading=gt(startOffset,current);bin('-',current,startOffset,distance);
+        const positive=gt(distance,state.regOne);const keep=go();target(positive);
+        ops.push({code:'Copy',p1:distance,p2:start});target(leading);patch(keep);
+      }
+      const apply=ops.length;
+      const codeArg={ops,layer,state,collationOf:(column:number)=>collation(expressionFromReduction(layer.bufferExpressions[column]!.reduction!))};
+      windowFullScan(codeArg,app,temporary,scan=>{
+        ops.push({code:'EphemeralData',p1:app,p2:scanRow,count:state.inputRegisters.length});
+        windowCodeOp(codeArg,'WINDOW_AGGSTEP',scanRow,temporary);
+        ops.push({code:'EphemeralNext',p1:app,p2:scan});
+      },{start,end,rowid:candidate});
+      for(let i=0;i<state.inputRegisters.length;i++)ops.push({code:'Null',p2:scanRow+i});
+      ops.push({code:'Integer',p1:1n,p2:state.regOutputReady},{code:'Yield',p1:producerCoroutine,p2:0});
+      const reset=gt(follows?startOffset:endOffset,follows?endOffset:startOffset);
+      if(follows){
+        if(state.deleteMode==='return-row')ops.push({code:'EphemeralDelete',p1:output});
+      }else if(!flush){
+        const spent=gt(current,startOffset);const keep=go();target(spent);
+        const step=ops.length;ops.push({code:'EphemeralNext',p1:retire,p2:step+2});const absent=go();
+        ops.push({code:'EphemeralDelete',p1:retire});patch(absent);patch(keep);
+      }
+      if(flush)ops.push({code:'Goto',p2:loop});
+      else done.push(go());
+      target(reversed);
+      if(!flush){
+        ops.push({code:'EphemeralAdvanceData',p1:output,p2:state.regNew,count:state.inputRegisters.length},
+          {code:'Copy',p1:state.regOne,p2:start},{code:'Integer',p1:0n,p2:end},{code:'Goto',p2:apply});
+      }
+      target(reset);
+      if(!flush)ops.push({code:'ClearEphemeral',p1:retire});
+      (ops[advance] as {emptyJump:number}).emptyJump=ops.length;
+      for(const pc of done)patch(pc);
+    };
     const emitExplicitSuffixDrain=():void=>{
       const state=followingState!,frame=layer.windows[0]!.window.frame;
       const outputCursor=layer.duplicateCursors[2],startCursor=layer.duplicateCursors[0],cursor=state.applicationCursor!;
@@ -1732,11 +1822,11 @@ export function compileWindowSelectLowering(
       const complete=ops.length;(ops[output] as {emptyJump:number}).emptyJump=complete;(ops[emptyLoop] as {emptyJump:number}).emptyJump=complete;
         };
     const sort=ops.length;ops.push({code:"SorterSort",p1:sorterCursor,emptyJump:0});const loopBody=ops.length;ops.push({code:"SorterData",p1:sorterCursor,p2:payload,count:layer.bufferExpressions.length});
-    if((wholePartition||wholePartitionExcluded||directOffset||explicitPrefix||explicitBoundedRows||explicitSuffix)&&followingState&&followingState.partitionRegisters.length){
+    if((wholePartition||wholePartitionExcluded||directOffset||explicitPrefix||explicitBoundedRows||explicitSuffix||explicitFinite)&&followingState&&followingState.partitionRegisters.length){
       const partitionStart=payload+layer.windows[0]!.argumentColumn-followingState.partitionRegisters.length-layer.windows[0]!.window.orderBy.length;
       const first=ops.length;ops.push({code:"IfNot",p1:followingState.regPartInitialized!,p2:0});
       const equal=ops.length;ops.push({code:"CompareGroup",left:partitionStart,right:followingState.partitionRegisters[0]!,count:followingState.partitionRegisters.length,keyInfo:followingState.partitionKeyInfo!,jump:0});
-      if(explicitSuffix)emitExplicitSuffixDrain();else if(explicitPrefix)emitExplicitPrefixReturn();else if(explicitBoundedRows)emitScannedRowsReturn(true);else if(directOffset)emitDirectOffsetDrain();else if(wholePartitionExcluded)emitWholePartitionExcludedDrain();else emitWholePartitionDrain();
+      if(explicitFinite)emitExplicitFiniteRows(true);else if(explicitSuffix)emitExplicitSuffixDrain();else if(explicitPrefix)emitExplicitPrefixReturn();else if(explicitBoundedRows)emitScannedRowsReturn(true);else if(directOffset)emitDirectOffsetDrain();else if(wholePartitionExcluded)emitWholePartitionExcludedDrain();else emitWholePartitionDrain();
       const reset=ops.length;ops.push({code:"AggReset",registers:layer.windows.map(win=>win.regAccum)},{code:"ClearEphemeral",p1:layer.duplicateCursors[0]},{code:"EphemeralResetPosition",p1:layer.duplicateCursors[0]},{code:"EphemeralResetPosition",p1:layer.duplicateCursors[1]},{code:"EphemeralResetPosition",p1:layer.duplicateCursors[2]});
       for(let i=0;i<followingState.partitionRegisters.length;i++)ops.push({code:"Copy",p1:partitionStart+i,p2:followingState.partitionRegisters[i]!});
       ops.push({code:"Integer",p1:1n,p2:followingState.regPartInitialized!},{code:"Integer",p1:0n,p2:followingState.regOutputReady});
@@ -1918,6 +2008,8 @@ export function compileWindowSelectLowering(
       if(offset!==null&&offset!==undefined)ops.push({code:'IfRegisterGt',left:state.regRowid,right:offset,jump:ready+2},{code:'Goto',p2:0});
       emitScannedRowsReturn(false);
       if(offset!==null&&offset!==undefined)(ops[ready+1] as {p2:number}).p2=ops.length;
+    }else if(explicitFinite){
+      emitExplicitFiniteRows(false);
     }else if(!explicitSuffix&&!explicitCurrentGroups&&!sourceCurrentPeer&&!sourceRangeFollowing){
       ops.push({code:"Yield",p1:producerCoroutine,p2:0});
     }
@@ -1954,6 +2046,10 @@ export function compileWindowSelectLowering(
       if(!scannedRows&&directOffset&&followingState)emitDirectOffsetDrain();
       if(wholePartitionExcluded&&followingState)emitWholePartitionExcludedDrain();
       if(wholePartition&&followingState)emitWholePartitionDrain();
+      if(explicitFinite){
+        emitExplicitFiniteRows(true);
+        ops.push({code:'ClearEphemeral',p1:layer.duplicateCursors[0]});
+      }
       if(explicitSuffix){
         emitExplicitSuffixDrain();
         // window.c:3099–3107: ResetSorter on flush exhaustion, before the
@@ -2021,7 +2117,7 @@ export function compileWindowSelectLowering(
   const outputWindows=[...(outputLayer?.windows??[])];
   const boundedRowsOffset=(win:NonNullable<typeof outputWindows[number]>):number|null=>{const frame=win.window.frame;if(frame.type!=="rows"||frame.start.kind!=="preceding"||frame.end.kind!=="current"||frame.exclusion!==null||!frame.start.expr?.reduction)return null;return windowConstantInteger(expressionFromReduction(frame.start.expr.reduction));};
   const runtimeBoundedRows=(win:NonNullable<typeof outputWindows[number]>):boolean=>{const frame=win.window.frame;return frame.type==="rows"&&((frame.start.kind==="preceding"&&!!frame.start.expr?.reduction&&frame.end.kind==="current")||(frame.start.kind==="current"&&frame.end.kind==="current"))&&frame.exclusion===null;};
-  const precedingPreceding=(win:NonNullable<typeof outputWindows[number]>):boolean=>{const f=win.window.frame;return f.type==="rows"&&f.start.kind==="preceding"&&f.end.kind==="preceding"&&!!f.start.expr?.reduction&&!!f.end.expr?.reduction&&(f.exclusion===null||f.exclusion==="no-others");};
+  const precedingPreceding=(win:NonNullable<typeof outputWindows[number]>):boolean=>sameDirectionRows(win,'preceding')&&win.window.frame.exclusion===null;
   const precedingFollowingOutput=(win:NonNullable<typeof outputWindows[number]>):boolean=>{const f=win.window.frame;return f.type==="rows"&&f.start.kind==="preceding"&&f.end.kind==="following"&&!!f.start.expr?.reduction&&!!f.end.expr?.reduction&&(f.exclusion===null||f.exclusion==="no-others");};
   const followingUnboundedOutput=(win:NonNullable<typeof outputWindows[number]>):boolean=>{const f=win.window.frame;return f.type==="rows"&&f.start.kind==="following"&&f.end.kind==="unbounded"&&!!f.start.expr?.reduction&&f.exclusion===null;};
   const currentUnboundedOutput=(win:NonNullable<typeof outputWindows[number]>):boolean=>{const f=win.window.frame;return f.type==="rows"&&f.start.kind==="current"&&f.end.kind==="unbounded"&&f.exclusion===null;};
@@ -2044,13 +2140,14 @@ export function compileWindowSelectLowering(
   const orderedRangePrecedingCurrentOutput=(win:NonNullable<typeof outputWindows[number]>):boolean=>{const f=win.window.frame;return f.type==="range"&&(win.window.orderBy.length===1||compileLayers.some(layer=>layer.windows.includes(win)&&pendingCurrentPeerLayer(layer)))&&(f.start.kind==="unbounded"||f.start.kind==="current"||((f.start.kind==="preceding"||f.start.kind==="following")&&!!f.start.expr?.reduction))&&(f.end.kind==="current"||f.end.kind==="unbounded"||(f.end.kind==="following"&&!!f.end.expr?.reduction))&&(f.exclusion===null||f.exclusion==="no-others");};
   const orderedAdjacentGroupsOutput=(win:NonNullable<typeof outputWindows[number]>):boolean=>{const f=win.window.frame;if(f.type!=="groups"||win.window.orderBy.length===0||f.start.kind!=="preceding"||!f.start.expr?.reduction||(f.exclusion!==null&&f.exclusion!=="group"))return false;if(f.exclusion==="group"&&windowConstantInteger(expressionFromReduction(f.start.expr.reduction))===1)return false;return f.end.kind==="current"||(f.end.kind==="following"&&!!f.end.expr?.reduction);};
   const currentFollowing=(win:NonNullable<typeof outputWindows[number]>):boolean=>{const frame=win.window.frame;return frame.type==="rows"&&frame.start.kind==="current"&&frame.end.kind==="following"&&!!frame.end.expr?.reduction&&frame.exclusion===null;};
-  const followingFollowing=(win:NonNullable<typeof outputWindows[number]>):boolean=>{const f=win.window.frame;return f.type==="rows"&&f.start.kind==="following"&&f.end.kind==="following"&&!!f.start.expr?.reduction&&!!f.end.expr?.reduction&&(f.exclusion===null||f.exclusion==="no-others");};
+  const followingFollowing=(win:NonNullable<typeof outputWindows[number]>):boolean=>sameDirectionRows(win,'following')&&win.window.frame.exclusion===null;
   const reversedFollowing=(win:NonNullable<typeof outputWindows[number]>):boolean=>{const frame=win.window.frame;if(win.window.partitionBy.length||frame.type!=="rows"||frame.start.kind!=="following"||frame.end.kind!=="following"||!frame.start.expr?.reduction||!frame.end.expr?.reduction||frame.exclusion!==null)return false;const start=windowConstantInteger(expressionFromReduction(frame.start.expr.reduction)),end=windowConstantInteger(expressionFromReduction(frame.end.expr.reduction));return start!==null&&end!==null&&start>end;};
   const cumulativeExcludeCurrent=(win:NonNullable<typeof outputWindows[number]>):boolean=>{const f=win.window.frame;return f.type==="rows"&&f.start.kind==="unbounded"&&f.end.kind==="current"&&f.exclusion==="current-row";};
   const boundedPeerExclusion=(win:NonNullable<typeof outputWindows[number]>):boolean=>{const f=win.window.frame;return f.type==="rows"&&f.start.kind==="preceding"&&!!f.start.expr?.reduction&&f.end.kind==="current"&&(f.exclusion==="group"||f.exclusion==="ties"||f.exclusion==="no-others");};
   const boundedExcludeCurrent=(win:NonNullable<typeof outputWindows[number]>):boolean=>{const f=win.window.frame;return f.type==="rows"&&f.start.kind==="preceding"&&!!f.start.expr?.reduction&&f.end.kind==="current"&&f.exclusion==="current-row";};
   const pendingRowsOutput=(win:NonNullable<typeof outputWindows[number]>):boolean=>compileLayers.some(layer=>layer.windows.includes(win)&&pendingEndRowsLayer(layer));
-  const executableOutput=(win:NonNullable<typeof outputWindows[number]>):boolean=>directOffsetOutput(win)||compileLayers.some(layer=>layer.windows.includes(win)&&pendingCurrentPeerLayer(layer))||compileLayers.some(layer=>layer.windows.includes(win)&&scannedRowsLayer(layer))||(!!aggregateDefinition(win.window.functionName)&&((win.window.frame.type==="rows"&&win.window.frame.start.kind==="unbounded"&&win.window.frame.end.kind==="current"&&(win.window.frame.exclusion===null||win.window.frame.exclusion==="no-others"))||cumulativeExcludeCurrent(win)||boundedExcludeCurrent(win)||boundedPeerExclusion(win)||runtimeBoundedRows(win)||pendingRowsOutput(win)||precedingPreceding(win)||precedingFollowingOutput(win)||explicitRowsSuffix(win)||followingUnboundedOutput(win)||currentUnboundedOutput(win)||precedingUnboundedOutput(win)||wholePartitionOutput(win)||orderedCurrentGroupsOutput(win)||rangeCurrentPeerExclusionOutput(win)||rangeOffsetExcludeCurrentOutput(win)||groupsCumulativeExcludeCurrentOutput(win)||groupsOnePrecedingExcludeGroupOutput(win)||orderedCumulativePeerGroupsOutput(win)||(orderedCumulativePriorGroupsOutput(win)||orderedUnboundedEndPeerOutput(win))||cumulativePeerExclusion(win)||orderedSuffixGroupsOutput(win)||orderedFollowingGroupsOutput(win)||noOrderFollowingGroupsOutput(win)||orderedRangePrecedingCurrentOutput(win)||orderedAdjacentGroupsOutput(win)||currentFollowing(win)||followingFollowing(win)||reversedFollowing(win)));
+  const finiteRowsOutput=(win:NonNullable<typeof outputWindows[number]>):boolean=>explicitFiniteRows(win)&&compileLayers.some(layer=>layer.windows.includes(win)&&explicitFiniteRowsLayer(layer));
+  const executableOutput=(win:NonNullable<typeof outputWindows[number]>):boolean=>finiteRowsOutput(win)||directOffsetOutput(win)||compileLayers.some(layer=>layer.windows.includes(win)&&pendingCurrentPeerLayer(layer))||compileLayers.some(layer=>layer.windows.includes(win)&&scannedRowsLayer(layer))||(!!aggregateDefinition(win.window.functionName)&&((win.window.frame.type==="rows"&&win.window.frame.start.kind==="unbounded"&&win.window.frame.end.kind==="current"&&(win.window.frame.exclusion===null||win.window.frame.exclusion==="no-others"))||cumulativeExcludeCurrent(win)||boundedExcludeCurrent(win)||boundedPeerExclusion(win)||runtimeBoundedRows(win)||pendingRowsOutput(win)||precedingPreceding(win)||precedingFollowingOutput(win)||explicitRowsSuffix(win)||followingUnboundedOutput(win)||currentUnboundedOutput(win)||precedingUnboundedOutput(win)||wholePartitionOutput(win)||orderedCurrentGroupsOutput(win)||rangeCurrentPeerExclusionOutput(win)||rangeOffsetExcludeCurrentOutput(win)||groupsCumulativeExcludeCurrentOutput(win)||groupsOnePrecedingExcludeGroupOutput(win)||orderedCumulativePeerGroupsOutput(win)||(orderedCumulativePriorGroupsOutput(win)||orderedUnboundedEndPeerOutput(win))||cumulativePeerExclusion(win)||orderedSuffixGroupsOutput(win)||orderedFollowingGroupsOutput(win)||noOrderFollowingGroupsOutput(win)||orderedRangePrecedingCurrentOutput(win)||orderedAdjacentGroupsOutput(win)||currentFollowing(win)||followingFollowing(win)||reversedFollowing(win)));
   const outerOrderRepresented=outerOrderEntries.length===rewrite.outer.orderBy.length&&outerOrderEntries.every(entry=>entry!==null);
   const emitsRows=outputEntries.length===resolved.result.length&&outputEntries.length>0&&outerOrderRepresented&&outputWindows.every(executableOutput)&&outputEntries.every(entry=>entry!==null&&(entry.kind!=="window"||executableOutput(entry.win)));
   builder.registers=Math.max(builder.registers,registers);
@@ -2079,7 +2176,7 @@ export function compileWindowSelectLowering(
   const outerDistinct=emitsRows&&needsPayload&&resolved.source.hasDistinct?builder.cursor():null;
   if(outerDistinct!==null)ops.push({code:"OpenEphemeral",p1:outerDistinct,keyInfo:new KeyInfo({encoding,totalFieldCount:outputEntries.length,keyFieldCount:outputEntries.length,terms:resolvedResultKeyTerms(resolved)})});
   const rootInit=ops.length;ops.push({code:"InitCoroutine",p1:childCoroutine,p2:0,p3:childStart});const rootLoop=ops.length;ops.push({code:"Yield",p1:childCoroutine,p2:0});
-  if(emitsRows){const rootState=setup.at(-1),needsReady=scannedRowsLayer(compileLayers.at(-1)!)||outputWindows.some(win=>win!==null&&(directOffsetOutput(win)||currentFollowing(win)||followingFollowing(win)||precedingPreceding(win)||precedingFollowingOutput(win)||explicitRowsSuffix(win)||followingUnboundedOutput(win)||currentUnboundedOutput(win)||precedingUnboundedOutput(win)||wholePartitionOutput(win)||orderedCurrentGroupsOutput(win)||rangeCurrentPeerExclusionOutput(win)||rangeOffsetExcludeCurrentOutput(win)||groupsCumulativeExcludeCurrentOutput(win)||groupsOnePrecedingExcludeGroupOutput(win)||orderedCumulativePeerGroupsOutput(win)||(orderedCumulativePriorGroupsOutput(win)||orderedUnboundedEndPeerOutput(win))||cumulativePeerExclusion(win)||orderedSuffixGroupsOutput(win)||orderedFollowingGroupsOutput(win)||noOrderFollowingGroupsOutput(win)||orderedRangePrecedingCurrentOutput(win)||orderedAdjacentGroupsOutput(win)));let skip:number|undefined;if(needsReady&&rootState){skip=ops.length;ops.push({code:"IfNot",p1:rootState.regOutputReady,p2:0});}
+  if(emitsRows){const rootState=setup.at(-1),needsReady=explicitFiniteRowsLayer(compileLayers.at(-1)!)||scannedRowsLayer(compileLayers.at(-1)!)||outputWindows.some(win=>win!==null&&(directOffsetOutput(win)||currentFollowing(win)||followingFollowing(win)||precedingPreceding(win)||precedingFollowingOutput(win)||explicitRowsSuffix(win)||followingUnboundedOutput(win)||currentUnboundedOutput(win)||precedingUnboundedOutput(win)||wholePartitionOutput(win)||orderedCurrentGroupsOutput(win)||rangeCurrentPeerExclusionOutput(win)||rangeOffsetExcludeCurrentOutput(win)||groupsCumulativeExcludeCurrentOutput(win)||groupsOnePrecedingExcludeGroupOutput(win)||orderedCumulativePeerGroupsOutput(win)||(orderedCumulativePriorGroupsOutput(win)||orderedUnboundedEndPeerOutput(win))||cumulativePeerExclusion(win)||orderedSuffixGroupsOutput(win)||orderedFollowingGroupsOutput(win)||noOrderFollowingGroupsOutput(win)||orderedRangePrecedingCurrentOutput(win)||orderedAdjacentGroupsOutput(win)));let skip:number|undefined;if(needsReady&&rootState){skip=ops.length;ops.push({code:"IfNot",p1:rootState.regOutputReady,p2:0});}
     if(outerSorter===null&&outerDistinct===null)emitOffset(rootLoop);
     if(needsPayload)for(let index=0;index<outputEntries.length;index++){const entry=outputEntries[index]!;ops.push({code:"Copy",p1:entry.kind==="window"?entry.win.regResult:entry.kind==="column"?setup.at(-1)!.regNew+entry.bufferColumn:compileOutputExpression(entry.expression),p2:outputStart+index});}if(outerDistinct!==null)ops.push({code:"Found",p1:outerDistinct,keyStart:outputStart,keyCount:outputEntries.length,jump:rootLoop},{code:"IdxInsert",p1:outerDistinct,keyStart:outputStart,keyCount:outputEntries.length});if(outerSorter!==null){builder.registers=Math.max(builder.registers,registers);const keyStart=builder.range(outerOrderEntries.length);registers=builder.registers;
     // select.c's iOrderByCol refers to the projected value, not another evaluation.

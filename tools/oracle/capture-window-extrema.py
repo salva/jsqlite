@@ -27,13 +27,14 @@ for fn in ['min','max']:
 # Finite shared-label observer witnesses: ordinary sliding/following and the
 # explicit fullscan owner that must not be overwritten by the sliding drain.
 if len(sys.argv)>2:
- assert len(sys.argv)==3 and sys.argv[2] in ('--late-drains','--whole-exclude','--prefix-exclude','--bounded-exclude','--current-no-others','--suffix-no-others')
+ assert len(sys.argv)==3 and sys.argv[2] in ('--late-drains','--whole-exclude','--prefix-exclude','--bounded-exclude','--current-no-others','--suffix-no-others','--finite-no-others')
 prefix=len(sys.argv)>2 and sys.argv[2]=='--prefix-exclude'
 whole=len(sys.argv)>2 and sys.argv[2]=='--whole-exclude'
 bounded=len(sys.argv)>2 and sys.argv[2]=='--bounded-exclude'
 current=len(sys.argv)>2 and sys.argv[2]=='--current-no-others'
 suffix_rows=len(sys.argv)>2 and sys.argv[2]=='--suffix-no-others'
-if whole or prefix or bounded or current or suffix_rows:
+finite=len(sys.argv)>2 and sys.argv[2]=='--finite-no-others'
+if whole or prefix or bounded or current or suffix_rows or finite:
  L.sqlite3_bind_int64.argtypes=[P,C.c_int,C.c_int64];L.sqlite3_bind_int64.restype=C.c_int
  L.sqlite3_errmsg.argtypes=[P];L.sqlite3_errmsg.restype=C.c_char_p
 if prefix:
@@ -52,6 +53,14 @@ elif suffix_rows:
  queries += [f'SELECT i,r,t,b,n,sum(i) OVER w AS s,min(t COLLATE NOCASE) FILTER (WHERE i>?1) OVER w AS m FROM t WINDOW w AS (PARTITION BY i%2 ORDER BY i DESC {frame}) ORDER BY i',
              'SELECT i,sum(CASE WHEN ?1 THEN 9223372036854775807 ELSE i END) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING EXCLUDE NO OTHERS) AS s FROM t',
              'SELECT i,sum(i) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING EXCLUDE NO OTHERS) AS s FROM t WHERE i<0']
+elif finite:
+ queries=[f'SELECT i,sum(i) OVER (ORDER BY i ROWS BETWEEN {bounds}{suffix}) FROM t ORDER BY i DESC'
+          for bounds in ['1 FOLLOWING AND 2 FOLLOWING','2 PRECEDING AND 1 PRECEDING'] for suffix in ['', ' EXCLUDE NO OTHERS']]
+ queries += [f'SELECT i,t,sum(i) OVER w AS s,count(i) FILTER (WHERE i>?1) OVER w AS c FROM t WINDOW w AS (PARTITION BY i%2 ORDER BY i DESC ROWS BETWEEN {bounds} EXCLUDE NO OTHERS) ORDER BY i'
+             for bounds in ['1 FOLLOWING AND 2 FOLLOWING','2 PRECEDING AND 1 PRECEDING','2 FOLLOWING AND 1 FOLLOWING','1 PRECEDING AND 2 PRECEDING','0 FOLLOWING AND 0 FOLLOWING','?1 FOLLOWING AND 2 FOLLOWING']]
+ queries += [f'SELECT i,sum(i) OVER (ORDER BY i ROWS BETWEEN {bounds} EXCLUDE NO OTHERS) FROM t {where}'
+             for bounds,where in [('1 FOLLOWING AND 9223372036854775807 FOLLOWING',''),('2 PRECEDING AND 1 PRECEDING','WHERE i<0')]]
+ queries += ['SELECT i,sum(CASE WHEN ?1 THEN 9223372036854775807 ELSE i END) OVER (ORDER BY i ROWS BETWEEN 1 FOLLOWING AND 2 FOLLOWING EXCLUDE NO OTHERS) FROM t']
 elif current:
  rows='ROWS BETWEEN 1 PRECEDING AND CURRENT ROW EXCLUDE NO OTHERS'
  groups='GROUPS BETWEEN CURRENT ROW AND CURRENT ROW EXCLUDE NO OTHERS'
@@ -92,7 +101,7 @@ for fixture in ['typed','typed-utf-16le','typed-utf-16be']:
    try:
     columns=[dict(zip(['name','declaredType','database','table','origin'],[string(getattr(L,'sqlite3_column_'+f)(st,i)) for f in ['name','decltype','database_name','table_name','origin_name']])) for i in range(L.sqlite3_column_count(st))]
     runs=[]; binds=None; errors=[]
-    if (whole or prefix or bounded or current or suffix_rows) and '?1' in sql: binds=[1,0] if 'CASE WHEN' in sql else [0,2]
+    if (whole or prefix or bounded or current or suffix_rows or finite) and '?1' in sql: binds=[1,0] if 'CASE WHEN' in sql else [0,2]
     for run in range(2):
      if binds is not None: assert L.sqlite3_bind_int64(st,1,binds[run])==0
      rows=[]
@@ -100,7 +109,7 @@ for fixture in ['typed','typed-utf-16le','typed-utf-16be']:
       rc=L.sqlite3_step(st)
       if rc!=100:break
       rows.append([cell(st,i) for i in range(len(columns))])
-     if (whole or prefix or bounded or current or suffix_rows) and 'CASE WHEN' in sql and run==0:
+     if (whole or prefix or bounded or current or suffix_rows or finite) and 'CASE WHEN' in sql and run==0:
       assert rc==1 and (len(rows)==1 if prefix or (current and '1 PRECEDING' in sql) else not rows)
       errors.append(L.sqlite3_errmsg(db).decode());assert L.sqlite3_reset(st)==rc
      else:
