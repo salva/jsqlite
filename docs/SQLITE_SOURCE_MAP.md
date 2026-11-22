@@ -616,10 +616,12 @@ consumers use their existing VM owners, not synthetic Btrees.
 `prepare.c:sqlite3InitCallback → sqlite3Prepare → sqlite3RunParser` shares
 connection limits with submitted SQL. `index.ts:schemaParseLimits` →
 `schema.ts:loadSchemaGraph/parseDdl/parseTrigger` carries immutable limits through
-all declaration parses before graph publication. Source-free carriers do not
-initialize that cache. Tests: `test/schema/r4-parser-limits.test.mjs` and pinned
-fixture recipe `test/schema/r4-physical.py`;
-[scope/evidence](research/h-b-r4-schema-limits.md).
+all declaration parses before graph publication; the submitted-SQL work fallback
+does not apply to catalog DDL. Source-free carriers do not initialize that cache.
+Tests: `test/schema/r4-parser-limits.test.mjs` with pinned fixture recipe
+`test/schema/r4-physical.py` ([scope/evidence](research/h-b-r4-schema-limits.md)),
+and `test/conformance/expression-subquery-composition.test.mjs` for the distinction
+between prepare rejection and per-step exhaustion in the correlated EXISTS caller.
 
 `build.c` AffinityType/estimateTableWidth/estimateIndexWidth and analyze.c stat1
 loading → schema.ts frozen numeric estimates/physical field widths → where-plan.ts

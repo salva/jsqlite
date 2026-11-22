@@ -461,11 +461,21 @@ numeric codes and error kind without parsing messages.
 `WorkLimits` defaults are implementation constants that must be finite, documented,
 and tested before runtime support is claimed. The implemented parser uses
 `maxSqlBytes` (16 MiB), `maxParserDepth` (2500), `maxExpressionDepth` (1000), and
-the configured work-unit budget. Callers can tighten them at open;
-operation-level `maxWorkUnits` tightens the connection budget. Private sorter and
-ephemeral-index work charges one unit per inserted record, copied logical byte,
-visited `KeyInfo` comparison term, and merge move, in addition to the enclosing
-VDBE opcode. Cancellation, deadline, and work checks bracket bounded growth and
+bounded parser work. For submitted SQL, `prepare` without an explicit work cap
+uses the larger of 1,024 and the connection's `maxWorkUnits`; an explicit
+prepare cap uses the smaller of the requested and connection caps instead.
+That effective prepare cap also bounds the separate checked schema-load and
+statement-construction work. Parsing catalog declarations during schema
+initialization uses the unmodified connection limits. Thus a connection with
+`maxWorkUnits: 0` can prepare a simple source-free statement but reject a
+schema-backed statement before publishing a handle. To test or bound execution
+separately, prepare under sufficient connection limits and tighten the budget
+with `step({maxWorkUnits})`. This cannot relax the connection's execution cap.
+
+Private sorter and ephemeral-index work charges one unit per inserted record,
+copied logical byte, visited `KeyInfo` comparison term, and merge move, in
+addition to the enclosing VDBE opcode. Cancellation, deadline, and work checks
+bracket bounded growth and
 run at each comparison/move charge; failed post-growth admission rolls the entry
 back. `maxRows` counts
 `"row"` outcomes across one execution until reset, and `maxResultBytes` bounds only public/scalar result values. Private sorter/ephemeral state is independently bounded by `maxPrivateEntries` (default 100,000), `maxPrivateKeyBytes` (default 16 MiB), and `maxPrivateBytes` (default 256 MiB), fixed immutably when a statement Program is prepared. Retained derived ORDER/LIMIT aggregate children share the enclosing statement parameter inventory, work control and cleanup lifecycle; they do not receive independent allowances. `maxPrivateBytes` is one aggregate execution-wide budget shared by every simultaneously live sorter and ephemeral cursor in that statement; it is not a per-cursor allowance. Reset, failure, and finalize release all reservations before later connection work is admitted. Limits must cover parser
