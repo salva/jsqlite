@@ -16,6 +16,23 @@ async function expectResult(st,expected,sql){
  assert.equal(await st.step(),'done',sql);
 }
 
+// No outer ORDER BY: compare complete typed rows, consuming each match once.
+async function expectUnorderedResult(st,expected,sql){
+ assert.equal(st.columnCount,1);
+ assert.deepEqual(st.columnMetadata(0),resultColumn);
+ const actual=[];
+ let state;
+ while((state=await st.step())==='row')actual.push([st.columnType(0),st.column(0)]);
+ assert.equal(state,'done',sql);
+ assert.equal(actual.length,expected.length,sql);
+ const remaining=expected.map(value=>[value===null?'null':'integer',value]);
+ for(const [type,value] of actual){
+  const match=remaining.findIndex(([wantType,wantValue])=>type===wantType&&Object.is(value,wantValue));
+  assert.notEqual(match,-1,`${sql}: unexpected ${type} ${String(value)} or duplicate`);
+  remaining.splice(match,1);
+ }
+}
+
 // expr.c codeVectorCompare/exprVectorRegister/sqlite3CodeSubselect:
 // SELECT vectors are operands, EXISTS is never an SRT_Mem destination.
 for(const encoding of ['utf8','utf16le','utf16be'])test(`shared SELECT vector consumers ${encoding}`,async()=>{
@@ -79,7 +96,7 @@ for(const encoding of ['utf8','utf16le','utf16be'])test(`shared SELECT vector co
     }
    }finally{st.finalize()}
   }
-  for(const [sql,expected] of [
+  for(const [sql,expected,check] of [
    ["SELECT p.a IN (VALUES('01'),(NULL)) AS result FROM pairs p",[1n,null,null,1n]],
    ["SELECT '01' IN (VALUES(0),(p.a)) AS result FROM pairs p",[1n,0n,null,1n]],
    ['SELECT EXISTS(VALUES(abs(-9223372036854775808),p.a),(1,p.id)) AS result FROM pairs p',[1n,1n,1n,1n]],
@@ -99,13 +116,13 @@ for(const encoding of ['utf8','utf16le','utf16be'])test(`shared SELECT vector co
    ['SELECT p.a NOT IN (SELECT NULL WHERE 0) AS result FROM pairs p',[1n,1n,1n,1n]],
    ['SELECT p.a IN (SELECT NULL WHERE 0) AS result FROM pairs p',[0n,0n,0n,0n]],
    ['SELECT p.a IN (VALUES(0),(p.a)) AS result FROM pairs p',[1n,1n,null,1n]],
-   ['SELECT (SELECT p.a IN (VALUES(0),(p.a)),1)=(1,1) AS result FROM pairs p',[1n,1n,null,1n]],
+   ['SELECT (SELECT p.a IN (VALUES(0),(p.a)),1)=(1,1) AS result FROM pairs p',[1n,1n,null,1n],expectUnorderedResult],
    ['SELECT (SELECT (SELECT * FROM (SELECT a FROM pairs r WHERE r.id=p.id)),1)=(p.a,1) AS result FROM pairs p',[1n,1n,null,1n]],
    ['SELECT (SELECT (SELECT a FROM pairs r WHERE r.id=p.id),1)=(p.a,1) AS result FROM pairs p',[1n,1n,null,1n]],
    ['SELECT (SELECT id,a,b FROM pairs r WHERE r.id=p.id) IN (SELECT id,a,b FROM pairs r WHERE r.id=0 UNION ALL SELECT id,a,b FROM pairs r WHERE r.id=p.id) AS result FROM pairs p',[1n,1n,null,1n]],
    ['SELECT EXISTS(SELECT * FROM pairs r WHERE r.id=p.id AND p.id=1) AS result FROM pairs p JOIN pairs q ON p.id=q.id',[1n,0n,0n,0n]],
    ['SELECT (SELECT * FROM pairs r WHERE r.id=p.id) IN (SELECT id,a,b FROM pairs r WHERE r.id=p.id) AS result FROM pairs p JOIN pairs q ON p.id=q.id',[1n,1n,null,1n]],
-  ]){const st=db.prepare(sql).statement;try{for(let run=0;run<2;run++){for(const value of expected){assert.equal(await st.step(),'row');assert.equal(st.column(0),value,sql);assert.equal(st.columnType(0),value===null?'null':'integer');}assert.equal(await st.step(),'done');st.reset();}}finally{st.finalize();}}
+  ]){const st=db.prepare(sql).statement;try{for(let run=0;run<2;run++){if(check){await check(st,expected,sql);}else{for(const value of expected){assert.equal(await st.step(),'row');assert.equal(st.column(0),value,sql);assert.equal(st.columnType(0),value===null?'null':'integer');}assert.equal(await st.step(),'done');}st.reset();}}finally{st.finalize();}}
   // The exact ordinary table UNION is supported by the shared Mem producer.
   const unionSql='SELECT (SELECT id,a,b FROM pairs WHERE id=1 UNION SELECT id,a,b FROM pairs WHERE id=2)=(SELECT id,a,b FROM pairs WHERE id=1) AS result';
   const union=db.prepare(unionSql).statement;
@@ -151,8 +168,8 @@ for(const encoding of ['utf8','utf16le','utf16be'])test(`shared SELECT vector co
   ])for(let attempt=0;attempt<2;attempt++)assert.throws(()=>{const unexpected=db.prepare(sql);unexpected.finalize();},e=>e.kind==='sqlite'&&e.code===1&&e.message===message);
   assert.throws(()=>db.prepare('SELECT (SELECT 1,2)'),e=>e.kind==='sqlite'&&e.code===1&&e.message==='sub-select returns 2 columns - expected 1');
   assert.throws(()=>db.prepare('SELECT (SELECT 1,2) IN (SELECT 1)'),e=>e.kind==='sqlite'&&e.code===1&&e.message==='sub-select returns 1 columns - expected 2');
-  for(const [sql,expected] of [
-   ['SELECT (SELECT p.a IN (VALUES(0),(p.a))) AS result FROM pairs p',[1n,1n,null,1n]],
+  for(const [sql,expected,check=expectResult] of [
+   ['SELECT (SELECT p.a IN (VALUES(0),(p.a))) AS result FROM pairs p',[1n,1n,null,1n],expectUnorderedResult],
    // Each VALUES EList reads the current outer row. Later rows distinguish
    // rebuilding the Set from retaining either a match or NULL across p rows.
    ['SELECT (SELECT p.a IN (VALUES(CASE WHEN p.id=1 THEN p.a ELSE -1 END),(CASE WHEN p.id=2 THEN p.a ELSE NULL END))) AS result FROM pairs p ORDER BY p.id',[1n,1n,null,null]],
@@ -164,7 +181,7 @@ for(const encoding of ['utf8','utf16le','utf16be'])test(`shared SELECT vector co
    ["SELECT (SELECT '0'||p.a IN (VALUES(-1),(p.a))) AS result FROM pairs p ORDER BY p.id",[1n,1n,null,1n]],
   ]){
    const st=db.prepare(sql).statement;
-   try{for(let run=0;run<2;run++){await expectResult(st,expected,sql);st.reset();}}finally{st.finalize();}
+   try{for(let run=0;run<2;run++){await check(st,expected,sql);st.reset();}}finally{st.finalize();}
   }
   const reboundSql='SELECT (SELECT ?1 IN (VALUES(-1),(?2))) AS result FROM pairs p WHERE id=1';
   const rebound=db.prepare(reboundSql).statement;
@@ -213,7 +230,7 @@ for(const encoding of ['utf8','utf16le','utf16be'])test(`shared SELECT vector co
     assert.equal(openCursors,0);
     assert.equal(ownedBytes,0);
     assert.throws(()=>controlled.reset(),error=>error===saved);
-    await expectResult(controlled,[1n,1n,null,1n],controlsSql);
+    await expectUnorderedResult(controlled,[1n,1n,null,1n],controlsSql);
     controlled.reset();
    }
   }finally{controlled.finalize();}
