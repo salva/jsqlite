@@ -650,6 +650,10 @@ See [finite CF04 evidence and remaining callers](research/cf04-current-step.md).
 The ordinary enclosing single-recursive-source consumer now receives the body
 through the existing coroutine source carrier and resolved table SELECT producer;
 WHERE/EList/DISTINCT/sort/outer LIMIT belong to that consumer, not the Queue loop.
+In the bounded recursive `c JOIN json_each(c.js)` companion, shared WHERE
+lowers the dependent JSON argument against the yielded row. This does not
+require the ordinary mixed-module adapter's retained cursor or admit its explicit
+derived `LIMIT` inputs. See [CTE/module evidence](research/cte-module-owner/README.md).
 The displaced joined-literal projection/bindOutput loop is removed. Specialized
 compound/group/window/multiple-recursive consumers retain their separate owners.
 See [enclosing consumer evidence](research/cf04-enclosing-consumer.md).

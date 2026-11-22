@@ -484,6 +484,10 @@ sourceLocation registers, then shared SELECT delivery → Queue/history/priority
 `compileRecursiveConsumer` → `compileResolvedTableProducer`/coroutine source →
 `compileInnerTableSelect` owns ordinary enclosing WHERE/EList/DISTINCT/sort/LIMIT;
 body queue generation no longer owns private enclosing projection assembly.
+`select.c` tag-select-0482 / `where.c` virtual-loop dependencies /
+`wherecode.c` OP_VFilter / `json.c` jsonEachFilter → the coroutine source and
+shared WHERE JSON loop (`JsonTableRewind`) for the bounded recursive
+`json_each(c.js)` companion. [CTE/module evidence](research/cte-module-owner/README.md).
 [Enclosing source comparison](research/cf04-enclosing-consumer.md).
 `test/select/recursive-current.test.mjs` covers original R0/R1 and affected paths;
 [revision evidence/boundaries](research/cf04-current-step.md).

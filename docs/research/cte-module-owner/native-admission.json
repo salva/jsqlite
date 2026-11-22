@@ -1,0 +1,162 @@
+{
+  "sourceId": "2026-07-24 19:02:57 bf7c7f30031888f4e796e429ab3978879485813aaca6f641c7b33e4e09459bcc",
+  "librarySha": "ff7977483b0c50a8d3c3af2b4969c804343aa79d1c7a418c243886e04e72736c",
+  "encodings": [
+    "UTF-8",
+    "UTF-16le",
+    "UTF-16be"
+  ],
+  "sql": {
+    "missing": "WITH c AS (SELECT x,js FROM t) SELECT j.value FROM c JOIN json_each(c.missing) j",
+    "derived": "SELECT c.x,j.value FROM (SELECT x,js FROM t LIMIT 2) c JOIN json_each(c.js) j ORDER BY c.x,j.value",
+    "derivedGroup": "SELECT c.x,sum(j.value) FROM (SELECT x,js FROM t LIMIT 2) c JOIN json_each(c.js) j GROUP BY c.x",
+    "recursive": "WITH RECURSIVE c(x,js) AS (SELECT 1,'[7]' UNION ALL SELECT x+1,js FROM c WHERE x<2) SELECT c.x,j.value FROM c JOIN json_each(c.js) j",
+    "rowid": "WITH c AS (SELECT x,js FROM t) SELECT c.rowid FROM c JOIN json_each(c.js) j"
+  },
+  "cases": {
+    "missing": {
+      "prepare": 1,
+      "message": "no such column: c.missing"
+    },
+    "derived": {
+      "prepare": 0,
+      "busy": 5,
+      "metadata": [
+        {
+          "name": "x",
+          "declaredType": "INTEGER",
+          "database": "main",
+          "table": "t",
+          "origin": "x"
+        },
+        {
+          "name": "value",
+          "declaredType": null,
+          "database": "main",
+          "table": "json_each",
+          "origin": "value"
+        }
+      ],
+      "rows": [
+        [
+          {
+            "type": "integer",
+            "value": "1"
+          },
+          {
+            "type": "integer",
+            "value": "10"
+          }
+        ],
+        [
+          {
+            "type": "integer",
+            "value": "1"
+          },
+          {
+            "type": "integer",
+            "value": "11"
+          }
+        ],
+        [
+          {
+            "type": "integer",
+            "value": "2"
+          },
+          {
+            "type": "integer",
+            "value": "20"
+          }
+        ]
+      ]
+    },
+    "derivedGroup": {
+      "prepare": 0,
+      "busy": 5,
+      "metadata": [
+        {
+          "name": "x",
+          "declaredType": "INTEGER",
+          "database": "main",
+          "table": "t",
+          "origin": "x"
+        },
+        {
+          "name": "sum(j.value)",
+          "declaredType": null,
+          "database": null,
+          "table": null,
+          "origin": null
+        }
+      ],
+      "rows": [
+        [
+          {
+            "type": "integer",
+            "value": "1"
+          },
+          {
+            "type": "integer",
+            "value": "21"
+          }
+        ],
+        [
+          {
+            "type": "integer",
+            "value": "2"
+          },
+          {
+            "type": "integer",
+            "value": "20"
+          }
+        ]
+      ]
+    },
+    "recursive": {
+      "prepare": 0,
+      "busy": 5,
+      "metadata": [
+        {
+          "name": "x",
+          "declaredType": null,
+          "database": null,
+          "table": null,
+          "origin": null
+        },
+        {
+          "name": "value",
+          "declaredType": null,
+          "database": "main",
+          "table": "json_each",
+          "origin": "value"
+        }
+      ],
+      "rows": [
+        [
+          {
+            "type": "integer",
+            "value": "1"
+          },
+          {
+            "type": "integer",
+            "value": "7"
+          }
+        ],
+        [
+          {
+            "type": "integer",
+            "value": "2"
+          },
+          {
+            "type": "integer",
+            "value": "7"
+          }
+        ]
+      ]
+    },
+    "rowid": {
+      "prepare": 1,
+      "message": "no such column: c.rowid"
+    }
+  }
+}
