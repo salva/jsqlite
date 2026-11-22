@@ -560,7 +560,11 @@ calls map to `explicitRowsPrefixLayer` and the bounded `windowFullScan` call:
 seek the retained start, compare the current application rowid to the inclusive
 output rowid before reading payload, then Final before ready/Yield.
 `window-prefix-exclude-owner.test.mjs` distinguishes this from implicit
-Step/Value/Delete.
+Step/Value/Delete. For the unpartitioned bounded `EXCLUDE CURRENT ROW` slice,
+`window.c:2280–2359,2836–2870,2980–3140` maps the normal lookahead gate and EOF
+flush to `emitScannedRowsReturn`, with the same `windowFullScan` application
+contract and post-return start retirement. `window-first-nth-endpoint-owner.test.mjs`
+checks both compiled sites; the compatible implicit endpoint route is separate.
 
 `vdbe.c` OP_MakeRecord affinity-before-size → `Mem.recordConversionBytes` and
 MakeRecord scratch admission before mutation/encoding. Packed KeyInfo selects

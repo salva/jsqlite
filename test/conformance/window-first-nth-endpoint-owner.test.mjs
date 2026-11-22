@@ -23,4 +23,28 @@ test('EXCLUDE CURRENT retains aggregate frame-scan ownership',()=>{
  assert.ok(program.ops.some(op=>op.code==='AggReset'));
  assert.ok(program.ops.some(op=>op.code==='AggStep'&&op.name==='sum'));
  assert.ok(program.ops.some(op=>op.code==='EphemeralNext'));
+ const {ops}=program;
+ const cursor=ops.filter(op=>op.code==='OpenDup').at(-1).p1;
+ const seeks=ops.flatMap((op,pc)=>op.code==='EphemeralSeekRowid'&&op.p1===cursor?[pc]:[]);
+ assert.equal(seeks.length,2,'normal and EOF both apply the bounded frame');
+ for(const seek of seeks){
+  const bound=ops[seek+2];
+  assert.equal(ops[seek+1].code,'EphemeralRowid');
+  assert.equal(ops[seek+1].p1,cursor);
+  assert.equal(bound.code,'IfRegisterGt');
+  assert.equal(bound.left,ops[seek+1].p2);
+  assert.equal(bound.jump,ops[seek].jump);
+  const body=ops.slice(seek+3,bound.jump);
+  const step=body.find(op=>op.code==='AggStep'&&op.name==='sum');
+  const payload=body.findIndex(op=>op.code==='EphemeralData');
+  assert.ok(payload>0&&body[0].code==='Eq','exclude current identity before loading application payload');
+  assert.equal(ops[bound.jump].code,'AggFinal');
+  assert.equal(ops[bound.jump].p1,step.p2);
+  assert.equal(ops[bound.jump+1].code,'Copy');
+  assert.deepEqual(ops[bound.jump-1],{code:'EphemeralNext',p1:cursor,p2:seek+1});
+  const ready=ops.findIndex((op,pc)=>pc>bound.jump&&op.code==='Yield');
+  assert.equal(ops[ready-1].code,'Integer');assert.equal(ops[ready-1].p1,1n);
+  assert.ok(ops.slice(ready+1,ready+7).some(op=>op.code==='EphemeralDelete'),'retire the start after handoff');
+ }
+ assert.ok(!ops.some(op=>op.code==='AggValue'&&op.name==='sum'));
 });

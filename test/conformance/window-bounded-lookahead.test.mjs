@@ -65,12 +65,13 @@ test('abort and deadline at saved-position deletion preserve first error and rel
  }finally{try{stmt?.finalize()}catch{}db?.closeDeferred();}}
  }finally{PrivateStateByteBudget.prototype.reserve=reserve;EphemeralIndexCursor.prototype.deleteCurrent=del;await new Promise(r=>s.close(r));}
 });
-test('EXCLUDE and compatible cache-required value functions retain shared rows',async()=>{
+test('bounded EXCLUDE retires old starts while compatible implicit value functions retain shared rows',async()=>{
  const s=http.createServer((req,res)=>{const file='test/fixtures/aggregate-window/w2rows.db';res.writeHead(200,{'Content-Length':fs.statSync(file).size});fs.createReadStream(file).pipe(res)});await new Promise(r=>s.listen(0,'127.0.0.1',r));
  const del=EphemeralIndexCursor.prototype.deleteCurrent;let deletes=0;EphemeralIndexCursor.prototype.deleteCurrent=async function(...a){deletes++;return del.apply(this,a);};
  async function run(sql){const db=await open(new Request(`http://127.0.0.1:${s.address().port}/db`)),stmt=db.prepare(sql).statement;try{const rows=[];while(await stmt.step()==='row')rows.push(Array.from({length:stmt.columnCount},(_,i)=>stmt.column(i)));return rows;}finally{stmt.finalize();db.closeDeferred();}}
  try{
  assert.deepEqual(await run('SELECT a,sum(d) OVER (ORDER BY d ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING EXCLUDE CURRENT ROW) FROM t1'),[[1n,2n],[2n,4n],[3n,6n],[4n,8n],[5n,10n],[6n,5n]]);
+ assert.equal(deletes,4,'advance the start for the remaining returns, not after the final EOF row');deletes=0;
  assert.deepEqual(await run('SELECT a,sum(d) OVER w,first_value(d) OVER w FROM t1 WINDOW w AS (ORDER BY d ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING)'),[[1n,3n,1n],[2n,6n,1n],[3n,9n,2n],[4n,12n,3n],[5n,15n,4n],[6n,11n,5n]]);assert.equal(deletes,0);
  }finally{EphemeralIndexCursor.prototype.deleteCurrent=del;await new Promise(r=>s.close(r));}
 });

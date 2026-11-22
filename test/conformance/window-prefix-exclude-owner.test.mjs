@@ -40,13 +40,16 @@ for(const exclusion of ['', ' EXCLUDE NO OTHERS'])test(`prefix ROWS application:
  assert.ok(!ops.some(op=>op.code==='AggValue'||op.code==='EphemeralDelete'));
 });
 
-test('prefix retains its application position across a host task and releases on interruption',async()=>{
+for(const [label,frame,results,rowids,nexts,lastResult] of [
+ ['prefix','ROWS UNBOUNDED PRECEDING EXCLUDE NO OTHERS',[1n,3n,6n],[1n,1n,1n],6,3n],
+ ['bounded','ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING EXCLUDE CURRENT ROW',[2n,4n,2n],[1n,1n,2n],7,null],
+])test(`${label} retains its application position across a host task and releases on interruption`,async()=>{
  const bytes=fs.readFileSync(new URL('../fixtures/aggregate-window/typed.db',import.meta.url));
  const server=http.createServer((req,res)=>{res.writeHead(200,{'Content-Length':bytes.length});res.end(bytes);});
  await new Promise(r=>server.listen(0,'127.0.0.1',r));
  const seek=EphemeralIndexCursor.prototype.seekRowid,next=EphemeralIndexCursor.prototype.next;
  const host=VdbeHostAdmission.prototype.checkpoint;
- let db,stmt,application,seeks=0,advances=0,inside=false,gate;
+ let db,stmt,application,seeks=[],advances=0,inside=false,gate;
  VdbeHostAdmission.prototype.checkpoint=function(){
   if(inside&&gate){const {entered,pending}=gate;gate=undefined;entered();return pending;}
   return host.call(this);
@@ -54,7 +57,7 @@ test('prefix retains its application position across a host task and releases on
  EphemeralIndexCursor.prototype.seekRowid=async function(rowid,control){
   application??=this;
   if(this!==application)return seek.call(this,rowid,control);
-  assert.equal(rowid,1n);seeks++;
+  seeks.push(rowid);
   inside=true;
   try{
    // Force an admission boundary within the real, interruptible cursor seek.
@@ -71,19 +74,18 @@ test('prefix retains its application position across a host task and releases on
  const released=()=>{const a=privateAccounting(stmt);assert.equal(a.ownedBytes,0);assert.equal(a.openCursors,0);assert.equal(a.chargedBytes,a.refundedBytes);};
  try{
   db=await open(new Request(`http://127.0.0.1:${server.address().port}/fixture`));
-  stmt=db.prepare('SELECT i,sum(i) OVER (ORDER BY i ROWS UNBOUNDED PRECEDING EXCLUDE NO OTHERS) FROM t WHERE i>?1 ORDER BY i').statement;
+  stmt=db.prepare(`SELECT i,sum(i) OVER (ORDER BY i ${frame}) FROM t WHERE i>?1 ORDER BY i`).statement;
   stmt.bind(1,0n);
   const first=arm(), step=stmt.step();
   try{
    await Promise.race([first.reached,step.then(()=>assert.fail('row preceded application suspension'))]);
-   assert.equal(seeks,1);assert.equal(advances,0);assert.ok(privateAccounting(stmt).ownedBytes>0);
+   assert.deepEqual(seeks,[1n]);assert.equal(advances,0);assert.ok(privateAccounting(stmt).ownedBytes>0);
   }finally{first.release();}
-  assert.equal(await step,'row');assert.equal(stmt.column(1),1n);
-  assert.equal(await stmt.step(),'row');assert.equal(stmt.column(1),3n);
-  assert.equal(await stmt.step(),'row');assert.equal(stmt.column(1),6n);
-  assert.deepEqual([seeks,advances],[3,6]);
+  assert.equal(await step,'row');assert.equal(stmt.column(1),results[0]);
+  for(const expected of results.slice(1)){assert.equal(await stmt.step(),'row');assert.equal(stmt.column(1),expected);}
+  assert.deepEqual([seeks,advances],[rowids,nexts]);
   assert.equal(await stmt.step(),'done');released();
-  stmt.reset();stmt.bind(1,1n);application=undefined;seeks=advances=0;
+  stmt.reset();stmt.bind(1,1n);application=undefined;seeks=[];advances=0;
   const controller=new AbortController(), interrupted=arm();
   const pending=stmt.step({signal:controller.signal});
   let saved;
@@ -93,8 +95,8 @@ test('prefix retains its application position across a host task and releases on
    controller.abort();
   }finally{interrupted.release();}
   await rejected;await assert.rejects(stmt.step(),e=>e===saved);
-  assert.deepEqual([seeks,advances],[1,0]);released();assert.throws(()=>stmt.reset(),e=>e===saved);
-  stmt.bind(1,2n);assert.equal(await stmt.step(),'row');assert.equal(stmt.column(1),3n);
+  assert.deepEqual([seeks,advances],[[1n],0]);released();assert.throws(()=>stmt.reset(),e=>e===saved);
+  stmt.bind(1,2n);assert.equal(await stmt.step(),'row');assert.equal(stmt.column(1),lastResult);
   stmt.finalize();released();stmt=undefined;
  }finally{
   VdbeHostAdmission.prototype.checkpoint=host;EphemeralIndexCursor.prototype.seekRowid=seek;EphemeralIndexCursor.prototype.next=next;

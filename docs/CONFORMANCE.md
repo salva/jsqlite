@@ -581,6 +581,15 @@ full refund. `window-prefix-exclude-native.json` adds five companion queries
 per encoding (15 variants, two executions each), including mixed layers,
 partition rollover, filtering, empty input and overflow followed by rebind.
 
+The admitted unpartitioned bounded ROWS `EXCLUDE CURRENT ROW` application
+has separate normal/EOF topology checks in `window-first-nth-endpoint-owner.test.mjs`
+and a start-retirement control in `window-bounded-lookahead.test.mjs`. The same
+host-seek harness checks bounded resume, cancellation and refunds.
+`window-bounded-exclude-native.json` adds four queries per physical encoding
+(12 variants, two executions each) with two-sided and following bounds, empty
+applications, shared filtered aggregates, sort/LIMIT/OFFSET and overflow/rebind.
+These companions add no upstream matrix credit.
+
 ### Special built-in window executable contract ([[card:card-o-d-a]], 2026-09-19)
 
 `test/conformance/cases/stage3-special-window.spec.json` allocates 43 cases before

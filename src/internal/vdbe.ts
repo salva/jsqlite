@@ -499,9 +499,9 @@ function windowCodeOp(p:WindowCodeArg,operation:WindowCodeOperation,sourceRegist
 
 /** window.c:windowFullScan ownership boundary. EXCLUDE schedules provide the
  * peer/row filtering body; reset, position, and result publication share one phase owner.
- * The bounded caller starts at rowid 1 of an undeleted contiguous cache; exact
- * seek is sufficient there, not a general replacement for native SeekGE. */
-function windowFullScan(p:WindowCodeArg,cursor:number,accumulators:readonly number[],emitAcceptedRows:(scanPc:number)=>void,finalize=false,bounds?:{start:number;end:number;rowid:number}):void {
+ * Bounded callers retain a contiguous rowid interval and never seek across
+ * a deleted start row. Exact seek is sufficient there, not a general SeekGE. */
+function windowFullScan(p:WindowCodeArg,cursor:number,accumulators:readonly number[],emitAcceptedRows:(scanPc:number)=>void,bounds?:{start:number;end:number;rowid:number}):void {
   p.ops.push({code:"AggReset",registers:accumulators});
   const seek=p.ops.length;
   if(bounds)p.ops.push({code:"EphemeralSeekRowid",p1:cursor,rowid:bounds.start,jump:0});
@@ -512,7 +512,6 @@ function windowFullScan(p:WindowCodeArg,cursor:number,accumulators:readonly numb
   const done=p.ops.length;
   if(bounds){(p.ops[seek] as {jump:number}).jump=done;(p.ops[scan+1] as {jump:number}).jump=done;}
   else (p.ops[seek] as {p2:number}).p2=done;
-  if(!finalize){windowCodeOp(p,"WINDOW_AGGVALUE",p.state.regNew,accumulators);return;}
   for(let i=0;i<p.layer.windows.length;i++){
     const win=p.layer.windows[i]!,accum=accumulators[i]!;
     p.ops.push({code:"AggFinal",name:win.window.functionName,p1:accum},
@@ -964,6 +963,7 @@ export function compileWindowSelectLowering(
     const currentUnbounded=layer.windows.length>0&&layer.windows.every(win=>{const frame=win.window.frame;return frame.type==="rows"&&frame.start.kind==="current"&&frame.end.kind==="unbounded"&&(frame.exclusion===null||frame.exclusion==="no-others");});
     const precedingUnbounded=layer.windows.length>0&&layer.windows.every(win=>{const frame=win.window.frame;return frame.type==="rows"&&win.window.partitionBy.length===0&&frame.start.kind==="preceding"&&frame.end.kind==="unbounded"&&!!frame.start.expr?.reduction&&(frame.exclusion===null||frame.exclusion==="no-others");});
     const scannedRows=scannedRowsLayer(layer);
+    const scannedExclusion=scannedRows&&layer.windows[0]!.window.frame.exclusion!==null;
     const directOffset=cachedDirectOffsetLayer(layer);
     const wholePartition=layer.windows.length>0&&!directOffset&&layer.windows.every(win=>wholePartitionFrame(win)&&win.window.frame.exclusion===null);
     const wholePartitionExcluded=layer.windows.length>0&&layer.windows.every(wholePartitionExclusion);
@@ -1454,10 +1454,10 @@ export function compileWindowSelectLowering(
       ops.push({code:"Integer",p1:1n,p2:state.regOutputReady},{code:"Yield",p1:producerCoroutine,p2:0});
       builder.jump(output,{code:"Goto",p2:0},(op,pc)=>({...op,p2:pc}));builder.mark(done);
     };
-    const emitScannedRowsDrain=():void=>{
+    const emitScannedRowsReturn=(eof:boolean):void=>{
       const state=followingState!,frame=layer.windows[0]!.window.frame;
       builder.registers=Math.max(builder.registers,registers);
-      const current=builder.register(),start=builder.register(),end=builder.register(),candidate=builder.register(),same=builder.register();
+      const current=builder.register(),start=builder.register(),end=builder.register(),candidate=builder.register(),same=builder.register(),retire=builder.register();
       const saved=builder.range(state.inputRegisters.length),temporary=layer.windows.map(()=>builder.register());
       // Import all preceding manual drain allocations before sharing this range.
       registers=Math.max(registers,builder.registers);
@@ -1466,24 +1466,33 @@ export function compileWindowSelectLowering(
       ops.push({code:'EphemeralRowid',p1:layer.duplicateCursors[2],p2:current},{code:'Copy',p1:current,p2:start},{code:'Copy',p1:current,p2:end});
       if(frame.start.kind==='preceding')ops.push({code:'Binary',op:'-',p1:current,p2:state.boundRegisters.start!,p3:start,collation:'binary'});
       if(frame.end.kind==='following')ops.push({code:'Binary',op:'+',p1:current,p2:state.boundRegisters.end!,p3:end,collation:'binary'});
-      windowFullScan({ops,layer,state,collationOf:column=>collation(expressionFromReduction(layer.bufferExpressions[column]!.reduction!))},state.applicationCursor??layer.duplicateCursors[0],temporary,scan=>{
-        const cursor=state.applicationCursor??layer.duplicateCursors[0];
-        ops.push({code:'EphemeralData',p1:cursor,p2:state.regNew,count:state.inputRegisters.length},{code:'EphemeralRowid',p1:cursor,p2:candidate});
-        const before=ops.length;ops.push({code:'IfRegisterGt',left:start,right:candidate,jump:0});
-        const after=ops.length;ops.push({code:'IfRegisterGt',left:candidate,right:end,jump:0});
+      const cursor=state.applicationCursor!;
+      // Save the unclamped-start decision across the return. Until it reaches
+      // 1 the first retained row can still participate in the next frame.
+      const clamp=ops.length;ops.push({code:'IfRegisterGt',left:state.regOne,right:start,jump:clamp+3},{code:'Integer',p1:1n,p2:retire},{code:'Goto',p2:clamp+5},{code:'Integer',p1:0n,p2:retire},{code:'Copy',p1:state.regOne,p2:start});
+      const codeArg={ops,layer,state,collationOf:(column:number)=>collation(expressionFromReduction(layer.bufferExpressions[column]!.reduction!))};
+      windowFullScan(codeArg,cursor,temporary,scan=>{
+        // The dispatcher's implicit sibling uses emitEndpointRowsDrain, not this scan.
         let excluded:number|null=null;
         if(frame.exclusion==='current-row'){
           ops.push({code:'Eq',p1:candidate,p2:current,p3:same,affinity:'numeric',collation:'binary'});
           excluded=ops.length;ops.push({code:'IfNot',p1:same,p2:0},{code:'Goto',p2:0});
           (ops[excluded] as {p2:number}).p2=ops.length;
         }
-        windowCodeOp({ops,layer,state,collationOf:column=>collation(expressionFromReduction(layer.bufferExpressions[column]!.reduction!))},'WINDOW_AGGSTEP',state.regNew,temporary);
-        const next=ops.length;(ops[before] as {jump:number}).jump=next;(ops[after] as {jump:number}).jump=next;
-        if(excluded!==null)(ops[excluded+1] as {p2:number}).p2=next;
+        ops.push({code:'EphemeralData',p1:cursor,p2:state.regNew,count:state.inputRegisters.length});
+        windowCodeOp(codeArg,'WINDOW_AGGSTEP',state.regNew,temporary);
+        if(excluded!==null)(ops[excluded+1] as {p2:number}).p2=ops.length;
         ops.push({code:'EphemeralNext',p1:cursor,p2:scan});
-      });
+      },{start,end,rowid:candidate});
       for(let i=0;i<state.inputRegisters.length;i++)ops.push({code:'Copy',p1:saved+i,p2:state.regNew+i});
-      ops.push({code:'Integer',p1:1n,p2:state.regOutputReady},{code:'Yield',p1:producerCoroutine,p2:0},{code:'Goto',p2:output});
+      ops.push({code:'Integer',p1:1n,p2:state.regOutputReady},{code:'Yield',p1:producerCoroutine,p2:0});
+      // WINDOW_AGGINVERSE retires the old start before the next return.
+      const startCursor=layer.duplicateCursors[0];
+      const outputCursor=layer.duplicateCursors[2];
+      const trailing=ops.length;
+      if(eof)ops.push({code:'IfEphemeralHasNext',p1:outputCursor,jump:trailing+2},{code:'Goto',p2:0});
+      const skipDelete=ops.length;ops.push({code:'IfNot',p1:retire,p2:skipDelete+4},{code:'EphemeralNext',p1:startCursor,p2:skipDelete+3},{code:'Goto',p2:skipDelete+4},{code:'EphemeralDelete',p1:startCursor});
+      if(eof){ops.push({code:'Goto',p2:output});(ops[trailing+1] as {p2:number}).p2=ops.length;}
       (ops[output] as {emptyJump:number}).emptyJump=ops.length;
     };
     const emitDirectOffsetDrain=():void=>{
@@ -1530,7 +1539,7 @@ export function compileWindowSelectLowering(
         ops.push({code:"EphemeralData",p1:cursor,p2:scanRow,count:state.inputRegisters.length});
         windowCodeOp(codeArg,"WINDOW_AGGSTEP",scanRow);
         ops.push({code:"EphemeralNext",p1:cursor,p2:scan});
-      },true,{start:state.regStartRowid!,end:state.regEndRowid!,rowid});
+      },{start:state.regStartRowid!,end:state.regEndRowid!,rowid});
       for(let i=0;i<state.inputRegisters.length;i++)ops.push({code:"Null",p2:scanRow+i});
       ops.push({code:"Integer",p1:1n,p2:state.regOutputReady},{code:"Yield",p1:producerCoroutine,p2:0});
       (ops[advance] as {emptyJump:number}).emptyJump=ops.length;
@@ -1552,7 +1561,7 @@ export function compileWindowSelectLowering(
         windowCodeOp(codeArg,"WINDOW_AGGSTEP",scanRow,temporary);
         if(skip!==null)(ops[skip] as {jump:number}).jump=ops.length;
         ops.push({code:"EphemeralNext",p1:cursor,p2:scan});
-      },true);
+      });
       for(let i=0;i<state.inputRegisters.length;i++)ops.push({code:"Null",p2:scanRow+i});
       ops.push({code:"Integer",p1:1n,p2:state.regOutputReady},{code:"Yield",p1:producerCoroutine,p2:0},{code:"Goto",p2:output});
       (ops[output] as {emptyJump:number}).emptyJump=ops.length;
@@ -1768,6 +1777,13 @@ export function compileWindowSelectLowering(
       (ops[hasPrevious] as {jump:number}).jump=ops.length;
       emitExplicitPrefixReturn();
       (ops[first] as {p2:number}).p2=ops.length;
+    }else if(scannedExclusion){
+      const state=followingState!,offset=state.boundRegisters.end;
+      // Each insert can make one pending output row ready. EOF handles the tail.
+      const ready=ops.length;
+      if(offset!==null&&offset!==undefined)ops.push({code:'IfRegisterGt',left:state.regRowid,right:offset,jump:ready+2},{code:'Goto',p2:0});
+      emitScannedRowsReturn(false);
+      if(offset!==null&&offset!==undefined)(ops[ready+1] as {p2:number}).p2=ops.length;
     }else if(!sourceCurrentPeer&&!sourceRangeFollowing){
       ops.push({code:"Yield",p1:producerCoroutine,p2:0});
     }
@@ -1799,7 +1815,7 @@ export function compileWindowSelectLowering(
       if(noOrderFollowingGroups&&followingState)emitNoOrderFollowingGroupsDrain();
       if(orderedRangePrecedingCurrent&&!(sourceCurrentPeer&&orderedCumulativePeerGroups)&&followingState){if(sourceRangeFollowing)emitRangeFollowingFlush();else if(sourceCurrentPeer)emitCurrentPeerFlush(true);else emitOrderedRangePrecedingCurrentDrain();}
       if(orderedAdjacentGroups&&followingState)emitOrderedAdjacentGroupsDrain();
-      if(scannedRows&&followingState){if(layer.windows[0]!.window.frame.exclusion===null)emitEndpointRowsDrain();else emitScannedRowsDrain();}
+      if(scannedRows&&followingState){if(scannedExclusion)emitScannedRowsReturn(true);else emitEndpointRowsDrain();}
       if(!scannedRows&&directOffset&&followingState)emitDirectOffsetDrain();
       if(wholePartitionExcluded&&followingState)emitWholePartitionExcludedDrain();
       if(wholePartition&&followingState)emitWholePartitionDrain();

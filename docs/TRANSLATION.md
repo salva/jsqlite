@@ -757,6 +757,19 @@ Sort lookahead can already be in the cache. Normal, partition-change and EOF
 returns finalize before exposing the row, using separate application payload
 registers. Implicit prefixes retain their sliding snapshot schedule.
 
+For the admitted unpartitioned `ROWS` `EXCLUDE CURRENT ROW` application
+with a current or preceding start and a current or following end selected by
+`scannedRowsLayer`, normal returns wait only for the following offset after
+sorter insertion; EOF serves the short tail. The translated start advance
+retires one cache row after handoff when it cannot enter the next frame, and
+EOF stops without another advance after the last pending output. The interval
+of retained insertion rowids stays contiguous. As in the prefix, an exact
+seek in the private array replaces B-tree SeekGE only for this invariant;
+it charges visited records and does not promise native seek cost. The scan
+compares rowids before reading payload, skips the current identity, and
+Finalizes even an empty application before publishing. This bounds the
+application cache, not the preceding sorter or all explicit EXCLUDE paths.
+
 Packed KeyInfo selects the private BLOBKEY arena, not all legacy cursors.
 MakeRecord owns its serialized snapshot and conditionally reserves conversion
 scratch before mutation; no-conversion values incur no conversion allowance.

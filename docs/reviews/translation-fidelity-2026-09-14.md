@@ -108,8 +108,11 @@ original applicability; none is a fresh execution.
   Whole-extent and cumulative ROWS scans share finalization, but the prefix
   must stop at the inclusive output row even with lookahead already cached.
   The bytecode and typed native controls cover these schedules and their
-  partition boundary/EOF callers, not other frame families, surviving-group
-  materialization, or independent compatibility acceptance.
+  partition boundary/EOF callers. The bounded unpartitioned ROWS CURRENT ROW
+  exclusion now shares that destructive application contract; it gates normal
+  returns on the following offset and retires spent start rows after handoff.
+  Other explicit schedules, surviving-group materialization, and independent
+  compatibility acceptance are not established by these comparisons.
 - The [A11 G91 follow-up](../research/window-owner-reconciliation.md#a11-follow-up-on-g91)
   distinguishes passing original public witnesses from divergent emitted key
   values and prefix flags. Independent c60 also found wrong row order when a
