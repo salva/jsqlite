@@ -565,6 +565,12 @@ Step/Value/Delete. For the unpartitioned bounded `EXCLUDE CURRENT ROW` slice,
 flush to `emitScannedRowsReturn`, with the same `windowFullScan` application
 contract and post-return start retirement. `window-first-nth-endpoint-owner.test.mjs`
 checks both compiled sites; the compatible implicit endpoint route is separate.
+Bounded ROWS `NO OTHERS` uses `explicitBoundedRowsLayer` and the same
+`emitScannedRowsReturn`; ordered current-to-current GROUPS `NO OTHERS` closes
+its interval in `emitExplicitCurrentGroup` and applies it for each peer
+output, not once per peer group. Both use the `windowFullScan` rowid guard
+before payload and Final before handoff. See `window-current-no-others-owner.test.mjs`
+for the normal/flush and implicit control paths.
 
 `vdbe.c` OP_MakeRecord affinity-before-size → `Mem.recordConversionBytes` and
 MakeRecord scratch admission before mutation/encoding. Packed KeyInfo selects

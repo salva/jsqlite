@@ -588,6 +588,16 @@ host-seek harness checks bounded resume, cancellation and refunds.
 `window-bounded-exclude-native.json` adds four queries per physical encoding
 (12 variants, two executions each) with two-sided and following bounds, empty
 applications, shared filtered aggregates, sort/LIMIT/OFFSET and overflow/rebind.
+Explicit bounded ROWS and ordered current-to-current GROUPS `NO OTHERS`
+normal/EOF sites and their implicit controls are checked by
+`window-current-no-others-owner.test.mjs`. The host-seek harness covers resume,
+retirement and cleanup for these callers, including independent applications
+for equal peers and the preceding-to-following ROWS sibling (with and without
+partition rollover).
+`window-current-no-others-native.json` supplies six queries per physical
+encoding (18 variants, two executions each) for the current-end callers:
+typed results and metadata, partition rollover, peer collation, shared filtered
+aggregates, empty input, and overflow with sticky error/reset/rebind.
 These companions add no upstream matrix credit.
 
 ### Special built-in window executable contract ([[card:card-o-d-a]], 2026-09-19)

@@ -40,16 +40,21 @@ for(const exclusion of ['', ' EXCLUDE NO OTHERS'])test(`prefix ROWS application:
  assert.ok(!ops.some(op=>op.code==='AggValue'||op.code==='EphemeralDelete'));
 });
 
-for(const [label,frame,results,rowids,nexts,lastResult] of [
+for(const [label,frame,results,rowids,nexts,lastResult,key='i',deletesExpected,partition=''] of [
  ['prefix','ROWS UNBOUNDED PRECEDING EXCLUDE NO OTHERS',[1n,3n,6n],[1n,1n,1n],6,3n],
  ['bounded','ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING EXCLUDE CURRENT ROW',[2n,4n,2n],[1n,1n,2n],7,null],
+ ['bounded current-end','ROWS BETWEEN 1 PRECEDING AND CURRENT ROW EXCLUDE NO OTHERS',[1n,3n,5n],[1n,1n,2n],5,3n,'i',1],
+ ['bounded following-end','ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING EXCLUDE NO OTHERS',[3n,6n,5n],[1n,1n,2n],7,3n,'i',1],
+ ['partitioned following-end','ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING EXCLUDE NO OTHERS',[3n,3n,3n],[1n,1n,1n],5,3n,'i',0,'PARTITION BY i>2 '],
+ ['current peer','GROUPS BETWEEN CURRENT ROW AND CURRENT ROW EXCLUDE NO OTHERS',[3n,3n,3n],[1n,1n,3n],5,3n,'i>2',2],
 ])test(`${label} retains its application position across a host task and releases on interruption`,async()=>{
  const bytes=fs.readFileSync(new URL('../fixtures/aggregate-window/typed.db',import.meta.url));
  const server=http.createServer((req,res)=>{res.writeHead(200,{'Content-Length':bytes.length});res.end(bytes);});
  await new Promise(r=>server.listen(0,'127.0.0.1',r));
- const seek=EphemeralIndexCursor.prototype.seekRowid,next=EphemeralIndexCursor.prototype.next;
+ const seek=EphemeralIndexCursor.prototype.seekRowid,next=EphemeralIndexCursor.prototype.next,del=EphemeralIndexCursor.prototype.deleteCurrent;
  const host=VdbeHostAdmission.prototype.checkpoint;
- let db,stmt,application,seeks=[],advances=0,inside=false,gate;
+ let db,stmt,application,seeks=[],advances=0,deletes=0,inside=false,gate;
+ EphemeralIndexCursor.prototype.deleteCurrent=async function(...args){await del.apply(this,args);deletes++;};
  VdbeHostAdmission.prototype.checkpoint=function(){
   if(inside&&gate){const {entered,pending}=gate;gate=undefined;entered();return pending;}
   return host.call(this);
@@ -74,7 +79,7 @@ for(const [label,frame,results,rowids,nexts,lastResult] of [
  const released=()=>{const a=privateAccounting(stmt);assert.equal(a.ownedBytes,0);assert.equal(a.openCursors,0);assert.equal(a.chargedBytes,a.refundedBytes);};
  try{
   db=await open(new Request(`http://127.0.0.1:${server.address().port}/fixture`));
-  stmt=db.prepare(`SELECT i,sum(i) OVER (ORDER BY i ${frame}) FROM t WHERE i>?1 ORDER BY i`).statement;
+  stmt=db.prepare(`SELECT i,sum(i) OVER (${partition}ORDER BY ${key} ${frame}) FROM t WHERE i>?1 ORDER BY ${key}`).statement;
   stmt.bind(1,0n);
   const first=arm(), step=stmt.step();
   try{
@@ -84,6 +89,7 @@ for(const [label,frame,results,rowids,nexts,lastResult] of [
   assert.equal(await step,'row');assert.equal(stmt.column(1),results[0]);
   for(const expected of results.slice(1)){assert.equal(await stmt.step(),'row');assert.equal(stmt.column(1),expected);}
   assert.deepEqual([seeks,advances],[rowids,nexts]);
+  if(deletesExpected!==undefined)assert.equal(deletes,deletesExpected);
   assert.equal(await stmt.step(),'done');released();
   stmt.reset();stmt.bind(1,1n);application=undefined;seeks=[];advances=0;
   const controller=new AbortController(), interrupted=arm();
@@ -99,7 +105,7 @@ for(const [label,frame,results,rowids,nexts,lastResult] of [
   stmt.bind(1,2n);assert.equal(await stmt.step(),'row');assert.equal(stmt.column(1),lastResult);
   stmt.finalize();released();stmt=undefined;
  }finally{
-  VdbeHostAdmission.prototype.checkpoint=host;EphemeralIndexCursor.prototype.seekRowid=seek;EphemeralIndexCursor.prototype.next=next;
+  VdbeHostAdmission.prototype.checkpoint=host;EphemeralIndexCursor.prototype.seekRowid=seek;EphemeralIndexCursor.prototype.next=next;EphemeralIndexCursor.prototype.deleteCurrent=del;
   try{stmt?.finalize();}finally{db?.closeDeferred();await new Promise(r=>server.close(r));}
  }
 });

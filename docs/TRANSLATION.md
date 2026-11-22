@@ -770,6 +770,17 @@ compares rowids before reading payload, skips the current identity, and
 Finalizes even an empty application before publishing. This bounds the
 application cache, not the preceding sorter or all explicit EXCLUDE paths.
 
+Explicit `NO OTHERS` bounded ROWS through current row (and the represented
+preceding-to-following sibling) uses the same bounded return
+without the identity filter. The caller waits for initial positioning and the
+end offset, flushes the pending tail at partition change or EOF as applicable,
+and retires spent starts after handoff. Ordered `GROUPS CURRENT ROW` through
+`CURRENT ROW` closes a peer group on lookahead or EOF; its contiguous rowid
+interval is derived from the group count. Each output seeks and finalizes
+independently, even for equal peers. The normal caller retires the completed
+start group after its last output. Neither path substitutes the implicit
+incremental/peer-shared AggValue result for the explicit application.
+
 Packed KeyInfo selects the private BLOBKEY arena, not all legacy cursors.
 MakeRecord owns its serialized snapshot and conditionally reserves conversion
 scratch before mutation; no-conversion values incur no conversion allowance.

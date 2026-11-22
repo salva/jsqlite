@@ -294,7 +294,10 @@ explicit cumulative ROWS prefix similarly scans the retained inclusive prefix,
 not the future rows or a reusable aggregate snapshot. The represented
 unpartitioned bounded ROWS `EXCLUDE CURRENT ROW` path uses following-offset
 lookahead in its application cache, retires rows once no later frame can use
-them, and still may require the preceding input sort.
+them, and still may require the preceding input sort. Explicit `NO OTHERS`
+for represented bounded ROWS also applies its frame per output; ordered
+current-to-current GROUPS applies it independently for each peer output.
+Equal peers do not share an explicit aggregate snapshot.
 `maxResultBytes` bounds one TEXT/BLOB result connection-wide
 and cannot be relaxed per operation; output-growing functions preflight bounds
 where possible and verify encoded output. Exceeding it is `kind: "limit"` with

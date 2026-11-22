@@ -1,6 +1,7 @@
 """Development-only packed extrema oracle; no product code imports.
 Run: python3 tools/oracle/capture-window-extrema.py /path/to/pinned/libsqlite3.so
-Optional --late-drains, --whole-exclude, --prefix-exclude or --bounded-exclude selects focused frame-owner witnesses.
+Optional selectors --late-drains, --whole-exclude, --prefix-exclude,
+--bounded-exclude and --current-no-others capture focused frame-owner witnesses.
 """
 import ctypes as C, hashlib, json, pathlib, struct, sys
 root=pathlib.Path(__file__).resolve().parents[2]
@@ -26,11 +27,12 @@ for fn in ['min','max']:
 # Finite shared-label observer witnesses: ordinary sliding/following and the
 # explicit fullscan owner that must not be overwritten by the sliding drain.
 if len(sys.argv)>2:
- assert len(sys.argv)==3 and sys.argv[2] in ('--late-drains','--whole-exclude','--prefix-exclude','--bounded-exclude')
+ assert len(sys.argv)==3 and sys.argv[2] in ('--late-drains','--whole-exclude','--prefix-exclude','--bounded-exclude','--current-no-others')
 prefix=len(sys.argv)>2 and sys.argv[2]=='--prefix-exclude'
 whole=len(sys.argv)>2 and sys.argv[2]=='--whole-exclude'
 bounded=len(sys.argv)>2 and sys.argv[2]=='--bounded-exclude'
-if whole or prefix or bounded:
+current=len(sys.argv)>2 and sys.argv[2]=='--current-no-others'
+if whole or prefix or bounded or current:
  L.sqlite3_bind_int64.argtypes=[P,C.c_int,C.c_int64];L.sqlite3_bind_int64.restype=C.c_int
  L.sqlite3_errmsg.argtypes=[P];L.sqlite3_errmsg.restype=C.c_char_p
 if prefix:
@@ -42,6 +44,16 @@ if prefix:
   f'SELECT i,sum(i) OVER (ORDER BY i {frame}) AS s,count(i) OVER ({frame}) AS c FROM t ORDER BY i',
   f'SELECT i,sum(CASE WHEN ?1 AND i>1 THEN 9223372036854775807 ELSE i END) OVER (ORDER BY i {frame}) AS s FROM t ORDER BY i'
  ]
+elif current:
+ rows='ROWS BETWEEN 1 PRECEDING AND CURRENT ROW EXCLUDE NO OTHERS'
+ groups='GROUPS BETWEEN CURRENT ROW AND CURRENT ROW EXCLUDE NO OTHERS'
+ queries=[
+  f'SELECT i,r,t,b,n,sum(i) OVER w AS s,count(i) FILTER (WHERE i>?1) OVER w AS c FROM t WINDOW w AS (PARTITION BY i%2 ORDER BY i DESC {rows}) ORDER BY i',
+  f'SELECT i,r,t,b,n,sum(i) OVER w AS s,min(t COLLATE NOCASE) FILTER (WHERE i>?1) OVER w AS m FROM t WINDOW w AS (ORDER BY i%2 {groups}) ORDER BY i',
+ ]
+ for frame,key in [(rows,'i'),(groups,'i%2')]:
+  queries += [f'SELECT i,sum(CASE WHEN ?1 THEN 9223372036854775807 ELSE i END) OVER (ORDER BY {key} {frame}) AS s FROM t ORDER BY i',
+              f'SELECT i,sum(i) OVER (ORDER BY {key} {frame}) AS s FROM t WHERE i<0 ORDER BY i']
 elif bounded:
  frame='ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING EXCLUDE CURRENT ROW'
  queries=[
@@ -72,7 +84,7 @@ for fixture in ['typed','typed-utf-16le','typed-utf-16be']:
    try:
     columns=[dict(zip(['name','declaredType','database','table','origin'],[string(getattr(L,'sqlite3_column_'+f)(st,i)) for f in ['name','decltype','database_name','table_name','origin_name']])) for i in range(L.sqlite3_column_count(st))]
     runs=[]; binds=None; errors=[]
-    if (whole or prefix or bounded) and '?1' in sql: binds=[1,0] if 'CASE WHEN' in sql else [0,2]
+    if (whole or prefix or bounded or current) and '?1' in sql: binds=[1,0] if 'CASE WHEN' in sql else [0,2]
     for run in range(2):
      if binds is not None: assert L.sqlite3_bind_int64(st,1,binds[run])==0
      rows=[]
@@ -80,8 +92,8 @@ for fixture in ['typed','typed-utf-16le','typed-utf-16be']:
       rc=L.sqlite3_step(st)
       if rc!=100:break
       rows.append([cell(st,i) for i in range(len(columns))])
-     if (whole or prefix or bounded) and 'CASE WHEN' in sql and run==0:
-      assert rc==1 and (len(rows)==1 if prefix else not rows)
+     if (whole or prefix or bounded or current) and 'CASE WHEN' in sql and run==0:
+      assert rc==1 and (len(rows)==1 if prefix or (current and '1 PRECEDING' in sql) else not rows)
       errors.append(L.sqlite3_errmsg(db).decode());assert L.sqlite3_reset(st)==rc
      else:
       assert rc==101;assert L.sqlite3_reset(st)==0;errors.append(None)
