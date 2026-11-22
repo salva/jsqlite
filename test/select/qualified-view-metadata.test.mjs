@@ -7,17 +7,17 @@ import {open} from '../../src/index.ts';
 // Captured against manifest SQLite 3.53.4 with SQLITE_ENABLE_COLUMN_METADATA.
 // The identical DB bytes are used for native and public Fetch comparison.
 const cases = [
-  ['SELECT ordinary.exposed FROM ordinary', 'exposed', [19n, 7n]],
-  ['SELECT O."ExPoSeD" FROM ordinary o', 'exposed', [19n, 7n]],
-  ['SELECT (o.exposed) FROM ordinary o', 'exposed', [19n, 7n]],
-  ['SELECT o.exposed AS label FROM ordinary AS o ORDER BY label ASC', 'label', [7n, 19n]],
-  ['SELECT o.exposed AS label FROM ordinary o WHERE label < 10', 'label', [7n]],
-  ['SELECT exposed FROM ordinary', 'exposed', [19n, 7n]],
-  ['SELECT * FROM ordinary', 'exposed', [19n, 7n]],
-  ['SELECT ordinary.exposed FROM ordinary ORDER BY ordinary.exposed ASC', 'exposed', [7n, 19n]],
-  ['SELECT ordinary.exposed FROM ordinary ORDER BY exposed ASC', 'exposed', [7n, 19n]],
-  ['SELECT o.exposed FROM ordinary o ORDER BY 1', 'exposed', [7n, 19n]],
-  ['SELECT o.exposed FROM ordinary o GROUP BY o.exposed ORDER BY 1', 'exposed', [7n, 19n]],
+  ['SELECT ordinary.exposed FROM ordinary', 'exposed', 'unordered', [19n, 7n]],
+  ['SELECT O."ExPoSeD" FROM ordinary o', 'exposed', 'unordered', [19n, 7n]],
+  ['SELECT (o.exposed) FROM ordinary o', 'exposed', 'unordered', [19n, 7n]],
+  ['SELECT o.exposed AS label FROM ordinary AS o ORDER BY label ASC', 'label', 'ordered', [7n, 19n]],
+  ['SELECT o.exposed AS label FROM ordinary o WHERE label < 10', 'label', 'unordered', [7n]],
+  ['SELECT exposed FROM ordinary', 'exposed', 'unordered', [19n, 7n]],
+  ['SELECT * FROM ordinary', 'exposed', 'unordered', [19n, 7n]],
+  ['SELECT ordinary.exposed FROM ordinary ORDER BY ordinary.exposed ASC', 'exposed', 'ordered', [7n, 19n]],
+  ['SELECT ordinary.exposed FROM ordinary ORDER BY exposed ASC', 'exposed', 'ordered', [7n, 19n]],
+  ['SELECT o.exposed FROM ordinary o ORDER BY 1', 'exposed', 'ordered', [7n, 19n]],
+  ['SELECT o.exposed FROM ordinary o GROUP BY o.exposed ORDER BY 1', 'exposed', 'ordered', [7n, 19n]],
 ];
 const rejected = [
   ['SELECT ordinary.missing FROM ordinary', 'no such column: ordinary.missing'],
@@ -25,14 +25,55 @@ const rejected = [
   ['SELECT o.x FROM ordinary o', 'no such column: o.x'],
 ];
 
-async function checkRows(stmt, values, sql) {
-  for (const value of values) {
+async function checkRows(stmt, values, order, sql) {
+  const actual = [];
+  for (let i = 0; i < values.length; i++) {
     assert.equal(await stmt.step(), 'row', sql);
     assert.equal(stmt.columnType(0), 'integer', sql);
-    assert.equal(stmt.column(0), value, sql);
+    const value = stmt.column(0);
+    assert.equal(typeof value, 'bigint', sql);
+    actual.push(value);
   }
   assert.equal(await stmt.step(), 'done', sql);
+
+  // Sorting copies preserves each occurrence without asserting scan order.
+  if (order === 'unordered') {
+    const byInteger = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+    assert.deepEqual(actual.toSorted(byInteger), values.toSorted(byInteger), sql);
+  } else {
+    assert.equal(order, 'ordered', sql);
+    assert.deepEqual(actual, values, sql);
+  }
 }
+
+test('row checker distinguishes typed bags from ordered sequences', async () => {
+  const values = [7n, 19n, 19n];
+  function check(rows, order, label, type = 'integer') {
+    let i = -1;
+    const stmt = {
+      step: async () => ++i < rows.length ? 'row' : 'done',
+      columnType: () => type,
+      column: () => rows[i],
+    };
+    return checkRows(stmt, values, order, label);
+  }
+  for (const order of ['unordered', 'ordered']) {
+    await check(values, order, `${order}: exact`);
+    for (const [label, rows, type] of [
+      ['missing row', [7n, 19n]],
+      ['extra row', [7n, 19n, 19n, 19n]],
+      ['duplicate substitution', [7n, 7n, 19n]],
+      ['wrong SQLite type', values, 'real'],
+      ['wrong JS type', [7, 19n, 19n]],
+    ]) {
+      await assert.rejects(check(rows, order, label, type), {code: 'ERR_ASSERTION'}, `${order}: ${label}`);
+    }
+  }
+  const permuted = [19n, 7n, 19n];
+  await check(permuted, 'unordered', 'unordered permutation');
+  await assert.rejects(check(permuted, 'ordered', 'ordered permutation'),
+    {code: 'ERR_ASSERTION'});
+});
 
 for (const [encoding, header] of [['UTF-8', 1], ['UTF-16le', 2], ['UTF-16be', 3]]) {
   test(`flattened qualified view projection metadata (${encoding})`, async () => {
@@ -43,30 +84,30 @@ for (const [encoding, header] of [['UTF-8', 1], ['UTF-16le', 2], ['UTF-16be', 3]
     try {
       const db = await open(new Request(`http://127.0.0.1:${server.address().port}/db`));
       try {
-        for (const [sql, name, values] of cases) {
+        for (const [sql, name, order, values] of cases) {
           const stmt = db.prepare(sql).statement;
           try {
             assert.equal(stmt.columnCount, 1, sql);
             const metadata = {name, declaredType: 'INTEGER', database: 'main', table: 'a', origin: 'x'};
             assert.deepEqual(stmt.columnMetadata(0), metadata, sql);
-            await checkRows(stmt, values, sql);
+            await checkRows(stmt, values, order, sql);
             stmt.reset();
             assert.throws(() => stmt.column(0));
             assert.deepEqual(stmt.columnMetadata(0), metadata, sql);
-            await checkRows(stmt, values, sql);
+            await checkRows(stmt, values, order, sql);
             // Also reset while positioned, not only after DONE.
             stmt.reset();
             assert.equal(await stmt.step(), 'row', sql);
             stmt.reset();
             assert.throws(() => stmt.column(0));
-            await checkRows(stmt, values, sql);
+            await checkRows(stmt, values, order, sql);
           } finally { stmt.finalize(); }
         }
         for (const [sql, message] of rejected) {
           assert.throws(() => db.prepare(sql), {kind: 'sqlite', code: 1, message}, sql);
         }
         const recovery = db.prepare('SELECT 1').statement;
-        try { await checkRows(recovery, [1n], 'recovery'); } finally { recovery.finalize(); }
+        try { await checkRows(recovery, [1n], 'unordered', 'recovery'); } finally { recovery.finalize(); }
       } finally { db.close(); }
     } finally { await new Promise(resolve => server.close(resolve)); }
   });
