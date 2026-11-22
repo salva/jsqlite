@@ -573,6 +573,14 @@ followed by rebind on the same statement. Replay uses the metadata and typed-cel
 checks in `window-extrema-native.test.mjs`. These checks do not extend the
 aggregate or special-built-in matrix denominators.
 
+`window-prefix-exclude-owner.test.mjs` checks the explicit cumulative ROWS
+prefix's inclusive bound and Final-before-ready in both normal and EOF code,
+with an implicit Step/Value/Delete control. A forced host checkpoint inside
+application seek checks resume without re-entry and sticky cancellation with
+full refund. `window-prefix-exclude-native.json` adds five companion queries
+per encoding (15 variants, two executions each), including mixed layers,
+partition rollover, filtering, empty input and overflow followed by rebind.
+
 ### Special built-in window executable contract ([[card:card-o-d-a]], 2026-09-19)
 
 `test/conformance/cases/stage3-special-window.spec.json` allocates 43 cases before

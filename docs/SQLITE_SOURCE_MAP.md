@@ -554,7 +554,13 @@ cursor branch of `windowFullScan` in `src/internal/vdbe.ts`. Retention lasts
 through the ready-row handoff, including the final output; a separate cursor
 scans the inclusive partition extent before each destructive finalization.
 `window-whole-exclude-owner.test.mjs` observes the loop and resume edges;
-`window-extrema-native.test.mjs` compares typed result delivery.
+`window-extrema-native.test.mjs` compares typed result delivery. For explicit
+cumulative ROWS, `windowCodeOp` end movement and `windowReturnOneRow` normal/EOF
+calls map to `explicitRowsPrefixLayer` and the bounded `windowFullScan` call:
+seek the retained start, compare the current application rowid to the inclusive
+output rowid before reading payload, then Final before ready/Yield.
+`window-prefix-exclude-owner.test.mjs` distinguishes this from implicit
+Step/Value/Delete.
 
 `vdbe.c` OP_MakeRecord affinity-before-size → `Mem.recordConversionBytes` and
 MakeRecord scratch admission before mutation/encoding. Packed KeyInfo selects

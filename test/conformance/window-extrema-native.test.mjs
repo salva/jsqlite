@@ -8,7 +8,8 @@ import {privateAccounting} from './public-api-adapter.mjs';
 const oracleSets=[
  ['packed extrema',JSON.parse(fs.readFileSync('test/conformance/cases/window-extrema-native.json')),60],
  ['late sliding/following/EXCLUDE drains',JSON.parse(fs.readFileSync('test/conformance/cases/window-late-drains-native.json')),3],
- ['whole-frame EXCLUDE drains',JSON.parse(fs.readFileSync('test/conformance/cases/window-whole-exclude-native.json')),9]
+ ['whole-frame EXCLUDE drains',JSON.parse(fs.readFileSync('test/conformance/cases/window-whole-exclude-native.json')),9],
+ ['prefix EXCLUDE drains',JSON.parse(fs.readFileSync('test/conformance/cases/window-prefix-exclude-native.json')),5]
 ];
 function cell(stmt,i){
  const type=stmt.columnType(i),value=stmt.column(i);

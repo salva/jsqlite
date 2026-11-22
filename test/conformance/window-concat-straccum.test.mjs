@@ -4,7 +4,7 @@ import {VdbeStatement,DEFAULT_PRIVATE_STATE_LIMITS} from '../../src/internal/vdb
 
 test('func.c concat inverse tracks next separator and resets empty StrAccum',async()=>{
  const ops=[],expected=[];
- const put=(text,sep,inverse=false)=>{ops.push({code:'String',p1:text,p2:1},{code:'String',p1:sep,p2:2},{code:inverse?'AggInverse':'AggStep',name:'group_concat',args:[1,2],p2:3,collation:'binary',windowInverse:true});};
+ const put=(text,sep,inverse=false)=>{ops.push({code:'String8',p1:new TextEncoder().encode(text),p2:1},{code:'String8',p1:new TextEncoder().encode(sep),p2:2},{code:inverse?'AggInverse':'AggStep',name:'group_concat',args:[1,2],p2:3,collation:'binary',windowInverse:true});};
  const value=text=>{ops.push({code:'AggValue',name:'group_concat',p1:3,p2:4},{code:'ResultRow',p1:4,p2:1});expected.push(text)};
  put('é',':');put('β','--');put('z','/');value('é--β/z');
  put('é',':',true);value('β/z');put('β','--',true);value('z');

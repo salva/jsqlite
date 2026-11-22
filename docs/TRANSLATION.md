@@ -748,6 +748,15 @@ finish the old cache before inserting the pending input. The common destination
 still applies OFFSET/projection and sorter-owned counts. The owner and native
 checks are listed in [conformance](CONFORMANCE.md#whole-partition-exclude-owner).
 
+For the explicit cumulative ROWS prefix (unbounded preceding through current
+row), the same application phase seeks rowid 1 and stops before stepping a
+rowid greater than the pending output row's inclusive bound. The cache has no
+prefix deletions, so exact seek to 1 in the browser's insertion-order cache is
+equivalent to native SeekGE at that bound; it is not a general SeekGE substitute.
+Sort lookahead can already be in the cache. Normal, partition-change and EOF
+returns finalize before exposing the row, using separate application payload
+registers. Implicit prefixes retain their sliding snapshot schedule.
+
 Packed KeyInfo selects the private BLOBKEY arena, not all legacy cursors.
 MakeRecord owns its serialized snapshot and conditionally reserves conversion
 scratch before mutation; no-conversion values incur no conversion allowance.

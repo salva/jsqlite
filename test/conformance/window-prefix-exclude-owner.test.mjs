@@ -1,0 +1,103 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {parseSql} from '../../src/internal/parse.ts';
+import {expandAndResolveSelect} from '../../src/internal/resolve.ts';
+import {compileWindowSelectLowering} from '../../src/internal/vdbe.ts';
+import {open} from '../../src/index.ts';
+import {EphemeralIndexCursor} from '../../src/internal/private-state.ts';
+import {VdbeHostAdmission} from '../../src/internal/vdbe-host-admission.ts';
+import {privateAccounting} from './public-api-adapter.mjs';
+import http from 'node:http';
+import fs from 'node:fs';
+
+const table={kind:'table',name:'t',tableName:'t',rootPage:2,sql:'',columns:[{name:'i',declaredType:'INTEGER',affinity:'integer',collation:null}],indexes:[],withoutRowid:false,primaryKey:[],storageKey:[],nRowLogEst:200};
+const schema={tables:new Map([['t',table]])};
+for(const exclusion of ['', ' EXCLUDE NO OTHERS'])test(`prefix ROWS application: ${exclusion||'implicit'}`,()=>{
+ const sql=`SELECT i,sum(i) OVER (ORDER BY i ROWS UNBOUNDED PRECEDING${exclusion}) FROM t ORDER BY i`;
+ const {program:{ops}}=compileWindowSelectLowering(expandAndResolveSelect(parseSql(sql).statement,schema),'utf-8',{encoding:'utf-8'});
+ if(!exclusion){
+  assert.ok(ops.some(op=>op.code==='AggValue'&&op.name==='sum'));
+  assert.ok(ops.some(op=>op.code==='EphemeralDelete'));
+  return;
+ }
+ const application=ops.filter(op=>op.code==='OpenDup').at(-1).p1;
+ const seeks=ops.flatMap((op,pc)=>op.code==='EphemeralSeekRowid'&&op.p1===application?[pc]:[]);
+ assert.equal(seeks.length,2,'normal and EOF sites both apply the inclusive prefix');
+ for(const seek of seeks){
+  const rowid=ops[seek+1],end=ops[seek+2],final=ops[ops[seek].jump];
+  assert.equal(rowid.code,'EphemeralRowid');assert.equal(rowid.p1,application);
+  assert.equal(end.code,'IfRegisterGt');assert.equal(end.left,rowid.p2);
+  assert.equal(end.jump,ops[seek].jump,'beyond end and empty seek converge on finalization');
+  assert.ok(ops.slice(0,seek).some(op=>op.code==='EphemeralRowid'&&op.p1!==application&&op.p2===end.right));
+  const step=ops.slice(seek+3,end.jump).find(op=>op.code==='AggStep');
+  assert.equal(final.code,'AggFinal');assert.equal(final.p1,step.p2);
+  assert.deepEqual(ops[end.jump-1],{code:'EphemeralNext',p1:application,p2:seek+1});
+  assert.equal(ops[end.jump+1].code,'Copy');
+  assert.equal(ops[end.jump+1].p1,final.p1);
+  const ready=ops.findIndex((op,pc)=>pc>end.jump+1&&op.code==='Yield');
+  assert.equal(ops[ready-1].code,'Integer');assert.equal(ops[ready-1].p1,1n);
+ }
+ assert.ok(!ops.some(op=>op.code==='AggValue'||op.code==='EphemeralDelete'));
+});
+
+test('prefix retains its application position across a host task and releases on interruption',async()=>{
+ const bytes=fs.readFileSync(new URL('../fixtures/aggregate-window/typed.db',import.meta.url));
+ const server=http.createServer((req,res)=>{res.writeHead(200,{'Content-Length':bytes.length});res.end(bytes);});
+ await new Promise(r=>server.listen(0,'127.0.0.1',r));
+ const seek=EphemeralIndexCursor.prototype.seekRowid,next=EphemeralIndexCursor.prototype.next;
+ const host=VdbeHostAdmission.prototype.checkpoint;
+ let db,stmt,application,seeks=0,advances=0,inside=false,gate;
+ VdbeHostAdmission.prototype.checkpoint=function(){
+  if(inside&&gate){const {entered,pending}=gate;gate=undefined;entered();return pending;}
+  return host.call(this);
+ };
+ EphemeralIndexCursor.prototype.seekRowid=async function(rowid,control){
+  application??=this;
+  if(this!==application)return seek.call(this,rowid,control);
+  assert.equal(rowid,1n);seeks++;
+  inside=true;
+  try{
+   // Force an admission boundary within the real, interruptible cursor seek.
+   return await seek.call(this,rowid,{...control,checkpoint:units=>control.checkpoint(gate?256:units)});
+  }finally{inside=false;}
+ };
+ EphemeralIndexCursor.prototype.next=function(){if(this===application)advances++;return next.call(this);};
+ const arm=()=>{
+  let entered,release;
+  const reached=new Promise(r=>{entered=r;});
+  const pending=new Promise(r=>{release=r;});
+  gate={entered,pending};return {reached,release};
+ };
+ const released=()=>{const a=privateAccounting(stmt);assert.equal(a.ownedBytes,0);assert.equal(a.openCursors,0);assert.equal(a.chargedBytes,a.refundedBytes);};
+ try{
+  db=await open(new Request(`http://127.0.0.1:${server.address().port}/fixture`));
+  stmt=db.prepare('SELECT i,sum(i) OVER (ORDER BY i ROWS UNBOUNDED PRECEDING EXCLUDE NO OTHERS) FROM t WHERE i>?1 ORDER BY i').statement;
+  stmt.bind(1,0n);
+  const first=arm(), step=stmt.step();
+  try{
+   await Promise.race([first.reached,step.then(()=>assert.fail('row preceded application suspension'))]);
+   assert.equal(seeks,1);assert.equal(advances,0);assert.ok(privateAccounting(stmt).ownedBytes>0);
+  }finally{first.release();}
+  assert.equal(await step,'row');assert.equal(stmt.column(1),1n);
+  assert.equal(await stmt.step(),'row');assert.equal(stmt.column(1),3n);
+  assert.equal(await stmt.step(),'row');assert.equal(stmt.column(1),6n);
+  assert.deepEqual([seeks,advances],[3,6]);
+  assert.equal(await stmt.step(),'done');released();
+  stmt.reset();stmt.bind(1,1n);application=undefined;seeks=advances=0;
+  const controller=new AbortController(), interrupted=arm();
+  const pending=stmt.step({signal:controller.signal});
+  let saved;
+  const rejected=assert.rejects(pending,e=>{saved=e;return e.kind==='cancelled';});
+  try{
+   await Promise.race([interrupted.reached,rejected.then(()=>assert.fail('cancel preceded application suspension'))]);
+   controller.abort();
+  }finally{interrupted.release();}
+  await rejected;await assert.rejects(stmt.step(),e=>e===saved);
+  assert.deepEqual([seeks,advances],[1,0]);released();assert.throws(()=>stmt.reset(),e=>e===saved);
+  stmt.bind(1,2n);assert.equal(await stmt.step(),'row');assert.equal(stmt.column(1),3n);
+  stmt.finalize();released();stmt=undefined;
+ }finally{
+  VdbeHostAdmission.prototype.checkpoint=host;EphemeralIndexCursor.prototype.seekRowid=seek;EphemeralIndexCursor.prototype.next=next;
+  try{stmt?.finalize();}finally{db?.closeDeferred();await new Promise(r=>server.close(r));}
+ }
+});
