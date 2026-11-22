@@ -547,7 +547,14 @@ independent current/start/end positions; EOF precedes inverse and deletion
 precedes Next. RANGE comparison retains typed Mem int64/overflow, PRECEDING
 precompare and BIGNULL-before-DESC. Cached frame/EXCLUDE scheduling remains
 bounded, not native allocation/work parity; see the [guide](TRANSLATION.md#windows-and-private-storage)
-and archived Window revision evidence.
+and archived Window revision evidence. For the represented whole-partition
+EXCLUDE drain, `window.c:1416,1840–1910,1920–1988,2029–2046` maps to
+`wholePartitionExclusion`, `emitWholePartitionExcludedDrain` and the application
+cursor branch of `windowFullScan` in `src/internal/vdbe.ts`. Retention lasts
+through the ready-row handoff, including the final output; a separate cursor
+scans the inclusive partition extent before each destructive finalization.
+`window-whole-exclude-owner.test.mjs` observes the loop and resume edges;
+`window-extrema-native.test.mjs` compares typed result delivery.
 
 `vdbe.c` OP_MakeRecord affinity-before-size → `Mem.recordConversionBytes` and
 MakeRecord scratch admission before mutation/encoding. Packed KeyInfo selects

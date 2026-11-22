@@ -736,6 +736,18 @@ cache-required value/EXCLUDE routes remain retained; these are logical accountin
 evidence, not universal native minima.
 [Caller-policy and accounting correction](research/card-s-i/window-owner-correction.md).
 
+For represented whole-partition frames, explicit EXCLUDE NO OTHERS is a
+per-output application-cursor scan, not the implicit frame's one reusable
+AggValue snapshot. `window.c:windowReturnOneRow` selects `windowFullScan` even
+for `TK_NO`; only peer filtering is absent. The browser VM uses Rewind/Next
+instead of a rowid range seek here because the insertion-order ephemeral cache
+contains exactly the current partition and both bounds include it all. The
+application and output aliases share storage but not position. Finalize into
+scratch and copy the results before yielding a ready row; on partition change
+finish the old cache before inserting the pending input. The common destination
+still applies OFFSET/projection and sorter-owned counts. The owner and native
+checks are listed in [conformance](CONFORMANCE.md#whole-partition-exclude-owner).
+
 Packed KeyInfo selects the private BLOBKEY arena, not all legacy cursors.
 MakeRecord owns its serialized snapshot and conditionally reserves conversion
 scratch before mutation; no-conversion values incur no conversion allowance.

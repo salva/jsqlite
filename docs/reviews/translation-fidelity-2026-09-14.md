@@ -103,6 +103,11 @@ original applicability; none is a fresh execution.
   [historical carrier companion](../research/merge-provenance/window-carrier-work-note.md)
   records the earlier submitted carrier, not replacement current policy.
 
+- The [whole-partition EXCLUDE comparison](../TRANSLATION.md#windows-and-private-storage)
+  separates explicit `TK_NO` application scans from implicit snapshot drains.
+  The bytecode and typed native controls cover this schedule and its partition
+  boundary/EOF callers, not other frame families, surviving-group materialization,
+  or independent compatibility acceptance.
 - The [A11 G91 follow-up](../research/window-owner-reconciliation.md#a11-follow-up-on-g91)
   distinguishes passing original public witnesses from divergent emitted key
   values and prefix flags. Independent c60 also found wrong row order when a

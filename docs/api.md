@@ -287,7 +287,10 @@ unit counter intended as a safety bound, not elapsed time or a compatibility/per
 promise. The VM, input decoding, scalar traversal/result copying, private comparisons and
 controlled endpoint lookups charge deterministic bounded work at their owning
 checkpoints. Detailed unit inventories are implementation evidence, not native
-performance parity. `maxResultBytes` bounds one TEXT/BLOB result connection-wide
+performance parity. A cached whole-partition frame with explicit `EXCLUDE NO
+OTHERS` may rescan the retained partition before each row handoff; neither
+`LIMIT` nor `OFFSET` guarantees that preceding frame work is skipped.
+`maxResultBytes` bounds one TEXT/BLOB result connection-wide
 and cannot be relaxed per operation; output-growing functions preflight bounds
 where possible and verify encoded output. Exceeding it is `kind: "limit"` with
 message `string or blob too big`. Overflow reconstruction yields per page;

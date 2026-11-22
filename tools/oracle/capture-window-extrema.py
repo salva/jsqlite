@@ -1,6 +1,6 @@
 """Development-only packed extrema oracle; no product code imports.
 Run: python3 tools/oracle/capture-window-extrema.py /path/to/pinned/libsqlite3.so
-Optional --late-drains captures the finite sliding/following/EXCLUDE witnesses.
+Optional --late-drains or --whole-exclude selects focused frame-owner witnesses.
 """
 import ctypes as C, hashlib, json, pathlib, struct, sys
 root=pathlib.Path(__file__).resolve().parents[2]
@@ -26,7 +26,17 @@ for fn in ['min','max']:
 # Finite shared-label observer witnesses: ordinary sliding/following and the
 # explicit fullscan owner that must not be overwritten by the sliding drain.
 if len(sys.argv)>2:
- assert sys.argv[2]=='--late-drains'
+ assert len(sys.argv)==3 and sys.argv[2] in ('--late-drains','--whole-exclude')
+whole=len(sys.argv)>2 and sys.argv[2]=='--whole-exclude'
+if whole:
+ L.sqlite3_bind_int64.argtypes=[P,C.c_int,C.c_int64];L.sqlite3_bind_int64.restype=C.c_int
+ L.sqlite3_errmsg.argtypes=[P];L.sqlite3_errmsg.restype=C.c_char_p
+ complete='ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING'
+ queries=[f'SELECT i,r,t,b,n,sum(i) OVER (ORDER BY i {complete}{suffix}) AS s FROM t ORDER BY i LIMIT 2 OFFSET 1' for suffix in ['', ' EXCLUDE NO OTHERS',' EXCLUDE GROUP']]
+ queries += [f'SELECT i,r,t,b,n,sum(i) FILTER (WHERE i>?1) OVER w AS s,count(i) OVER w AS c FROM t WINDOW w AS (PARTITION BY i%2 ORDER BY i DESC {complete}{suffix}) ORDER BY i DESC LIMIT 3 OFFSET 1' for suffix in [' EXCLUDE NO OTHERS',' EXCLUDE GROUP']]
+ queries += [f'SELECT i,count(i) OVER (PARTITION BY i%2 {frame} EXCLUDE NO OTHERS) AS c FROM t ORDER BY i' for frame in ['RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW','GROUPS BETWEEN CURRENT ROW AND CURRENT ROW','GROUPS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING']]
+ queries += [f'SELECT i,sum(CASE WHEN ?1 THEN 9223372036854775807 ELSE i END) OVER (ORDER BY i {complete} EXCLUDE NO OTHERS) AS s FROM t ORDER BY i']
+elif len(sys.argv)>2:
  queries=[
   'SELECT i,r,t,b,n,sum(r) FILTER (WHERE i>1) OVER w AS s,count(i) OVER w AS c FROM t WINDOW w AS (ORDER BY i ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) ORDER BY i',
   'SELECT i,r,t,b,n,sum(r) FILTER (WHERE i>1) OVER w AS s,count(i) OVER w AS c FROM t WINDOW w AS (ORDER BY i ROWS BETWEEN CURRENT ROW AND 1 FOLLOWING) ORDER BY i',
@@ -41,15 +51,24 @@ for fixture in ['typed','typed-utf-16le','typed-utf-16be']:
    st=P();assert L.sqlite3_prepare_v2(db,sql.encode(),-1,C.byref(st),None)==0,sql
    try:
     columns=[dict(zip(['name','declaredType','database','table','origin'],[string(getattr(L,'sqlite3_column_'+f)(st,i)) for f in ['name','decltype','database_name','table_name','origin_name']])) for i in range(L.sqlite3_column_count(st))]
-    runs=[]
-    for _ in range(2):
+    runs=[]; binds=None; errors=[]
+    if whole and '?1' in sql: binds=[1,0] if 'CASE WHEN' in sql else [0,2]
+    for run in range(2):
+     if binds is not None: assert L.sqlite3_bind_int64(st,1,binds[run])==0
      rows=[]
      while True:
       rc=L.sqlite3_step(st)
       if rc!=100:break
       rows.append([cell(st,i) for i in range(len(columns))])
-     assert rc==101;assert L.sqlite3_reset(st)==0;runs.append(rows)
-    result['variants'].append({'fixture':fixture,'fixtureSha256':hashlib.sha256(path.read_bytes()).hexdigest(),'sql':sql,'columns':columns,'runs':runs})
+     if whole and 'CASE WHEN' in sql and run==0:
+      assert rc==1 and not rows
+      errors.append(L.sqlite3_errmsg(db).decode());assert L.sqlite3_reset(st)==rc
+     else:
+      assert rc==101;assert L.sqlite3_reset(st)==0;errors.append(None)
+     runs.append(rows)
+    variant={'fixture':fixture,'fixtureSha256':hashlib.sha256(path.read_bytes()).hexdigest(),'sql':sql,'columns':columns,'runs':runs}
+    if binds is not None: variant.update(binds=binds,errors=errors)
+    result['variants'].append(variant)
    finally:assert L.sqlite3_finalize(st)==0
  finally:assert L.sqlite3_close(db)==0
 print(json.dumps(result,indent=2))

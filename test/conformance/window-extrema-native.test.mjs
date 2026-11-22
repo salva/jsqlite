@@ -7,7 +7,8 @@ import {open} from '../../src/index.ts';
 import {privateAccounting} from './public-api-adapter.mjs';
 const oracleSets=[
  ['packed extrema',JSON.parse(fs.readFileSync('test/conformance/cases/window-extrema-native.json')),60],
- ['late sliding/following/EXCLUDE drains',JSON.parse(fs.readFileSync('test/conformance/cases/window-late-drains-native.json')),3]
+ ['late sliding/following/EXCLUDE drains',JSON.parse(fs.readFileSync('test/conformance/cases/window-late-drains-native.json')),3],
+ ['whole-frame EXCLUDE drains',JSON.parse(fs.readFileSync('test/conformance/cases/window-whole-exclude-native.json')),9]
 ];
 function cell(stmt,i){
  const type=stmt.columnType(i),value=stmt.column(i);
@@ -29,8 +30,20 @@ for(const [label,oracle,count] of oracleSets)for(const fixture of ['typed','type
    const stmt=db.prepare(c.sql).statement;
    try{
     assert.deepEqual(Array.from({length:stmt.columnCount},(_,i)=>stmt.columnMetadata(i)),c.columns,c.sql);
-    for(const expected of c.runs){const rows=[];while(await stmt.step()==='row')rows.push(Array.from({length:stmt.columnCount},(_,i)=>cell(stmt,i)));
-     assert.deepEqual(rows,expected,c.sql);assert.equal(privateAccounting(stmt).ownedBytes,0);stmt.reset();
+    for(const [run,expected] of c.runs.entries()){
+     if(c.binds)stmt.bind(1,BigInt(c.binds[run]));
+     const rows=[];
+     const drain=async()=>{while(await stmt.step()==='row')rows.push(Array.from({length:stmt.columnCount},(_,i)=>cell(stmt,i)))};
+     if(c.errors?.[run]){
+      let first;
+      await assert.rejects(drain,error=>{first=error;return error.code===1&&error.message===c.errors[run]});
+      await assert.rejects(()=>stmt.step(),error=>error===first);
+      assert.deepEqual(rows,expected,c.sql);assert.equal(privateAccounting(stmt).ownedBytes,0);
+      assert.throws(()=>stmt.reset(),error=>error===first);
+     }else{
+      await drain();assert.deepEqual(rows,expected,c.sql);
+      assert.equal(privateAccounting(stmt).ownedBytes,0);stmt.reset();
+     }
     }
    }finally{stmt.finalize()}
   }

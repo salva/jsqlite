@@ -561,6 +561,18 @@ fields as historical capture provenance. Their `currentTsAccounting` field is th
 fail-closed current result checked by the contract validator; native expectations
 and source-credit labels are unchanged.
 
+### Whole-partition EXCLUDE owner
+
+`window-whole-exclude-owner.test.mjs` checks application-cursor loop and
+finalization before ready-row handoff, implicit snapshot/delete as a negative
+control, per-row resume, and cleanup after cancellation in the application scan.
+The separate pinned capture `window-whole-exclude-native.json` covers nine
+queries in each physical encoding (27 variants, two executions each), including
+partition rollover, shared filtered aggregates, sorted LIMIT/OFFSET and overflow
+followed by rebind on the same statement. Replay uses the metadata and typed-cell
+checks in `window-extrema-native.test.mjs`. These checks do not extend the
+aggregate or special-built-in matrix denominators.
+
 ### Special built-in window executable contract ([[card:card-o-d-a]], 2026-09-19)
 
 `test/conformance/cases/stage3-special-window.spec.json` allocates 43 cases before
