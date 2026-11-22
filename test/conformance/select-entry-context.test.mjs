@@ -395,19 +395,20 @@ test('window retained output rows and peer ranges share enclosing allocation own
 
 test('window root projection and consumer limit use enclosing register owner',()=>{
  const text=fs.readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');
- const start=text.indexOf('  const outputStart=emitsRows?');
+ const start=text.indexOf('  const outputStart=emitsRows&&needsPayload?');
  assert.ok(start>=0);
  const projection=text.slice(start,text.indexOf('  if(emitsRows){const rootState=',start));
  assert.doesNotMatch(projection,/registers\+=outputEntries\.length/);
  assert.doesNotMatch(projection,/computeLimitRegisters[^\n]*\(\)=>\+\+registers/);
- assert.match(projection,/outputStart=emitsRows\?builder\.range\(outputEntries\.length\):0/);
+ assert.match(projection,/outputStart=emitsRows&&needsPayload\?builder\.range\(outputEntries\.length\):0/);
  assert.match(projection,/computeLimitRegisters[^\n]*\(\)=>builder\.register\(\)/);
  assert.match(projection,/registers=builder\.registers/);
 });
 
 test('window root ordered projection key and sorter consume enclosing allocation owner',()=>{
  const text=fs.readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');
- const start=text.indexOf('  const outputStart=emitsRows?');
+ const start=text.indexOf('  const outputStart=emitsRows&&needsPayload?');
+ assert.ok(start>=0);
  const output=text.slice(start,text.indexOf('  if(owner){owner.builder.',start));
  assert.doesNotMatch(output,/const keyStart=registers\+1;registers\+=outerOrderEntries\.length/);
  assert.match(output,/const outerSorter=[^\n]*builder\.cursor\(\)/);

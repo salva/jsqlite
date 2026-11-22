@@ -526,12 +526,12 @@ Direct and mixed physical/JSON Window input use the same owner:
 [direct](research/direct-json-window/README.md),
 [mixed](research/mixed-json-window/README.md).
 
-`window.c:selectWindowRewriteExprCb` → `window-rewrite.ts`, `vdbe.ts`, `mem.ts`,
-[`sqlf0005.test.mjs`](../test/select/sqlf0005.test.mjs): recursive terminal
+`window.c:selectWindowRewriteExprCb` → `window-rewrite.ts`, `vdbe.ts`, `mem.ts`, packed private owners;
+[`sqlf0005.test.mjs`](../test/select/sqlf0005.test.mjs) checks recursive terminal
 projection through CASE/vector expressions; [finite source/caller evidence](research/sqlf0005-window-vector.md)
-(O21/c58 independently accepted exact original three, no runtime change). Caller-selected
-packed private owners retain sourceRow policy (complete snapshots for
-AggInfo; module-only for window physical-cursor Yield handoff). The physical
+(O21/c58 independently accepted exact original three, no runtime change). The
+caller-selected sourceRow policy (complete snapshots for AggInfo; module-only
+for window physical-cursor Yield handoff) also applies to packed private owners. The physical
 window input retains only rewritten terminals; ordinary AggInfo still receives
 physical/module payload and independent row identity. The
 json-mixed-rowid-red/metadata-generated-aggregate controls map that default;
