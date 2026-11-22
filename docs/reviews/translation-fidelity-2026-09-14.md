@@ -201,6 +201,11 @@ original applicability; none is a fresh execution.
 - Author-green VALUES, substitution and Window/CF03/CF04 evidence alone is not
   combined independent acceptance. Historical reds, timeouts, unrun inputs,
   package/browser gaps, refusal/resource facts and pending release gates survive.
+- The 018821ec-based [Window destination and producer-order repair](../research/window-exists-destination.md)
+  is separate author evidence: 27 inputs per encoding, with 22 comparable runtime
+  cases and one traversal control executed three times, and four prepare errors.
+  This does not rescore earlier matrices or close Window/compound composition,
+  no-order scan parity, or release gates.
 
 Use each archived named finding with its exact revision and current source before
 asserting closure or persistence. No new upstream credit, integration acceptance

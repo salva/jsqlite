@@ -532,7 +532,11 @@ export function compileWindowSelectLowering(
   // carrier here silently discards subsequent rows. Until those arm callers
   // can share the window builder, preserve the whole construct atomically.
   if(resolved.source.hasCompound)throw new JSQLiteError('unsupported','compound window SELECT lowering is not implemented',{unsupportedClassification:'temporary'});
-  const rewrite=sqlite3WindowRewrite(resolved,owner?.builder);
+  const destination:SelectDest=owner?.destination??{kind:"output"};
+  const needsPayload=destination.kind!=="exists";
+  // select.c IgnorableDistinct: only the enclosing SELECT loses its order.
+  // Keep EList lifting and producer inputs of the surviving Window chains.
+  const rewrite=sqlite3WindowRewrite(resolved,owner?.builder,!needsPayload);
   const byGroup=new Map(rewrite.layers.map(layer=>[layer.compatibleGroup,layer] as const));
   const compileLayers:WindowRewriteGraph["layers"][number][]=[];
   const visit=(select:NonNullable<WindowRewriteGraph["root"]>):void=>{
@@ -1813,7 +1817,7 @@ export function compileWindowSelectLowering(
   const outerOrderRepresented=outerOrderEntries.length===rewrite.outer.orderBy.length&&outerOrderEntries.every(entry=>entry!==null);
   const emitsRows=outputEntries.length===resolved.result.length&&outputEntries.length>0&&outerOrderRepresented&&outputWindows.every(executableOutput)&&outputEntries.every(entry=>entry!==null&&(entry.kind!=="window"||executableOutput(entry.win)));
   builder.registers=Math.max(builder.registers,registers);
-  const outputStart=emitsRows?builder.range(outputEntries.length):0;
+  const outputStart=emitsRows&&needsPayload?builder.range(outputEntries.length):0;
   // Import the live application/rewrite sorter frontier before allocating the
   // enclosing ORDER BY cursor (select.c: sSort.iECursor = pParse->nTab++).
   if(emitsRows&&outerOrderEntries.length)builder.reserveCursorsThrough(Math.max(nextApplicationCursor,...sorterCursors));
@@ -1823,17 +1827,24 @@ export function compileWindowSelectLowering(
   // Publish projection and consumer-limit allocations to remaining manual code.
   registers=builder.registers;
   if(outerSorter!==null)ops.push({code:"SorterOpen",p1:outerSorter,keyInfo:new KeyInfo({encoding,totalFieldCount:outerOrderEntries.length+outputEntries.length,keyFieldCount:outerOrderEntries.length,terms:outerOrderEntries.map(entry=>({collation:requireCollation(sqliteAsciiFold(entry!.collation??"binary")),desc:entry!.term.descending,nullsLarge:entry!.term.nulls==="last"?!entry!.term.descending:entry!.term.nulls==="first"?entry!.term.descending:false}))})});
-  // select.c's inner-loop output destination owns OFFSET before ResultRow and
-  // LIMIT after it. Keep this in the VDBE stream for both direct and sorted
-  // window output; Statement never slices host rows.
-  const emitOuterResult=():Readonly<{offsetSkip:number|null;limitDone:number|null}>=>{let offsetSkip:number|null=null;if(outerLimit?.offset!==undefined){offsetSkip=ops.length;ops.push({code:"IfPos",p1:outerLimit.offset,p2:0,p3:1});}emitSelectDestination(ops,owner?.destination??{kind:'output'},outputStart,outputEntries.length);let limitDone:number|null=null;if(outerLimit){limitDone=ops.length;ops.push({code:"DecrJumpZero",p1:outerLimit.count,p2:0});}return{offsetSkip,limitDone};};
-  // window.c keeps DISTINCT on the parent SELECT. Deduplicate the final
-  // result tuple before ORDER insertion and before OFFSET/LIMIT (select.c
-  // selectInnerLoop/codeDistinct), never the window's input stream.
-  const outerDistinct=emitsRows&&resolved.source.hasDistinct?builder.cursor():null;
+  // selectInnerLoop: without sorting or DISTINCT, OFFSET skips a ready
+  // row before EList evaluation. With DISTINCT, offset counts unique tuples;
+  // with sorting, it counts rows at drain. LIMIT always counts deliveries.
+  const emitOffset=(continuation:number):number|null=>{
+    if(outerLimit?.offset===undefined)return null;
+    const at=ops.length;ops.push({code:"IfPos",p1:outerLimit.offset,p2:continuation,p3:1});return at;
+  };
+  const emitOuterResult=():number|null=>{
+    emitSelectDestination(ops,destination,outputStart,outputEntries.length);
+    if(!outerLimit)return null;
+    const at=ops.length;ops.push({code:"DecrJumpZero",p1:outerLimit.count,p2:0});return at;
+  };
+  const outerDistinct=emitsRows&&needsPayload&&resolved.source.hasDistinct?builder.cursor():null;
   if(outerDistinct!==null)ops.push({code:"OpenEphemeral",p1:outerDistinct,keyInfo:new KeyInfo({encoding,totalFieldCount:outputEntries.length,keyFieldCount:outputEntries.length,terms:resolvedResultKeyTerms(resolved)})});
   const rootInit=ops.length;ops.push({code:"InitCoroutine",p1:childCoroutine,p2:0,p3:childStart});const rootLoop=ops.length;ops.push({code:"Yield",p1:childCoroutine,p2:0});
-  if(emitsRows){const rootState=setup.at(-1),needsReady=scannedRowsLayer(compileLayers.at(-1)!)||outputWindows.some(win=>win!==null&&(directOffsetOutput(win)||currentFollowing(win)||followingFollowing(win)||precedingPreceding(win)||precedingFollowingOutput(win)||followingUnboundedOutput(win)||currentUnboundedOutput(win)||precedingUnboundedOutput(win)||wholePartitionOutput(win)||wholePartitionExcludeGroupOutput(win)||singlePeerGroupsOutput(win)||orderedCurrentGroupsOutput(win)||rangeCurrentPeerExclusionOutput(win)||rangeOffsetExcludeCurrentOutput(win)||groupsCumulativeExcludeCurrentOutput(win)||groupsOnePrecedingExcludeGroupOutput(win)||orderedCumulativePeerGroupsOutput(win)||(orderedCumulativePriorGroupsOutput(win)||orderedUnboundedEndPeerOutput(win))||cumulativePeerExclusion(win)||orderedSuffixGroupsOutput(win)||orderedFollowingGroupsOutput(win)||noOrderFollowingGroupsOutput(win)||orderedRangePrecedingCurrentOutput(win)||orderedAdjacentGroupsOutput(win)));let skip:number|undefined;if(needsReady&&rootState){skip=ops.length;ops.push({code:"IfNot",p1:rootState.regOutputReady,p2:0});}for(let index=0;index<outputEntries.length;index++){const entry=outputEntries[index]!;ops.push({code:"Copy",p1:entry.kind==="window"?entry.win.regResult:entry.kind==="column"?setup.at(-1)!.regNew+entry.bufferColumn:compileOutputExpression(entry.expression),p2:outputStart+index});}if(outerDistinct!==null)ops.push({code:"Found",p1:outerDistinct,keyStart:outputStart,keyCount:outputEntries.length,jump:rootLoop},{code:"IdxInsert",p1:outerDistinct,keyStart:outputStart,keyCount:outputEntries.length});if(outerSorter!==null){builder.registers=Math.max(builder.registers,registers);const keyStart=builder.range(outerOrderEntries.length);registers=builder.registers;
+  if(emitsRows){const rootState=setup.at(-1),needsReady=scannedRowsLayer(compileLayers.at(-1)!)||outputWindows.some(win=>win!==null&&(directOffsetOutput(win)||currentFollowing(win)||followingFollowing(win)||precedingPreceding(win)||precedingFollowingOutput(win)||followingUnboundedOutput(win)||currentUnboundedOutput(win)||precedingUnboundedOutput(win)||wholePartitionOutput(win)||wholePartitionExcludeGroupOutput(win)||singlePeerGroupsOutput(win)||orderedCurrentGroupsOutput(win)||rangeCurrentPeerExclusionOutput(win)||rangeOffsetExcludeCurrentOutput(win)||groupsCumulativeExcludeCurrentOutput(win)||groupsOnePrecedingExcludeGroupOutput(win)||orderedCumulativePeerGroupsOutput(win)||(orderedCumulativePriorGroupsOutput(win)||orderedUnboundedEndPeerOutput(win))||cumulativePeerExclusion(win)||orderedSuffixGroupsOutput(win)||orderedFollowingGroupsOutput(win)||noOrderFollowingGroupsOutput(win)||orderedRangePrecedingCurrentOutput(win)||orderedAdjacentGroupsOutput(win)));let skip:number|undefined;if(needsReady&&rootState){skip=ops.length;ops.push({code:"IfNot",p1:rootState.regOutputReady,p2:0});}
+    if(outerSorter===null&&outerDistinct===null)emitOffset(rootLoop);
+    if(needsPayload)for(let index=0;index<outputEntries.length;index++){const entry=outputEntries[index]!;ops.push({code:"Copy",p1:entry.kind==="window"?entry.win.regResult:entry.kind==="column"?setup.at(-1)!.regNew+entry.bufferColumn:compileOutputExpression(entry.expression),p2:outputStart+index});}if(outerDistinct!==null)ops.push({code:"Found",p1:outerDistinct,keyStart:outputStart,keyCount:outputEntries.length,jump:rootLoop},{code:"IdxInsert",p1:outerDistinct,keyStart:outputStart,keyCount:outputEntries.length});if(outerSorter!==null){builder.registers=Math.max(builder.registers,registers);const keyStart=builder.range(outerOrderEntries.length);registers=builder.registers;
     // select.c's iOrderByCol refers to the projected value, not another evaluation.
     // Keep the full payload for DISTINCT and destination delivery; copy into each key slot.
     for(let index=0;index<outerOrderEntries.length;index++){
@@ -1843,8 +1854,8 @@ export function compileWindowSelectLowering(
         entry.kind==="column"?setup.at(-1)!.regNew+entry.bufferColumn:compileOutputExpression(entry.expression);
       ops.push({code:"Copy",p1:source,p2:keyStart+index});
     }
-    ops.push({code:"SorterInsert",p1:outerSorter,keyStart,keyCount:outerOrderEntries.length,payload:outputStart,payloadCount:outputEntries.length});}else{const {offsetSkip}=emitOuterResult();if(offsetSkip!==null)(ops[offsetSkip] as {p2:number}).p2=ops.length;}if(skip!==undefined)(ops[skip] as {p2:number}).p2=ops.length;}
-  ops.push({code:"Goto",p2:rootLoop});const outerDrain=ops.length;(ops[rootLoop] as {p2:number}).p2=outerDrain;if(outerSorter===null&&outerLimit){(ops[outerLimit.ifZero] as {p2:number}).p2=outerDrain;for(const op of ops)if(op.code==="DecrJumpZero"&&op.p1===outerLimit.count&&op.p2===0)(op as {p2:number}).p2=outerDrain;}if(outerSorter!==null){const sort=ops.length;ops.push({code:"SorterSort",p1:outerSorter,emptyJump:0},{code:"SorterData",p1:outerSorter,p2:outputStart,count:outputEntries.length});const {offsetSkip,limitDone}=emitOuterResult();const next=ops.length;if(offsetSkip!==null)(ops[offsetSkip] as {p2:number}).p2=next;ops.push({code:"SorterNext",p1:outerSorter,p2:sort+1});const done=ops.length;(ops[sort] as {emptyJump:number}).emptyJump=done;if(limitDone!==null)(ops[limitDone] as {p2:number}).p2=done;if(outerLimit)(ops[outerLimit.ifZero] as {p2:number}).p2=done;}const ownerExit=ops.length;if(owner?.exitLabel!==undefined)builder.jump(owner.exitLabel,{code:"Goto",p2:0},(op,pc)=>({...op,p2:pc}));else ops.push(owner?{code:"Goto",p2:0}:{code:"Halt"});
+    ops.push({code:"SorterInsert",p1:outerSorter,keyStart,keyCount:outerOrderEntries.length,payload:outputStart,payloadCount:outputEntries.length});}else{if(outerDistinct!==null)emitOffset(rootLoop);emitOuterResult();}if(skip!==undefined)(ops[skip] as {p2:number}).p2=ops.length;}
+  ops.push({code:"Goto",p2:rootLoop});const outerDrain=ops.length;(ops[rootLoop] as {p2:number}).p2=outerDrain;if(outerSorter===null&&outerLimit){(ops[outerLimit.ifZero] as {p2:number}).p2=outerDrain;for(const op of ops)if(op.code==="DecrJumpZero"&&op.p1===outerLimit.count&&op.p2===0)(op as {p2:number}).p2=outerDrain;}if(outerSorter!==null){const sort=ops.length;ops.push({code:"SorterSort",p1:outerSorter,emptyJump:0},{code:"SorterData",p1:outerSorter,p2:outputStart,count:outputEntries.length});const offsetSkip=emitOffset(0),limitDone=emitOuterResult();const next=ops.length;if(offsetSkip!==null)(ops[offsetSkip] as {p2:number}).p2=next;ops.push({code:"SorterNext",p1:outerSorter,p2:sort+1});const done=ops.length;(ops[sort] as {emptyJump:number}).emptyJump=done;if(limitDone!==null)(ops[limitDone] as {p2:number}).p2=done;if(outerLimit)(ops[outerLimit.ifZero] as {p2:number}).p2=done;}const ownerExit=ops.length;if(owner?.exitLabel!==undefined)builder.jump(owner.exitLabel,{code:"Goto",p2:0},(op,pc)=>({...op,p2:pc}));else ops.push(owner?{code:"Goto",p2:0}:{code:"Halt"});
   // The builder is the caller's builder when nested: cursor() has already
   // advanced its shared counter, including outerDistinct. The reservations
   // below cover only the manually numbered Window/sorter cursor ranges.
@@ -2094,7 +2105,11 @@ function infixFunctionChild(signature:string,index:number):number {
 function bindResolvedExpression(value:Expression,carrier:ResolvedExpressionCarrier,cursorFor:(source:ResolvedSource)=>number,preserveScalarLeaves=false,binding?:ResolvedExpressionBinding,generatedBusy=new Map<ResolvedSource,Set<number>>()):Expression {
       if(value.kind==='register')return value;
       // An alias carrier owns the substituted result reduction, not the ID.
-      if(carrier.sourceReduction!==carrier.reduction)value=expressionFromReduction(carrier.reduction as Reduction);
+      // The carrier elides parentheses, but expressionWithTerminals already
+      // lowered their contents. Re-read only an actual alias substitution:
+      // re-reading a parenthesized tree loses the Window register terminals.
+      const original=expressionIdentityReduction(carrier.sourceReduction??carrier.reduction);
+      if(original!==carrier.reduction)value=expressionFromReduction(carrier.reduction as Reduction);
       else if(value.kind==='column'&&!carrier.column&&carrier.reduction.signature!=='expr ::= ID')value=expressionFromReduction(carrier.reduction as Reduction);
       const children=carrier.children;
       if((value.kind==='scalar-subquery'||value.kind==='in-subquery')&&carrier.select)value={...value,select:carrier.select.source,resolved:carrier.select};
@@ -3168,6 +3183,9 @@ export function compileScalarSelect(select: SelectNode, encoding: DatabaseEncodi
   const scalarBody=ops.length;
   const allocate = () => selectProgramBuilder.register();
   const parameters: ParameterBuilder = owner?.parameters??{ maximum: 0, names: [], named: new Map() };
+  // Assign parameter slots from the original SELECT before any destination
+  // omits SQL expressions, including projection-only variables under EXISTS.
+  retainSelectParameters(select,parameters);
   // This SELECT has no FROM cursor of its own. Nested producers are assigned
   // consecutive ranges, just as Parse.nTab is advanced by sqlite3CodeSubselect.
   const subqueryColumns=new Map<SelectNode,Program["columns"][number]>();
@@ -4355,7 +4373,8 @@ function compileWideSubquery(expression:SubqueryExpression,plan:ReturnType<typeo
   compileScalarSelect(child,environment.database.encoding,environment.maxWorkUnits,environment.maxResultBytes,environment.privateStateLimits,environment.schema,environment.database,environment.maxRows,{...preparedOwner,linkedPlan:plan!,emitRow:(first,count)=>emitSelectDestination(ops,dest,first,count)});
  }
  else if(plan?.windows.length){
-  compileWindowSelectLowering(plan,environment.database.encoding,environment.database,environment.maxWorkUnits,environment.maxResultBytes,environment.privateStateLimits,environment.schema,undefined,preparedOwner);
+  const compiled=compileWindowSelectLowering(plan,environment.database.encoding,environment.database,environment.maxWorkUnits,environment.maxResultBytes,environment.privateStateLimits,environment.schema,undefined,preparedOwner);
+  if(compiled.program.columns.length!==plan.result.length||!plan.result.length)throw new JSQLiteError("unsupported","window expression destination is not implemented",{unsupportedClassification:"temporary"});
  }
  else if(!child.from.items.length){
   const stops:number[]=[];
@@ -4751,7 +4770,9 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
   // select.c:multiSelect(TK_ALL) forwards the compound iLimit/iOffset into
   // each arm; only the enclosing producer initializes those registers.
   const limit=owner?.compoundLimit?owner.compoundLimit.registers:owner?.sharedLimit??(owner?.scalarPrepared?undefined:computeLimitRegisters(select,ops,allocate,parameters));
-  const multiOrder=resolvedWhereOrder(expanded);
+  // The Window input SELECT has its own generated sort downstream, not the
+  // enclosing SELECT's resolved ORDER BY. Only plan order for its owner.
+  const multiOrder=select.hasOrderBy?resolvedWhereOrder(expanded):[];
   // wherecode.c:codeINTerm admits a per-slot RHS cursor after its
   // prerequisites are positioned; the selected loop below lowers each slot.
   // where.c invokes a materialized SrcItem before constructAutomaticIndex.

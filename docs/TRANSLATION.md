@@ -693,6 +693,13 @@ result/order identity and lifted sourceRow snapshots; grouped input supplies
 AggInfo payload, not raw retained rows. DISTINCT belongs to outer result tuple
 before ORDER/OFFSET/LIMIT, never input dedup before window evaluation.
 [Original DISTINCT evidence](research/sqlf0003-window-distinct.md).
+For a linked Window EXISTS destination, ignore the enclosing ORDER/DISTINCT
+and omit EList evaluation at delivery. Keep linked resolution and binding slots,
+terminal lifting, and the initial compatible Window chain. Later chains only
+contain surviving Window occurrences. The producer uses its own ORDER keys;
+the outer ORDER must not steer its input scan. Unsorted/non-DISTINCT OFFSET skips a ready
+row before projection; DISTINCT counts unique tuples and sorter delivery counts
+sorted rows. [Pinned destination controls](research/window-exists-destination.md).
 
 Window producer sort keys are copies, separate from peer and argument payload.
 Inline integer conversion changes only the copied key. Enclosing ORDER uses the

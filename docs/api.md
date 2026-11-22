@@ -330,6 +330,12 @@ with outer references reading finalized group state; correlated RHS storage rebu
 per invocation and uncorrelated Once state is reset on statement reset.
 EXISTS is
 INTEGER0/1 and does not evaluate an unused projection, but still resolves it.
+Represented linked Window EXISTS children do not evaluate outer projection or
+irrelevant outer ordering. Linked validation and parameter slots are retained;
+the initial compatible Window chain and reachable later producers still run
+unless the bounds short circuit them. Direct unsorted, non-DISTINCT Window deliveries apply
+OFFSET before projection, including scalar and IN destinations.
+[Bounded Window destination evidence](research/window-exists-destination.md).
 Represented aggregate FILTER/output physical EXISTS children use the linked
 shared producer: LIMIT zero and exhausting OFFSET remain false, including across
 reset/rebind. Ordinary non-DISTINCT/nonderived nonaggregate physical ordered

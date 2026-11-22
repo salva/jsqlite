@@ -158,9 +158,26 @@ function resolvedBinding(value:ExprNode,uses:ReadonlyMap<Reduction,ResolvedColum
 }
 
 /** Immutable port of window.c:sqlite3WindowRewrite/sqlite3WindowCodeInit. */
-export function sqlite3WindowRewrite(resolved:ResolvedSelect,allocation?:{registers:number;cursors:number}):WindowRewriteGraph{
- const groups=new Map<number,ResolvedWindow[]>();for(const window of resolved.windows){const group=groups.get(window.compatibleGroup);if(group)group.push(window);else groups.set(window.compatibleGroup,[window]);}
- let nextCursor=Math.max(allocation?.cursors??0,Math.max(-1,...resolved.sources.map(source=>source.cursorId))+1),nextRegister=allocation?.registers??0;const layers:WindowRewriteLayerState[]=[];let parentOrder=resolved.source.orderBy.map((_,index)=>effectiveOrderTerm(resolved,index));let prefixElided=false;
+export function sqlite3WindowRewrite(resolved:ResolvedSelect,allocation?:{registers:number;cursors:number},ignoreOuterOrder=false):WindowRewriteGraph{
+ // select.c drops ignorable ORDER before window.c walks the remaining EList
+ // into the generated SELECT. The first pWin chain is already linked; only
+ // later chains are formed by relinking reachable Window expression copies.
+ const resultOwners=new Set<Reduction>();
+ if(ignoreOuterOrder){
+  const visit=(node:LemonValue<SqlToken>):void=>{
+   if(node.kind!=='reduction'||node.signature.startsWith('select ::='))return;
+   resultOwners.add(node);
+   node.children.forEach(visit);
+  };
+  for(const result of resolved.result)if(result.expression.reduction)visit(result.expression.reduction);
+ }
+ const groups=new Map<number,ResolvedWindow[]>();const initialGroup=resolved.windows[0]?.compatibleGroup;
+ for(const window of resolved.windows){
+  const owner=window.owner.reduction;
+  if(ignoreOuterOrder&&window.compatibleGroup!==initialGroup&&!(owner?.kind==='reduction'&&resultOwners.has(owner)))continue;
+  const group=groups.get(window.compatibleGroup);if(group)group.push(window);else groups.set(window.compatibleGroup,[window]);
+ }
+ let nextCursor=Math.max(allocation?.cursors??0,Math.max(-1,...resolved.sources.map(source=>source.cursorId))+1),nextRegister=allocation?.registers??0;const layers:WindowRewriteLayerState[]=[];let parentOrder=ignoreOuterOrder?[]:resolved.source.orderBy.map((_,index)=>effectiveOrderTerm(resolved,index));let prefixElided=false;
  const uses=new Map<Reduction,ResolvedColumnUse>();const collectUses=(owner:ResolvedSelect):void=>{for(const use of owner.columnUses)uses.set(use.expression,use);owner.nested.forEach(collectUses);};collectUses(resolved);
  const groupEntries=[...groups.entries()];
  for(const [groupIndex,[compatibleGroup,windows]] of groupEntries.entries()){const main=windows[0]!;
@@ -178,7 +195,7 @@ export function sqlite3WindowRewrite(resolved:ResolvedSelect,allocation?:{regist
    return win.partitionBy.length===0&&frame.start.kind==='unbounded'&&frame.end.kind==='current'&&frame.exclusion===null&&
     (frame.type==='rows'||['sum','total','avg','count'].includes(win.functionName));
   });
-  if(groupIndex===groupEntries.length-1&&(parentOrder.length===0||deliversOrdered)&&parentOrder.length<=producerOrderBy.length&&parentOrder.every((term,index)=>{
+  if(!ignoreOuterOrder&&groupIndex===groupEntries.length-1&&(parentOrder.length===0||deliversOrdered)&&parentOrder.length<=producerOrderBy.length&&parentOrder.every((term,index)=>{
    const producer=producerOrderBy[index]!;
    return (groupEntries.length===1||producer.binding!==null)&&sameOrderTerm(term,producer,resolved);
   })){parentOrder=[];prefixElided=true;}

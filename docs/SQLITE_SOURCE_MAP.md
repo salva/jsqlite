@@ -512,6 +512,14 @@ rewrite prefix checks and the outer window sorter consume that term.
 map `iOrderByCol` to a copy from the projected slot in the retained sorter.
 The full payload remains separate, with per-key collation and flags intact. See [A11](research/window-owner-reconciliation.md#a11-follow-up-on-g91)
 for the final-coroutine delivery boundary and affected-path controls.
+`select.c:sqlite3Select` (`IgnorableDistinct`) and `selectInnerLoop` map to
+`compileWindowSelectLowering`'s EXISTS outer-clause omission and payload-free
+ready-row delivery. `window.c:sqlite3WindowRewrite` still lifts EList terminals
+and supplies keys/arguments for the initial compatible chain and reachable later
+Window occurrences. The generated producer's WHERE planning excludes outer ORDER
+requirements (`window.c` child sort construction). `selectInnerLoop:codeOffset` maps to the
+pre-projection jump for direct non-DISTINCT rows, not a producer bypass.
+See [destination controls](research/window-exists-destination.md).
 Outer DISTINCT uses complete result Found/IdxInsert before ORDER/OFFSET/LIMIT;
 not pre-window input dedup. [Original corpus](research/sqlf0003-window-distinct.md).
 Direct and mixed physical/JSON Window input use the same owner:
