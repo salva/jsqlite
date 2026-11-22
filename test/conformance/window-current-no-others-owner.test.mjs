@@ -6,7 +6,8 @@ import {compileWindowSelectLowering} from '../../src/internal/vdbe.ts';
 
 const table={kind:'table',name:'t',tableName:'t',rootPage:2,sql:'',columns:[{name:'i',declaredType:'INTEGER',affinity:'integer',collation:null}],indexes:[],withoutRowid:false,primaryKey:[],storageKey:[],nRowLogEst:200};
 const schema={tables:new Map([['t',table]])};
-const frames=['ROWS BETWEEN 1 PRECEDING AND CURRENT ROW','GROUPS BETWEEN CURRENT ROW AND CURRENT ROW','ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING'];
+const frames=['ROWS BETWEEN 1 PRECEDING AND CURRENT ROW','GROUPS BETWEEN CURRENT ROW AND CURRENT ROW','ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING',
+ 'ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING','ROWS BETWEEN 1 PRECEDING AND UNBOUNDED FOLLOWING','ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING'];
 for(const frame of frames){
  for(const explicit of [false,true])test(`${frame}: ${explicit?'explicit application':'implicit control'}`,()=>{
   const sql=`SELECT i,sum(i) OVER (ORDER BY i ${frame}${explicit?' EXCLUDE NO OTHERS':''}) FROM t ORDER BY i`;
@@ -19,8 +20,18 @@ for(const frame of frames){
   const application=ops.filter(op=>op.code==='OpenDup').at(-1).p1;
   const seeks=ops.flatMap((op,pc)=>op.code==='EphemeralSeekRowid'&&op.p1===application?[pc]:[]);
   const sorterNext=ops.findIndex(op=>op.code==='SorterNext');
-  assert.equal(seeks.length,2,'normal and EOF each apply a frame');
-  assert.ok(seeks[0]<sorterNext&&seeks[1]>sorterNext);
+  if(frame.endsWith('UNBOUNDED FOLLOWING')){
+   assert.equal(seeks.length,1,'suffix application belongs to the flush');
+   assert.ok(seeks[0]>sorterNext);
+   const end=ops[seeks[0]+2].right;
+   const endWrites=ops.flatMap((op,pc)=>op.code==='Copy'&&op.p2===end?[pc]:[]);
+   assert.equal(endWrites.length,1);
+   const output=ops.findIndex((op,pc)=>pc>sorterNext&&op.code==='EphemeralAdvanceData');
+   assert.ok(endWrites[0]<output&&output<seeks[0],'capture end before entering output loop');
+  }else{
+   assert.equal(seeks.length,2,'normal and EOF each apply a frame');
+   assert.ok(seeks[0]<sorterNext&&seeks[1]>sorterNext);
+  }
   for(const pc of seeks){
    const [seek,rowid,end,data]=ops.slice(pc,pc+4);
    assert.equal(rowid.code,'EphemeralRowid');assert.equal(rowid.p1,application);
@@ -33,6 +44,12 @@ for(const frame of frames){
    assert.equal(ops[ready-1].code,'Integer');assert.equal(ops[ready-1].p1,1n);
   }
   assert.ok(!ops.some(op=>op.code==='AggValue'||op.code==='AggInverse'));
-  assert.ok(ops.slice(seeks[0],sorterNext).some(op=>op.code==='EphemeralDelete'));
+  if(frame.endsWith('UNBOUNDED FOLLOWING')){
+   const handoff=ops.findIndex((op,pc)=>pc>seeks[0]&&op.code==='Yield');
+   const retirement=ops.findIndex((op,pc)=>pc>handoff&&op.code==='EphemeralDelete');
+   assert.ok(retirement>handoff);
+   assert.equal(ops.slice(handoff,retirement).some(op=>op.code==='IfEphemeralHasNext'),!frame.includes('1 FOLLOWING'));
+   assert.equal(ops.slice(handoff,retirement).some(op=>op.code==='IfPos'),frame.includes('1 PRECEDING'));
+  }else assert.ok(ops.slice(seeks[0],sorterNext).some(op=>op.code==='EphemeralDelete'));
  });
 }

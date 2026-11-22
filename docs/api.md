@@ -297,7 +297,11 @@ lookahead in its application cache, retires rows once no later frame can use
 them, and still may require the preceding input sort. Explicit `NO OTHERS`
 for represented bounded ROWS also applies its frame per output; ordered
 current-to-current GROUPS applies it independently for each peer output.
-Equal peers do not share an explicit aggregate snapshot.
+Equal peers do not share an explicit aggregate snapshot. Represented explicit
+ROWS suffixes ending at unbounded following retain the partition for the
+flush and apply an independently finalized frame to each output, including
+empty FOLLOWING tails. They are subject to the same private-state and work
+limits; they are not the implicit inverse/snapshot path.
 `maxResultBytes` bounds one TEXT/BLOB result connection-wide
 and cannot be relaxed per operation; output-growing functions preflight bounds
 where possible and verify encoded output. Exceeding it is `kind: "limit"` with

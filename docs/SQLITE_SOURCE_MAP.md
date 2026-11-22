@@ -572,6 +572,13 @@ output, not once per peer group. Both use the `windowFullScan` rowid guard
 before payload and Final before handoff. See `window-current-no-others-owner.test.mjs`
 for the normal/flush and implicit control paths.
 
+`window.c:2836–2869,3046–3116` fixed-end explicit ROWS suffix flush maps to
+`emitExplicitSuffixDrain` (before insertion on rollover and at EOF). The
+last insertion rowid fixes the end; CURRENT/PRECEDING advance the retained
+start after a successor check and any offset delay. FOLLOWING uses the checked
+rowid distance to select its moving start or empty tail; `windowFullScan`
+finalizes both cases before handoff. The implicit suffix drains remain separate.
+
 `vdbe.c` OP_MakeRecord affinity-before-size → `Mem.recordConversionBytes` and
 MakeRecord scratch admission before mutation/encoding. Packed KeyInfo selects
 BLOBKEY storage; consumeRecord IdxInsert refunds after awaited insert, including

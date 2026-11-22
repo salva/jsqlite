@@ -112,8 +112,10 @@ original applicability; none is a fresh execution.
   exclusion now shares that destructive application contract; it gates normal
   returns on the following offset and retires spent start rows after handoff.
   Bounded ROWS `NO OTHERS` now uses that return as well, and ordered current
-  GROUPS `NO OTHERS` finalizes independently for each peer output. The
-  implicit snapshot and inverse controls remain separate. Other explicit
+  GROUPS `NO OTHERS` finalizes independently for each peer output. Explicit
+  suffix ROWS through unbounded following finishes the partition end before
+  seeking from the moving start and finalizing each output. The implicit
+  snapshot and inverse controls remain separate. Other explicit
   schedules, surviving-group materialization, and independent compatibility
   acceptance are not established by these comparisons.
 - The [A11 G91 follow-up](../research/window-owner-reconciliation.md#a11-follow-up-on-g91)

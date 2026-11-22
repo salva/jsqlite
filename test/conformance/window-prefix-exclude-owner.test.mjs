@@ -47,13 +47,15 @@ for(const [label,frame,results,rowids,nexts,lastResult,key='i',deletesExpected,p
  ['bounded following-end','ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING EXCLUDE NO OTHERS',[3n,6n,5n],[1n,1n,2n],7,3n,'i',1],
  ['partitioned following-end','ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING EXCLUDE NO OTHERS',[3n,3n,3n],[1n,1n,1n],5,3n,'i',0,'PARTITION BY i>2 '],
  ['current peer','GROUPS BETWEEN CURRENT ROW AND CURRENT ROW EXCLUDE NO OTHERS',[3n,3n,3n],[1n,1n,3n],5,3n,'i>2',2],
+ ['current suffix','ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING EXCLUDE NO OTHERS',[6n,5n,3n],[1n,2n,3n],6,3n,'i',2],
+ ['preceding suffix','ROWS BETWEEN 1 PRECEDING AND UNBOUNDED FOLLOWING EXCLUDE NO OTHERS',[6n,6n,5n],[1n,1n,2n],8,3n,'i',1],
 ])test(`${label} retains its application position across a host task and releases on interruption`,async()=>{
  const bytes=fs.readFileSync(new URL('../fixtures/aggregate-window/typed.db',import.meta.url));
  const server=http.createServer((req,res)=>{res.writeHead(200,{'Content-Length':bytes.length});res.end(bytes);});
  await new Promise(r=>server.listen(0,'127.0.0.1',r));
  const seek=EphemeralIndexCursor.prototype.seekRowid,next=EphemeralIndexCursor.prototype.next,del=EphemeralIndexCursor.prototype.deleteCurrent;
  const host=VdbeHostAdmission.prototype.checkpoint;
- let db,stmt,application,seeks=[],advances=0,deletes=0,inside=false,gate;
+ let db,stmt,application,seeks=[],advances=0,deletes=0,inside=false,gate,chargeSeek=false;
  EphemeralIndexCursor.prototype.deleteCurrent=async function(...args){await del.apply(this,args);deletes++;};
  VdbeHostAdmission.prototype.checkpoint=function(){
   if(inside&&gate){const {entered,pending}=gate;gate=undefined;entered();return pending;}
@@ -66,7 +68,7 @@ for(const [label,frame,results,rowids,nexts,lastResult,key='i',deletesExpected,p
   inside=true;
   try{
    // Force an admission boundary within the real, interruptible cursor seek.
-   return await seek.call(this,rowid,{...control,checkpoint:units=>control.checkpoint(gate?256:units)});
+   return await seek.call(this,rowid,{...control,checkpoint:units=>control.checkpoint(chargeSeek&&units>0?100000:gate?256:units)});
   }finally{inside=false;}
  };
  EphemeralIndexCursor.prototype.next=function(){if(this===application)advances++;return next.call(this);};
@@ -102,6 +104,15 @@ for(const [label,frame,results,rowids,nexts,lastResult,key='i',deletesExpected,p
   }finally{interrupted.release();}
   await rejected;await assert.rejects(stmt.step(),e=>e===saved);
   assert.deepEqual([seeks,advances],[[1n],0]);released();assert.throws(()=>stmt.reset(),e=>e===saved);
+  if(label==='current suffix'){
+   // Exhaust the real VM work limit on a visited application-seek record,
+   // not in the sorter. The injected charge is not a natural SQL threshold.
+   application=undefined;seeks=[];advances=0;chargeSeek=true;
+   await assert.rejects(stmt.step({maxWorkUnits:5000}),e=>{saved=e;return e.kind==='limit'&&e.message==='statement exceeds maxWorkUnits';});
+   chargeSeek=false;
+   assert.deepEqual([seeks,advances],[[1n],0]);released();
+   await assert.rejects(stmt.step(),e=>e===saved);assert.throws(()=>stmt.reset(),e=>e===saved);
+  }
   stmt.bind(1,2n);assert.equal(await stmt.step(),'row');assert.equal(stmt.column(1),lastResult);
   stmt.finalize();released();stmt=undefined;
  }finally{

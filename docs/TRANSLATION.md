@@ -781,6 +781,17 @@ independently, even for equal peers. The normal caller retires the completed
 start group after its last output. Neither path substitutes the implicit
 incremental/peer-shared AggValue result for the explicit application.
 
+Explicit ROWS suffixes ending at unbounded following use a partition flush,
+not a streaming snapshot. The flush freezes the last insertion rowid and
+applies the bounded frame independently before each handoff. CURRENT and
+PRECEDING retire the spent start only if another output remains; PRECEDING
+first consumes its offset. FOLLOWING derives the equivalent start from the
+output rowid and checked offset in the contiguous cache, using a start past
+end for the empty tail. This replaces native start-cursor counting without
+another retained structure or an offset-sized host loop. The application seek
+remains interruptible and charged. A known positive FOLLOWING offset retires
+the returned row after handoff, including in that tail.
+
 Packed KeyInfo selects the private BLOBKEY arena, not all legacy cursors.
 MakeRecord owns its serialized snapshot and conditionally reserves conversion
 scratch before mutation; no-conversion values incur no conversion allowance.

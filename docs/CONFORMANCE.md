@@ -599,6 +599,12 @@ encoding (18 variants, two executions each) for the current-end callers:
 typed results and metadata, partition rollover, peer collation, shared filtered
 aggregates, empty input, and overflow with sticky error/reset/rebind.
 These companions add no upstream matrix credit.
+Fixed-end ROWS suffix topology checks retain the implicit controls. The
+seek-checkpoint harness measures moving starts and post-return retirement,
+interruption and release. `window-suffix-no-others-native.json` supplies seven
+queries per physical encoding (21 variants, twice each), including the
+FOLLOWING empty tail, partition rollover, shared filtered aggregates, empty
+input and overflow. These also add no upstream matrix credit.
 
 ### Special built-in window executable contract ([[card:card-o-d-a]], 2026-09-19)
 
