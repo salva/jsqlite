@@ -2,6 +2,7 @@
 """Development-only bounded integration runner. A watchdog is failure, not credit."""
 import argparse, hashlib, json, os, pathlib, signal, subprocess, time, shutil, sys
 import importlib.util
+import tempfile
 
 
 def sqlf_module():
@@ -488,6 +489,35 @@ def component(command, log, seconds, env):
                 log=str(log), log_sha256=hashlib.sha256(log.read_bytes()).hexdigest())
 
 
+CHINOOK_CTE = pathlib.Path('test/conformance/cte-chinook-lead.test.mjs')
+
+
+def chinook_selected(files):
+    target = CHINOOK_CTE.resolve()
+    return any(pathlib.Path(file).resolve() == target for file in files)
+
+
+def chinook_artifact_hash(path):
+    try:
+        return hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def chinook_qualified_inputs(log):
+    # Expected digests come from the successful qualifier, not the receipt.
+    q = json.loads(log.read_text().splitlines()[-1])
+    if q['status'] != 'qualified-new-development-artifact':
+        raise ValueError('Chinook qualifier did not publish a qualified artifact')
+    inputs = {q['receipt']: q['receiptSha256'], q['library']['path']: q['library']['sha256']}
+    if len(inputs) != 2 or any(not digest or chinook_artifact_hash(path) != digest
+                               for path, digest in inputs.items()):
+        raise ValueError('Chinook qualified artifact digest mismatch before launch')
+    return inputs, dict(CHINOOK_ORACLE_RECEIPT=q['receipt'],
+                        CHINOOK_ORACLE_RECEIPT_SHA256=q['receiptSha256'],
+                        CHINOOK_ORACLE_LIBRARY_SHA256=q['library']['sha256'])
+
+
 def run_batches(files, work, work_root, env, file_seconds, batch_size,
                 batch_seconds, report, save):
     """Serial ordered batches; each has an independent safety ceiling.
@@ -642,11 +672,44 @@ def main():
         report['prerequisites'].append(result); save()
         if result['classification'] != 'completed':
             report['not_run'] = files; save(); return 1
+    if chinook_selected(files):
+        # Independent of the legacy capture library and of the Node watchdog.
+        try:
+            chinook_work = pathlib.Path(tempfile.mkdtemp(prefix='chinook-', dir=work.resolve()))
+            log = chinook_work/'qualification.log'
+            build_tmp = chinook_work
+            if build_tmp.is_relative_to(root.resolve()):
+                build_tmp = pathlib.Path(tempfile.mkdtemp(prefix='jsqlite-chinook-build-', dir='/tmp'))
+            result = component(['python3', '-I', 'tools/oracle/qualify-shared.py'],
+                               log, 420, dict(env, TMPDIR=str(build_tmp)))
+            report['prerequisites'].append(result)
+            if result['classification'] != 'completed':
+                report['not_run'] = files; save(); return 1
+            inputs, fixture_env = chinook_qualified_inputs(log)
+        except (OSError, IndexError, KeyError, TypeError, ValueError) as error:
+            report['chinook_prerequisite_error'] = str(error)
+            report['not_run'] = files; save(); return 1
+        report['chinook_qualified_inputs'] = inputs
+        native_report = chinook_work/'native.json'
+        fixture_env['CHINOOK_FIXTURE_REPORT'] = str(native_report)
+        env.update(fixture_env)
+        report.setdefault('fixture_environment', {}).update(
+            fixture_env, CHINOOK_DB=env['CHINOOK_DB'], JSQLITE_CHINOOK=env['JSQLITE_CHINOOK'])
+        save()
     run_batches(files, work, work_root, env, args.watchdog_seconds,
                 args.batch_size, args.batch_seconds, report, save)
     final_hashes = source_inventory(files)
     report['input_drift'] = sorted(f for f in hashes.keys() | final_hashes.keys()
                                    if hashes.get(f) != final_hashes.get(f))
+    if 'chinook_qualified_inputs' in report:
+        report['input_drift'].extend(path for path, digest in inputs.items()
+                                     if chinook_artifact_hash(path) != digest)
+        digest = chinook_artifact_hash(native_report)
+        if digest is not None:
+            report['chinook_fixture_report'] = dict(path=str(native_report), sha256=digest)
+        elif any(r['classification'] == 'completed' and chinook_selected([r['file']])
+                 for r in report['results']):
+            report['missing_chinook_fixture_report'] = str(native_report)
     # Generated paths are relative to the invocation work root, unlike source
     # inputs. Preserve actual component results; drift fails the aggregate.
     if 'generated_inputs' in report:
@@ -663,7 +726,9 @@ def main():
         report['input_drift'].extend(path for path in sorted(original.keys() | final.keys())
                                      if original.get(path) != final.get(path))
     save()
-    return int(bool(report['input_drift']) or bool(report['not_run']) or any(r['classification']!='completed' for r in report['results']))
+    return int(bool(report['input_drift']) or bool(report['not_run']) or
+               'missing_chinook_fixture_report' in report or
+               any(r['classification']!='completed' for r in report['results']))
 
 if __name__ == '__main__':
     raise SystemExit(main())

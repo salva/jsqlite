@@ -725,3 +725,66 @@ bits. In-process FFI exposes pointer/process hazards and risks becoming a runtim
 backend. Protobuf/CBOR adds tooling without needed semantics. Closed tagged JSONL
 is lossless, inspectable, and sufficient. Porting the entire corpus now would add
 unnecessary complexity; the exact bounded tranche is in `CONFORMANCE.md`.
+
+### Focused Chinook CTE fixture control
+
+From the reviewed checkout, use Bash and local Python 3, Node, a C compiler,
+make and the SQLite build prerequisites. The checked-in qualifier verifies the
+manifest-pinned archive, builds in a new isolated directory and directly probes
+its shared output. Pass the expected digests from the successful qualifier's
+**terminal output**, not from a receipt obtained separately. Keep the owned
+build directory unchanged between qualification and test; no historical build,
+system SQLite, network fetch or install is used.
+
+```sh
+set -euo pipefail
+TMPDIR=$(mktemp -d /tmp/jsqlite-chinook-check.XXXXXXXX)
+export TMPDIR
+export PYTHONDONTWRITEBYTECODE=1
+timeout -k 3s 420s python3 -I tools/oracle/qualify-shared.py | tee "$TMPDIR/qualification.log"
+inputs=$(python3 - "$TMPDIR/qualification.log" <<'PYTHON'
+import json, pathlib, sys
+q = json.loads(pathlib.Path(sys.argv[1]).read_text().splitlines()[-1])
+if q['status'] != 'qualified-new-development-artifact':
+    raise SystemExit('qualification failed')
+print(q['receipt'], q['receiptSha256'], q['library']['sha256'])
+PYTHON
+)
+read -r CHINOOK_ORACLE_RECEIPT CHINOOK_ORACLE_RECEIPT_SHA256 CHINOOK_ORACLE_LIBRARY_SHA256 <<< "$inputs"
+export CHINOOK_ORACLE_RECEIPT CHINOOK_ORACLE_RECEIPT_SHA256 CHINOOK_ORACLE_LIBRARY_SHA256
+export CHINOOK_DB="$PWD/examples/browser/chinook.sqlite"
+timeout -k 3s 100s node --experimental-strip-types --test --test-concurrency=1 --test-timeout=95000 test/conformance/cte-chinook-lead.test.mjs
+```
+
+The setup checks both supplied digests before loading the library, binds the
+qualified receipt to the checked-out manifest, archive and recipe, then checks
+the loaded SQLite identity and compile options. The digests bind the trusted
+build output; hashing a receipt supplied by an untrusted party does not qualify it.
+
+`derive-chinook-cte.py` logically copies schema and bound row values into fresh
+UTF-16 files; `sqlite3_backup` copies pages and does not transcode. The setup
+checks integrity, typed data and the exact CTE on pinned native SQLite. The test
+checks SQLite magic and the physical encoding field on the actual bytes it
+serves. Neither the native library nor derived databases enter the runtime.
+
+For the normal integration runner (discovered or explicitly selected), no
+manual oracle variables are needed. To run just this file from the checkout,
+use a fresh owned work root outside it:
+
+```sh
+R=$(mktemp -d /tmp/jsqlite-chinook-runner.XXXXXXXX)
+env -u CHINOOK_DB -u JSQLITE_CHINOOK \
+    -u CHINOOK_ORACLE_RECEIPT -u CHINOOK_ORACLE_RECEIPT_SHA256 \
+    -u CHINOOK_ORACLE_LIBRARY_SHA256 SAIVAGE_CARD_WORK_ROOT="$R" \
+    PYTHONDONTWRITEBYTECODE=1 python3 tools/test/integration.py \
+    test/conformance/cte-chinook-lead.test.mjs
+```
+
+The runner qualifies once when this target is selected, with a 420-second
+prerequisite ceiling separate from the Node watchdog. If runner work is inside
+the checkout, the qualifier uses fresh external scratch under `/tmp`. A legacy `--oracle-library`
+remains for other capture producers and cannot substitute for this build. The
+manifest records the qualification log, receipt and library digests, checked-out
+inputs and the native fixture report (including hashes checked against the
+served buffers). It rechecks source and qualified artifact hashes after the
+batch. Qualification failure leaves the tests marked not run.
