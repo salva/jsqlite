@@ -790,7 +790,9 @@ output rowid and checked offset in the contiguous cache, using a start past
 end for the empty tail. This replaces native start-cursor counting without
 another retained structure or an offset-sized host loop. The application seek
 remains interruptible and charged. A known positive FOLLOWING offset retires
-the returned row after handoff, including in that tail.
+the returned row after handoff, including in that tail. When the flush is
+exhausted, the shared row cache is cleared before the next partition or
+before signaling producer EOF to the outer destination.
 
 Packed KeyInfo selects the private BLOBKEY arena, not all legacy cursors.
 MakeRecord owns its serialized snapshot and conditionally reserves conversion

@@ -120,3 +120,27 @@ for(const [label,frame,results,rowids,nexts,lastResult,key='i',deletesExpected,p
   try{stmt?.finalize();}finally{db?.closeDeferred();await new Promise(r=>server.close(r));}
  }
 });
+
+test('suffix cache is cleared before the outer sorter publishes a row',async()=>{
+ const bytes=fs.readFileSync(new URL('../fixtures/aggregate-window/typed.db',import.meta.url));
+ const server=http.createServer((req,res)=>{res.writeHead(200,{'Content-Length':bytes.length});res.end(bytes);});
+ await new Promise(r=>server.listen(0,'127.0.0.1',r));
+ const seek=EphemeralIndexCursor.prototype.seekRowid;
+ let db,stmt,application;
+ EphemeralIndexCursor.prototype.seekRowid=function(...args){application=this;return seek.apply(this,args);};
+ try{
+  db=await open(new Request(`http://127.0.0.1:${server.address().port}/fixture`));
+  stmt=db.prepare('SELECT i,sum(i) OVER (ORDER BY i ROWS BETWEEN 1 PRECEDING AND UNBOUNDED FOLLOWING EXCLUDE NO OTHERS) FROM t ORDER BY i DESC').statement;
+  assert.equal(await stmt.step(),'row');
+  assert.deepEqual([stmt.column(0),stmt.column(1)],[3n,5n]);
+  assert.ok(privateAccounting(stmt).openCursors>0,'the outer destination still owns live state');
+  assert.equal(application.size,0,'the shared frame cache no longer owns any rows');
+  stmt.finalize();
+  const a=privateAccounting(stmt);
+  assert.deepEqual([a.ownedBytes,a.openCursors,a.chargedBytes-a.refundedBytes],[0,0,0]);
+  stmt=undefined;
+ }finally{
+  EphemeralIndexCursor.prototype.seekRowid=seek;
+  try{stmt?.finalize();}finally{db?.closeDeferred();await new Promise(r=>server.close(r));}
+ }
+});

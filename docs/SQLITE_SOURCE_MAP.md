@@ -577,7 +577,10 @@ for the normal/flush and implicit control paths.
 last insertion rowid fixes the end; CURRENT/PRECEDING advance the retained
 start after a successor check and any offset delay. FOLLOWING uses the checked
 rowid distance to select its moving start or empty tail; `windowFullScan`
-finalizes both cases before handoff. The implicit suffix drains remain separate.
+finalizes both cases before handoff. Native `OP_ResetSorter` after the flush
+maps to the shared `ClearEphemeral` at rollover and before producer EOF; the
+aliases no longer retain frame rows when the caller continues. The implicit
+suffix drains remain separate.
 
 `vdbe.c` OP_MakeRecord affinity-before-size → `Mem.recordConversionBytes` and
 MakeRecord scratch admission before mutation/encoding. Packed KeyInfo selects

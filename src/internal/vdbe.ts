@@ -1954,8 +1954,12 @@ export function compileWindowSelectLowering(
       if(!scannedRows&&directOffset&&followingState)emitDirectOffsetDrain();
       if(wholePartitionExcluded&&followingState)emitWholePartitionExcludedDrain();
       if(wholePartition&&followingState)emitWholePartitionDrain();
-      if(explicitSuffix)emitExplicitSuffixDrain();
-      else if(followingUnbounded&&!sourcePendingRows&&followingState)emitFollowingUnboundedDrain();
+      if(explicitSuffix){
+        emitExplicitSuffixDrain();
+        // window.c:3099–3107: ResetSorter on flush exhaustion, before the
+        // caller observes EOF. Rollover clears through the partition reset.
+        ops.push({code:'ClearEphemeral',p1:layer.duplicateCursors[0]});
+      }else if(followingUnbounded&&!sourcePendingRows&&followingState)emitFollowingUnboundedDrain();
       else if(currentUnbounded&&!sourcePendingRows&&followingState)emitCurrentUnboundedDrain();
       else if(precedingUnbounded&&!sourcePendingRows&&followingState)emitPrecedingUnboundedDrain();
       if(!scannedRows&&(precedingFollowing||sourcePendingRows)&&followingState){if(boundedLookahead)emitBoundedFlush();else emitPrecedingFollowingDrain();}

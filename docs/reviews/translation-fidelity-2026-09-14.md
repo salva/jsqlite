@@ -114,8 +114,11 @@ original applicability; none is a fresh execution.
   Bounded ROWS `NO OTHERS` now uses that return as well, and ordered current
   GROUPS `NO OTHERS` finalizes independently for each peer output. Explicit
   suffix ROWS through unbounded following finishes the partition end before
-  seeking from the moving start and finalizing each output. The implicit
-  snapshot and inverse controls remain separate. Other explicit
+  seeking from the moving start and finalizing each output. On flush
+  exhaustion the shared frame cache clears before producer EOF, not at
+  statement teardown; a descending outer ORDER BY control checks the live
+  cache at the first published row. The implicit snapshot and inverse
+  controls remain separate. Other explicit
   schedules, surviving-group materialization, and independent compatibility
   acceptance are not established by these comparisons.
 - The [A11 G91 follow-up](../research/window-owner-reconciliation.md#a11-follow-up-on-g91)

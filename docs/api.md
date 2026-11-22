@@ -300,8 +300,10 @@ current-to-current GROUPS applies it independently for each peer output.
 Equal peers do not share an explicit aggregate snapshot. Represented explicit
 ROWS suffixes ending at unbounded following retain the partition for the
 flush and apply an independently finalized frame to each output, including
-empty FOLLOWING tails. They are subject to the same private-state and work
-limits; they are not the implicit inverse/snapshot path.
+empty FOLLOWING tails. The shared frame-row cache is cleared when the
+producer finishes the flush, before any outer ORDER BY drain. These frames
+remain subject to the same private-state and work limits; they are not the
+implicit inverse/snapshot path.
 `maxResultBytes` bounds one TEXT/BLOB result connection-wide
 and cannot be relaxed per operation; output-growing functions preflight bounds
 where possible and verify encoded output. Exceeding it is `kind: "limit"` with

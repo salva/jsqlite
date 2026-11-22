@@ -50,6 +50,16 @@ for(const frame of frames){
    assert.ok(retirement>handoff);
    assert.equal(ops.slice(handoff,retirement).some(op=>op.code==='IfEphemeralHasNext'),!frame.includes('1 FOLLOWING'));
    assert.equal(ops.slice(handoff,retirement).some(op=>op.code==='IfPos'),frame.includes('1 PRECEDING'));
+   const output=ops.findIndex((op,pc)=>pc>sorterNext&&op.code==='EphemeralAdvanceData');
+   const clear=ops[output].emptyJump;
+   const primary=ops.find(op=>op.code==='OpenDup'&&op.p1===ops[output].p1).p2;
+   assert.equal(ops[clear].code,'ClearEphemeral','flush exhaustion clears the shared cache before coroutine EOF');
+   const clearedAlias=ops.find(op=>op.code==='OpenDup'&&op.p1===ops[clear].p1);
+   assert.equal(clearedAlias?.p2,primary);
+   const empty=ops.findIndex((op,pc)=>pc>sorterNext&&pc<output&&op.code==='IfEphemeralHasNext');
+   assert.deepEqual(ops[empty+1],{code:'Goto',p2:clear});
+   if(!frame.includes('1 FOLLOWING'))assert.deepEqual(ops[handoff+2],{code:'Goto',p2:clear});
+   assert.equal(ops[clear+1].code,'EndCoroutine');
   }else assert.ok(ops.slice(seeks[0],sorterNext).some(op=>op.code==='EphemeralDelete'));
  });
 }
