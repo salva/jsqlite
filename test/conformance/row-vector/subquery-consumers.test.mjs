@@ -2,7 +2,19 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
-import {openFixture} from '../public-api-adapter.mjs';
+import {openFixture,privateAccounting} from '../public-api-adapter.mjs';
+
+const resultColumn={name:'result',declaredType:null,database:null,table:null,origin:null};
+async function expectResult(st,expected,sql){
+ assert.equal(st.columnCount,1);
+ assert.deepEqual(st.columnMetadata(0),resultColumn);
+ for(const value of expected){
+  assert.equal(await st.step(),'row',sql);
+  assert.equal(st.columnType(0),value===null?'null':'integer',sql);
+  assert.equal(st.column(0),value,sql);
+ }
+ assert.equal(await st.step(),'done',sql);
+}
 
 // expr.c codeVectorCompare/exprVectorRegister/sqlite3CodeSubselect:
 // SELECT vectors are operands, EXISTS is never an SRT_Mem destination.
@@ -94,7 +106,15 @@ for(const encoding of ['utf8','utf16le','utf16be'])test(`shared SELECT vector co
    ['SELECT EXISTS(SELECT * FROM pairs r WHERE r.id=p.id AND p.id=1) AS result FROM pairs p JOIN pairs q ON p.id=q.id',[1n,0n,0n,0n]],
    ['SELECT (SELECT * FROM pairs r WHERE r.id=p.id) IN (SELECT id,a,b FROM pairs r WHERE r.id=p.id) AS result FROM pairs p JOIN pairs q ON p.id=q.id',[1n,1n,null,1n]],
   ]){const st=db.prepare(sql).statement;try{for(let run=0;run<2;run++){for(const value of expected){assert.equal(await st.step(),'row');assert.equal(st.column(0),value,sql);assert.equal(st.columnType(0),value===null?'null':'integer');}assert.equal(await st.step(),'done');st.reset();}}finally{st.finalize();}}
-  for(let attempt=0;attempt<2;attempt++)assert.throws(()=>db.prepare('SELECT (SELECT id,a,b FROM pairs WHERE id=1 UNION SELECT id,a,b FROM pairs WHERE id=2)=(SELECT id,a,b FROM pairs WHERE id=1) AS result'),e=>e.kind==='unsupported'&&e.unsupportedClassification==='temporary');
+  // The exact ordinary table UNION is supported by the shared Mem producer.
+  const unionSql='SELECT (SELECT id,a,b FROM pairs WHERE id=1 UNION SELECT id,a,b FROM pairs WHERE id=2)=(SELECT id,a,b FROM pairs WHERE id=1) AS result';
+  const union=db.prepare(unionSql).statement;
+  try{
+   for(let run=0;run<2;run++){
+    await expectResult(union,[1n],unionSql);
+    union.reset();
+   }
+  }finally{union.finalize();}
   // A wide child must rerun against the current linked outer row; its
   // zero-row destination must reset from the preceding nonempty invocation.
   const correlated=db.prepare('SELECT EXISTS(SELECT p.a,p.b WHERE p.a=1) AS hit FROM pairs p ORDER BY p.a').statement;
@@ -131,5 +151,73 @@ for(const encoding of ['utf8','utf16le','utf16be'])test(`shared SELECT vector co
   ])for(let attempt=0;attempt<2;attempt++)assert.throws(()=>{const unexpected=db.prepare(sql);unexpected.finalize();},e=>e.kind==='sqlite'&&e.code===1&&e.message===message);
   assert.throws(()=>db.prepare('SELECT (SELECT 1,2)'),e=>e.kind==='sqlite'&&e.code===1&&e.message==='sub-select returns 2 columns - expected 1');
   assert.throws(()=>db.prepare('SELECT (SELECT 1,2) IN (SELECT 1)'),e=>e.kind==='sqlite'&&e.code===1&&e.message==='sub-select returns 1 columns - expected 2');
- }finally{await db?.close();await new Promise(resolve=>server.close(resolve))}
+  for(const [sql,expected] of [
+   ['SELECT (SELECT p.a IN (VALUES(0),(p.a))) AS result FROM pairs p',[1n,1n,null,1n]],
+   // Each VALUES EList reads the current outer row. Later rows distinguish
+   // rebuilding the Set from retaining either a match or NULL across p rows.
+   ['SELECT (SELECT p.a IN (VALUES(CASE WHEN p.id=1 THEN p.a ELSE -1 END),(CASE WHEN p.id=2 THEN p.a ELSE NULL END))) AS result FROM pairs p ORDER BY p.id',[1n,1n,null,null]],
+   ['SELECT (SELECT p.a IN (SELECT NULL WHERE 0)) AS result FROM pairs p ORDER BY p.id',[0n,0n,0n,0n]],
+   ['SELECT (SELECT p.a IN (VALUES(0),(p.a)) UNION ALL SELECT abs(-9223372036854775808)) AS result FROM pairs p ORDER BY p.id',[1n,1n,null,1n]],
+   ["SELECT 'a' IN (VALUES('z'),('A' COLLATE NOCASE)) AS result FROM pairs p WHERE id=1",[0n]],
+   ["SELECT (SELECT 'a' IN (VALUES('z'),('A' COLLATE NOCASE))) AS result FROM pairs p WHERE id=1",[0n]],
+   ["SELECT (SELECT 'a' IN (VALUES('z'),(CASE WHEN p.id=1 THEN 'A' END COLLATE NOCASE))) AS result FROM pairs p WHERE id=1",[1n]],
+   ["SELECT (SELECT '0'||p.a IN (VALUES(-1),(p.a))) AS result FROM pairs p ORDER BY p.id",[1n,1n,null,1n]],
+  ]){
+   const st=db.prepare(sql).statement;
+   try{for(let run=0;run<2;run++){await expectResult(st,expected,sql);st.reset();}}finally{st.finalize();}
+  }
+  const reboundSql='SELECT (SELECT ?1 IN (VALUES(-1),(?2))) AS result FROM pairs p WHERE id=1';
+  const rebound=db.prepare(reboundSql).statement;
+  try{
+   for(const [rhs,expected] of [[7n,1n],[8n,0n]]){
+    rebound.bind(1,7n);rebound.bind(2,rhs);
+    assert.equal(await rebound.step(),'row');
+    assert.deepEqual(rebound.columnMetadata(0),resultColumn);
+    assert.equal(rebound.columnType(0),'integer');
+    assert.equal(rebound.column(0),expected);
+    assert.equal(privateAccounting(rebound).onceActive,true);
+    assert.equal(await rebound.step(),'done');
+    rebound.reset();
+    assert.equal(privateAccounting(rebound).onceActive,false);
+   }
+  }finally{rebound.finalize();}
+  // A match in the first RHS row does not permit skipping a later row's
+  // error. The partially built set must be released on failure.
+  const overflow=db.prepare('SELECT (SELECT p.a IN (VALUES(p.a),(abs(-9223372036854775808)))) AS result FROM pairs p WHERE id=1').statement;
+  try{
+   for(let run=0;run<2;run++){
+    let saved;
+    await assert.rejects(overflow.step(),error=>{
+     saved=error;
+     return error.kind==='sqlite'&&error.code===1&&error.extendedCode===1&&error.message==='integer overflow';
+    });
+    const {openCursors,onceActive,executedOps,recordHighwaterBytes,ownedBytes,chargedBytes,refundedBytes}=privateAccounting(overflow);
+    assert.ok(executedOps.includes('IdxInsert'));
+    assert.ok(recordHighwaterBytes>0);
+    assert.equal(openCursors,0);
+    assert.equal(onceActive,false);
+    assert.equal(ownedBytes,0);
+    assert.equal(chargedBytes,refundedBytes);
+    await assert.rejects(overflow.step(),error=>error===saved);
+    assert.throws(()=>overflow.reset(),error=>error===saved);
+   }
+  }finally{overflow.finalize();}
+  const controlsSql='SELECT (SELECT p.a IN (VALUES(0),(p.a))) AS result FROM pairs p';
+  const controlled=db.prepare(controlsSql).statement;
+  try{
+   for(const [options,kind] of [[{maxWorkUnits:0},'limit'],[{signal:AbortSignal.abort()},'cancelled'],[{timeoutMs:0},'timeout']]){
+    let saved;
+    await assert.rejects(controlled.step(options),error=>{saved=error;return error.kind===kind;});
+    const {executedOps,openCursors,ownedBytes}=privateAccounting(controlled);
+    assert.deepEqual(executedOps,[]);
+    assert.equal(openCursors,0);
+    assert.equal(ownedBytes,0);
+    assert.throws(()=>controlled.reset(),error=>error===saved);
+    await expectResult(controlled,[1n,1n,null,1n],controlsSql);
+    controlled.reset();
+   }
+  }finally{controlled.finalize();}
+  const reuse=db.prepare('SELECT 1 AS result').statement;
+  try{await expectResult(reuse,[1n],'SELECT 1 AS result');}finally{reuse.finalize();}
+ }finally{try{await db?.close();}finally{await new Promise(resolve=>server.close(resolve));}}
 });

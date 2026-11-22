@@ -4411,6 +4411,13 @@ function resolvedScalarSubqueryEmitter(expanded:ReturnType<typeof expandAndResol
   const rememberNested=(plan:ReturnType<typeof expandAndResolveSelect>):void=>{for(const child of plan.nested){nestedPlans.set(child.source,{plan:child,cursor:builder.cursor()});rememberNested(child);}};rememberNested(expanded);
   const compileJoinSubquery=(incoming:SubqueryExpression):number=>{
     const expression=incoming.resolved?{...incoming,select:incoming.resolved.source}:incoming;
+    const linked=expression.resolved??nestedPlans.get(expression.select)?.plan;
+    // sqlite3CodeRhsOfIN hands the entire VALUES chain to SELECT's Set
+    // destination, independently of the enclosing scalar FIRST limit. Keep
+    // the linked ELists and their enclosing binding on the shared path.
+    if(expression.kind==='in-subquery'&&expression.select.hasValues&&!expression.select.hasCompound&&linked?.valuesRowPlans){
+      return compileWideSubquery(expression,linked,builder,ops,parameters,environment,outerBinding,compileJoinSubquery);
+    }
     // expr.c sqlite3CodeSubselect and SRT_Set consume the same linked SELECT
     // producer. Destination/normalized scalar limits belong to compileWideSubquery;
     // do not reclassify source-free scalar compounds in the join shape owner.

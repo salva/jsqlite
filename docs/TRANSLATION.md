@@ -483,9 +483,15 @@ Unordered ALL/VALUES IN also keeps final Set initialization and sequential produ
 inside the same Once (omitted for correlated callers), using the prepared rightmost
 RHS descriptor for comparison affinity and binary collation and shared Set affinity
 insertion. It does not sort or force unordered ALL through merge. Physical-table
-projection callers of source-free compound IN use the same linked SRT_Set owner,
-with positioned outer bindings. Ordered merge consumes linked arm descriptors and
-shared caller limits rather than re-resolving arms without their outer context.
+projection callers of source-free compound IN and nested resolved callers of
+plain VALUES IN use the same linked SRT_Set owner. For nested VALUES IN, each
+resolved row EList receives the positioned enclosing bindings; the enclosing
+scalar Mem first-row limit does not limit Set production. The shared Set
+consumer uses the linked prepared field: coroutine and wrapped VALUES outputs
+carry implicit column CollSeq, while an unwrapped raw fallback keeps its EList
+semantics. Ordered merge consumes
+linked arm descriptors and shared caller limits rather than re-resolving arms
+without their outer context.
 IN comparison descriptors in scalar and wide callers share the prepared compound
 output helper: non-ALL ORDER COLLATE conversion supplies transient-column affinity
 and derived collation, without retaining explicit RHS COLLATE precedence across

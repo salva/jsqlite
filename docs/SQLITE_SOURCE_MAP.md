@@ -147,7 +147,7 @@ callers have [SQLF-0004 original-three regression mapping](research/sqlf0004-all
 | build.c sqlite3CreateIndex/StringToId, resolve.c ResolveSelfReference, expr.c CollSeq | resolvedIndexExpressionCarrier → schema.ts index terms; requireCollation at actual comparator consumption, not projection | test/schema/index-term-semantics.test.mjs, index-collation-context.test.mjs; [source/error boundaries](research/index-null-repair.md) |
 | parse.y values / insert.c sqlite3MultiValues / sqlite3MultiValuesEnd | reduction-time VALUES eligibility and finalized coroutine spans; compileScalarSelect streams seed-column spans and fallback rows in linked order | `test/conformance/row-vector/prepared-values.test.mjs` |
 | parse.y selectnowith compound RHS; select.c sqlite3SubqueryColumnTypes | `valuesRhsDerived` retains the generated FROM boundary; `resolvedDerivedField` reads the inner prepared terms, including seed columns, separately from row emission | `test/conformance/row-vector/prepared-values.test.mjs` |
-| expr.c exprINAffinity/sqlite3CodeRhsOfIN; select.c columnType | raw EList or prepared column supplies affinity and CollSeq to shared Set consumers independently of scalar declared metadata | [linked VALUES native/source evidence](research/linked-values.md) |
+| expr.c exprINAffinity/sqlite3CodeRhsOfIN; select.c columnType | raw EList or prepared column supplies affinity and CollSeq independently of scalar declared metadata; `resolvedScalarSubqueryEmitter` passes nested VALUES IN and positioned row bindings to shared Set, separate from Mem first-row stop | `row-vector/subquery-consumers.test.mjs`, [linked VALUES native/source evidence](research/linked-values.md) |
 
 ## WHERE and joins
 
