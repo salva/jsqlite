@@ -4,7 +4,7 @@ import {JSQLiteError} from '../index.ts';
 import {METADATA_MODULE_COLUMNS,metadataHiddenColumns,metadataColumnDeclaredType} from './pragma.ts';
 import {jsonTableDeclaration} from './json-table-plan.ts';
 import {SchemaGraph,integerPrimaryKeyColumn,freezeTransientTable,findSchemaTable} from './schema.ts';
-import {chainWindow,findWindowDefinition,sortTermsForWindow,windowFrame,type WindowDefinitionNode,type OrderTermNode,type ExprNode,type SelectNode,type SourceItem,type WindowFrameNode} from './parse.ts';
+import {chainWindow,preparedValuesSpans,findWindowDefinition,sortTermsForWindow,windowFrame,type WindowDefinitionNode,type OrderTermNode,type ExprNode,type SelectNode,type SourceItem,type WindowFrameNode} from './parse.ts';
 import type {ColumnNode,TableNode,ViewNode} from './schema.ts';
 import {sqliteAsciiFold,sqliteIdentifierEqual} from './sqlite-case.ts';
 import type {LemonValue} from './lemon-runtime.ts';
@@ -65,7 +65,7 @@ export interface ResolvedResult {readonly name:string;readonly projectionLookupN
 export interface ResolvedWindow {readonly functionName:string;readonly argumentCount:number;readonly owner:ExprNode;readonly filter:ExprNode|null;readonly definitionName:string|null;readonly partitionBy:readonly ExprNode[];readonly orderBy:readonly ExprNode[];readonly orderTerms:readonly OrderTermNode[];readonly frame:WindowFrameNode;readonly compatibleGroup:number}
 export interface ResolvedColumnUse {readonly expression:ExprReduction;readonly source:ResolvedSource;readonly columnIndex:number;readonly selectDepth:number;readonly mergedSources?:readonly ResolvedColumnRef[]|null}
 // resolve.c TK_AGG_FUNCTION.op2: lexical depth relative to this SELECT.
-export interface ResolvedSelect {readonly valuesRowPlans?:readonly ResolvedSelect[];readonly metadataSchema?:SchemaGraph;readonly compoundArms?:readonly ResolvedSelect[];readonly aggregateUses?:ReadonlyMap<ExprReduction,number>;readonly aliasUses?:ReadonlyMap<ExprReduction,ExprReduction>;readonly orderResultColumns:readonly (number|null)[];readonly source:SelectNode;readonly sources:readonly ResolvedSource[];readonly result:readonly ResolvedResult[];readonly correlated:boolean;readonly nested:readonly ResolvedSelect[];readonly columnUses:readonly ResolvedColumnUse[];readonly windowDefinitions:readonly WindowDefinitionNode[];readonly windows:readonly ResolvedWindow[];readonly multipleWindowPartitions:boolean}
+export interface ResolvedSelect {readonly valuesResultPlan?:ResolvedSelect;readonly valuesResultColumns?:readonly DerivedField[];readonly valuesRowPlans?:readonly ResolvedSelect[];readonly metadataSchema?:SchemaGraph;readonly compoundArms?:readonly ResolvedSelect[];readonly aggregateUses?:ReadonlyMap<ExprReduction,number>;readonly aliasUses?:ReadonlyMap<ExprReduction,ExprReduction>;readonly orderResultColumns:readonly (number|null)[];readonly source:SelectNode;readonly sources:readonly ResolvedSource[];readonly result:readonly ResolvedResult[];readonly correlated:boolean;readonly nested:readonly ResolvedSelect[];readonly columnUses:readonly ResolvedColumnUse[];readonly windowDefinitions:readonly WindowDefinitionNode[];readonly windows:readonly ResolvedWindow[];readonly multipleWindowPartitions:boolean}
 /** Transient resolve.c NameContext frame; never attached to immutable schema AST. */
 type ResolvedWindowOccurrence = Omit<ResolvedWindow,'compatibleGroup'>;
 interface NameContext {readonly windowUses?:Map<ExprReduction,ResolvedWindowOccurrence>;readonly aggregateUses?:Map<ExprReduction,number>;readonly aliasUses?:Map<ExprReduction,ExprReduction>;readonly sources:readonly ResolvedSource[];readonly pNext:NameContext|null;readonly columnUses:ResolvedColumnUse[];nRef:number}
@@ -704,7 +704,12 @@ export function resolvedViewTable(view:ViewNode,schema:ResolutionSchema):TableNo
   return table;
  }finally{resolvingViews.delete(view)}
 }
-export function expandAndResolveSelect(select:SelectNode,schema:ResolutionSchema,outer:NameContext|null=null,cursorBase=0,transientTables:ReadonlyMap<number,TableNode>=new Map()):ResolvedSelect{
+export function resolveExpressionSelect(select:SelectNode,schema:ResolutionSchema,cursorBase:number):ResolvedSelect {
+ // Enter through the same resolveSelectStep path as a linked expression.
+ const shell:SelectNode={...select,result:[],from:Object.assign([],{items:[],tokens:[]}),where:null,limit:null,offset:null};
+ return expandAndResolveSelect(shell,schema,null,cursorBase,new Map(),select);
+}
+export function expandAndResolveSelect(select:SelectNode,schema:ResolutionSchema,outer:NameContext|null=null,cursorBase=0,transientTables:ReadonlyMap<number,TableNode>=new Map(),expressionSelect?:SelectNode):ResolvedSelect{
  schema.check?.();
  // selectExpander installs transient columns before each arm's NameContext.
  const derived=select.from.derived;
@@ -778,9 +783,16 @@ export function expandAndResolveSelect(select:SelectNode,schema:ResolutionSchema
  // Keep per-row descriptors separate from that enclosing metadata owner.
  // TK_EXISTS consumes presence, not projection fields (select.c SRT_Exists).
  // Still resolve the full expanded projection for name/error semantics.
- resolved=Object.freeze({...resolved,source:child,...(valuesRowPlans.length?{valuesRowPlans:Object.freeze(valuesRowPlans),result:valuesRowPlans.at(-1)!.result}:{})});
+ const lastArm=child.arms.at(-1);
+ resolved=Object.freeze({...resolved,source:child,...(valuesRowPlans.length?{valuesRowPlans:Object.freeze(valuesRowPlans)}:{}),...(lastArm?.valuesRows?{result:valuesRowPlans.at(-1)!.result,...preparedValuesResult(lastArm,valuesRowPlans.slice(-lastArm.valuesRows.length))}:{})});
  if(child.hasCompound){
-  const compoundArms=child.arms.map(arm=>{const single:SelectNode={...child,result:arm.result,from:arm.from,where:arm.where,hasDistinct:arm.hasDistinct,hasGroupBy:arm.hasGroupBy,hasHaving:arm.hasHaving,groupBy:arm.groupBy??Object.freeze([]),having:arm.having??null,hasCompound:false,hasOrderBy:false,orderBy:Object.freeze([]),limit:null,offset:null,hasLimit:false,arms:Object.freeze([arm])};const plan=expandAndResolveSelect(single,schema,outerContext,nextCursor);nextCursor=Math.max(nextCursor,lastCursor(plan)+1);return plan;});
+  let rowOffset=0;
+  const compoundArms=child.arms.map(arm=>{const single:SelectNode={...child,result:arm.result,from:arm.from,where:arm.where,hasDistinct:arm.hasDistinct,hasGroupBy:arm.hasGroupBy,hasHaving:arm.hasHaving,groupBy:arm.groupBy??Object.freeze([]),having:arm.having??null,hasCompound:false,hasOrderBy:false,orderBy:Object.freeze([]),limit:null,offset:null,hasLimit:false,arms:Object.freeze([arm])};const plan=expandAndResolveSelect(single,schema,outerContext,nextCursor);nextCursor=Math.max(nextCursor,lastCursor(plan)+1);
+   if(!arm.valuesRows)return plan;
+   const rows=valuesRowPlans.slice(rowOffset,rowOffset+arm.valuesRows.length);
+   rowOffset+=rows.length;
+   return Object.freeze({...plan,valuesRowPlans:Object.freeze(rows),...preparedValuesResult(arm,rows),correlated:plan.correlated||rows.some(row=>row.correlated)});
+  });
   for(let i=1;i<compoundArms.length;i++)if(compoundArms[i-1]!.result.length!==compoundArms[i]!.result.length){
    const arm=child.arms[i]!;
    throw new NameResolutionError(arm.origin==='values'?'all VALUES must have the same number of terms':`SELECTs to the left and right of ${({ 'union-all':'UNION ALL',union:'UNION',intersect:'INTERSECT',except:'EXCEPT'} as const)[arm.operatorFromPrior as 'union-all'|'union'|'intersect'|'except']} do not have the same number of result columns`);
@@ -791,6 +803,7 @@ export function expandAndResolveSelect(select:SelectNode,schema:ResolutionSchema
  // apply expr.c scalar/vector arity. Keep producer errors ahead of admission.
  if(expectedWidth!==null&&resolved.result.length!==expectedWidth)throw new NameResolutionError(`sub-select returns ${resolved.result.length} columns - expected ${expectedWidth}`);
  nested.push(resolved);nextCursor=Math.max(nextCursor,lastCursor(resolved)+1);return resolved.result.length;};
+ if(expressionSelect){resolveNested(expressionSelect,null);return nested[0]!;}
  const output:ResolvedResult[]=[];
  const {windowDefinitions}=select;
  for(const expression of select.result){const tokens=expression.tokens,star=tokens.length===1&&tokens[0]!.text==='*',qualifiedStar=tokens.length===3&&tokens[1]!.text==='.'&&tokens[2]!.text==='*';if(star||qualifiedStar){const qualifier=qualifiedStar?identifier(tokens[0]!.text):null,selected=qualifier===null?sources:sources.filter(s=>sqliteIdentifierEqual(s.alias??s.table.name,qualifier));if(!selected.length)throw new NameResolutionError(`no such table: ${qualifier}`);for(const source of selected)source.table.columns.forEach((column,columnIndex)=>{if(column.hidden)return;if(qualifier===null&&source.using?.some(name=>sqliteIdentifierEqual(name,column.name)))return;const participates=sources.slice(1).some(rhs=>rhs.joinFromLeft.right&&rhs.using?.some(name=>sqliteIdentifierEqual(name,column.name)));if(participates){const match=direct({kind:'tokens',tokens:Object.freeze([{...tokens[0]!,text:column.name,kind:'id' as const}])},sources);if(match){output.push(result(expression,match.resolved,column.name,match.mergedSources));return;}}output.push(result(expression,{source,columnIndex:columnIndex===integerPrimaryKeyIndex(source.table)?-1:columnIndex,name:column.name},column.name));});continue;}const match=lookupName(expression,context,context,expression.reduction as ExprReduction|undefined);if(!match)resolveAgainstSources(expression,sources,[],false,false,false,windowDefinitions,context,resolveNested);const resolved=match?.resolved??null,name=expression.alias??(resolved&&resultMetadataIsColumn(expression)?resolvedResultColumnName(resolved):null)??expression.sourceText??tokens.map(t=>t.text).join(' ');output.push(result(expression,resolved,name,match?.mergedSources??null));}
@@ -959,8 +972,9 @@ export function resolvedExpressionAffinity(expression:LemonValue<SqlToken>,plan:
    const nested=plan.nested.find(nested=>nested.source===select);
    // Resolve owns this link; do not infer affinity from SQL text, sibling
    // position, or a newly independently resolved NameContext.
-   if(!nested?.result[0]?.expression.reduction)return undefined;
-   return resolvedExpressionAffinity(nested.result[0].expression.reduction,nested);
+   const comparison=nested?.valuesResultPlan??nested;
+   if(nested?.valuesResultColumns)return nested.valuesResultColumns[0]?.affinity;
+   return comparison?.result[0]?resultAffinity(comparison.result[0],comparison):undefined;
   }
   if(node.signature.startsWith('expr ::= CAST')){
    // The parser's typetoken semantic owns raw source, including comments.
@@ -1028,19 +1042,50 @@ function resultDataType(result:ResolvedResult,plan:ResolvedSelect):number {
  if(result.expression.reduction)return resolvedExpressionDataType(result.expression.reduction,plan);
  const aff=resultAffinity(result,plan);return aff==='text'?6:aff&&aff!=='blob'?5:7;
 }
+type DerivedField=Readonly<{affinity:ColumnNode['affinity']|undefined;collation:string}>;
+// Keep generated columns distinct from their linked row ELists. The outer
+// parse.y wrapper sees one prepared term per span, not one term per raw row.
+function preparedValuesResult(arm:SelectNode['arms'][number],rows:readonly ResolvedSelect[]) {
+ const spans=preparedValuesSpans(arm),terminal=spans.at(-1)!;
+ const seed=rows[terminal.start]!;
+ const fields=(plans:readonly ResolvedSelect[])=>Object.freeze(seed.result.map((_,i)=>resolvedDerivedField(plans,i)));
+ if(arm.valuesRhsDerived){
+  const inner=spans.map(({start,end})=>{
+   const plan=rows[start]!;
+   return end-start>1?{...plan,valuesResultColumns:fields([plan])}:plan;
+  });
+  return {valuesResultPlan:seed,valuesResultColumns:fields(inner)};
+ }
+ return {valuesResultPlan:seed,...(terminal.end-terminal.start>1?{valuesResultColumns:fields([seed])}:{})};
+}
+
+export function resolvedDerivedField(plans:readonly ResolvedSelect[],index:number):DerivedField {
+ const first=plans[0]!,item=first.result[index]!,node=item.expression.reduction;
+ const collation=first.valuesResultColumns?first.valuesResultColumns[index]!.collation:node?resolvedExpressionCollation(node,first):resolvedResultColumn(item)?.collation;
+ // callback.c sqlite3FindCollSeq: a generated TK_COLUMN with no stored
+ // CollSeq uses pDfltColl. Raw expressions still distinguish absence.
+ return Object.freeze({affinity:subqueryColumnAffinity(plans,index),collation:collation??'binary'});
+}
+
 // select.c sqlite3SubqueryColumnTypes: earlier NONE arms and later arms both
 // contribute datatype conflicts. BLOB is a real affinity, not NONE.
 export function resolvedCompoundAffinity(plans:readonly ResolvedSelect[],index:number):ColumnNode['affinity']{
+ return subqueryColumnAffinity(plans,index)??'blob';
+}
+function subqueryColumnAffinity(plans:readonly ResolvedSelect[],index:number):DerivedField['affinity'] {
  let arm=0,mask=0;
- const expr=(at:number)=>plans[at]!.result[index]!.expression.reduction!;
- let affinity=resultAffinity(plans[arm]!.result[index]!,plans[arm]!);
- while(!affinity&&arm+1<plans.length){mask|=resultDataType(plans[arm]!.result[index]!,plans[arm]!);affinity=resultAffinity(plans[++arm]!.result[index]!,plans[arm]!);}
- affinity??='blob';
- if(affinity!=='blob'&&plans.length>1){
-  for(let tail=arm+1;tail<plans.length;tail++)mask|=resultDataType(plans[tail]!.result[index]!,plans[tail]!);
+ const affinityAt=(plan:ResolvedSelect)=>plan.valuesResultColumns?plan.valuesResultColumns[index]!.affinity:resultAffinity(plan.result[index]!,plan);
+ const datatypeAt=(plan:ResolvedSelect)=>{
+  if(!plan.valuesResultColumns)return resultDataType(plan.result[index]!,plan);
+  const aff=affinityAt(plan);return aff==='text'?6:aff&&aff!=='blob'?5:7;
+ };
+ let affinity=affinityAt(plans[arm]!);
+ while(!affinity&&arm+1<plans.length){mask|=datatypeAt(plans[arm]!);affinity=affinityAt(plans[++arm]!);}
+ if(affinity&&affinity!=='blob'&&plans.length>1){
+  for(let tail=arm+1;tail<plans.length;tail++)mask|=datatypeAt(plans[tail]!);
   if(affinity==='text'&&(mask&1)||affinity!=='text'&&(mask&2))return 'blob';
   // select.c: numeric leftmost CAST preserves real/integer with FLEXNUM.
-  let first=expr(0);
+  let first=plans[0]!.valuesResultColumns?undefined:plans[0]!.result[index]!.expression.reduction;
   // parse.y parentheses return the same Expr pointer; only TS retains a
   // Lemon wrapper. COLLATE is a real C Expr and must not be stripped here.
   while(first?.kind==='reduction'&&first.signature==='expr ::= LP expr RP'){
@@ -1097,7 +1142,7 @@ function vectorFirstExpression(node:ExprReduction):ExprReduction|undefined{
 // select.c multiSelectCollSeq: pPrior before current, first non-null wins.
 // Do not default BINARY at each expression: literals have no collation.
 export function resolvedCompoundCollation(plans:readonly ResolvedSelect[],index:number):string|undefined{
- for(const plan of plans){const expression=plan.result[index]?.expression.reduction;if(!expression)continue;const collation=resolvedExpressionCollation(expression,plan);if(collation!==undefined)return collation;}
+ for(const plan of plans){if(plan.valuesResultColumns){const collation=plan.valuesResultColumns[index]?.collation;if(collation!==undefined)return collation;continue;}const expression=plan.result[index]?.expression.reduction;if(!expression)continue;const collation=resolvedExpressionCollation(expression,plan);if(collation!==undefined)return collation;}
  return undefined;
 }
 

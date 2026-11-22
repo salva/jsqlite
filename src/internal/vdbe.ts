@@ -26,7 +26,7 @@ import { SelectProgramBuilder, reachesOwningReturn, emitSelectDestination, type 
 import {castTypeAffinity, columnDeclaredAffinity} from './type-affinity.ts';
 import { BorrowLifetime, Mem, type MemAffinity, memFromPublic, memFromRawRecord, memToPublicInitial } from "./mem.ts";
 import type { ExprNode, SelectNode } from "./parse.ts";
-import {parseSql} from "./parse.ts";
+import {parseSql,preparedValuesSpans} from "./parse.ts";
 import { lowerOrdinaryCtes } from "./cte.ts";
 import { windowRangeTest, arithmeticBinary, bitwiseBinary, bitwiseNot, booleanValue, logicalNot } from "./vdbe-primitives.ts";
 import { compareMem, compareRecordKey, KeyInfo, UnpackedRecordKey, unpackRecordKey, type BuiltinCollation } from "./comparison.ts";
@@ -36,7 +36,7 @@ import { decodeRecord, CursorRecord, RawRecordReader, RecordFormatError } from "
 import { BtreeFormatError, BtreeLimitError, type BtreeDatabase, type IndexCursor, type TableCursor, type TableScanCursor } from "./btree.ts";
 import type { PhysicalIndex, SchemaGraph, TableNode, ViewNode } from "./schema.ts";
 import type { DatabaseEncoding } from "./record.ts";
-import { type ResolvedAggregatePhaseCarrier, transientColumnNames as uniqueTransientColumnNames, expandAndResolveSelect, NameResolutionError, resolvedCompoundAffinity, bindTransientProducer, transientDeclaredType, resolvedExpressionDeclaredType, resolvedCompoundCollation, resolvedExpressionAffinity, resolvedExpressionCollation } from "./resolve.ts";
+import { type ResolvedAggregatePhaseCarrier, transientColumnNames as uniqueTransientColumnNames, expandAndResolveSelect, resolveExpressionSelect, NameResolutionError, resolvedCompoundAffinity, resolvedDerivedField, bindTransientProducer, transientDeclaredType, resolvedExpressionDeclaredType, resolvedCompoundCollation, resolvedExpressionAffinity, resolvedExpressionCollation } from "./resolve.ts";
 import { sqliteAsciiFold, sqliteIdentifierEqual } from "./sqlite-case.ts";
 import type { LemonValue } from "./lemon-runtime.ts";
 import type { SqlToken } from "./tokenize.ts";
@@ -2223,10 +2223,15 @@ function expressionFromReduction(n:LemonValue<SqlToken>):Expression{return expre
 /** window.c:selectWindowRewriteExprCb replaces exact owned terminals before
  * expr.c lowering. Keep surrounding CASE/operators/scalar calls on the shared
  * expression compiler; no result-expression identity substitution. */
-function expressionWithTerminals(n:LemonValue<SqlToken>,terminals?:ReadonlyMap<LemonValue<SqlToken>,number>):Expression{
+function expressionWithTerminals(n:LemonValue<SqlToken>,terminals?:ReadonlyMap<LemonValue<SqlToken>,number>,valuesPlans?:ReadonlyMap<SelectNode,ReturnType<typeof expandAndResolveSelect>>):Expression{
  const lower=(n:LemonValue<SqlToken>):Expression=>{
  const terminal=terminals?.get(n);if(terminal!==undefined)return {kind:'register',index:terminal};
- return expressionFromReductionImpl(n);
+ const expression=expressionFromReductionImpl(n);
+ if(expression.kind==='scalar-subquery'||expression.kind==='in-subquery'){
+  const plan=valuesPlans?.get(expression.select);
+  if(plan)return {...expression,resolved:plan};
+ }
+ return expression;
  };
  const expressionFromReduction=lower;
  function expressionFromReductionImpl(n:LemonValue<SqlToken>):Expression{
@@ -3066,7 +3071,23 @@ export function compileScalarSelect(select: SelectNode, encoding: DatabaseEncodi
     // resolveSelectStep retains pOuterNC across pPrior. Consume those linked
     // arm plans rather than resolving an EList again without its outer context.
     const {sharedLimit:_sharedLimit,...rowOwner}=owner??{};
-    for(const [armIndex,arm] of select.arms.entries())for(const expressions of arm.valuesRows??[arm.result]){
+    let valuesRowOffset=0;
+    for(const [armIndex,arm] of select.arms.entries()){
+      if(arm.valuesRows){
+        const rows=arm.valuesRows,valuesRowPlans=owner?.linkedPlan?.valuesRowPlans?.slice(valuesRowOffset,valuesRowOffset+rows.length);
+        valuesRowOffset+=rows.length;
+        const armPlan=owner?.linkedPlan?.compoundArms?.[armIndex];
+        const rowSelect={...select,result:arm.result,from:arm.from,where:arm.where,hasCompound:false,hasValues:true,hasOrderBy:false,orderBy:Object.freeze([]),limit:null,offset:null,hasLimit:false,arms:Object.freeze([arm])};
+        compileScalarSelect(rowSelect,encoding,maxWorkUnits,maxResultBytes,privateStateLimits,schema,database,maxRows,{...rowOwner,...(armPlan&&valuesRowPlans?{linkedPlan:{...armPlan,valuesRowPlans}}:{}),builder:compoundBuilder,parameters,emitRow:(first,count)=>{
+          const skip=limit?.offset===undefined?-1:ops.length;
+          if(skip>=0)ops.push({code:'IfPos',p1:limit!.offset!,p2:0,p3:1});
+          if(owner?.emitRow)owner.emitRow(first,count);else emitSelectDestination(ops,{kind:'output'},first,count);
+          if(limit){haltJumps.push(ops.length);ops.push({code:'DecrJumpZero',p1:limit.count,p2:0});}
+          if(skip>=0)(ops[skip] as {p2:number}).p2=ops.length;
+        }});
+        continue;
+      }
+      const expressions=arm.result;
       const rowSelect={...select,result:expressions,from:arm.from,where:arm.where,hasCompound:false,hasValues:false,hasOrderBy:false,orderBy:Object.freeze([]),limit:null,offset:null,hasLimit:false,arms:Object.freeze([{...arm,result:expressions,origin:'select' as const,valuesRows:null}])};
       let armPlan=owner?.linkedPlan?.compoundArms?.[armIndex];
       if(!armPlan&&schema){try{armPlan=expandAndResolveSelect(rowSelect,schema)}catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}}
@@ -3094,14 +3115,34 @@ export function compileScalarSelect(select: SelectNode, encoding: DatabaseEncodi
     // order. Compose its expression/destination body on the enclosing builder.
     const builder=owner?.builder??new SelectProgramBuilder<Op>(),ops=builder.ops;
     const parameters=owner?.parameters??{maximum:0,names:[],named:new Map()};
-    for(const [rowIndex,row] of rows.entries()){
+    const deliver=owner?.emitRow??((first:number,count:number)=>emitSelectDestination(ops,{kind:'output'},first,count));
+    const compileRow=(rowIndex:number,emitRow:typeof deliver,rowDestination=owner?.destination)=>{
+      const row=rows[rowIndex]!;
       const rowSelect={...select,result:row,hasValues:false,arms:Object.freeze([{...arm!,result:row,origin:'select' as const,valuesRows:null}])};
       // resolve.c has already resolved each EList with its enclosing pNext.
       // Preserve that row's result descriptors and nested SELECT identities;
       // resolving this synthetic row in isolation would discard correlation.
       const rowPlan=owner?.linkedPlan?.valuesRowPlans?.[rowIndex];
       if(schema&&!rowPlan){try{expandAndResolveSelect(rowSelect,schema)}catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}}
-      compileScalarSelect(rowSelect,encoding,maxWorkUnits,maxResultBytes,privateStateLimits,schema,database,maxRows,{...owner,...(rowPlan?{linkedPlan:rowPlan}:{}),builder,parameters,emitRow:owner?.emitRow??((first,count)=>emitSelectDestination(ops,{kind:'output'},first,count))});
+      compileScalarSelect(rowSelect,encoding,maxWorkUnits,maxResultBytes,privateStateLimits,schema,database,maxRows,{...owner,...(rowPlan?{linkedPlan:rowPlan}:{}),builder,parameters,...(rowDestination?{destination:rowDestination}:{}),emitRow});
+    };
+    for(const {start,end} of preparedValuesSpans(arm!)){
+      if(end===start+1){compileRow(start,deliver);continue;}
+      // insert.c sqlite3MultiValuesEnd: close this body before writing
+      // the fallback tail. All rows still compile in source/binding order.
+      const register=builder.register(),first=builder.range(width);
+      const entry=ops.length+1;
+      const init={code:'InitCoroutine' as const,p1:register,p2:0,p3:entry};
+      const destination:SelectDest={kind:'coroutine',register,first};
+      ops.push(init);
+      for(let i=start;i<end;i++)compileRow(i,(row,count)=>emitSelectDestination(ops,destination,row,count),destination);
+      ops.push({code:'EndCoroutine',p1:register,p2:0});
+      init.p2=ops.length;
+      const loop=ops.length,read={code:'Yield' as const,p1:register,p2:0};
+      ops.push(read);
+      deliver(first,width);
+      ops.push({code:'Goto',p2:loop});
+      read.p2=ops.length;
     }
     if(!owner)ops.push({code:'Halt'});
     return Object.freeze({... (database?{database,maxRows}:{}),ops:owner?ops:Object.freeze(ops),registers:builder.registers,maxWorkUnits,maxResultBytes,privateStateLimits,encoding,parameters:Object.freeze(parameters.names.map(name=>Object.freeze({name}))),columns:Object.freeze(rows[0].map((_,index)=>Object.freeze({name:`column${index+1}`,declaredType:null,database:null,table:null,origin:null})))});
@@ -3195,9 +3236,18 @@ export function compileScalarSelect(select: SelectNode, encoding: DatabaseEncodi
     }
     if(expression.resolved?.result.length!>1||expression.select.result.length>1||expression.kind==='in-subquery'&&expressionVectorWidth(expression.left)>1){
       let plan:ReturnType<typeof expandAndResolveSelect>|undefined=expression.resolved??scalarResolved?.nested.find(child=>child.source===expression.select);
-      if(schema)try{plan=expandAndResolveSelect(expression.select,schema)}catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}
+      if(!plan&&schema)try{plan=expandAndResolveSelect(expression.select,schema)}catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}
       if(!database)throw new JSQLiteError('internal','wide SELECT requires database');
       return compileWideSubquery(expression,plan,selectProgramBuilder,resultOps,parameters,{database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,schema},enclosingBinding,compileSubquery);
+    }
+
+    let valuesPlan=expression.resolved??scalarResolved?.nested.find(child=>child.source===expression.select);
+    if(database&&expression.select.arms.some(arm=>arm.valuesRows)&&!expression.select.hasOrderBy&&
+       expression.select.arms.every(arm=>!arm.from.items.length&&!arm.hasDistinct&&!arm.hasGroupBy&&!arm.hasHaving&&(!arm.operatorFromPrior||arm.operatorFromPrior==='union-all'))&&
+       !selectHasAggregate(expression.select)&&!selectHasWindow(expression.select)){
+      if(!valuesPlan)try{valuesPlan=resolveExpressionSelect(expression.select,schema??{tables:new Map()},selectProgramBuilder.cursors);}
+      catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}
+      return compileWideSubquery(expression,valuesPlan,selectProgramBuilder,resultOps,parameters,{database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,schema},enclosingBinding,compileSubquery);
     }
 
     if(expression.select.result.length!==1)throw new JSQLiteError("sqlite",`sub-select returns ${expression.select.result.length} columns - expected 1`,{code:1});
@@ -3242,17 +3292,25 @@ export function compileScalarSelect(select: SelectNode, encoding: DatabaseEncodi
           // expr.c consumes the prepared pSelect->pEList. ORDER COLLATE
           // conversion replaces it with columns of a transient source, not
           // raw rightmost expressions. Share the production conversion gate.
-          const rhs:Expression=(isIn?preparedCompoundResultField(nested,0,schema,expression.resolved??scalarResolved?.nested.find(child=>child.source===expression.select)):undefined)??expressionFromReduction(nested.arms[nested.arms.length-1]!.result[0]!.reduction!);
+          let linked=valuesPlan;
+          if(!linked&&nested.arms.some(arm=>arm.valuesRows))try{linked=resolveExpressionSelect(expression.select,schema??{tables:new Map()},selectProgramBuilder.cursors);}
+          catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}
+          const rhs:Expression=(isIn?preparedCompoundResultField(nested,0,schema,linked):undefined)??subquerySemanticField(linked?.result[0]?.expression??nested.arms.at(-1)!.result[0]!,linked,0);
           const affinity=isIn?inComparisonAffinity(expression.left,rhs):undefined;
-          const once=expression.resolved?.correlated?undefined:allocate(),onceAt=once===undefined?-1:resultOps.length;
+          const once=linked?.correlated?undefined:allocate(),onceAt=once===undefined?-1:resultOps.length;
           if(once!==undefined)resultOps.push({code:'Once',p1:once,p2:0});
           if(isIn)resultOps.push({code:'OpenEphemeral',p1:setCursor,keyInfo:new KeyInfo({encoding:database!.encoding,totalFieldCount:1,keyFieldCount:1,terms:[{collation:binaryCollation(expression.left,rhs)}]})});
           else resultOps.push(expression.exists?{code:'Integer',p1:0n,p2:destination}:{code:'Null',p2:destination});
           let limit=computeLimitRegisters(nested,resultOps,allocate,parameters,!isIn,compileSubquery);
           if(!limit&&!isIn){const count=allocate();resultOps.push({code:'Integer',p1:1n,p2:count});const ifZero=resultOps.length;resultOps.push({code:'IfNot',p1:count,p2:0});limit={count,combined:count,capacity:count,ifZero};}
-          const linked=expression.resolved??scalarResolved?.nested.find(child=>child.source===expression.select);
           const plans=linked?.compoundArms??nested.arms.map(arm=>expandAndResolveSelect({...nested,result:arm.result,from:arm.from,where:arm.where,hasCompound:false,hasOrderBy:false,orderBy:[],limit:null,arms:[arm]},schema??{tables:new Map()}));
           emitScalarCompoundMerge(mergeSelect,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,selectProgramBuilder,parameters,isIn?{kind:'set',cursor:setCursor,packedRegister:allocate(),affinities:[affinity!]}:{kind:expression.exists?'exists':'mem',register:destination},(arm,emitRow,armDestination)=>{
+            if(arm.hasValues){
+              const armIndex=nested.arms.findIndex(term=>term===arm.arms[0]);
+              const armPlan=plans[armIndex];
+              compileScalarSelect(arm,encoding,maxWorkUnits,maxResultBytes,privateStateLimits,schema,database,maxRows,{builder:selectProgramBuilder,parameters,emitRow,destination:armDestination,...(armPlan?{linkedPlan:armPlan}:{}),...(enclosingBinding?{expressionBinding:enclosingBinding}:{})});
+              return;
+            }
             const reduction=arm.result[0]!.reduction!,tree=expressionFromReduction(reduction);
             if(reduction.kind!=='reduction')throw new JSQLiteError('internal','SELECT field lost expression reduction');
             const bound=expression.resolved&&enclosingBinding?bindResolvedExpression(tree,resolvedExpressionCarrier(expression.resolved,reduction),ref=>ref.cursorId,true,enclosingBinding):tree;
@@ -4213,9 +4271,18 @@ function resolvedResultKeyTerms(plan:ReturnType<typeof expandAndResolveSelect>):
 }
 
 function subquerySemanticField(item:ExprNode,linked:ReturnType<typeof expandAndResolveSelect>|undefined,index:number):Expression {
+ const column=linked?.valuesResultColumns?.[index];
+ if(column)return derivedSemanticField(column);
+ const prepared=linked?.valuesResultPlan;
+ if(prepared)return subquerySemanticField(prepared.result[index]!.expression,prepared,index);
  if(linked){const column=resolvedResultColumn(linked.result[index]!);const node=item.reduction;const affinity=node?resolvedExpressionAffinity(node,linked):linked.result[index]!.columnIndex===-1?'integer':column?.affinity,collation=node?resolvedExpressionCollation(node,linked):column?.collation;const field:Expression={kind:'register',index:0,...(affinity?{affinity}:{}),...(collation?{collation:sqliteAsciiFold(collation) as BuiltinCollation}:{})};const explicit=node?explicitCollation(expressionFromReduction(node)):undefined;return explicit?{kind:'collate',value:field,collation:explicit}:field;}
  if(!item.reduction)throw new JSQLiteError('unsupported','SELECT field semantics require linked result',{unsupportedClassification:'temporary'});
  return expressionFromReduction(item.reduction);
+}
+
+// A generated TK_COLUMN carries affinity and implicit CollSeq, not EP_Collate.
+function derivedSemanticField({affinity,collation}:ReturnType<typeof resolvedDerivedField>):Expression {
+ return {kind:'register',index:0,...(affinity?{affinity}:{}),collation:requireCollation(sqliteAsciiFold(collation))};
 }
 
 // expr.c consumes prepared pEList after select.c ORDER COLLATE conversion.
@@ -4232,9 +4299,7 @@ function preparedCompoundResultField(select:SelectNode,index:number,schema?:Sche
   if(arm.from.items.length)throw new JSQLiteError('unsupported','compound result source requires schema',{unsupportedClassification:'temporary'});
   return expandAndResolveSelect(node,{tables:new Map()});
  });
- const first=plans[0]!,result=first.result[index]!,node=result.expression.reduction;
- const collation=(node?resolvedExpressionCollation(node,first):resolvedResultColumn(result)?.collation)??result.descriptor.collation;
- return {kind:'register',index:0,affinity:resolvedCompoundAffinity(plans,index),collation:requireCollation(sqliteAsciiFold(collation))};
+ return derivedSemanticField(resolvedDerivedField(plans,index));
 }
 
 // Expected-width SRT_Set/SRT_Mem consumer. Child SELECT still owns row
@@ -4258,8 +4323,11 @@ function compileWideSubquery(expression:SubqueryExpression,plan:ReturnType<typeo
  if(!isExists&&selected.result.length!==width)throw new JSQLiteError('sqlite',`sub-select returns ${selected.result.length} columns - expected ${width}`,{code:1});
  if(!plan&&!expression.select.hasValues&&expression.select.from.items.length)throw new JSQLiteError('internal','wide SELECT lost linked plan');
  const leftSelect=isIn&&expression.left.kind==='scalar-subquery'&&!expression.left.exists?expression.left:undefined;
+ // sqlite3VectorFieldSubexpr unwraps TK_SELECT only for a multi-field
+ // operand. Width-one TK_SELECT has affinity but no Expr CollSeq of its own.
+ const scalarValuesLeft=width===1&&!!leftSelect?.resolved?.valuesResultPlan;
  const semanticField=subquerySemanticField;
- const fields=isIn&&expression.left.kind==='vector'?expression.left.fields:leftSelect?(leftSelect.resolved?.result.map(item=>item.expression)??leftSelect.select.result).map((item,i)=>semanticField(item,leftSelect.resolved,i)):isIn?[expression.left]:[],right=(expression.select.hasValues?expression.select.arms.at(-1)?.valuesRows?.at(-1)??selected.result:selected.result).map((item,i)=>(isIn?preparedCompoundResultField(expression.select,i,environment.schema,plan):undefined)??semanticField(item,plan,i));
+ const fields=isIn&&expression.left.kind==='vector'?expression.left.fields:leftSelect&&!scalarValuesLeft?(leftSelect.resolved?.result.map(item=>item.expression)??leftSelect.select.result).map((item,i)=>semanticField(item,leftSelect.resolved,i)):isIn?[expression.left]:[],right=selected.result.map((item,i)=>(isIn?preparedCompoundResultField(expression.select,i,environment.schema,plan):undefined)??semanticField(item,plan,i));
  const affinities=fields.map((field,i)=>comparisonAffinity(expressionAffinity(field),right[i]?expressionAffinity(right[i]!):undefined));
  const result=selectedDestination?0:builder.range(isIn||isExists?1:width),cursor=selectedDestination?.cursor??(isIn?builder.cursor():-1),once=selectedDestination||plan?.correlated?undefined:builder.register(),onceAt=once===undefined?-1:ops.length;
  if(once!==undefined)ops.push({code:'Once',p1:once,p2:0});
@@ -6548,8 +6616,9 @@ function emitScalarCompoundMerge(child:SelectNode,schema:SchemaGraph|undefined,d
         return {returnReg,row};
       }
       const keys=builder.range(mergeOrder.length);ops.push({code:'SorterOpen',p1:cursor,keyInfo:mergeKeyInfo});
-      for(const expressions of arm.valuesRows??[arm.result]){
-        const rowSelect={...child,result:expressions,from:arm.from,where:arm.where,hasDistinct:arm.hasDistinct,hasGroupBy:arm.hasGroupBy,hasHaving:arm.hasHaving,groupBy:arm.groupBy??Object.freeze([]),having:arm.having??null,hasCompound:false,hasValues:false,hasOrderBy:false,orderBy:Object.freeze([]),limit:null,arms:Object.freeze([{...arm,result:expressions,origin:'select' as const,valuesRows:null}])};
+      {
+        const expressions=arm.result;
+        const rowSelect={...child,result:expressions,from:arm.from,where:arm.where,hasDistinct:arm.hasDistinct,hasGroupBy:arm.hasGroupBy,hasHaving:arm.hasHaving,groupBy:arm.groupBy??Object.freeze([]),having:arm.having??null,hasCompound:false,hasValues:!!arm.valuesRows,hasOrderBy:false,orderBy:Object.freeze([]),limit:null,arms:Object.freeze([arm])};
         try{if(!emitArm)expandAndResolveSelect(rowSelect,schema!)}catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}
         const emitRow=(first:number,count:number)=>{mergeOrder.forEach((term,index)=>ops.push({code:'Copy',p1:first+term.resultIndex,p2:keys+index}));ops.push({code:'SorterInsert',p1:cursor,keyStart:keys,keyCount:mergeOrder.length,payload:first,payloadCount:count,...(caps?{topN:caps[side]!}:{})});};
         if(emitArm)emitArm(rowSelect,emitRow,{kind:'sorter',cursor,keyCount:width});
@@ -8208,7 +8277,11 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
     };
     return assign(input);
   };
-  const resolveExpression=(expression:SelectNode["result"][number],allowAlias=true):Expression=>assignTableExpression(expressionFromReduction(expression.reduction!),allowAlias);
+  // Keep the physical column remap, but attach prepared VALUES semantics at
+  // expression construction, before comparisons under CASE/functions/vectors.
+  const valuesPlans=new Map(expanded.nested.filter(plan=>plan.valuesResultPlan).map(plan=>[plan.source,plan] as const));
+  const resolveExpression=(expression:SelectNode["result"][number],allowAlias=true):Expression=>
+    assignTableExpression(expressionWithTerminals(expression.reduction!,undefined,valuesPlans),allowAlias);
   // Resolve functions (including arity failures) before rejecting later planning
   // features, as resolve.c does during SELECT preparation.
   select.result.filter(x=>x.reduction&&!expanded.result.some(item=>item.expression===x&&item.columnIndex!==null)).forEach(x=>resolveExpression(x));
@@ -9636,6 +9709,7 @@ function truth(m:Mem):boolean|null{if(m.initialStorageClass==="null")return null
 const expressionAffinity=(x:Expression):MemAffinity|undefined=>{
  if(x.kind==='scalar-subquery'&&!x.exists){
   const item=x.resolved?.result[0],node=item?.expression.reduction??x.select.result[0]?.reduction;
+  if(x.resolved?.valuesResultPlan&&item)return expressionAffinity(subquerySemanticField(item.expression,x.resolved,0));
   if(x.resolved&&item)return node?resolvedExpressionAffinity(node,x.resolved):item.columnIndex===-1?'integer':resolvedResultColumn(item)?.affinity;
   return node?expressionAffinity(expressionFromReduction(node)):undefined;
  }

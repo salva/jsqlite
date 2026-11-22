@@ -2,9 +2,51 @@
 
 ## Current owner mapping
 
-`resolve.c:resolveSelectStep` result NameContext `pNext` → `resolve.ts` expression-child resolution retains `valuesRowPlans`, one resolved EList per packed VALUES row. Their column/nested identities also remain in the enclosing linked plan for correlation detection and validation of unevaluated rows. Every row is resolved before bytecode publication, including later scalar/EXISTS rows. `select.c:multiSelectValues` → `vdbe.ts:compileScalarSelect` iterates those ELists in source order on the enclosing builder/destination, passing each row's own linked plan rather than re-resolving it with an empty NameContext. Existing expressionBinding locates enclosing cursors. No alternative resolver/evaluator or algorithm substitution.
+`resolve.c:resolveSelectStep` result NameContext `pNext` maps to linked
+expression-child resolution in `resolve.ts`. `valuesRowPlans` retains one linked
+EList per VALUES row, with enclosing cursor bindings and nested identities for
+correlation and validation. Even rows a consumer will not reach are resolved.
 
-`expr.c:sqlite3CodeSubselect` still owns correlation/Once, initial NULL/EXISTS0 and normalized child LIMIT; IN retains existing Set destination, KeyInfo, affinity and NULL handling. Row lowering does not change these owners. `select.c:columnType`, TK_SELECT branch2035ff, follows the subquery's rightmost EList for declared type/origin; the enclosing VALUES plan retains that descriptor independently of first-row execution. This distinction matters for `(VALUES(p.a),(p.id))`: output is first-row a, but scalar expression metadata follows id. Row-specific descriptors must not replace the enclosing metadata owner or vice versa. No Window correction is rolled back.
+`parse.y` VALUES reductions and `insert.c:sqlite3MultiValues` distinguish eligible
+coroutine spans from raw UNION ALL fallback. An incoming row must pass the
+constant-expression test (an uncorrelated SELECT is not enough), and starting a
+span requires a constant raw seed row with no affinity. WITH and schema-init
+context also prevent eligibility; SQLite has a special-parse guard not claimed
+by this translation. `sqlite3MultiValuesEnd` finalizes an active prefix before a
+fallback row, without discarding the prefix or preventing a later eligible span.
+`parse.ts` carries these spans on the arm. `vdbe.ts:compileScalarSelect` streams
+them and the raw rows (`select.c:multiSelectValues` for packed raw rows) in
+linked order into the shared builder and destination. It uses each row's own
+linked expressions rather than the seed's expressions.
+
+`select.c:sqlite3SubqueryColumnTypes` and the prepared EList feed
+`expr.c:exprINAffinity` and `sqlite3CodeRhsOfIN`. `parse.y` wraps a right
+`oneselect` that still has `pPrior` before outer compound linkage. Creating a
+coroutine moves the seed's prior link onto the coroutine reader, so a restarted
+coroutine may still require this wrapper. The reduction retains that boundary
+as `valuesRhsDerived`. The resolver walks one prepared term per inner span:
+a raw row or the coroutine seed's generated column, not each yielded row.
+It reuses the derived affinity walk (scan past NONE, then check datatype
+compatibility), with FROM's NONE default rather than forcing BLOB. CollSeq
+comes from the leftmost inner term, with the generated column's default when
+unnamed. The outer Set sees an implicit column CollSeq, not the inner explicit
+COLLATE. Standalone raw terminal rows still contribute their own expression.
+`vdbe.ts` uses the prepared result for affinity and KeyInfo, separately from
+ordinary compound comparison and the collation inside row computations.
+`sqlite3CodeSubselect` still maps to the shared correlation/Once, initial
+NULL/EXISTS0 and scalar-limit owners. Set exhausts the RHS before probing, even
+if a later row raises an error; Mem stops at the first accepted row. Raw Exists
+can skip projection, whereas a coroutine evaluates its payload before yielding.
+
+The historical scalar declared-type/origin example below concerns a different
+owner: `select.c:columnType` for TK_SELECT (branch 2035ff) and the enclosing
+metadata path. In `(VALUES(p.a),(p.id))`, the scalar value comes from the first
+row's `a`, while declared metadata follows the rightmost EList's `id`. Neither
+that metadata nor any single row's payload is a general source of prepared
+comparison semantics. See the [source map](../SQLITE_SOURCE_MAP.md) and
+[Brief40 native and lifecycle evidence](record:///status.md?card=card-t-c&v=922)
+for the G98 producer repair. The evidence below pertains to the earlier linked
+row-binding repair, not to G98 preparation or combined caller acceptance.
 
 ## Revision-bound author evidence
 

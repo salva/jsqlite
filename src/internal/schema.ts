@@ -653,7 +653,7 @@ function parseTrigger(item:SchemaRow, limits?:ParseLimits):SchemaDdlNode {
 }
 function parseDdl(sql: string, expected: SchemaDdlNode["kind"], name: string, limits?:ParseLimits): SchemaDdlNode {
   try {
-    const parsed = parseSql(sql,limits);
+    const parsed = parseSql(sql,{...limits,schemaInit:true});
     if (parsed.statement?.kind !== expected) malformed(`SQL for ${name} has the wrong object type`);
     return parsed.statement;
   } catch (error) {

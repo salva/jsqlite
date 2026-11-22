@@ -407,10 +407,19 @@ Other specialized
 admission boundaries remain. CF05 controls:
 `test/select/retained-parent-expression.test.mjs`.
 
-VALUES retains and validates every row even when scalar/EXISTS stops early;
-execution rebinds enclosing resolved columns per row. Scalar uses first accepted
-row while metadata follows rightmost EList. EXISTS validates without evaluating
-projection. [Linked VALUES evidence](research/linked-values.md).
+VALUES retains and validates every row even when scalar/EXISTS stops early.
+For linked expression producers, the `insert.c` eligibility gates partition the
+rows into coroutine spans and fallback rows. At compound linkage, `parse.y`
+wraps a right arm with an internal prior chain in a generated FROM SELECT.
+Its column derives affinity from the inner prepared terms and CollSeq from
+its leftmost term; it does not export an explicit COLLATE operand. A sole
+coroutine publishes its seed-column semantics, while a standalone terminal
+fallback row contributes its raw EList. Every row still executes with its own
+expressions and bindings.
+Scalar execution takes the first accepted row; declared type and origin are a
+separate metadata path. Ordinary Exists can skip projection, but a prepared
+VALUES coroutine evaluates the row it yields before Exists can stop.
+[Linked VALUES evidence](research/linked-values.md).
 
 Represented single-source full-row table arms retain WHERE/projection and shared
 destinations. Unordered ALL scans sequentially; ordered and unordered non-ALL

@@ -178,9 +178,13 @@ original applicability; none is a fresh execution.
   preserving full RHS LIMIT/ORDER, prepared-output affinity/KeyInfo (including
   ORDER COLLATE transient-column conversion) and existing InSet NULL lookup;
   final set storage is not a defect. Unordered ALL/VALUES IN shares one Once
-  around final Set initialization and sequential production, with prepared RHS
-  affinity/binary collation and shared affinity insertion; correlated callers
-  omit Once. It remains sequential, not a forced merge.
+  around final Set initialization and sequential production. Prepared RHS
+  affinity and CollSeq come from the terminal prepared EList. The Brief41
+  producer replacement retains the parse-time FROM wrapper on a compound RHS
+  with an internal prior chain; the previous C923 candidate exposed a raw tail
+  COLLATE through it. Ordinary compound equality still selects the first
+  available CollSeq over prepared arms, independently of the caller's Set key.
+  Correlated callers omit Once. It remains sequential, not a forced merge.
   [ALL evidence](../research/scalar-ordered-all-merge.md),
   [set branch evidence](../research/scalar-ordered-distinct-merge.md).
   Other identified eager compound routes remain an unresolved source-alignment/

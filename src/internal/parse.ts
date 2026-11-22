@@ -1,6 +1,7 @@
 import { encodeSql, tokenize, type SqlToken } from "./tokenize.ts";
 import { lemonTables, tokenIds, productions } from "../generated/parser-tables.ts";
 import { sqliteIdentifierEqual } from "./sqlite-case.ts";
+import { builtinFunction, builtinFunctionAccepts } from "./functions.ts";
 import { keywordTable } from "../generated/keyword-table.ts";
 import { lemonParse, type LemonTrace, type LemonValue } from "./lemon-runtime.ts";
 
@@ -23,7 +24,7 @@ export type DerivedSource=Readonly<{index:number;select:SelectNode;alias:string|
 export type CteUseCarrier={readonly nUse:number};
 export type CteDerivedSource=Readonly<{index:number;select:SelectNode;alias:string;use:CteUseCarrier;materialization:CteMaterialization}>;
 export type SourceList=readonly SqlToken[]&Readonly<{items:readonly SourceItem[];tokens:readonly SqlToken[];flattenedDerived?:FlattenedDerived;derived?:DerivedSource;derivedSources?:readonly DerivedSource[];cteDerived?:readonly CteDerivedSource[]}>;
-export type SelectArm={readonly groupBy?:readonly ExprNode[];readonly having?:ExprNode|null;readonly result:readonly ExprNode[];readonly from:SourceList;readonly where:ExprNode|null;readonly hasDistinct:boolean;readonly hasGroupBy:boolean;readonly hasHaving:boolean;readonly origin:"select"|"values";readonly valuesRows:readonly (readonly ExprNode[])[]|null;readonly operatorFromPrior:CompoundOperator|null;readonly prior:number|null;readonly next:number|null};
+export type SelectArm={readonly groupBy?:readonly ExprNode[];readonly having?:ExprNode|null;readonly result:readonly ExprNode[];readonly from:SourceList;readonly where:ExprNode|null;readonly hasDistinct:boolean;readonly hasGroupBy:boolean;readonly hasHaving:boolean;readonly origin:"select"|"values";readonly valuesSpans?:readonly ValuesSpan[];readonly valuesRhsDerived?:true;readonly valuesRows:readonly (readonly ExprNode[])[]|null;readonly operatorFromPrior:CompoundOperator|null;readonly prior:number|null;readonly next:number|null};
 export type SelectNode={readonly kind:"select";readonly result:readonly ExprNode[];readonly from:SourceList;readonly where:ExprNode|null;readonly groupBy:readonly ExprNode[];readonly having:ExprNode|null;readonly orderBy:readonly OrderTermNode[];readonly windowNames:readonly string[];readonly windowDefinitions:readonly WindowDefinitionNode[];readonly limit:ExprNode|null;readonly offset:ExprNode|null;readonly hasDistinct:boolean;readonly hasGroupBy:boolean;readonly hasHaving:boolean;readonly hasOrderBy:boolean;readonly hasLimit:boolean;readonly hasCompound:boolean;readonly hasValues:boolean;readonly hasSubquery:boolean;readonly with:WithClause|null;readonly arms:readonly SelectArm[];readonly tokens:readonly SqlToken[]};
 export interface SchemaColumnDeclaration {readonly name:string;readonly declaredType:string|null;readonly defaultExpr:ExprNode|null;readonly generatedExpr:ExprNode|null;readonly notNull:boolean;readonly primaryKey:boolean;readonly primaryKeyDescending:boolean;readonly unique:boolean;readonly collation:string|null;readonly generatedStorage:"stored"|"virtual"|null}
 export interface SchemaIndexTermDeclaration {readonly expr:ExprNode;readonly descending:boolean;readonly collation:string|null;readonly nulls:"first"|"last"|null}
@@ -221,6 +222,68 @@ function armAction(one:LemonValue<SqlToken>,operatorFromPrior:CompoundOperator|n
  return{groupBy,having:havingExpr?Object.freeze({kind:"tokens",tokens:leaves(havingExpr),reduction:havingExpr} as ExprNode):null,result:Object.freeze(result),from:sourceList(fromList),where:expr?Object.freeze({kind:"tokens",tokens:leaves(expr),reduction:expr} as ExprNode):null,hasDistinct,hasGroupBy:present("groupby_opt ::=","groupby_opt ::="),hasHaving:present("having_opt ::=","having_opt ::="),origin:"select",valuesRows:null,operatorFromPrior};
 }
 type ArmDraft=Omit<SelectArm,"prior"|"next">;
+
+// insert.c:sqlite3MultiValues. A span of length >1 is one coroutine
+// SrcItem. Its seed EList survives; subsequent rows only write its payload.
+type ValuesSpan=Readonly<{start:number;end:number}>;
+type ValuesDraft=Readonly<{rows:readonly (readonly ExprNode[])[];spans:readonly ValuesSpan[]}>;
+export function preparedValuesSpans(arm:SelectArm):readonly ValuesSpan[] {
+ return arm.valuesSpans??arm.valuesRows?.map((_,start)=>({start,end:start+1}))??[];
+}
+type ParseContext={hasWith:boolean;schemaInit:boolean};
+function expressionReduction(child:LemonValue<SqlToken>):boolean {
+ return child.kind==='reduction'&&/^(expr|term) ::=/.test(child.signature);
+}
+function constantFunction(spelling:string,argc:number):boolean {
+ const name=spelling.toLowerCase();
+ const def=builtinFunction(name==='glob'?'like':name);
+ return !!def&&builtinFunctionAccepts(def,argc)&&def.flags.some(f=>f==='constant'||f==='slow-changing'||f==='unlikely'||f==='like');
+}
+// expr.c:sqlite3ExprIsConstant (mode 1), before name resolution.
+// Parameters are allowed; even uncorrelated SELECTs are not.
+function valuesConstant(root:LemonValue<SqlToken>|undefined):boolean {
+ if(!root)return false;
+ const pending=[root];
+ while(pending.length){
+  const n=pending.pop()!;
+  if(n.kind!=='reduction')continue;
+  const sig=n.signature;
+  if(sig.startsWith('select ::=')||sig.startsWith('expr ::= nm DOT')||sig.startsWith('expr ::= RAISE'))return false;
+  const token=sig==='expr ::= ID|INDEXED|JOIN_KW'||sig==='term ::= CTIME_KW'?leaves(n)[0]!.text:undefined;
+  if(token!==undefined){
+   // The TS tokenizer may leave CTIME as ID; parse.y constructs TK_FUNCTION.
+   if(/^current_(time|date|timestamp)$/i.test(token)){if(!constantFunction(token,0))return false;}
+   else if(!/^(true|false)$/i.test(token))return false;
+  }
+  if(sig.startsWith('expr ::= ID|INDEXED|JOIN_KW LP')){
+   if(sig.endsWith(' filter_over')||sig.includes(' ORDER BY '))return false;
+   const args=direct(n,'exprlist ::='),list=args&&direct(args,'nexprlist ::=');
+   if(!constantFunction(sqlIdentifier(leaves(n.children[0])[0]),list?expressionList(list).length:0))return false;
+  }
+  if(sig.startsWith('expr ::= expr likeop ')&&!constantFunction(leaves(direct(n,'likeop ::=')).at(-1)!.text,n.children.filter(expressionReduction).length))return false;
+  if(sig==='expr ::= expr in_op LP exprlist RP'){
+   const args=direct(n,'exprlist ::='),left=n.children[0]!;
+   // parse.y folds an empty list when EP_HasFunc is clear.
+   if(args?.kind==='reduction'&&args.children.length===0&&!find(left,s=>s.startsWith('expr ::= ID|INDEXED|JOIN_KW LP')||s==='term ::= CTIME_KW'||s.startsWith('expr ::= expr likeop ')||s==='expr ::= expr PTR expr'))continue;
+   let core=left;
+   while(core.kind==='reduction'&&core.signature==='expr ::= LP expr RP')core=core.children.find(expressionReduction)!;
+   if(args&&direct(args,'nexprlist ::=')&&core.kind==='reduction'&&core.signature==='expr ::= LP nexprlist COMMA expr RP')return false;
+  }
+  pending.push(...n.children);
+ }
+ return true;
+}
+function valuesHasAffinity(n:LemonValue<SqlToken>|undefined):boolean {
+ while(n?.kind==='reduction'){
+  const sig=n.signature;
+  if(sig.startsWith('expr ::= CAST '))return true;
+  if(sig==='expr ::= LP expr RP'||sig.startsWith('expr ::= expr COLLATE')){n=n.children.find(expressionReduction);continue;}
+  const list=sig==='expr ::= LP nexprlist COMMA expr RP'?direct(n,'nexprlist ::='):undefined;
+  if(list){n=expressionList(list)[0]?.reduction;continue;}
+  return false;
+ }
+ return false;
+}
 type SelectSemantic={readonly arms:readonly ArmDraft[];readonly rightmost:LemonValue<SqlToken>};
 function semanticOf<T>(child:LemonValue<SqlToken>|undefined,owner:string):T {if(child?.kind!=="reduction"||child.semantic===undefined)throw new SqlParseError(`generated ${owner} child semantic is missing`);return child.semantic as T;}
 function linkedArms(drafts:readonly ArmDraft[]):readonly SelectArm[]{return Object.freeze(drafts.map((arm,i)=>Object.freeze({...arm,prior:i?i-1:null,next:i+1<drafts.length?i+1:null})));}
@@ -411,7 +474,8 @@ export function chainWindow(baseName:string,base:WindowDefinitionNode|undefined,
  return {partitionBy:base.partitionBy,orderTerms:base.orderTerms.length?base.orderTerms:orderTerms};
 }
 
-function productionAction(signature:string,children:readonly LemonValue<SqlToken>[],sqlBytes:Uint8Array):unknown{
+function productionAction(signature:string,children:readonly LemonValue<SqlToken>[],sqlBytes:Uint8Array,context:ParseContext):unknown{
+ if(signature==='withnm ::= nm')context.hasWith=true;
  // parse.y -> expr.c sqlite3ExprFunction: construction precedes resolution.
  // ORDER BY and FILTER/OVER are not ExprList arguments. No internal nested
  // parse mode or mutable SQLite function-argument limit is exposed here.
@@ -490,20 +554,29 @@ function productionAction(signature:string,children:readonly LemonValue<SqlToken
  if(signature==="wqlist ::= wqitem")return Object.freeze([semanticOf<CteNode>(children[0],"WITH item")]);
  if(signature==="wqlist ::= wqlist COMMA wqitem")return Object.freeze([...semanticOf<readonly CteNode[]>(children[0],"WITH list"),semanticOf<CteNode>(children[2],"WITH item")]);
  if(signature==="values ::= VALUES LP nexprlist RP"){
-  const list=direct(root,"nexprlist ::=");if(!list)throw new SqlParseError("generated VALUES row is missing");return Object.freeze([expressionList(list)]);
+  const list=direct(root,"nexprlist ::=");if(!list)throw new SqlParseError("generated VALUES row is missing");
+  return {rows:Object.freeze([expressionList(list)]),spans:Object.freeze([{start:0,end:1}])} satisfies ValuesDraft;
  }
  if(signature==="mvalues ::= values COMMA LP nexprlist RP"||signature==="mvalues ::= mvalues COMMA LP nexprlist RP"){
-  const prior=semanticOf<readonly (readonly ExprNode[])[]>(children[0],"mvalues");const list=children[3];if(list?.kind!=="reduction")throw new SqlParseError("generated VALUES row is missing");return Object.freeze([...prior,expressionList(list)]);
+  const prior=semanticOf<ValuesDraft>(children[0],"mvalues"),list=children[3];
+  if(list?.kind!=="reduction")throw new SqlParseError("generated VALUES row is missing");
+  const row=expressionList(list),last=prior.spans.at(-1)!,end=prior.rows.length+1;
+  const extend=!context.hasWith&&!context.schemaInit&&row.every(e=>valuesConstant(e.reduction))&&
+   (last.end-last.start>1||prior.rows[last.start]!.every(e=>valuesConstant(e.reduction)&&!valuesHasAffinity(e.reduction)));
+  return {rows:Object.freeze([...prior.rows,row]),spans:Object.freeze(extend?[...prior.spans.slice(0,-1),{start:last.start,end}]:[...prior.spans,{start:end-1,end}])} satisfies ValuesDraft;
  }
  if(signature==="oneselect ::= values"||signature==="oneselect ::= mvalues"){
-  const rows=semanticOf<readonly (readonly ExprNode[])[]>(children[0],"oneselect VALUES");const arm:ArmDraft=Object.freeze({result:rows[0]!,from:sourceList(undefined),where:null,having:null,groupBy:Object.freeze([]),hasDistinct:false,hasGroupBy:false,hasHaving:false,origin:"values",valuesRows:rows,operatorFromPrior:null});return Object.freeze({arms:Object.freeze([arm]),rightmost:root} as SelectSemantic);
+  const {rows,spans}=semanticOf<ValuesDraft>(children[0],"oneselect VALUES");const arm:ArmDraft=Object.freeze({valuesSpans:spans,result:rows[0]!,from:sourceList(undefined),where:null,having:null,groupBy:Object.freeze([]),hasDistinct:false,hasGroupBy:false,hasHaving:false,origin:"values",valuesRows:rows,operatorFromPrior:null});return Object.freeze({arms:Object.freeze([arm]),rightmost:root} as SelectSemantic);
  }
  if(signature.startsWith("oneselect ::= SELECT "))return Object.freeze({arms:Object.freeze([Object.freeze(armAction(root,null,sqlBytes))]),rightmost:root} as SelectSemantic);
  if(signature==="selectnowith ::= oneselect")return semanticOf<SelectSemantic>(children[0],"selectnowith");
  if(signature==="selectnowith ::= selectnowith multiselect_op oneselect"){
   const left=semanticOf<SelectSemantic>(children[0],"compound left"),right=semanticOf<SelectSemantic>(children[2],"compound right");
   const words=leaves(children[1]).map(t=>t.text.toUpperCase()).join(" "),operator:CompoundOperator=words==="UNION ALL"?"union-all":words==="UNION"?"union":words==="INTERSECT"?"intersect":"except";
-  if(right.arms.length!==1)throw new SqlParseError("generated compound right arm is incomplete");const arm=Object.freeze({...right.arms[0]!,operatorFromPrior:operator});return Object.freeze({arms:Object.freeze([...left.arms,arm]),rightmost:right.rightmost} as SelectSemantic);
+  if(right.arms.length!==1)throw new SqlParseError("generated compound right arm is incomplete");const rhs=right.arms[0]!;
+  // parse.y wraps the RHS before linking pPrior. Each prepared VALUES span
+  // represents one Select after sqlite3MultiValues (a coroutine or raw row).
+  const arm=Object.freeze({...rhs,operatorFromPrior:operator,...((rhs.valuesSpans?.length??0)>1?{valuesRhsDerived:true as const}:{})});return Object.freeze({arms:Object.freeze([...left.arms,arm]),rightmost:right.rightmost} as SelectSemantic);
  }
  if(signature==="select ::= selectnowith")return deepFreeze(selectAction(semanticOf<SelectSemantic>(children[0],"select"),leaves(root),sqlBytes));
  if(signature==="select ::= WITH wqlist selectnowith"||signature==="select ::= WITH RECURSIVE wqlist selectnowith"){
@@ -529,5 +602,5 @@ function productionAction(signature:string,children:readonly LemonValue<SqlToken
  }
 }
 function action(root:LemonValue<SqlToken>,tokens:readonly SqlToken[]):ParsedStatement{const cmd=find(root,s=>s.startsWith("cmd ::="));if(cmd?.kind==="reduction"&&cmd.semantic)return cmd.semantic as ParsedStatement;throw new SqlParseError(`near "${tokens[0]!.text}": syntax error`);}
-export interface ParseLimits{readonly maxSqlBytes?:number;readonly maxWorkUnits?:number;readonly maxParserDepth?:number;readonly maxExpressionDepth?:number}
-export function parseSql(sql:string,limits:number|ParseLimits=16*1024*1024):ParseResult{const options=typeof limits==="number"?{maxSqlBytes:limits}:limits;const maxSqlBytes=options.maxSqlBytes??16*1024*1024,maxWorkUnits=options.maxWorkUnits??10_000_000,maxParserDepth=options.maxParserDepth??2500,maxExpressionDepth=options.maxExpressionDepth??1000;let bytes:Uint8Array;try{bytes=encodeSql(sql);}catch(e){throw new SqlParseError((e as Error).message);}if(bytes.length>maxSqlBytes)throw new RangeError("SQL exceeds maxSqlBytes");const sig=tokenize(bytes).filter(t=>t.kind!=="space"&&t.kind!=="comment"&&t.kind!=="eof");if(!sig.length)return{statement:null,tailOffset:bytes.length,tailCodeUnit:sql.length,lemon:null};const illegal=sig.find(t=>t.kind==="illegal");if(illegal)throw new SqlParseError(`unrecognized token: "${illegal.text}"`);const tokens=sig,ids=contextualTerminals(tokens);if(ids.some(x=>x===undefined))throw new SqlParseError(`unrecognized token: "${tokens[ids.findIndex(x=>x===undefined)]!.text}"`);const sentinel:SqlToken={kind:"punct",startByte:bytes.length,endByte:bytes.length,text:";"},lemon=lemonParse([...ids as number[],tokenIds.SEMI,0],[...tokens,sentinel],{maxWorkUnits,maxParserDepth,maxExpressionDepth},(signature,children)=>productionAction(signature,children,bytes),true,canonicalNumericReduction);const semi=tokens[lemon.statementEndInput??tokens.length];if(!lemon.accepted||!lemon.value){const at=lemon.errorInput??tokens.length,token=tokens[at];throw new SqlParseError(token?`near "${token.text}": syntax error`:"incomplete input");}const statement=action(lemon.value,tokens);const tailOffset=semi?.endByte??bytes.length;return{statement,tailOffset,tailCodeUnit:byteToCodeUnit(sql,tailOffset),lemon};}
+export interface ParseLimits{readonly maxSqlBytes?:number;readonly maxWorkUnits?:number;readonly maxParserDepth?:number;readonly maxExpressionDepth?:number;readonly schemaInit?:boolean}
+export function parseSql(sql:string,limits:number|ParseLimits=16*1024*1024):ParseResult{const options=typeof limits==="number"?{maxSqlBytes:limits}:limits;const maxSqlBytes=options.maxSqlBytes??16*1024*1024,maxWorkUnits=options.maxWorkUnits??10_000_000,maxParserDepth=options.maxParserDepth??2500,maxExpressionDepth=options.maxExpressionDepth??1000;let bytes:Uint8Array;try{bytes=encodeSql(sql);}catch(e){throw new SqlParseError((e as Error).message);}if(bytes.length>maxSqlBytes)throw new RangeError("SQL exceeds maxSqlBytes");const sig=tokenize(bytes).filter(t=>t.kind!=="space"&&t.kind!=="comment"&&t.kind!=="eof");if(!sig.length)return{statement:null,tailOffset:bytes.length,tailCodeUnit:sql.length,lemon:null};const illegal=sig.find(t=>t.kind==="illegal");if(illegal)throw new SqlParseError(`unrecognized token: "${illegal.text}"`);const tokens=sig,ids=contextualTerminals(tokens);if(ids.some(x=>x===undefined))throw new SqlParseError(`unrecognized token: "${tokens[ids.findIndex(x=>x===undefined)]!.text}"`);const sentinel:SqlToken={kind:"punct",startByte:bytes.length,endByte:bytes.length,text:";"},context:ParseContext={hasWith:false,schemaInit:options.schemaInit??false},lemon=lemonParse([...ids as number[],tokenIds.SEMI,0],[...tokens,sentinel],{maxWorkUnits,maxParserDepth,maxExpressionDepth},(signature,children)=>productionAction(signature,children,bytes,context),true,canonicalNumericReduction);const semi=tokens[lemon.statementEndInput??tokens.length];if(!lemon.accepted||!lemon.value){const at=lemon.errorInput??tokens.length,token=tokens[at];throw new SqlParseError(token?`near "${token.text}": syntax error`:"incomplete input");}const statement=action(lemon.value,tokens);const tailOffset=semi?.endByte??bytes.length;return{statement,tailOffset,tailCodeUnit:byteToCodeUnit(sql,tailOffset),lemon};}

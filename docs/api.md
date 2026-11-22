@@ -35,10 +35,12 @@ are storage values, not SQL-token hex spellings. [Bounded native/source evidence
 
 Represented scalar/EXISTS/IN expression children containing multirow VALUES retain
 enclosing resolved column bindings per row. Preparation validates later rows even
-when scalar/EXISTS stops before evaluating them; EXISTS does not evaluate its
-projection. Scalar values come from the first accepted row while declared type
-and origin follow SQLite's rightmost SELECT EList metadata owner. Existing IN
-affinity/NULL semantics and statement reset/finalize remain unchanged.
+when scalar/EXISTS stops before evaluating them. EXISTS can skip a raw row's
+projection, but a prepared VALUES coroutine evaluates its payload before yielding
+presence. Scalar values come from the first accepted row; declared type and origin
+are separate from the prepared affinity and collation used by comparisons and IN.
+A generated compound RHS column uses derived-column semantics, not the explicit
+COLLATE or affinity of its last VALUES row. Set production must still exhaust the RHS before probing, including later errors.
 [Bounded source/native evidence](research/linked-values.md); this is not arbitrary
 compound/window composition or whole-product acceptance.
 
