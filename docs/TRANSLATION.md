@@ -200,9 +200,14 @@ COLLATE attaches a child without propagating that flag. With the flag set,
 the reduction retains the operand under constant-first AND/OR so resolution
 and aggregate enrollment still see it. Original children are kept separately
 for source spans, result labels and syntax-time parameter slots. An enclosing
-AND can consume a parse-time false flag, whether from the empty list or an
-ordinary INTEGER reduction, producing INTEGER 0 rather than TRUEFALSE. This
-retains integer equality and positional identity. After resolution, value
+AND can consume a parse-time false flag from the empty list, an ordinary
+INTEGER reduction or a constructed literal NULL test, producing INTEGER 0
+rather than TRUEFALSE. `sqlite3PExprIs` / `sqlite3PExprIsNull` recognize the
+right literal NULL (including DISTINCT aliases) or postfix NULL-test syntax
+and inspect the produced left opcode through unary signs. This construction
+retains INTEGER equality and positional identity; it does not evaluate CASTs,
+COLLATE wrappers or other expressions for their storage payload. WHERE
+structural comparison consumes the same parser-produced literals. After resolution, value
 and branch lowering share the symmetric `sqlite3ExprSimplifiedAndOr` selection:
 ordinary unsigned int32 tokens, resolved TRUE/FALSE, and constructed truth
 carry flags; signed, wide, dequoted QNUMBER and COLLATE value nodes do not
@@ -215,6 +220,13 @@ value. Ordinary unsimplified operands remain eager in projection. Branch
 consumers preserve their own polarity and NULL policy. The physical single-table
 WHERE compiler consumes the planner's `sqlite3WhereSplit` conjuncts even on a
 full scan; it does not feed the original unsplit AND back to `ExprIfFalse`.
+After LIMIT setup, the physical producer emits ordered, nonvirtual,
+prerequisite-free deterministic WHERE base terms before cursor positioning.
+False or NULL exits the producer, bypassing any sorter drain. This includes
+execution-time parameters, not arbitrary volatile or attached SELECT terms,
+and excludes ON-origin terms. The same term identity marks it coded for the
+positioned residual and Case 5 factoring paths; it does not change rowid or
+index constraint admission, arm-local residuals, or OR deduplication.
 Empty membership is not an index IN term and cannot prove its
 original operand non-NULL. Nonempty lists and SELECT RHS retain their lookup.
 

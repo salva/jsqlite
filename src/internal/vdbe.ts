@@ -42,7 +42,7 @@ import type { LemonValue } from "./lemon-runtime.ts";
 import type { SqlToken } from "./tokenize.ts";
 import { tokenIds } from "../generated/parser-tables.ts";
 import {jsonWhereLoops} from './where-json-loops.ts';
-import {termCoveredByIndex, branchConsumedTerms, analyzeWhere, btreeLoops, orRuntimeArmClause, wherePathSolver, type WhereLoop, type WhereClause, rightJoinResidual, planWhere, resolvedWhereOrder, ROWID_NEEDED, WherePlanningUnsupportedError, expressionStructuralIdentity, type IndexConstraintAdmission, type WhereTerm } from "./where-plan.ts";
+import {termCoveredByIndex, branchConsumedTerms, physicalPreLoopTerms, analyzeWhere, btreeLoops, orRuntimeArmClause, wherePathSolver, type WhereLoop, type WhereClause, rightJoinResidual, planWhere, resolvedWhereOrder, ROWID_NEEDED, WherePlanningUnsupportedError, expressionStructuralIdentity, type IndexConstraintAdmission, type WhereTerm } from "./where-plan.ts";
 import { builtinFunction, builtinFunctionAccepts } from "./functions.ts";
 import { SQLITE_COMPILE_OPTIONS, SQLITE_SOURCE_ID, SQLITE_VERSION, asText, asUtf8, decodeUnistr, firstCodePoint, quoteValue, scalarText, secureRandom, utf8Length } from "./ordinary-scalars.ts";
 import {sqliteFormat,sqliteRound} from "./printf.ts";
@@ -2622,7 +2622,6 @@ function expressionWithTerminals(n:LemonValue<SqlToken>,terminals?:ReadonlyMap<L
  if(n.kind!=="reduction"||!(n.signature.startsWith("expr ::=")||n.signature.startsWith("term ::=")))throw new JSQLiteError("unsupported","expression reduction is not implemented",{unsupportedClassification:"temporary"});
  const sig=n.signature;
  if(sig===constructedTruthSignature)return {kind:'literal',value:exprLeaves(n)[0]!.text==='true'?1n:0n,booleanKeyword:true,emptyListTruthFlag:true};
- if(n.emptyListAndFalse)return {kind:'literal',value:0n,emptyListTruthFlag:true};
  const t=exprLeaves(n), all=descendantExprs(n);
  if(sig==="expr ::= ID|INDEXED|JOIN_KW"){const keyword=sqliteAsciiFold(t[0]!.text);if(['current_date','current_time','current_timestamp'].includes(keyword))return{kind:"call",name:keyword,args:[]};}
  if(sig.startsWith("term ::=")||sig==="expr ::= term"||sig==="expr ::= VARIABLE"){const x=t[0]!;const keyword=sqliteAsciiFold(x.text);if(['current_date','current_time','current_timestamp'].includes(keyword))return{kind:"call",name:keyword,args:[]};if(x.kind==="integer"){
@@ -8844,6 +8843,14 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
   const limit=computeLimitRegisters(select,ops,()=>builder.register(),parameters);
   const sorterCursor=builder.cursor(),distinctCursor=builder.cursor(),keyInfo=orderTerms.length===0?null:new KeyInfo({encoding:database.encoding,totalFieldCount:orderTerms.length,keyFieldCount:orderTerms.length,terms:orderTerms.map(term=>({collation:collation(term.expression),desc:term.descending,nullsLarge:term.nullsLarge}))});
   const accessCursor=selectedOr?builder.cursor():selectedPhysical&&selectedNeedsTableLookup?3:0;
+  // where.c emits prerequisite-free guards once, before access positioning.
+  // Their rejection bypasses both the scan and the sorter drain.
+  const preLoopTerms=physicalPreLoopTerms(selectedClauseTerms,expanded);
+  const preLoopCoded=new Set(preLoopTerms);
+  for(const term of preLoopTerms){
+    const output=compileExpressionTree(resolveExpression(term.expression),ops,()=>builder.register(),parameters,undefined,'false-or-null');
+    builder.jump(producerExit,{code:"IfNot",p1:output,p2:0,residual:true},(op,pc)=>({...op,p2:pc} as Op));
+  }
   if(selectedPhysical){
     if(selectedNeedsTableLookup){
       if(table.withoutRowid){const primary=table.indexes.find(index=>index.origin==="primary-key")?.physical;if(!primary)throw new JSQLiteError("unsupported","WITHOUT ROWID primary layout is not represented",{unsupportedClassification:"temporary"});ops.push({code:"OpenIndex",p1:table.rootPage,p2:0,physical:primary});}
@@ -9033,7 +9040,7 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
       if(body){body();ops.push({code:'Return',p1:returnRegister});(ops[skipBody] as {p2:number}).p2=ops.length;}
       return {returnRegister,skipBody,covering};
     };
-    continuation={kind:'or',...emitOr(selectedOr,selectedOrClause!)};
+    continuation={kind:'or',...emitOr(selectedOr,{...selectedOrClause!,terms:selectedOrClause!.terms.filter(term=>!preLoopCoded.has(term))})};
   }
   const commonBodyStart=ops.length;
   // select.c/expr.c consume the same Parse register/cursor frontier for
@@ -9182,8 +9189,9 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
     // WhereSplit owns the top-level conjunct schedule even on a full scan.
     // ExprIfFalse owns each unsplit term, not the original AND tree.
     const scanTerms=selectedClauseTerms.filter(term=>!term.virtual);
-    for(const expression of (remainingOrTerms??remainingIndexTerms??scanTerms).map(term=>term.expression)){
-      const output=compilePredicate(resolveExpression(expression));
+    for(const term of remainingOrTerms??remainingIndexTerms??scanTerms){
+      if(preLoopCoded.has(term))continue;
+      const output=compilePredicate(resolveExpression(term.expression));
       builder.jump(scanNext,{code:"IfNot",p1:output,p2:0,residual:true},(op,pc)=>({...op,p2:pc} as Op));
     }
   }

@@ -7,7 +7,7 @@ import type {ReprepareContext} from './reprepare.ts';
 // whereLoopInsert/whereLoopAddBtree[Index]/wherePathSolver. It deliberately
 // publishes no opcodes: lowering consumes the retained admissions unchanged.
 import {whereOrCollect,whereOrInsert,whereOrAccumulate,type WhereOrSet} from "./where-or-cost.ts";
-import {SqlParseError,constructedTruthSignature,expressionHasFunction,type ExprNode,type SelectNode} from "./parse.ts";
+import {SqlParseError,constructedTruthSignature,type ExprNode,type SelectNode} from "./parse.ts";
 import {resolvedExpressionAffinity,resolvedExpressionCollation,type ResolvedSelect,type ResolvedSource} from "./resolve.ts";
 import type {LemonValue} from "./lemon-runtime.ts";
 import type {SqlToken} from "./tokenize.ts";
@@ -176,6 +176,31 @@ export function automaticIndexBuildPredicate(term:WhereTerm,resolved:ResolvedSel
   return tree.children.every(child=>child.kind!=="reduction"||visit(child));
  };
  return term.expression.reduction?.kind==="reduction"&&visit(term.expression.reduction as ExprReduction);
+}
+/** where.c: pre-loop base terms. The usage mask already includes correlated
+ * SELECT references; exprIsDeterministic also rejects attached SELECTs at
+ * sqlite3SelectWalkFail without visiting their contents. */
+export function physicalPreLoopTerms(terms:readonly WhereTerm[],resolved:ResolvedSelect):readonly WhereTerm[] {
+ const deterministic=(tree:ExprReduction):boolean=>{
+  const alias=resolved.aliasUses?.get(tree);if(alias)return deterministic(alias);
+  const sig=tree.signature;
+  if(sig.startsWith("select ::=")||sig.startsWith("expr ::= expr in_op nm "))return false;
+  // parse.y turns a vector/list IN into a SELECT even without a select rule.
+  if(sig==="expr ::= expr in_op LP exprlist RP"){
+   let left=tree.children[0];
+   while(left?.kind==="reduction"&&left.signature==="expr ::= LP expr RP")left=left.children[1];
+   if(left?.kind==="reduction"&&left.signature==="expr ::= LP nexprlist COMMA expr RP")return false;
+  }
+  if(sig.startsWith("expr ::= ID|INDEXED|JOIN_KW LP")||sig==="term ::= CTIME_KW"){
+   const token=tree.children[0];
+   const definition=token?.kind==="terminal"?builtinFunction(dequotedName(token.value.text)):undefined;
+   if(!definition?.flags.some(flag=>flag==="constant"||flag==="slow-changing"))return false;
+  }
+  // Infix LIKE/GLOB use LIKEFUNC (CONSTANT); arrows use FUNCTION (CONSTANT).
+  return tree.children.every(child=>child.kind!=="reduction"||deterministic(child));
+ };
+ return terms.filter(term=>!term.virtual&&term.origin.kind==="where"&&!term.outerOn&&term.prereqAll===0n&&
+  term.expression.reduction?.kind==="reduction"&&deterministic(term.expression.reduction));
 }
 /** constructAutomaticIndex's all-ready key expansion and covering layout.
  * A resolved owner supplies source-safe partial-build predicates separately
@@ -1114,7 +1139,7 @@ function skipCollateAndLikely(node:ExprReduction,resolved:ResolvedSelect):ExprRe
   if(args.length!==(name==="likelihood"?2:1))break;
   at=copied(args[0]!);
  }
- return producedExpressionTree(at,v=>singletonInProduction(andProduction(v))) as ExprReduction;
+ return producedExpressionTree(at,v=>singletonInProduction(v)) as ExprReduction;
 }
 function dequotedName(text:string,fold=true):string {
  const quote=text[0],end=quote==="["?"]":quote;
@@ -1330,54 +1355,12 @@ function splitAnd(node:ExprReduction,out:ExprReduction[],resolved:ResolvedSelect
  const inspected=skipCollateAndLikely(at,resolved);
  if(inspected.signature==="expr ::= expr AND expr"){for(const child of exprChildren(inspected))splitAnd(child,out,resolved);}else out.push(at);
 }
-function carriesSelect(v:LemonValue<SqlToken>):boolean {
- return v.kind==="reduction"&&(v.signature.startsWith("select ::=")||v.children.some(carriesSelect));
-}
-function andProduction(node:ExprReduction):ExprReduction {
- const parens=(v:ExprReduction):ExprReduction=>v.signature==="expr ::= LP expr RP"?parens(exprChildren(v)[0]!):v;
-      const producedFalse=new WeakSet<ExprReduction>();
-      const foldNullLiteral=(n:ExprReduction):ExprReduction=>literalNullProduction(n,producedAnd,v=>producedFalse.add(v));
-      const producedAnd=(n:ExprReduction):ExprReduction=>{
-       n=foldNullLiteral(distinctFromProduction(parens(n)));
-       if(n.signature!=="expr ::= expr AND expr")return n;
-       const es=exprChildren(n).map(producedAnd);
-       // sqlite3ExprAnd checks immediate EP_IsFalse, not integer truth.
-       // EP_HasFunc prevents deleting either child. SELECT flags unproved.
-       const unsafe=(v:LemonValue<SqlToken>):boolean=>expressionHasFunction(v)||carriesSelect(v);
-       if(es.some(e=>producedFalse.has(e))&&!es.some(unsafe)){
-        const seed=asExpr(n).tokens[0]!;
-        const zero:ExprReduction={kind:"reduction",rule:0,signature:"expr ::= term",children:[{kind:"reduction",rule:0,signature:"term ::= INTEGER",children:[{kind:"terminal",tokenId:0,value:{...seed,kind:"integer",text:"0"}}]}]};
-        producedFalse.add(zero);return zero;
-       }
-       let i=0;return {...n,children:n.children.map(c=>c.kind==="reduction"&&c.signature.startsWith("expr ::=")?es[i++]!:c)};
-      };
- return producedAnd(node);
-}
-/** Produce units before descent so transient AND IsFalse stays in its owner. */
+/** Normalize planner-local transformations without crossing SELECT scopes. */
 function producedExpressionTree(v:LemonValue<SqlToken>,produce:(v:ExprReduction)=>ExprReduction):LemonValue<SqlToken> {
  if(v.kind!=="reduction"||v.signature.startsWith("select ::="))return v;
  const next=v.signature.startsWith("expr ::=")?produce(v):v;
  const children=next.children.map(c=>producedExpressionTree(c,produce));
  return children.some((c,i)=>c!==next.children[i])?{...next,children}:next;
-}
-/** parse.y PExprIsNull inspects the already-produced child opcode after signs. */
-function literalNullProduction(node:ExprReduction,produce:(v:ExprReduction)=>ExprReduction=v=>literalNullProduction(v),onFalse?:(v:ExprReduction)=>void):ExprReduction {
- node=nullIsProduction(node);
- if(node.signature!=="expr ::= expr ISNULL|NOTNULL"&&node.signature!=="expr ::= expr NOT NULL")return node;
- const initial=exprChildren(node)[0];if(!initial)return node;
- const producedLeft=producedExpressionTree(initial,produce) as ExprReduction;
- let child:ExprReduction=producedLeft;
- const normalize=(v:ExprReduction):ExprReduction=>{while(v.signature==="expr ::= LP expr RP")v=exprChildren(v)[0]!;return produce(v);};
- child=normalize(child);
- while(child.signature==="expr ::= PLUS|MINUS expr")child=normalize(exprChildren(child)[0]!);
- const tokens=asExpr(child).tokens;
- if(tokens.length!==1||!["integer","float","string","blob"].includes(tokens[0]!.kind)){
-  return producedLeft===initial?node:{...node,children:node.children.map(c=>c===initial?producedLeft:c)};
- }
- const isFalse=asExpr(node).tokens.at(-1)?.text.toUpperCase()==="ISNULL";
- const value:SqlToken={...tokens[0]!,kind:"integer",text:isFalse?"0":"1"};
- const result:ExprReduction={kind:"reduction",rule:0,signature:"expr ::= term",children:[{kind:"reduction",rule:0,signature:"term ::= INTEGER",children:[{kind:"terminal",tokenId:0,value}]}]};
- if(isFalse)onFalse?.(result);return result;
 }
 function nullIsProduction(node:ExprReduction):ExprReduction {
  node=distinctFromProduction(node);
@@ -1395,7 +1378,7 @@ function distinctFromProduction(n:ExprReduction):ExprReduction {
        const is=tokens[0]!;if(is.kind!=="terminal")return n;
        return {...n,signature:`expr ::= expr ${op} expr`,children:op==="IS"?[es[0]!,is,es[1]!]:[es[0]!,is,{...is,kind:"terminal",value:{...is.value,kind:"keyword",text:"NOT"}},es[1]!]};
 }
-function singletonInProduction(n:ExprReduction,produce:(v:ExprReduction)=>ExprReduction=andProduction):ExprReduction {
+function singletonInProduction(n:ExprReduction,produce:(v:ExprReduction)=>ExprReduction=v=>v):ExprReduction {
  const parens=(n:ExprReduction):ExprReduction=>n.signature==="expr ::= LP expr RP"?parens(exprChildren(n)[0]!):n;
        if(n.signature!=="expr ::= expr in_op LP exprlist RP")return n;
        const list=n.children.find(c=>c.kind==="reduction"&&c.signature.startsWith("exprlist ::="));
@@ -1617,13 +1600,11 @@ function analyzeClause(resolved:ResolvedSelect,includeRightTerms:boolean,input?:
        if(es.length===1&&(n.signature==="expr ::= expr ISNULL|NOTNULL"||n.signature==="expr ::= expr NOT NULL"))return {op:asExpr(n).tokens.at(-1)?.text.toUpperCase()==="ISNULL"?"ISNULL":"NOTNULL",child:es[0]!};
        return null;
       };
-      const producedAnd=andProduction;
-      x=producedAnd(x);y=producedAnd(y);
       // parse.y singleton IN with a constant RHS and scalar LHS produces
       // EQ(lhs, UPLUS(rhs)), optionally wrapped in NOT. Prove literal
       // constants here; function/compound constant admission needs its walker.
 
-      x=singletonInProduction(x,v=>producedAnd(distinctFromProduction(v)));y=singletonInProduction(y,v=>producedAnd(distinctFromProduction(v)));
+      x=singletonInProduction(x,distinctFromProduction);y=singletonInProduction(y,distinctFromProduction);
       // parse.y BETWEEN produces a TK_BETWEEN with ordered two-item list,
       // then an optional TK_NOT parent. Normalize the semantic wrapper,
       // not Boolean value equivalence or reassociation of its children.
@@ -1653,7 +1634,6 @@ function analyzeClause(resolved:ResolvedSelect,includeRightTerms:boolean,input?:
 
       // sqlite3PExprIs removes a NULL RHS and delegates to PExprIsNull.
       // Compare the produced unary opcode and its child, not grammar aliases.
-      x=andProduction(x);y=andProduction(y);
       const xn=nullTest(x),yn=nullTest(y);
       if(xn||yn)return !!xn&&!!yn&&xn.op===yn.op&&same(xn.child,yn.child);
 

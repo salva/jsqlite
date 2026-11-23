@@ -493,10 +493,40 @@ export function integerReductionTruth(node:LemonValue<SqlToken>):boolean|undefin
 function reductionAlwaysFalse(node:LemonValue<SqlToken>):boolean {
  if(node.kind!=='reduction')return false;
  if(node.signature==='expr ::= LP expr RP')return reductionAlwaysFalse(node.children[1]!);
- return node.emptyListAndFalse||integerReductionTruth(node)===false||node.signature===constructedTruthSignature&&node.children[0]?.kind==='terminal'&&node.children[0].value.text==='false';
+ return integerReductionTruth(node)===false||node.signature===constructedTruthSignature&&node.children[0]?.kind==='terminal'&&node.children[0].value.text==='false';
+}
+/** parse.y sqlite3PExprIs/IsNull inspects produced opcodes, not storage values. */
+function constructLiteralNullTest(node:SqlReduction):SqlReduction {
+ const unparen=(v:LemonValue<SqlToken>):LemonValue<SqlToken>=>{
+  while(v.kind==='reduction'&&v.signature==='expr ::= LP expr RP')v=v.children[1]!;
+  return v;
+ };
+ const term=(v:LemonValue<SqlToken>):LemonValue<SqlToken>=>{
+  v=unparen(v);
+  return v.kind==='reduction'&&v.signature==='expr ::= term'?v.children[0]!:v;
+ };
+ const [left,op]=node.children;
+ if(!left||op?.kind!=='terminal')return node;
+ let notNull:boolean;
+ switch(node.signature){
+  case 'expr ::= expr ISNULL|NOTNULL':notNull=op.tokenId===tokenIds.NOTNULL;break;
+  case 'expr ::= expr NOT NULL':notNull=true;break;
+  case 'expr ::= expr IS expr':case 'expr ::= expr IS NOT expr':
+  case 'expr ::= expr IS NOT DISTINCT FROM expr':case 'expr ::= expr IS DISTINCT FROM expr':{
+   const rhs=term(node.children.at(-1)!);
+   if(rhs.kind!=='reduction'||rhs.signature!=='term ::= NULL|FLOAT|BLOB'||rhs.children[0]?.kind!=='terminal'||rhs.children[0].tokenId!==tokenIds.NULL)return node;
+   notNull=node.signature==='expr ::= expr IS NOT expr'||node.signature==='expr ::= expr IS DISTINCT FROM expr';break;
+  }
+  default:return node;
+ }
+ let lhs=unparen(left);
+ while(lhs.kind==='reduction'&&lhs.signature==='expr ::= PLUS|MINUS expr')lhs=unparen(lhs.children[1]!);
+ lhs=term(lhs);
+ if(lhs.kind!=='reduction'||!(lhs.signature==='term ::= INTEGER'||lhs.signature==='term ::= STRING'||lhs.signature==='term ::= NULL|FLOAT|BLOB'&&lhs.children[0]?.kind==='terminal'&&lhs.children[0].tokenId!==tokenIds.NULL))return node;
+ return {...node,signature:'expr ::= term',children:[{kind:'reduction',rule:node.rule,signature:'term ::= INTEGER',children:[{...op,tokenId:tokenIds.INTEGER,value:{...op.value,kind:'integer',text:notNull?'1':'0'}}]}],syntaxChildren:node.syntaxChildren??node.children};
 }
 function canonicalExpressionReduction(input:SqlReduction):SqlReduction {
- const node=canonicalNumericReduction(input);
+ const node=constructLiteralNullTest(canonicalNumericReduction(input));
  if(node.signature==='expr ::= expr in_op LP exprlist RP'&&node.children[3]?.kind==='reduction'&&node.children[3].signature==='exprlist ::='){
   const [left,op,lp]=node.children;
   const negated=op?.kind==='reduction'&&op.signature==='in_op ::= NOT IN';
@@ -511,7 +541,7 @@ function canonicalExpressionReduction(input:SqlReduction):SqlReduction {
  if(node.signature==='expr ::= expr AND expr'){
   const [left,op,right]=node.children;
   if(left&&right&&op?.kind==='terminal'&&(reductionAlwaysFalse(left)||reductionAlwaysFalse(right))&&!expressionHasFunction(left)&&!expressionHasFunction(right)){
-   return {...node,emptyListAndFalse:true,signature:'expr ::= term',children:[{kind:'reduction',rule:node.rule,signature:'term ::= INTEGER',children:[{...op,value:{...op.value,kind:'integer',text:'0'}}]}],syntaxChildren:node.children};
+   return {...node,signature:'expr ::= term',children:[{kind:'reduction',rule:node.rule,signature:'term ::= INTEGER',children:[{...op,tokenId:tokenIds.INTEGER,value:{...op.value,kind:'integer',text:'0'}}]}],syntaxChildren:node.children};
   }
  }
  return node;
