@@ -262,8 +262,9 @@ Controls: `test/select/correlated-in-owner.test.mjs`; independent fixture recipe
 ### Postfix NULL predicates in aggregate results
 
 `parse.y:sqlite3PExprIsNull` constructs one operand for `TK_ISNULL` and
-`TK_NOTNULL`; `select.c:sqlite3Select` analyzes EList, HAVING and ORDER BY for
-AggInfo. In `vdbe.ts`, `isPostfixNullTest` identifies the one-source-operand
+`TK_NOTNULL` unless it constructs a literal INTEGER instead (mapped above).
+`select.c:sqlite3Select` analyzes EList, HAVING and ORDER BY for AggInfo. In
+`vdbe.ts`, `isPostfixNullTest` identifies the surviving one-source-operand
 shape shared by expression construction, binding and `lowerResult`. Scalar
 codegen reuses IS/IS NOT with a generated NULL that has no resolver edge.
 Controls: `test/conformance/aggregate-postfix-null.test.mjs`.

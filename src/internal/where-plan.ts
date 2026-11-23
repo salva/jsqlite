@@ -196,7 +196,7 @@ export function physicalPreLoopTerms(terms:readonly WhereTerm[],resolved:Resolve
    const definition=token?.kind==="terminal"?builtinFunction(dequotedName(token.value.text)):undefined;
    if(!definition?.flags.some(flag=>flag==="constant"||flag==="slow-changing"))return false;
   }
-  // Infix LIKE/GLOB use LIKEFUNC (CONSTANT); arrows use FUNCTION (CONSTANT).
+  // Infix LIKE/GLOB use LIKEFUNC (CONSTANT); JSON arrows use JFUNCTION (CONSTANT).
   return tree.children.every(child=>child.kind!=="reduction"||deterministic(child));
  };
  return terms.filter(term=>!term.virtual&&term.origin.kind==="where"&&!term.outerOn&&term.prereqAll===0n&&
