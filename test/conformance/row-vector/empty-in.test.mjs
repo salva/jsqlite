@@ -159,3 +159,53 @@ for (const encoding of ['UTF-8', 'UTF-16le', 'UTF-16be']) test(`empty expression
     try { db?.close(); } finally { globalThis.fetch = fetch; }
   }
 });
+
+// Route controls, not native error goldens. Native rejects both TRUEFALSE
+// collisions as unmatched ORDER terms before arm delivery. The finite TS
+// producer must decline them rather than attempt retained-arm metadata.
+for (const encoding of ['UTF-8', 'UTF-16le', 'UTF-16be']) test(`retained ordered ALL admission: ${encoding}`, async () => {
+  const bytes = await readFile(new URL(`../../fixtures/sqlf0006/1018/${encoding}.db`, import.meta.url));
+  const fetch = globalThis.fetch;
+  let db;
+  try {
+    globalThis.fetch = async () => new Response(bytes);
+    db = await open('https://fixture.invalid/retained-ordered-all.db');
+    const sql = (result, order) => `SELECT ${result} FROM (SELECT c0 FROM t0 LIMIT 1) UNION ALL SELECT 2 ORDER BY ${order} LIMIT 2`;
+    const unsupported = message => ({kind:'unsupported', unsupportedClassification:'temporary', message});
+    const declined = unsupported('complex compound table arms are not implemented');
+    const admitted = unsupported('retained derived arm expression is not implemented');
+    const range = sqliteError('1st ORDER BY term out of range - should be between 1 and 1');
+    for (const [result, order, error] of [
+      ['1', '(1 NOT IN ())', declined],
+      ['1', '(1 IN ())', declined],
+      ['0', '(1 IN ())', declined],
+      ['1', '(1 NOT IN ()) COLLATE BINARY', declined],
+      ['1', '1', admitted],
+      ['1', '0', range],
+      ['1', '((1 IN ()) AND 2)', range],
+      ['1 AS k', 'k', admitted],
+      ['1+0', '1+0', admitted],
+    ]) {
+      const query = sql(result, order);
+      assert.throws(() => db.prepare(query), error, query);
+    }
+    // Declining every non-ordinal bigint would also remove genuine structural
+    // matches that worked before empty-list expressions lowered to literals.
+    for (const [truth, rows] of [['(1 NOT IN ())', [1n, 1n]], ['(1 IN ())', [0n, 0n]]]) {
+      const query = `SELECT ${truth} FROM t0 UNION ALL SELECT 2 ORDER BY ${truth} LIMIT 2`;
+      const stmt = db.prepare(query).statement;
+      try {
+        assert.deepEqual(stmt.columnMetadata(0), {name:truth, declaredType:null, database:null, table:null, origin:null}, query);
+        for (let pass = 0; pass < 2; pass++) {
+          for (const value of rows) {
+            assert.equal(await stmt.step(), 'row', query);
+            assert.equal(stmt.columnType(0), 'integer', query);
+            assert.equal(stmt.column(0), value, query);
+          }
+          assert.equal(await stmt.step(), 'done', query);
+          stmt.reset();
+        }
+      } finally { stmt.finalize(); }
+    }
+  } finally { try { db?.close(); } finally { globalThis.fetch = fetch; } }
+});

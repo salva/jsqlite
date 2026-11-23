@@ -6220,9 +6220,32 @@ export function compileOrderedCteUnionAll(select:SelectNode,schema:SchemaGraph,d
   if(arms.some(arm=>arm.hasGroupBy&&!arm.groupBy.length||arm.hasHaving&&!arm.having))throw new JSQLiteError('unsupported','unrepresented compound GROUP/HAVING carrier',{unsupportedClassification:'temporary'});
   const width=arms[0]!.result.length;
   if(arms.some(arm=>arm.result.length!==width))throw new JSQLiteError('sqlite','SELECTs to the left and right of UNION ALL do not have the same number of result columns',{code:1});
-  // resolve.c:resolveCompoundOrderBy checks integer range before deciding
-  // whether a specialized merge ordering can consume the resolved keys.
-  const orderIndexes=select.orderBy.map((term,index)=>{let tree=expressionFromReduction(term.expr.reduction!);while(tree.kind==='collate')tree=tree.value;const ordinal=legacyLiteralOrderOrdinal(term.expr,tree);if(ordinal===null){return arms[0]!.result.findIndex(item=>item.reduction&&(sameExpression(tree,expressionFromReduction(item.reduction))||tree.kind==='column'&&sqliteIdentifierEqual(tree.name,item.alias??expressionName(item))));}if(ordinal<1n||ordinal>BigInt(width)){const n=index+1,suffix=n%100>=11&&n%100<=13?'th':n%10===1?'st':n%10===2?'nd':n%10===3?'rd':'th';throw new JSQLiteError('sqlite',`${n}${suffix} ORDER BY term out of range - should be between 1 and ${width}`,{code:1});}return Number(ordinal)-1;});
+  // This prefix probe is not resolve.c:resolveCompoundOrderBy. Preserve the
+  // lowered-shape split, but retain genuine structural TRUEFALSE matches
+  // hidden by empty-list lowering. A rejected ordinal cannot match a result
+  // INTEGER by payload; expr.c:sqlite3ExprCompare compares expression identity.
+  const orderIndexes=select.orderBy.map((term,index)=>{
+    let tree=expressionFromReduction(term.expr.reduction!);
+    while(tree.kind==='collate')tree=tree.value;
+    if(tree.kind!=='literal'||typeof tree.value!=='bigint'){
+      return arms[0]!.result.findIndex(item=>item.reduction&&(sameExpression(tree,expressionFromReduction(item.reduction))||tree.kind==='column'&&sqliteIdentifierEqual(tree.name,item.alias??expressionName(item))));
+    }
+    const ordinal=orderIntegerOrdinal(term.expr);
+    if(ordinal===null){
+      if(!tree.booleanKeyword||!tree.emptyListTruthFlag)return -1;
+      const truth=tree.value;
+      return arms[0]!.result.findIndex(item=>{
+        if(!item.reduction)return false;
+        const result=expressionFromReduction(item.reduction);
+        return result.kind==='literal'&&result.booleanKeyword&&result.emptyListTruthFlag&&result.value===truth;
+      });
+    }
+    if(ordinal<1n||ordinal>BigInt(width)){
+      const n=index+1,suffix=n%100>=11&&n%100<=13?'th':n%10===1?'st':n%10===2?'nd':n%10===3?'rd':'th';
+      throw new JSQLiteError('sqlite',`${n}${suffix} ORDER BY term out of range - should be between 1 and ${width}`,{code:1});
+    }
+    return Number(ordinal)-1;
+  });
   if(orderIndexes.length!==width||orderIndexes.some((value,index)=>value!==index))return undefined;
   // Physical/scalar/aggregate/window arms compose the shared merge. Keep
   // retained derived specializations until their destination contract
