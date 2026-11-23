@@ -254,6 +254,15 @@ The former aggregate-private physical RHS scan is removed.
 Controls: `test/select/correlated-in-owner.test.mjs`; independent fixture recipe:
 `correlated-in-fixture.py`. [Scope/evidence](research/aggregate-in-owner.md).
 
+### Postfix NULL predicates in aggregate results
+
+`parse.y:sqlite3PExprIsNull` constructs one operand for `TK_ISNULL` and
+`TK_NOTNULL`; `select.c:sqlite3Select` analyzes EList, HAVING and ORDER BY for
+AggInfo. In `vdbe.ts`, `isPostfixNullTest` identifies the one-source-operand
+shape shared by expression construction, binding and `lowerResult`. Scalar
+codegen reuses IS/IS NOT with a generated NULL that has no resolver edge.
+Controls: `test/conformance/aggregate-postfix-null.test.mjs`.
+
 ### Physical DISTINCT Mem
 
 `expr.c:sqlite3CodeSubselect`/`resolve.c:NameContext` → physical projection,

@@ -614,6 +614,13 @@ saved-register phase must not fall through to physical table access. Aggregate
 FILTER skips arguments/step when false; DISTINCT and aggregate ORDER retain
 budgeted typed storage and empty-group/null semantics.
 
+Postfix NULL predicates have one resolved operand, as in `parse.y`'s
+`sqlite3PExprIsNull`. TS reuses scalar IS/IS NOT lowering with a synthetic NULL
+on the right. Resolved binding and finalized AggInfo lowering follow the same
+operand rule: visit the real left operand (including aggregate functions), not
+the synthetic NULL. Infix `IS [NOT] NULL` retains its actual parsed right
+operand in the TS carrier. This rule does not implement empty-IN folding.
+
 Linked scalar/vector/EXISTS/IN uses retained SELECT identity, context-specific
 width and shared destinations. Empty-clause NameContexts still reject invalid
 names. Correlation resets conditional Once/NULL state; EXISTS does not execute

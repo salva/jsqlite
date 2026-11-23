@@ -2467,6 +2467,13 @@ function exprLeaves(n:LemonValue<SqlToken>):SqlToken[]{return n.kind==="terminal
 function infixFunctionChild(signature:string,index:number):number {
  return signature.startsWith('expr ::= expr likeop ')&&index<2?1-index:index;
 }
+// parse.y:sqlite3PExprIsNull constructs TK_ISNULL/TK_NOTNULL with only pLeft.
+// The lowered binary IS/IS NOT uses a synthetic right NULL for scalar codegen;
+// operand consumers must not treat that value as a resolved source edge.
+function isPostfixNullTest(signature:string|undefined):boolean {
+  return signature==='expr ::= expr ISNULL|NOTNULL'||signature==='expr ::= expr NOT NULL';
+}
+
 function bindResolvedExpression(value:Expression,carrier:ResolvedExpressionCarrier,cursorFor:(source:ResolvedSource)=>number,preserveScalarLeaves=false,binding?:ResolvedExpressionBinding,generatedBusy=new Map<ResolvedSource,Set<number>>()):Expression {
       if(value.kind==='register')return value;
       // An alias carrier owns the substituted result reduction, not the ID.
@@ -2520,10 +2527,7 @@ function bindResolvedExpression(value:Expression,carrier:ResolvedExpressionCarri
       if(value.kind==='unary'||value.kind==='cast'||value.kind==='collate')return {...value,value:bindResolvedExpression(value.value,child(0),cursorFor,preserveScalarLeaves,binding,generatedBusy)};
       if(value.kind==='vector')return {...value,fields:value.fields.map((field,index)=>bindResolvedExpression(field,child(index),cursorFor,preserveScalarLeaves,binding,generatedBusy))};
       if(value.kind==='binary'){
-        // TK_ISNULL/TK_NOTNULL owns only pLeft; the representation's NULL
-        // right value is generated, not a resolved second operand.
-        const unaryNull=carrier.reduction.signature==='expr ::= expr ISNULL|NOTNULL'||carrier.reduction.signature==='expr ::= expr NOT NULL';
-        return {...value,left:bindResolvedExpression(value.left,child(0),cursorFor,preserveScalarLeaves,binding,generatedBusy),right:unaryNull?value.right:bindResolvedExpression(value.right,child(1),cursorFor,preserveScalarLeaves,binding,generatedBusy)};
+        return {...value,left:bindResolvedExpression(value.left,child(0),cursorFor,preserveScalarLeaves,binding,generatedBusy),right:isPostfixNullTest(carrier.reduction.signature)?value.right:bindResolvedExpression(value.right,child(1),cursorFor,preserveScalarLeaves,binding,generatedBusy)};
       }
       if(value.kind==='aggregate'){
         const output=binding?.aggregateOutput?.(carrier.reduction);
@@ -2624,7 +2628,7 @@ function expressionWithTerminals(n:LemonValue<SqlToken>,terminals?:ReadonlyMap<L
  if(sig==="expr ::= LP expr RP")return expressionFromReduction(all[0]!);
  // whereexpr.c canonicalizes IS [NOT] NULL to TK_ISNULL/TK_NOTNULL;
  // preserve the owning unary production when consuming analyzed terms.
- if(sig==="expr ::= expr ISNULL|NOTNULL"||sig==="expr ::= expr NOT NULL")return {kind:'binary',op:t.at(-1)?.text.toUpperCase()==='ISNULL'?'IS':'IS NOT',left:expressionFromReduction(all[0]!),right:{kind:'literal',value:null}};
+ if(isPostfixNullTest(sig))return {kind:'binary',op:t.at(-1)?.text.toUpperCase()==='ISNULL'?'IS':'IS NOT',left:expressionFromReduction(all[0]!),right:{kind:'literal',value:null}};
 
  if(sig==="expr ::= LP select RP"){
   const nested=directReduction(n,"select ::=")?.semantic;
@@ -5124,7 +5128,7 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
     else if(node.kind==="unary"||node.kind==="cast"||node.kind==="collate")node.value=operand(node.value);
     else if(node.kind==="binary"){
       node.left=operand(node.left);
-      if(reduction?.signature!=="expr ::= expr ISNULL|NOTNULL"&&reduction?.signature!=="expr ::= expr NOT NULL")node.right=operand(node.right);
+      if(!isPostfixNullTest(reduction?.signature))node.right=operand(node.right);
     }
     else if(node.kind==="in-list"){node.left=operand(node.left);node.values=node.values.map(operand);}
     else if(node.kind==="in-subquery")node.left=operand(node.left);
@@ -9897,7 +9901,10 @@ const outputStart=selectProgramBuilder.range(select.result.length);
    return{kind:'register',index:phase.output.register};
   }
   if(e.kind==='unary'||e.kind==='cast'||e.kind==='collate')e.value=lowerResult(e.value,child(0));
-  else if(e.kind==='binary'){e.left=lowerResult(e.left,child(0));e.right=lowerResult(e.right,child(1));}
+  else if(e.kind==='binary'){
+   e.left=lowerResult(e.left,child(0));
+   if(!isPostfixNullTest(carrier.reduction.signature))e.right=lowerResult(e.right,child(1));
+  }
   else if(e.kind==='between'){e.value=lowerResult(e.value,child(0));e.lower=lowerResult(e.lower,child(1));e.upper=lowerResult(e.upper,child(2));}
   else if(e.kind==='in-list'){e.left=lowerResult(e.left,child(0));e.values=e.values.map((x,i)=>lowerResult(x,child(i+1)));}
   else if(e.kind==='in-subquery')e.left=lowerResult(e.left,child(0));
