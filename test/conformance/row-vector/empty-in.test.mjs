@@ -1,0 +1,161 @@
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import test from 'node:test';
+import {open} from '../../../src/index.ts';
+
+// SQLite 3.53.4. Only these local companions use the checked-in pairs images;
+// the campaign-1017 reduction and original q9 replay use their original images.
+const cases = [
+  ['SELECT missing_col IN () FROM pairs GROUP BY id', ['missing_col IN ()'], [[0n], [0n], [0n], [0n]]],
+  ['SELECT missing_col NOT IN () FROM pairs GROUP BY id', ['missing_col NOT IN ()'], [[1n], [1n], [1n], [1n]]],
+  ['SELECT missing_col AND (1 IN ()), (1 IN ()) AND (SELECT abs(missing_col))',
+    ['missing_col AND (1 IN ())', '(1 IN ()) AND (SELECT abs(missing_col))'], [[0n, 0n]]],
+  ['SELECT ((abs(missing_col) COLLATE BINARY)) IN () AS a, ((1,2) IN ((abs(missing_col),4))) IN () AS b', ['a', 'b'], [[0n, 0n]]],
+  ['SELECT abs(-9223372036854775808) OR (abs(1) NOT IN ()) AS a, 2 IS (missing_col NOT IN ()) AS b, NULL AND (1 NOT IN ()) AS c', ['a', 'b', 'c'], [[1n, 1n, null]]],
+  ['SELECT sum(abs(-9223372036854775808)) IN () AS result FROM pairs WHERE 0', ['result'], [[0n]]],
+  ['SELECT count(*) NOT IN () AS result FROM pairs WHERE 0 GROUP BY id', ['result'], []],
+  ['SELECT 1 AS result FROM pairs WHERE a NOT IN () AND a IS NULL', ['result'], [[1n]]],
+  ['SELECT abs(-9223372036854775808) AND ((1 IN ()) AND 1) AS result', ['result'], [[0n]]],
+  ['SELECT (abs(-9223372036854775808) AND ((1 IN ()) AND 1)) IS FALSE AS result', ['result'], [[1n]]],
+  ['SELECT 2 IS ((1 IN ()) AND 1) AS a, ((1 IN ()) AND 1) IS 0 AS b', ['a', 'b'], [[0n, 1n]]],
+  ['SELECT 1 AS result FROM pairs WHERE NOT (abs(-9223372036854775808) AND ((1 IN ()) AND 1)) LIMIT 1', ['result'], [[1n]]],
+  ['SELECT 1 AS result FROM pairs a JOIN pairs b ON (abs(-9223372036854775808) AND ((1 IN ()) AND 1)) IS FALSE LIMIT 1', ['result'], [[1n]]],
+  ['SELECT 1 AS result FROM pairs a LEFT JOIN pairs b ON ((SELECT abs(-9223372036854775808) AND ((1 IN ()) AND 1)) IS FALSE) LIMIT 1', ['result'], [[1n]]],
+  ['SELECT 1 AS result FROM pairs a LEFT JOIN pairs b ON (((1 IN ()) AND 1) AND abs(-9223372036854775808)) IS FALSE LIMIT 1', ['result'], [[1n]]],
+  ['SELECT :gone IN () AS a, ?5 NOT IN () AS b, ? AS c', ['a', 'b', 'c'], [[0n, 1n, 6n]], true],
+];
+const errors = [
+  ['SELECT (1 IN ()) AND abs(missing_col)', 'no such column: missing_col'],
+  ['SELECT ((1 IN ()) COLLATE BINARY) AND missing_col', 'no such column: missing_col'],
+  ['SELECT abs(missing_col,1) NOT IN ()', 'no such column: missing_col'],
+  ['SELECT missing_col IN (1,2)', 'no such column: missing_col'],
+  ['SELECT missing_col IN (SELECT 1 WHERE 0)', 'no such column: missing_col'],
+  ['SELECT 1 ORDER BY (1 IN ()) AND missing_col', '1st ORDER BY term out of range - should be between 1 and 1'],
+  ['SELECT ?0 IN ()', 'variable number must be between ?1 and ?32766'],
+];
+const sqliteError = message => ({kind:'sqlite', code:1, extendedCode:1, message});
+
+for (const encoding of ['utf8', 'utf16le', 'utf16be']) test(`empty expression-list construction and consumers: ${encoding}`, async () => {
+  const bytes = await readFile(new URL(`../../fixtures/row-vector/pairs-${encoding}.db`, import.meta.url));
+  const fetch = globalThis.fetch;
+  let db;
+  try {
+    globalThis.fetch = async () => new Response(bytes);
+    db = await open('https://fixture.invalid/empty-in.db');
+    for (const [sql, names, rows, binds] of cases) {
+      const stmt = db.prepare(sql).statement;
+      try {
+        assert.equal(stmt.columnCount, names.length, sql);
+        assert.deepEqual(names.map((_, i) => stmt.columnMetadata(i)), names.map(name => ({name, declaredType:null, database:null, table:null, origin:null})), sql);
+        if (binds) {
+          assert.equal(stmt.parameterCount, 6);
+          assert.deepEqual([1,2,3,4,5,6].map(i => stmt.parameterName(i)), [':gone',null,null,null,'?5',null]);
+          assert.equal(stmt.parameterIndex(':gone'), 1);
+        }
+        for (let pass = 0; pass < 2; pass++) {
+          if (binds) for (let i = 1; i <= 6; i++) stmt.bind(i, BigInt(i));
+          for (const row of rows) {
+            assert.equal(await stmt.step(), 'row', sql);
+            row.forEach((value, i) => {
+              assert.equal(stmt.columnType(i), value === null ? 'null' : 'integer', sql);
+              assert.equal(stmt.column(i), value, sql);
+            });
+          }
+          assert.equal(await stmt.step(), 'done', sql);
+          stmt.reset();
+        }
+      } finally { stmt.finalize(); }
+    }
+    for (const [sql, message] of errors) assert.throws(() => db.prepare(sql), sqliteError(message), sql);
+    for (const sql of [
+      'SELECT sum(abs(-9223372036854775808)) IN () FROM pairs',
+      'SELECT abs(-9223372036854775808) AND (((1 IN ()) AND 1) COLLATE BINARY)',
+      'SELECT 1 FROM pairs a LEFT JOIN pairs b ON abs(-9223372036854775808) AND ((1 IN ()) AND 1) LIMIT 1',
+      'SELECT 1 FROM pairs a RIGHT JOIN pairs b ON (abs(-9223372036854775808) AND ((1 IN ()) AND 1)) IS FALSE LIMIT 1',
+      'SELECT 1 FROM pairs a LEFT JOIN pairs b ON (abs(-9223372036854775808) OR (1 NOT IN ())) IS TRUE LIMIT 1',
+      'SELECT 1 FROM pairs a LEFT JOIN pairs b ON (((1 IN ()) AND 1) AND abs(-9223372036854775808))+0=0 LIMIT 1',
+      'SELECT 1 FROM pairs a LEFT JOIN pairs b ON (abs(-9223372036854775808) NOT IN ())+0=1 LIMIT 1',
+    ]) {
+      const overflow = db.prepare(sql).statement;
+      try {
+        for (let pass = 0; pass < 2; pass++) {
+          await assert.rejects(overflow.step(), sqliteError('integer overflow'), sql);
+          assert.throws(() => overflow.reset(), sqliteError('integer overflow'), sql);
+        }
+      } finally { overflow.finalize(); }
+    }
+  } finally {
+    try { db?.close(); } finally { globalThis.fetch = fetch; }
+  }
+});
+
+// Local no-credit controls on the existing sqlf0006/1018 images (five non-NULL
+// c0 values and one NULL). The same two SQL witnesses were replayed on q9.
+for (const encoding of ['UTF-8', 'UTF-16le', 'UTF-16be']) test(`empty expression-list ORDER identity: ${encoding}`, async () => {
+  const bytes = await readFile(new URL(`../../fixtures/sqlf0006/1018/${encoding}.db`, import.meta.url));
+  const fetch = globalThis.fetch;
+  let db;
+  try {
+    globalThis.fetch = async () => new Response(bytes);
+    db = await open('https://fixture.invalid/empty-in-order.db');
+    const ones = [1n, 1n, 1n, 1n, 1n, 1n];
+    const asc = [0n, 0n, 0n, 0n, 0n, 1n];
+    const desc = [1n, 0n, 0n, 0n, 0n, 0n];
+    for (const [sql, name, rows] of [
+      ['SELECT 1 FROM t0 ORDER BY 1 IN ()', '1', ones],
+      ['SELECT 1 FROM t0 ORDER BY (1 IN ()) COLLATE BINARY', '1', ones],
+      ['SELECT c0 IS NULL AS n FROM t0 ORDER BY (1 NOT IN ()) DESC, n ASC', 'n', asc],
+      ['SELECT c0 IS NULL AS n FROM t0 ORDER BY false DESC, n ASC', 'n', asc],
+      ['SELECT c0 IS NULL AS n FROM t0 ORDER BY (+1) COLLATE BINARY DESC, n ASC', 'n', desc],
+      // A CAST and a bare literal have different affinities despite both yielding TEXT.
+      // Consumer NOCASE must not change which row survives the child's LIMIT.
+      ["SELECT x FROM (SELECT CAST('Z' AS TEXT) AS x FROM t0 UNION ALL SELECT 'a' FROM t0 LIMIT 1) ORDER BY 1 COLLATE NOCASE", 'x', ['Z']],
+      ["SELECT x FROM (SELECT CAST('Z' AS TEXT) AS x FROM t0 UNION ALL SELECT 'a' FROM t0 LIMIT 1) ORDER BY 1 COLLATE BINARY", 'x', ['Z']],
+      ["SELECT CASE WHEN c0 IS NULL THEN 'a' ELSE 'B' END AS n FROM t0 ORDER BY 1 COLLATE NOCASE", 'n', ['a', 'B', 'B', 'B', 'B', 'B']],
+      ['SELECT (SELECT c0 IS NULL FROM t0 ORDER BY (1 NOT IN ()) DESC, c0 IS NULL ASC) AS n', 'n', [0n]],
+    ]) {
+      const stmt = db.prepare(sql).statement;
+      try {
+        assert.equal(stmt.columnCount, 1, sql);
+        assert.equal(stmt.parameterCount, 0, sql);
+        assert.deepEqual(stmt.columnMetadata(0), {name, declaredType:null, database:null, table:null, origin:null}, sql);
+        for (let pass = 0; pass < 2; pass++) {
+          for (const value of rows) {
+            assert.equal(await stmt.step(), 'row', sql);
+            assert.equal(stmt.columnType(0), typeof value === 'bigint' ? 'integer' : 'text', sql);
+            assert.equal(stmt.column(0), value, sql);
+          }
+          assert.equal(await stmt.step(), 'done', sql);
+          stmt.reset();
+        }
+      } finally { stmt.finalize(); }
+    }
+    const recursive = term => `WITH RECURSIVE r(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM r WHERE x<2 ORDER BY ${term}) SELECT x FROM r`;
+    for (const term of ['1 IN ()', '1 NOT IN ()']) {
+      assert.throws(() => db.prepare(recursive(term)), sqliteError('1st ORDER BY term does not match any column in the result set'), term);
+    }
+    assert.throws(() => db.prepare(recursive('0')), sqliteError('1st ORDER BY term out of range - should be between 1 and 1'));
+    // The finite queue lookup retains bare literal admission. Signed/COLLATE
+    // queue resolution is a separate compound ORDER contract, not this test.
+    for (const term of ['1']) {
+      const stmt = db.prepare(recursive(term)).statement;
+      try {
+        for (let pass = 0; pass < 2; pass++) {
+          for (const value of [1n, 2n]) {
+            assert.equal(await stmt.step(), 'row', term);
+            assert.equal(stmt.columnType(0), 'integer', term);
+            assert.equal(stmt.column(0), value, term);
+          }
+          assert.equal(await stmt.step(), 'done', term);
+          stmt.reset();
+        }
+      } finally { stmt.finalize(); }
+    }
+    for (const term of ['((1 IN ()) AND 2)', '0']) {
+      const sql = `SELECT 1 FROM t0 ORDER BY ${term}`;
+      assert.throws(() => db.prepare(sql), sqliteError('1st ORDER BY term out of range - should be between 1 and 1'), sql);
+    }
+  } finally {
+    try { db?.close(); } finally { globalThis.fetch = fetch; }
+  }
+});

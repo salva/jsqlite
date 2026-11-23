@@ -7,6 +7,10 @@ export type LemonValue<T = unknown> =
       readonly rule: number;
       readonly signature: string;
       readonly children: readonly LemonValue<T>[];
+      /** Original children when an action replaces the semantic expression. */
+      readonly syntaxChildren?: readonly LemonValue<T>[];
+      /** EP_IsFalse on INTEGER zero produced by the empty-list AND action. */
+      readonly emptyListAndFalse?: true;
       /** Value authored by a production-specific action at reduction time. */
       readonly semantic?: unknown;
     };

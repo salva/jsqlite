@@ -98,7 +98,7 @@ function contextualTerminals(tokens:readonly SqlToken[]):readonly (number|undefi
 }
 function leaves(v:LemonValue<SqlToken>|undefined):SqlToken[]{
  const out:SqlToken[]=[],stack=v?[v]:[];
- while(stack.length){const node=stack.pop()!;if(node.kind==="terminal"){if(node.value)out.push(node.value);}else for(let i=node.children.length-1;i>=0;i--)stack.push(node.children[i]!);}
+ while(stack.length){const node=stack.pop()!;if(node.kind==="terminal"){if(node.value)out.push(node.value);}else {const children=node.syntaxChildren??node.children;for(let i=children.length-1;i>=0;i--)stack.push(children[i]!);}}
  return out;
 }
 function exactSource(tokens:readonly SqlToken[],sqlBytes:Uint8Array):string|undefined{const first=tokens[0],last=tokens.at(-1);return first&&last?new TextDecoder().decode(sqlBytes.subarray(first.startByte,last.endByte)):undefined;}
@@ -263,8 +263,6 @@ function valuesConstant(root:LemonValue<SqlToken>|undefined):boolean {
   if(sig.startsWith('expr ::= expr likeop ')&&!constantFunction(leaves(direct(n,'likeop ::=')).at(-1)!.text,n.children.filter(expressionReduction).length))return false;
   if(sig==='expr ::= expr in_op LP exprlist RP'){
    const args=direct(n,'exprlist ::='),left=n.children[0]!;
-   // parse.y folds an empty list when EP_HasFunc is clear.
-   if(args?.kind==='reduction'&&args.children.length===0&&!find(left,s=>s.startsWith('expr ::= ID|INDEXED|JOIN_KW LP')||s==='term ::= CTIME_KW'||s.startsWith('expr ::= expr likeop ')||s==='expr ::= expr PTR expr'))continue;
    let core=left;
    while(core.kind==='reduction'&&core.signature==='expr ::= LP expr RP')core=core.children.find(expressionReduction)!;
    if(args&&direct(args,'nexprlist ::=')&&core.kind==='reduction'&&core.signature==='expr ::= LP nexprlist COMMA expr RP')return false;
@@ -456,6 +454,56 @@ function canonicalNumericReduction(node:Extract<LemonValue<SqlToken>,{kind:'redu
  const production=numericProductions.get(signature)!;
  return {...node,rule:production.id,signature};
 }
+type SqlReduction=Extract<LemonValue<SqlToken>,{kind:'reduction'}>;
+
+// expr.c attaches EP_HasFunc along Expr children and ExprLists, not through
+// x.pSelect. AddCollateToken also attaches its child without propagating it.
+export function expressionHasFunction(node:LemonValue<SqlToken>):boolean {
+ if(node.kind!=='reduction')return false;
+ const sig=node.signature;
+ if(sig==='expr ::= expr COLLATE ID|STRING')return false;
+ if(sig.startsWith('expr ::= ID|INDEXED|JOIN_KW LP ')||sig==='term ::= CTIME_KW'||sig.startsWith('expr ::= expr likeop ')||sig==='expr ::= expr PTR expr')return true;
+ if(sig==='expr ::= ID|INDEXED|JOIN_KW')return /^current_(time|date|timestamp)$/i.test(leaves(node)[0]!.text);
+ if(sig.startsWith('expr ::= expr in_op nm '))return expressionHasFunction(node.children[0]!);
+ // In parse.y, a vector LHS with a nonempty ExprList builds a SELECT RHS.
+ if(sig==='expr ::= expr in_op LP exprlist RP'){
+  let left=node.children[0]!;
+  while(left.kind==='reduction'&&left.signature==='expr ::= LP expr RP')left=left.children[1]!;
+  if(left.kind==='reduction'&&left.signature==='expr ::= LP nexprlist COMMA expr RP')return expressionHasFunction(left);
+ }
+ if(!/^(expr|term|exprlist|nexprlist|case_operand|case_exprlist|case_else) ::=/.test(sig))return false;
+ return node.children.some(expressionHasFunction);
+}
+
+/** parse.y already constructs TK_TRUEFALSE, independent of name lookup. */
+export const constructedTruthSignature='expr ::= semantic TRUEFALSE';
+function isEmptyListFalse(node:LemonValue<SqlToken>):boolean {
+ if(node.kind!=='reduction')return false;
+ if(node.signature==='expr ::= LP expr RP')return isEmptyListFalse(node.children[1]!);
+ return node.emptyListAndFalse||node.signature===constructedTruthSignature&&node.children[0]?.kind==='terminal'&&node.children[0].value.text==='false';
+}
+function canonicalExpressionReduction(input:SqlReduction):SqlReduction {
+ const node=canonicalNumericReduction(input);
+ if(node.signature==='expr ::= expr in_op LP exprlist RP'&&node.children[3]?.kind==='reduction'&&node.children[3].signature==='exprlist ::='){
+  const [left,op,lp]=node.children;
+  const negated=op?.kind==='reduction'&&op.signature==='in_op ::= NOT IN';
+  if(!left||lp?.kind!=='terminal')throw new SqlParseError('missing empty IN operand');
+  const constant:SqlReduction={kind:'reduction',rule:node.rule,signature:constructedTruthSignature,children:[{...lp,value:{...lp.value,kind:'id',text:negated?'true':'false'}}]};
+  if(!expressionHasFunction(left))return {...constant,syntaxChildren:node.children};
+  const operator=negated?'OR':'AND';
+  return {...node,signature:`expr ::= expr ${operator} expr`,children:[constant,{...lp,value:{...lp.value,kind:'keyword',text:operator}},left],syntaxChildren:node.children};
+ }
+ // sqlite3ExprAnd consumes the EP_IsFalse contributed by the empty-list
+ // action. Parentheses pass it through; COLLATE does not. Retain either
+ // child that carries EP_HasFunc. The AND result is INTEGER, not TRUEFALSE.
+ if(node.signature==='expr ::= expr AND expr'){
+  const [left,op,right]=node.children;
+  if(left&&right&&op?.kind==='terminal'&&(isEmptyListFalse(left)||isEmptyListFalse(right))&&!expressionHasFunction(left)&&!expressionHasFunction(right)){
+   return {...node,emptyListAndFalse:true,signature:'expr ::= term',children:[{kind:'reduction',rule:node.rule,signature:'term ::= INTEGER',children:[{...op,value:{...op.value,kind:'integer',text:'0'}}]}],syntaxChildren:node.children};
+  }
+ }
+ return node;
+}
 type WindowDefinitionLink={readonly definition:WindowDefinitionNode;readonly previous:WindowDefinitionLink|null};
 
 // window.c windowFind: the most recently linked declaration wins.
@@ -603,4 +651,4 @@ function productionAction(signature:string,children:readonly LemonValue<SqlToken
 }
 function action(root:LemonValue<SqlToken>,tokens:readonly SqlToken[]):ParsedStatement{const cmd=find(root,s=>s.startsWith("cmd ::="));if(cmd?.kind==="reduction"&&cmd.semantic)return cmd.semantic as ParsedStatement;throw new SqlParseError(`near "${tokens[0]!.text}": syntax error`);}
 export interface ParseLimits{readonly maxSqlBytes?:number;readonly maxWorkUnits?:number;readonly maxParserDepth?:number;readonly maxExpressionDepth?:number;readonly schemaInit?:boolean}
-export function parseSql(sql:string,limits:number|ParseLimits=16*1024*1024):ParseResult{const options=typeof limits==="number"?{maxSqlBytes:limits}:limits;const maxSqlBytes=options.maxSqlBytes??16*1024*1024,maxWorkUnits=options.maxWorkUnits??10_000_000,maxParserDepth=options.maxParserDepth??2500,maxExpressionDepth=options.maxExpressionDepth??1000;let bytes:Uint8Array;try{bytes=encodeSql(sql);}catch(e){throw new SqlParseError((e as Error).message);}if(bytes.length>maxSqlBytes)throw new RangeError("SQL exceeds maxSqlBytes");const sig=tokenize(bytes).filter(t=>t.kind!=="space"&&t.kind!=="comment"&&t.kind!=="eof");if(!sig.length)return{statement:null,tailOffset:bytes.length,tailCodeUnit:sql.length,lemon:null};const illegal=sig.find(t=>t.kind==="illegal");if(illegal)throw new SqlParseError(`unrecognized token: "${illegal.text}"`);const tokens=sig,ids=contextualTerminals(tokens);if(ids.some(x=>x===undefined))throw new SqlParseError(`unrecognized token: "${tokens[ids.findIndex(x=>x===undefined)]!.text}"`);const sentinel:SqlToken={kind:"punct",startByte:bytes.length,endByte:bytes.length,text:";"},context:ParseContext={hasWith:false,schemaInit:options.schemaInit??false},lemon=lemonParse([...ids as number[],tokenIds.SEMI,0],[...tokens,sentinel],{maxWorkUnits,maxParserDepth,maxExpressionDepth},(signature,children)=>productionAction(signature,children,bytes,context),true,canonicalNumericReduction);const semi=tokens[lemon.statementEndInput??tokens.length];if(!lemon.accepted||!lemon.value){const at=lemon.errorInput??tokens.length,token=tokens[at];throw new SqlParseError(token?`near "${token.text}": syntax error`:"incomplete input");}const statement=action(lemon.value,tokens);const tailOffset=semi?.endByte??bytes.length;return{statement,tailOffset,tailCodeUnit:byteToCodeUnit(sql,tailOffset),lemon};}
+export function parseSql(sql:string,limits:number|ParseLimits=16*1024*1024):ParseResult{const options=typeof limits==="number"?{maxSqlBytes:limits}:limits;const maxSqlBytes=options.maxSqlBytes??16*1024*1024,maxWorkUnits=options.maxWorkUnits??10_000_000,maxParserDepth=options.maxParserDepth??2500,maxExpressionDepth=options.maxExpressionDepth??1000;let bytes:Uint8Array;try{bytes=encodeSql(sql);}catch(e){throw new SqlParseError((e as Error).message);}if(bytes.length>maxSqlBytes)throw new RangeError("SQL exceeds maxSqlBytes");const sig=tokenize(bytes).filter(t=>t.kind!=="space"&&t.kind!=="comment"&&t.kind!=="eof");if(!sig.length)return{statement:null,tailOffset:bytes.length,tailCodeUnit:sql.length,lemon:null};const illegal=sig.find(t=>t.kind==="illegal");if(illegal)throw new SqlParseError(`unrecognized token: "${illegal.text}"`);const tokens=sig,ids=contextualTerminals(tokens);if(ids.some(x=>x===undefined))throw new SqlParseError(`unrecognized token: "${tokens[ids.findIndex(x=>x===undefined)]!.text}"`);const sentinel:SqlToken={kind:"punct",startByte:bytes.length,endByte:bytes.length,text:";"},context:ParseContext={hasWith:false,schemaInit:options.schemaInit??false},lemon=lemonParse([...ids as number[],tokenIds.SEMI,0],[...tokens,sentinel],{maxWorkUnits,maxParserDepth,maxExpressionDepth},(signature,children)=>productionAction(signature,children,bytes,context),true,canonicalExpressionReduction);const semi=tokens[lemon.statementEndInput??tokens.length];if(!lemon.accepted||!lemon.value){const at=lemon.errorInput??tokens.length,token=tokens[at];throw new SqlParseError(token?`near "${token.text}": syntax error`:"incomplete input");}const statement=action(lemon.value,tokens);const tailOffset=semi?.endByte??bytes.length;return{statement,tailOffset,tailCodeUnit:byteToCodeUnit(sql,tailOffset),lemon};}

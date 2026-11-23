@@ -7,7 +7,7 @@ import type {ReprepareContext} from './reprepare.ts';
 // whereLoopInsert/whereLoopAddBtree[Index]/wherePathSolver. It deliberately
 // publishes no opcodes: lowering consumes the retained admissions unchanged.
 import {whereOrCollect,whereOrInsert,whereOrAccumulate,type WhereOrSet} from "./where-or-cost.ts";
-import {SqlParseError,type ExprNode,type SelectNode} from "./parse.ts";
+import {SqlParseError,constructedTruthSignature,expressionHasFunction,type ExprNode,type SelectNode} from "./parse.ts";
 import {resolvedExpressionAffinity,resolvedExpressionCollation,type ResolvedSelect,type ResolvedSource} from "./resolve.ts";
 import type {LemonValue} from "./lemon-runtime.ts";
 import type {SqlToken} from "./tokenize.ts";
@@ -1330,40 +1330,20 @@ function splitAnd(node:ExprReduction,out:ExprReduction[],resolved:ResolvedSelect
  const inspected=skipCollateAndLikely(at,resolved);
  if(inspected.signature==="expr ::= expr AND expr"){for(const child of exprChildren(inspected))splitAnd(child,out,resolved);}else out.push(at);
 }
-/** parse.y PExprIsNull inspects the already-produced child opcode after signs. */
-/** AddCollateToken attaches pLeft directly, without EP_Propagate. */
-function parseHasFunc(v:LemonValue<SqlToken>):boolean {
- if(v.kind!=="reduction"||v.signature==="expr ::= expr COLLATE ID|STRING")return false;
- return v.signature.includes(" PTR ")||v.signature.startsWith("expr ::= expr likeop expr")||v.signature.startsWith("expr ::= ID")&&v.signature.includes(" LP ")||v.children.some(parseHasFunc);
-}
 function carriesSelect(v:LemonValue<SqlToken>):boolean {
  return v.kind==="reduction"&&(v.signature.startsWith("select ::=")||v.children.some(carriesSelect));
 }
 function andProduction(node:ExprReduction):ExprReduction {
  const parens=(v:ExprReduction):ExprReduction=>v.signature==="expr ::= LP expr RP"?parens(exprChildren(v)[0]!):v;
       const producedFalse=new WeakSet<ExprReduction>();
-      // ExprFunction sets EP_HasFunc; ExprSetHeightAndFlags propagates it.
-      const hasFunc=parseHasFunc;
-      const emptyIn=(n:ExprReduction):ExprReduction=>{
-       if(n.signature!=="expr ::= expr in_op LP exprlist RP")return n;
-       const list=n.children.find(c=>c.kind==="reduction"&&c.signature.startsWith("exprlist ::="));
-       const op=n.children.find(c=>c.kind==="reduction"&&c.signature.startsWith("in_op ::="));
-       const lhs=exprChildren(n)[0];
-       if(!lhs||list?.kind!=="reduction"||op?.kind!=="reduction"||directExprReductions(list).length!==0)return n;
-       const hasSelect=(v:LemonValue<SqlToken>):boolean=>v.kind==="reduction"&&(v.signature.startsWith("select ::=")||v.children.some(hasSelect));
-       if(hasSelect(lhs))return n; // SELECT-carried flags not yet proved.
-       const value=emptyInProduction(n);
-       if(producesEmptyInTruth(n)&&!op.signature.includes("NOT"))producedFalse.add(value);
-       return value;
-      };
       const foldNullLiteral=(n:ExprReduction):ExprReduction=>literalNullProduction(n,producedAnd,v=>producedFalse.add(v));
       const producedAnd=(n:ExprReduction):ExprReduction=>{
-       n=foldNullLiteral(emptyIn(distinctFromProduction(parens(n))));
+       n=foldNullLiteral(distinctFromProduction(parens(n)));
        if(n.signature!=="expr ::= expr AND expr")return n;
        const es=exprChildren(n).map(producedAnd);
        // sqlite3ExprAnd checks immediate EP_IsFalse, not integer truth.
        // EP_HasFunc prevents deleting either child. SELECT flags unproved.
-       const unsafe=(v:LemonValue<SqlToken>):boolean=>hasFunc(v)||carriesSelect(v);
+       const unsafe=(v:LemonValue<SqlToken>):boolean=>expressionHasFunction(v)||carriesSelect(v);
        if(es.some(e=>producedFalse.has(e))&&!es.some(unsafe)){
         const seed=asExpr(n).tokens[0]!;
         const zero:ExprReduction={kind:"reduction",rule:0,signature:"expr ::= term",children:[{kind:"reduction",rule:0,signature:"term ::= INTEGER",children:[{kind:"terminal",tokenId:0,value:{...seed,kind:"integer",text:"0"}}]}]};
@@ -1380,6 +1360,7 @@ function producedExpressionTree(v:LemonValue<SqlToken>,produce:(v:ExprReduction)
  const children=next.children.map(c=>producedExpressionTree(c,produce));
  return children.some((c,i)=>c!==next.children[i])?{...next,children}:next;
 }
+/** parse.y PExprIsNull inspects the already-produced child opcode after signs. */
 function literalNullProduction(node:ExprReduction,produce:(v:ExprReduction)=>ExprReduction=v=>literalNullProduction(v),onFalse?:(v:ExprReduction)=>void):ExprReduction {
  node=nullIsProduction(node);
  if(node.signature!=="expr ::= expr ISNULL|NOTNULL"&&node.signature!=="expr ::= expr NOT NULL")return node;
@@ -1469,31 +1450,10 @@ function singletonInProduction(n:ExprReduction,produce:(v:ExprReduction)=>ExprRe
        const eq:ExprReduction={kind:"reduction",rule:0,signature:"expr ::= expr EQ|NE expr",children:[lhs,token("=","punct"),plus]};
        return op.signature.includes("NOT")?{kind:"reduction",rule:0,signature:"expr ::= NOT expr",children:[token("NOT","keyword"),eq]}:eq;
 }
-function emptyInProduction(node:ExprReduction):ExprReduction {
- if(node.signature!=="expr ::= expr in_op LP exprlist RP")return node;
- const list=node.children.find(c=>c.kind==="reduction"&&c.signature.startsWith("exprlist ::="));
- const lhs=exprChildren(node)[0],op=node.children.find(c=>c.kind==="reduction"&&c.signature.startsWith("in_op ::="));
- if(!lhs||list?.kind!=="reduction"||op?.kind!=="reduction"||directExprReductions(list).length!==0)return node;
- const hasSelect=(part:LemonValue<SqlToken>):boolean=>part.kind==="reduction"&&(part.signature.startsWith("select ::=")||part.children.some(hasSelect));
- if(hasSelect(lhs))return node;
- const negative=op.signature.includes("NOT"),seed=asExpr(node).tokens[0]!;
- const constant:ExprReduction={kind:"reduction",rule:0,signature:"expr ::= ID|INDEXED|JOIN_KW",children:[{kind:"terminal",tokenId:0,value:{...seed,kind:"id",text:negative?"true":"false"}}]};
- if(producesEmptyInTruth(node))return constant;
- const operator=negative?"OR":"AND";
- return {kind:"reduction",rule:0,signature:`expr ::= expr ${operator} expr`,children:[constant,{kind:"terminal",tokenId:0,value:{...seed,kind:"keyword",text:operator}},lhs]};
-}
-function producesEmptyInTruth(node:ExprReduction):boolean {
- if(node.signature!=="expr ::= expr in_op LP exprlist RP")return false;
- const list=node.children.find(c=>c.kind==="reduction"&&c.signature.startsWith("exprlist ::="));
- const lhs=exprChildren(node)[0];
- if(!lhs||list?.kind!=="reduction"||directExprReductions(list).length!==0)return false;
- const unsafe=(v:LemonValue<SqlToken>):boolean=>parseHasFunc(v)||carriesSelect(v);
- return !unsafe(lhs);
-}
 function comparisonOperator(node:ExprReduction,resolved:ResolvedSelect):WhereOperator|null {const text=node.children.filter(x=>x.kind==="terminal").map(x=>x.kind==="terminal"?sqliteAsciiFold(x.value.text):"").join(" ");if(node.signature.startsWith("expr ::= expr EQ|NE expr"))return text.includes("!=")||text.includes("<>")?null:"eq";if(node.signature.startsWith("expr ::= expr LT|GT|GE|LE expr"))return text.includes(">=")?"ge":text.includes("<=")?"le":text.includes(">")?"gt":"lt";if(node.signature==="expr ::= expr in_op LP select RP"){const rhs=selectInLoopRhs(resolved,node,rhsPrereq(resolved,node,'left','in'));return rhs?.scalar?'in':null;}if(node.signature==="expr ::= expr in_op LP exprlist RP")return node.children.some(x=>x.kind==="reduction"&&x.signature==="in_op ::= NOT IN")?null:"in";if(node.signature==="expr ::= expr IS expr"||node.signature==="expr ::= expr IS NOT DISTINCT FROM expr"){const rhs=exprChildren(node)[1];
  // resolve.c TK_IS resolves a skipped ID/TRUEFALSE RHS to TK_TRUTH.
  if(rhs){const truth=skipCollateAndLikely(rhs,resolved),tokens=asExpr(truth).tokens;
-  if(producesEmptyInTruth(truth)||truth.signature==="expr ::= ID|INDEXED|JOIN_KW"&&tokens.length===1&&/^(true|false)$/i.test(tokens[0]!.text)&&!binding(resolved,truth))return null;
+  if(truth.signature===constructedTruthSignature||truth.signature==="expr ::= ID|INDEXED|JOIN_KW"&&tokens.length===1&&/^(true|false)$/i.test(tokens[0]!.text)&&!binding(resolved,truth))return null;
  }
  let raw=rhs;while(raw?.signature==="expr ::= LP expr RP")raw=exprChildren(raw)[0];if(raw&&isNullLiteral(asExpr(raw)))return "is-null";return "is";}if(node.signature==="expr ::= expr ISNULL|NOTNULL"&&!text.includes("notnull"))return "is-null";return null;}
 function reverseOperator(op:WhereOperator):WhereOperator{return op==="lt"?"gt":op==="le"?"ge":op==="gt"?"lt":op==="ge"?"le":op;}

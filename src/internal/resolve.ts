@@ -190,6 +190,12 @@ function orderCore(expression:ExprNode,skipCollate:boolean):ExprReduction|undefi
   node=node.children.find(child=>child.kind==='reduction'&&child.signature.startsWith('expr ::='));
  return node?.kind==='reduction'?node:undefined;
 }
+/** resolve.c strips root COLLATE before sqlite3ExprIsInteger(..., 0).
+ * Use reduction identity (EP_IntValue or unary signs), never a Mem value. */
+export function orderIntegerOrdinal(expression:ExprNode):bigint|null{
+ const core=orderCore(expression,true);
+ return core?groupByInteger({...expression,reduction:core},false):null;
+}
 /** Immutable resolveAlias: use the resolved result tree without cloning away
  * its bindings; the original ORDER's outer COLLATE overrides that tree. */
 export function effectiveOrderTerm(plan:ResolvedSelect,index:number){
@@ -864,7 +870,7 @@ export function expandAndResolveSelect(select:SelectNode,schema:ResolutionSchema
  const orderResultColumns:(number|null)[]=[];
  for(let i=0;i<select.orderBy.length;i++){
   const expression=select.orderBy[i]!.expr,core=orderCore(expression,true);
-  const parsed=select.hasCompound?groupByInteger(expression):core?groupByInteger({...expression,reduction:core},false):null;
+  const parsed=orderIntegerOrdinal(expression);
   // resolve.c:resolveOrderGroupBy marks AS-name matches before ordinals and
   // source lookup. Keep the result ownership for immutable window rewrite.
   const name=select.hasCompound?bareName(expression)??collatedBareName(expression):core?bareName({reduction:core}):null;

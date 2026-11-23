@@ -257,6 +257,8 @@ including future bounded automatic reprepare.
 Parameter indexes are one-based and column indexes zero-based. `parameterName(i)`
 returns the original marker (`:x`, `@x`, `$x`, or numbered form) or null;
 `parameterIndex(name)` returns zero if absent. Unbound parameters are NULL.
+Parameters still occupy their original SQLite slots if expression construction
+removes them from execution (for example, `:x IN ()`).
 `bind(number|string, value)` resolves names exactly and rejects absent names or
 out-of-range indexes. Binding is allowed only before execution or after reset.
 `reset()` rewinds and invalidates the row but retains bindings. Repeating reset

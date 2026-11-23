@@ -192,6 +192,49 @@ Descriptor-owned lookup and shared SELECT entry/destination must be consumed by
 the real callers, not exist beside manual evaluators.
 [Finite SELECT seam matrix](research/card-t-a-select-seams.md).
 
+Empty `IN ()` / `NOT IN ()` is a Lemon construction action, not empty
+subquery membership or a WHERE-only rewrite (`parse.y:1491ff`). The
+semantic reduction drops a function-free operand before name resolution.
+`EP_HasFunc` follows Expr children and ExprLists, not attached SELECTs;
+COLLATE attaches a child without propagating that flag. With the flag set,
+the reduction retains the operand under constant-first AND/OR so resolution
+and aggregate enrollment still see it. Original children are kept separately
+for source spans, result labels and syntax-time parameter slots. An enclosing
+AND can consume the constructed false during reduction, producing INTEGER 0
+rather than TRUEFALSE. Its false flag is independent of keyword identity:
+`IS 0` still compares an integer, and the reduction still participates in
+positional lookup as an integer. After analysis, value and condition lowering
+consume the empty-list truth flags through the shared AND/OR simplifier. Value
+results use shared Mem Boolean coercion; condition branches retain their NULL
+policy and the WHERE term schedule. Outer-join ON masks these flags throughout
+its expression tree, not inside an attached SELECT. An ON condition may skip
+an operand at runtime without granting the same skip to an ON value operand.
+This is not general lazy projection evaluation. WHERE consumes the
+same tree: empty membership is not an index IN term and cannot prove its
+original operand non-NULL. Nonempty lists and SELECT RHS retain their lookup.
+
+ORDER BY result substitution consumes the resolver's result-column map when
+available. Where used without that map, the shared reduction classifier follows
+`sqlite3ExprIsInteger(..., 0)` after stripping outer COLLATE.
+A lowered INTEGER value does not establish ordinal identity: TRUEFALSE stays
+an expression key, while a constructed INTEGER 0 is an out-of-range ordinal.
+Mapped substitution preserves ORDER COLLATE. Ordinal identity is not a proof
+that the chosen producer delivers the requested order. Specialized literal
+routes intersect reduction identity with their existing lowered-literal gate
+(peeling COLLATE only where the caller already did). In particular, the
+repeated immutable view's insertion-order fill and duplicate readers do not
+implement a consumer comparator before LIMIT/OFFSET. This gate does not fix
+inherited bare/explicit ORDER behavior or the fallback view reader. See
+`select-repeated-view-parent-builder.test.mjs` for route coverage, not parity.
+Recursive queue keys are result
+fields, not independent expressions; the bounded queue lookup does not yet
+implement the full compound resolver's expression matching across arms. The
+legacy derived UNION ALL prefix path is not covered by that resolver/producer
+contract: its admission and binary sorters do not implement compound and
+consumer CollSeq ownership or `flattenSubquery`'s arm-affinity restriction.
+Apply a retained child's own ORDER and LIMIT before consumer ordering; moving
+consumer ordering across that boundary requires proof of flatten eligibility.
+
 The function production attaches OVER before adding argument ORDER BY
 (`parse.y:1306–1314`). Window DISTINCT is a construction error, not a
 resolver check. Argument ORDER BY on a nonempty OVER call supersedes that
