@@ -6228,16 +6228,16 @@ export function compileOrderedCteUnionAll(select:SelectNode,schema:SchemaGraph,d
     let tree=expressionFromReduction(term.expr.reduction!);
     while(tree.kind==='collate')tree=tree.value;
     if(tree.kind!=='literal'||typeof tree.value!=='bigint'){
-      return arms[0]!.result.findIndex(item=>item.reduction&&(sameExpression(tree,expressionFromReduction(item.reduction))||tree.kind==='column'&&sqliteIdentifierEqual(tree.name,item.alias??expressionName(item))));
+      return arms[0]!.result.findIndex(item=>item.reduction&&(sameExpression(tree,expressionFromReduction(item.reduction),true)||tree.kind==='column'&&sqliteIdentifierEqual(tree.name,item.alias??expressionName(item))));
     }
     const ordinal=orderIntegerOrdinal(term.expr);
     if(ordinal===null){
-      if(!tree.booleanKeyword||!tree.emptyListTruthFlag)return -1;
+      if(!isConstructedTruth(tree))return -1;
       const truth=tree.value;
       return arms[0]!.result.findIndex(item=>{
         if(!item.reduction)return false;
         const result=expressionFromReduction(item.reduction);
-        return result.kind==='literal'&&result.booleanKeyword&&result.emptyListTruthFlag&&result.value===truth;
+        return result.kind==='literal'&&isConstructedTruth(result)&&result.value===truth;
       });
     }
     if(ordinal<1n||ordinal>BigInt(width)){
@@ -9218,21 +9218,32 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
   return Object.freeze({ops,registers:builder.registers,encoding:database.encoding,columns:Object.freeze(columns),parameters:Object.freeze(parameters.names.map(name=>Object.freeze({name}))),table,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,whereAccounting});
 }
 
-function sameExpression(a:Expression,b:Expression):boolean {
+function isConstructedTruth(expression:Expression):boolean {
+ return expression.kind==='literal'&&expression.booleanKeyword===true&&expression.emptyListTruthFlag===true;
+}
+
+function sameExpression(a:Expression,b:Expression, distinguishConstructedTruth=false):boolean {
+ const compare=(left:Expression,right:Expression)=>sameExpression(left,right,distinguishConstructedTruth);
  if(a.kind!==b.kind)return false;
  switch(a.kind){
-  case "vector": {const x=b as typeof a;return a.fields.length===x.fields.length&&a.fields.every((field,i)=>sameExpression(field,x.fields[i]!));}
+  case "vector": {const x=b as typeof a;return a.fields.length===x.fields.length&&a.fields.every((field,i)=>compare(field,x.fields[i]!));}
   case "variable": return a.spelling===(b as typeof a).spelling;
-  case "literal": return typeof a.value===typeof (b as typeof a).value&&String(a.value)===String((b as typeof a).value);
+  case "literal": {
+  const x=b as typeof a;
+  // The finite ORDER prefix uses identity even below operators. Do not
+  // compare a parse.y TK_TRUEFALSE to an INTEGER with the same Mem value.
+  if(distinguishConstructedTruth&&isConstructedTruth(a)!==isConstructedTruth(x))return false;
+  return typeof a.value===typeof x.value&&String(a.value)===String(x.value);
+ }
   case "column": return sqliteIdentifierEqual(a.name,(b as typeof a).name);
-  case "unary": return a.op===(b as typeof a).op&&sameExpression(a.value,(b as typeof a).value);
-  case "binary": return a.op===(b as typeof a).op&&sameExpression(a.left,(b as typeof a).left)&&sameExpression(a.right,(b as typeof a).right);
-  case "collate": return a.collation===(b as typeof a).collation&&sameExpression(a.value,(b as typeof a).value);
-  case "cast": return a.affinity===(b as typeof a).affinity&&sameExpression(a.value,(b as typeof a).value);
-  case "call": case "aggregate": {const x=b as typeof a;return a.name===x.name&&a.args.length===x.args.length&&a.args.every((arg,i)=>sameExpression(arg,x.args[i]!));}
-  case "case": {const x=b as typeof a;return (a.operand===null?x.operand===null:x.operand!==null&&sameExpression(a.operand,x.operand))&&a.pairs.length===x.pairs.length&&a.pairs.every((pair,i)=>sameExpression(pair[0],x.pairs[i]![0])&&sameExpression(pair[1],x.pairs[i]![1]))&&(a.otherwise===null?x.otherwise===null:x.otherwise!==null&&sameExpression(a.otherwise,x.otherwise));}
-  case "in-list": {const x=b as typeof a;return a.negated===x.negated&&sameExpression(a.left,x.left)&&a.values.length===x.values.length&&a.values.every((value,i)=>sameExpression(value,x.values[i]!));}
-  case "between": {const x=b as typeof a;return a.negated===x.negated&&sameExpression(a.value,x.value)&&sameExpression(a.lower,x.lower)&&sameExpression(a.upper,x.upper);}
+  case "unary": return a.op===(b as typeof a).op&&compare(a.value,(b as typeof a).value);
+  case "binary": return a.op===(b as typeof a).op&&compare(a.left,(b as typeof a).left)&&compare(a.right,(b as typeof a).right);
+  case "collate": return a.collation===(b as typeof a).collation&&compare(a.value,(b as typeof a).value);
+  case "cast": return a.affinity===(b as typeof a).affinity&&compare(a.value,(b as typeof a).value);
+  case "call": case "aggregate": {const x=b as typeof a;return a.name===x.name&&a.args.length===x.args.length&&a.args.every((arg,i)=>compare(arg,x.args[i]!));}
+  case "case": {const x=b as typeof a;return (a.operand===null?x.operand===null:x.operand!==null&&compare(a.operand,x.operand))&&a.pairs.length===x.pairs.length&&a.pairs.every((pair,i)=>compare(pair[0],x.pairs[i]![0])&&compare(pair[1],x.pairs[i]![1]))&&(a.otherwise===null?x.otherwise===null:x.otherwise!==null&&compare(a.otherwise,x.otherwise));}
+  case "in-list": {const x=b as typeof a;return a.negated===x.negated&&compare(a.left,x.left)&&a.values.length===x.values.length&&a.values.every((value,i)=>compare(value,x.values[i]!));}
+  case "between": {const x=b as typeof a;return a.negated===x.negated&&compare(a.value,x.value)&&compare(a.lower,x.lower)&&compare(a.upper,x.upper);}
   case "mem": case "register": case "scalar-subquery": case "in-subquery": return false;
  }
 }

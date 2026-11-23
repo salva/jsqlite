@@ -223,10 +223,11 @@ that the chosen producer delivers the requested order. Specialized literal
 routes intersect reduction identity with their existing lowered-literal gate
 (peeling COLLATE only where the caller already did). The ordered UNION ALL
 prefix probe sends only non-bigint-literal shapes to its legacy name or
-structural match. A rejected ordinal cannot match an INTEGER by value, but
-an identical constructed TRUEFALSE result still matches by expression identity.
-This is not compound ORDER resolution
-and does not supply its native unmatched-term diagnostic. In particular, the
+structural match. That comparison distinguishes constructed TRUEFALSE from
+an equal-valued INTEGER even inside larger expressions. A bare constructed
+TRUEFALSE can match an identical TRUEFALSE result without becoming an ordinal.
+This is not compound ORDER resolution and does not supply its native
+unmatched-term diagnostic. In particular, the
 repeated immutable view's insertion-order fill and duplicate readers do not
 implement a consumer comparator before LIMIT/OFFSET. This gate does not fix
 inherited bare/explicit ORDER behavior or the fallback view reader. See
