@@ -200,17 +200,22 @@ COLLATE attaches a child without propagating that flag. With the flag set,
 the reduction retains the operand under constant-first AND/OR so resolution
 and aggregate enrollment still see it. Original children are kept separately
 for source spans, result labels and syntax-time parameter slots. An enclosing
-AND can consume the constructed false during reduction, producing INTEGER 0
-rather than TRUEFALSE. Its false flag is independent of keyword identity:
-`IS 0` still compares an integer, and the reduction still participates in
-positional lookup as an integer. After analysis, value and condition lowering
-consume the empty-list truth flags through the shared AND/OR simplifier. Value
-results use shared Mem Boolean coercion; condition branches retain their NULL
-policy and the WHERE term schedule. Outer-join ON masks these flags throughout
-its expression tree, not inside an attached SELECT. An ON condition may skip
-an operand at runtime without granting the same skip to an ON value operand.
-This is not general lazy projection evaluation. WHERE consumes the
-same tree: empty membership is not an index IN term and cannot prove its
+AND can consume a parse-time false flag, whether from the empty list or an
+ordinary INTEGER reduction, producing INTEGER 0 rather than TRUEFALSE. This
+retains integer equality and positional identity. After resolution, value
+and branch lowering share the symmetric `sqlite3ExprSimplifiedAndOr` selection:
+ordinary unsigned int32 tokens, resolved TRUE/FALSE, and constructed truth
+carry flags; signed, wide, dequoted QNUMBER and COLLATE value nodes do not
+acquire those flags just because they lower to an equivalent value. Outer ON
+masks the flags, without crossing attached SELECTs. Value lowering coerces
+the selected operand through shared Mem Boolean logic (including NULL); if
+neither operand is selected and one contains a subquery, the subquery-bearing
+operand is scheduled second where possible and skipped only on a decisive
+value. Ordinary unsimplified operands remain eager in projection. Branch
+consumers preserve their own polarity and NULL policy. The physical single-table
+WHERE compiler consumes the planner's `sqlite3WhereSplit` conjuncts even on a
+full scan; it does not feed the original unsplit AND back to `ExprIfFalse`.
+Empty membership is not an index IN term and cannot prove its
 original operand non-NULL. Nonempty lists and SELECT RHS retain their lookup.
 
 ORDER BY result substitution consumes the resolver's result-column map when

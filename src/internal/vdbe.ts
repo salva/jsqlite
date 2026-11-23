@@ -26,7 +26,7 @@ import { SelectProgramBuilder, reachesOwningReturn, emitSelectDestination, type 
 import {castTypeAffinity, columnDeclaredAffinity} from './type-affinity.ts';
 import { BorrowLifetime, Mem, type MemAffinity, memFromPublic, memFromRawRecord, memToPublicInitial } from "./mem.ts";
 import type { ExprNode, SelectNode } from "./parse.ts";
-import {constructedTruthSignature,parseSql,preparedValuesSpans} from "./parse.ts";
+import {integerReductionTruth,constructedTruthSignature,parseSql,preparedValuesSpans} from "./parse.ts";
 import { lowerOrdinaryCtes } from "./cte.ts";
 import { windowRangeTest, arithmeticBinary, bitwiseBinary, bitwiseNot, booleanValue, logicalNot } from "./vdbe-primitives.ts";
 import { compareMem, compareRecordKey, KeyInfo, UnpackedRecordKey, unpackRecordKey, type BuiltinCollation } from "./comparison.ts";
@@ -69,7 +69,7 @@ type AggregateOrderTerm={expression:Expression;descending:boolean;nullsLarge:boo
 type Expression =
  | {kind:"variable";spelling:string;startByte?:number}
  | {kind:"mem";value:Mem;collation?:BuiltinCollation}
- | {kind:"literal";value:null|bigint|number|string|Uint8Array;booleanKeyword?:boolean; emptyListTruthFlag?:true}
+ | {kind:"literal";value:null|bigint|number|string|Uint8Array;integerTokenTruth?:boolean;booleanKeyword?:boolean; emptyListTruthFlag?:true}
  | {kind:"column";defaultColumn?:TableNode['columns'][number]|null|undefined;resolvedSource?:ResolvedSource;identifierTokens?:readonly {text:string}[];generated?:Expression;strictGenerated?:{table:string;column:string;type:string};index:number;name:string;cursor?:number;payloadIndex?:number;physicalColumnIndex?:number|undefined;aggregateColumn?:{owner:import("./resolve.ts").AggregateColumnOwner;iAgg:number};collation?:BuiltinCollation;affinity?:MemAffinity}
  | {kind:"unary";op:string;value:Expression}
  | {kind:"binary";op:string;left:Expression;right:Expression}
@@ -2625,7 +2625,11 @@ function expressionWithTerminals(n:LemonValue<SqlToken>,terminals?:ReadonlyMap<L
  if(n.emptyListAndFalse)return {kind:'literal',value:0n,emptyListTruthFlag:true};
  const t=exprLeaves(n), all=descendantExprs(n);
  if(sig==="expr ::= ID|INDEXED|JOIN_KW"){const keyword=sqliteAsciiFold(t[0]!.text);if(['current_date','current_time','current_timestamp'].includes(keyword))return{kind:"call",name:keyword,args:[]};}
- if(sig.startsWith("term ::=")||sig==="expr ::= term"||sig==="expr ::= VARIABLE"){const x=t[0]!;const keyword=sqliteAsciiFold(x.text);if(['current_date','current_time','current_timestamp'].includes(keyword))return{kind:"call",name:keyword,args:[]};if(x.kind==="integer")return{kind:"literal",value:codeIntegerValue(x.text)};if(x.kind==="float")return{kind:"literal",value:Number(x.text)};if(x.kind==="string")return{kind:"literal",value:decodeString(x.text)};if(x.kind==="blob")return{kind:"literal",value:Uint8Array.from(x.text.slice(2,-1).match(/../g)?.map(y=>parseInt(y,16))??[])};if(x.text.toUpperCase()==="NULL")return{kind:"literal",value:null}}
+ if(sig.startsWith("term ::=")||sig==="expr ::= term"||sig==="expr ::= VARIABLE"){const x=t[0]!;const keyword=sqliteAsciiFold(x.text);if(['current_date','current_time','current_timestamp'].includes(keyword))return{kind:"call",name:keyword,args:[]};if(x.kind==="integer"){
+   const value=codeIntegerValue(x.text);
+   const integerTokenTruth=integerReductionTruth(n)!==undefined;
+   return{kind:"literal",value,integerTokenTruth};
+  }if(x.kind==="float")return{kind:"literal",value:Number(x.text)};if(x.kind==="string")return{kind:"literal",value:decodeString(x.text)};if(x.kind==="blob")return{kind:"literal",value:Uint8Array.from(x.text.slice(2,-1).match(/../g)?.map(y=>parseInt(y,16))??[])};if(x.text.toUpperCase()==="NULL")return{kind:"literal",value:null}}
  if(sig==="expr ::= VARIABLE")return{kind:"variable",spelling:t[0]!.text,startByte:t[0]!.startByte};
  if(sig==="expr ::= LP nexprlist COMMA expr RP")return {kind:"vector",fields:all.map(expressionFromReduction)};
  if(sig==="expr ::= LP expr RP")return expressionFromReduction(all[0]!);
@@ -2826,12 +2830,33 @@ function rejectUnsupportedSelectClauses(select: SelectNode, relational = false):
     throw new JSQLiteError("unsupported", "this SELECT clause is not implemented", { unsupportedClassification: "temporary" });
 }
 
+function hasBooleanSubquery(node:Expression):boolean {
+  switch(node.kind){
+    case 'scalar-subquery':case 'in-subquery':return true;
+    case 'binary':return hasBooleanSubquery(node.left)||hasBooleanSubquery(node.right);
+    case 'unary':case 'cast':return hasBooleanSubquery(node.value);
+    // sqlite3ExprAddCollateToken attaches the child without EP_Propagate.
+    case 'collate':return false;
+    case 'column':return !!node.generated&&hasBooleanSubquery(node.generated);
+    case 'call':return node.args.some(hasBooleanSubquery);
+    case 'aggregate':return node.args.some(hasBooleanSubquery)||!!node.filter&&hasBooleanSubquery(node.filter)||node.orderBy.some(term=>hasBooleanSubquery(term.expression));
+    case 'vector':return node.fields.some(hasBooleanSubquery);
+    case 'in-list':return hasBooleanSubquery(node.left)||node.values.some(hasBooleanSubquery);
+    case 'between':return hasBooleanSubquery(node.value)||hasBooleanSubquery(node.lower)||hasBooleanSubquery(node.upper);
+    case 'case':return !!node.operand&&hasBooleanSubquery(node.operand)||node.pairs.some(pair=>pair.some(hasBooleanSubquery))||!!node.otherwise&&hasBooleanSubquery(node.otherwise);
+    default:return false;
+  }
+}
+function booleanRhsFirst(node:Extract<Expression,{kind:'binary'}>):boolean {
+  return hasBooleanSubquery(node.left)&&!hasBooleanSubquery(node.right);
+}
+
 // expr.c sqlite3ExprSimplifiedAndOr, for truth flags supplied by the
-// empty-list constructor. Keep this out of binding and aggregate traversal.
-function simplifyConstructedBoolean(expression:Expression):Expression {
+// EP_IsTrue/False provenance. Keep this out of binding and aggregate traversal.
+function simplifyBoolean(expression:Expression):Expression {
   if(expression.kind!=='binary'||(expression.op!=='AND'&&expression.op!=='OR'))return expression;
-  const right=simplifyConstructedBoolean(expression.right),left=simplifyConstructedBoolean(expression.left);
-  const truth=(operand:Expression,value:bigint)=>operand.kind==='literal'&&operand.emptyListTruthFlag&&operand.value===value;
+  const right=simplifyBoolean(expression.right),left=simplifyBoolean(expression.left);
+  const truth=(operand:Expression,value:bigint)=>operand.kind==='literal'&&(operand.emptyListTruthFlag||operand.integerTokenTruth||operand.booleanKeyword)&&(value===0n?operand.value===0n:operand.value!==0n);
   if(truth(left,1n)||truth(right,0n))return expression.op==='AND'?right:left;
   if(truth(right,1n)||truth(left,0n))return expression.op==='AND'?left:right;
   return expression;
@@ -3013,7 +3038,7 @@ function compileExpressionTree(expression:Expression,ops:Op[],allocate:()=>numbe
     }
     const boolean=expression.op==='AND'||expression.op==='OR';
     if(boolean&&!outerOn){
-      const simplified=simplifyConstructedBoolean(expression);
+      const simplified=simplifyBoolean(expression);
       if(simplified!==expression){
         const value=emit(simplified,predicateContext);
         // Returning the selected operand raw would leak its storage class
@@ -3035,12 +3060,24 @@ function compileExpressionTree(expression:Expression,ops:Op[],allocate:()=>numbe
       const right=emit(truthOperand),r=allocate();
       ops.push({code:'Binary',op:expression.op,p1:booleanValue,p2:right,p3:r,collation:'binary',affinity:'blob'});return r;
     }
-    const left=emit(expression.left,boolean&&predicateContext?leftContext:false);
-    // Retain the existing literal-left behavior outside the translated
-    // empty-list flag contract. In outer ON, a marked constant does not
-    // justify dropping the other value operand (ExprAlwaysTrue/False).
-    const literalDecides=expression.left.kind==="literal"&&!(outerOn&&expression.left.emptyListTruthFlag)&&typeof expression.left.value==="bigint"&&((expression.op==="AND"&&expression.left.value===0n)||(expression.op==="OR"&&expression.left.value!==0n));
-    if(boolean&&(predicateContext||literalDecides)) { const r=allocate(),guard=ops.length;ops.push({code:"ShortCircuit",kind:expression.op.toLowerCase() as "and"|"or",p1:left,p2:r,jump:0,jumpIfNull:!!predicateContext&&skipNull});const right=emit(expression.right,predicateContext);ops.push({code:"Boolean",kind:expression.op.toLowerCase() as "and"|"or",p1:left,p2:right,p3:r});(ops[guard] as {jump:number}).jump=ops.length;return r; }
+    if(boolean){
+      // exprCodeAndOr / ExprIfTrue/False: avoid the subquery-bearing operand
+      // when the first operand decides the result. Ordinary value operands
+      // remain eager; predicate branches have their own polarity/NULL policy.
+      const reverse=booleanRhsFirst(expression);
+      const first=reverse?expression.right:expression.left,second=reverse?expression.left:expression.right;
+      const p1=emit(first,predicateContext?leftContext:false);
+      if(predicateContext||hasBooleanSubquery(second)){
+        const r=allocate(),guard=ops.length,kind=expression.op==='AND'?'and':'or';
+        ops.push({code:'ShortCircuit',kind,p1,p2:r,jump:0,jumpIfNull:!!predicateContext&&skipNull});
+        const p2=emit(second,predicateContext);
+        ops.push({code:'Boolean',kind,p1,p2,p3:r});
+        (ops[guard] as {jump:number}).jump=ops.length;return r;
+      }
+      const p2=emit(second),r=allocate();
+      ops.push({code:'Boolean',kind:expression.op==='AND'?'and':'or',p1,p2,p3:r});return r;
+    }
+    const left=emit(expression.left);
     const right=emit(expression.right),r=allocate(),affinity=comparisonAffinity(expressionAffinity(expression.left),expressionAffinity(expression.right));ops.push({code:"Binary",op:expression.op,p1:left,p2:right,p3:r,collation:["=","==","!=","<>","<",">","<=",">=","IS","IS NOT"].includes(expression.op)?binaryCollation(expression.left,expression.right):"binary",affinity});return r;
   }
   if(expression.kind==="call") {
@@ -5334,21 +5371,6 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
     // expr.c sqlite3ExprIfTrue/IfFalse: branch polarity and NULL policy
     // propagate through boolean predicates, separately from value evaluation.
     const failures:number[]=[];
-    const hasSubquery=(node:Expression):boolean=>{
-      switch(node.kind){
-        case 'scalar-subquery':case 'in-subquery':return true;
-        case 'binary':return hasSubquery(node.left)||hasSubquery(node.right);
-        case 'unary':case 'cast':case 'collate':return hasSubquery(node.value);
-        case 'column':return !!node.generated&&hasSubquery(node.generated);
-        case 'call':return node.args.some(hasSubquery);
-        case 'aggregate':return node.args.some(hasSubquery)||!!node.filter&&hasSubquery(node.filter)||node.orderBy.some(term=>hasSubquery(term.expression));
-        case 'vector':return node.fields.some(hasSubquery);
-        case 'in-list':return hasSubquery(node.left)||node.values.some(hasSubquery);
-        case 'between':return hasSubquery(node.value)||hasSubquery(node.lower)||hasSubquery(node.upper);
-        case 'case':return !!node.operand&&hasSubquery(node.operand)||node.pairs.some(pair=>pair.some(hasSubquery))||!!node.otherwise&&hasSubquery(node.otherwise);
-        default:return false;
-      }
-    };
     let first=true;
     // A label is an invocation-local list of branch operands to patch.
     const branch=(node:Expression,whenTrue:boolean,jumpIfNull:boolean,target:number[]):void=>{
@@ -5356,9 +5378,9 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
         branch(node.value,!whenTrue,jumpIfNull,target);return;
       }
       if(node.kind==='binary'&&(node.op==='AND'||node.op==='OR')){
-        const simplified=outerOn?node:simplifyConstructedBoolean(node);
+        const simplified=outerOn?node:simplifyBoolean(node);
         if(simplified!==node){branch(simplified,whenTrue,jumpIfNull,target);return;}
-        const reverse=hasSubquery(node.left)&&!hasSubquery(node.right);
+        const reverse=booleanRhsFirst(node);
         const a=reverse?node.right:node.left,b=reverse?node.left:node.right;
         if((node.op==='OR')===whenTrue){
           branch(a,whenTrue,jumpIfNull,target);branch(b,whenTrue,jumpIfNull,target);
@@ -9157,7 +9179,10 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
     // TERM_CODED is per owning conjunct, not a whole-WHERE subquery ban.
     // Keep every unrelated residual while omitting exact selected admissions.
     const remainingIndexTerms=!selectedOr&&selectedConstraints.length?selectedClauseTerms.filter(term=>!term.virtual&&!selectedConstraints.some(item=>item.term.id===term.id&&term.outerJoinSafe.mayOmitResidual)):null;
-    for(const expression of (remainingOrTerms??remainingIndexTerms)?.map(term=>term.expression)??[select.where]){
+    // WhereSplit owns the top-level conjunct schedule even on a full scan.
+    // ExprIfFalse owns each unsplit term, not the original AND tree.
+    const scanTerms=selectedClauseTerms.filter(term=>!term.virtual);
+    for(const expression of (remainingOrTerms??remainingIndexTerms??scanTerms).map(term=>term.expression)){
       const output=compilePredicate(resolveExpression(expression));
       builder.jump(scanNext,{code:"IfNot",p1:output,p2:0,residual:true},(op,pc)=>({...op,p2:pc} as Op));
     }

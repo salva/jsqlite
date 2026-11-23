@@ -477,10 +477,23 @@ export function expressionHasFunction(node:LemonValue<SqlToken>):boolean {
 
 /** parse.y already constructs TK_TRUEFALSE, independent of name lookup. */
 export const constructedTruthSignature='expr ::= semantic TRUEFALSE';
-function isEmptyListFalse(node:LemonValue<SqlToken>):boolean {
+// parse.y INTEGER uses sqlite3GetInt32 on the unsigned token. QNUMBER
+// dequoting sets EP_IntValue but not EP_IsTrue/False (util.c).
+export function integerReductionTruth(node:LemonValue<SqlToken>):boolean|undefined {
+ if(node.kind!=='reduction')return;
+ if(node.signature==='expr ::= term'||node.signature==='expr ::= LP expr RP')return integerReductionTruth(node.children[node.signature==='expr ::= term'?0:1]!);
+ const child=node.children[0];
+ if(node.signature!=='term ::= INTEGER'||child?.kind!=='terminal'||child.tokenId!==tokenIds.INTEGER)return;
+ const hex=/^0x/i.test(child.value.text);
+ const significant=child.value.text.replace(/^0x0*|^0+/i,'');
+ if(significant.length>(hex?8:10))return;
+ const value=BigInt((hex?'0x':'')+(significant||'0'));
+ return value<=0x7fffffffn?value!==0n:undefined;
+}
+function reductionAlwaysFalse(node:LemonValue<SqlToken>):boolean {
  if(node.kind!=='reduction')return false;
- if(node.signature==='expr ::= LP expr RP')return isEmptyListFalse(node.children[1]!);
- return node.emptyListAndFalse||node.signature===constructedTruthSignature&&node.children[0]?.kind==='terminal'&&node.children[0].value.text==='false';
+ if(node.signature==='expr ::= LP expr RP')return reductionAlwaysFalse(node.children[1]!);
+ return node.emptyListAndFalse||integerReductionTruth(node)===false||node.signature===constructedTruthSignature&&node.children[0]?.kind==='terminal'&&node.children[0].value.text==='false';
 }
 function canonicalExpressionReduction(input:SqlReduction):SqlReduction {
  const node=canonicalNumericReduction(input);
@@ -493,12 +506,11 @@ function canonicalExpressionReduction(input:SqlReduction):SqlReduction {
   const operator=negated?'OR':'AND';
   return {...node,signature:`expr ::= expr ${operator} expr`,children:[constant,{...lp,value:{...lp.value,kind:'keyword',text:operator}},left],syntaxChildren:node.children};
  }
- // sqlite3ExprAnd consumes the EP_IsFalse contributed by the empty-list
- // action. Parentheses pass it through; COLLATE does not. Retain either
+ // sqlite3ExprAnd consumes EP_IsFalse before name resolution. Parentheses pass it through; COLLATE does not. Retain either
  // child that carries EP_HasFunc. The AND result is INTEGER, not TRUEFALSE.
  if(node.signature==='expr ::= expr AND expr'){
   const [left,op,right]=node.children;
-  if(left&&right&&op?.kind==='terminal'&&(isEmptyListFalse(left)||isEmptyListFalse(right))&&!expressionHasFunction(left)&&!expressionHasFunction(right)){
+  if(left&&right&&op?.kind==='terminal'&&(reductionAlwaysFalse(left)||reductionAlwaysFalse(right))&&!expressionHasFunction(left)&&!expressionHasFunction(right)){
    return {...node,emptyListAndFalse:true,signature:'expr ::= term',children:[{kind:'reduction',rule:node.rule,signature:'term ::= INTEGER',children:[{...op,value:{...op.value,kind:'integer',text:'0'}}]}],syntaxChildren:node.children};
   }
  }

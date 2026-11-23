@@ -6,6 +6,14 @@ import {open} from '../../../src/index.ts';
 // SQLite 3.53.4. Only these local companions use the checked-in pairs images;
 // the campaign-1017 reduction and original q9 replay use their original images.
 const cases = [
+  ['SELECT abs(-9223372036854775808) OR 1', ['abs(-9223372036854775808) OR 1'], [[1n]]],
+  ['SELECT abs(-9223372036854775808) AND 0 AS a, 0 AND abs(-9223372036854775808) AS b, 1 OR abs(-9223372036854775808) AS c', ['a', 'b', 'c'], [[0n, 0n, 1n]]],
+  ['SELECT abs(-9223372036854775808) OR TRUE AS a, abs(-9223372036854775808) OR 0x1 AS b', ['a', 'b'], [[1n, 1n]]],
+  ['SELECT NULL AND 1 AS a, NULL OR 0 AS b, NULL OR 1 AS c, NULL AND 0 AS d, 2 AND 1 AS e', ['a', 'b', 'c', 'd', 'e'], [[null, null, 1n, 0n, 1n]]],
+  ['SELECT CASE WHEN abs(-9223372036854775808) OR 1 THEN 2 ELSE 3 END AS result', ['result'], [[2n]]],
+  ['SELECT 1 AS result FROM pairs a JOIN pairs b ON (abs(-9223372036854775808) OR 1)+0=1 LIMIT 1', ['result'], [[1n]]],
+  ['SELECT (a IS a) OR (SELECT abs(-9223372036854775808)) AS result FROM pairs LIMIT 1', ['result'], [[1n]]],
+  ['SELECT (SELECT abs(-9223372036854775808)) OR (a IS a) AS result FROM pairs LIMIT 1', ['result'], [[1n]]],
   ['SELECT missing_col IN () FROM pairs GROUP BY id', ['missing_col IN ()'], [[0n], [0n], [0n], [0n]]],
   ['SELECT missing_col NOT IN () FROM pairs GROUP BY id', ['missing_col NOT IN ()'], [[1n], [1n], [1n], [1n]]],
   ['SELECT missing_col AND (1 IN ()), (1 IN ()) AND (SELECT abs(missing_col))',
@@ -25,6 +33,8 @@ const cases = [
   ['SELECT :gone IN () AS a, ?5 NOT IN () AS b, ? AS c', ['a', 'b', 'c'], [[0n, 1n, 6n]], true],
 ];
 const errors = [
+  ['SELECT unknown_xyz(1) OR 1', 'no such function: unknown_xyz'],
+  ['SELECT abs(1,2) OR 1', 'wrong number of arguments to function abs()'],
   ['SELECT (1 IN ()) AND abs(missing_col)', 'no such column: missing_col'],
   ['SELECT ((1 IN ()) COLLATE BINARY) AND missing_col', 'no such column: missing_col'],
   ['SELECT abs(missing_col,1) NOT IN ()', 'no such column: missing_col'],
@@ -68,6 +78,17 @@ for (const encoding of ['utf8', 'utf16le', 'utf16be']) test(`empty expression-li
     }
     for (const [sql, message] of errors) assert.throws(() => db.prepare(sql), sqliteError(message), sql);
     for (const sql of [
+      'SELECT abs(-9223372036854775808) OR 0',
+      'SELECT 1 AND abs(-9223372036854775808)',
+      'SELECT -1 OR abs(-9223372036854775808)',
+      'SELECT 2147483648 OR abs(-9223372036854775808)',
+      'SELECT 0xffffffffffffffff OR abs(-9223372036854775808)',
+      'SELECT 0_1 OR abs(-9223372036854775808)',
+      'SELECT abs(-9223372036854775808) OR (+1)',
+      'SELECT abs(-9223372036854775808) OR (1 COLLATE BINARY)',
+      'SELECT (a IS a) OR abs(-9223372036854775808) FROM pairs LIMIT 1',
+      'SELECT 1 FROM pairs WHERE abs(-9223372036854775808) AND 0 LIMIT 1',
+      'SELECT 1 FROM pairs a LEFT JOIN pairs b ON (abs(-9223372036854775808) OR 1)+0=1 LIMIT 1',
       'SELECT sum(abs(-9223372036854775808)) IN () FROM pairs',
       'SELECT abs(-9223372036854775808) AND (((1 IN ()) AND 1) COLLATE BINARY)',
       'SELECT 1 FROM pairs a LEFT JOIN pairs b ON abs(-9223372036854775808) AND ((1 IN ()) AND 1) LIMIT 1',
