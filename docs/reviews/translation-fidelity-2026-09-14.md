@@ -24,6 +24,15 @@ original applicability; none is a fresh execution.
 
 ## Current dispositions and open obligations
 
+- The private aggregate-window owner repair for `window4-4.1` consumes the
+  ordinary GROUP sorter's certified output directly via the grouped coroutine.
+  Previously the Window layer drained every surviving group into a second
+  charged sorter despite identical result rows. The shared-entry control in
+  `window-grouped-order-owner.test.mjs` covers the correction and retains the
+  sorter when direction, collation or NULL placement differ. This is author
+  evidence for the admitted coroutine route, not for the distinct surviving-group
+  materialization route or combined release acceptance.
+
 - Source-free mixed expression compounds reach the shared recursive prior
   producer, including unordered trailing ALL. The latter streams after the prior
   merge group into the common destination; its displaced eager prefix set loop

@@ -690,7 +690,14 @@ contract or general Window compatibility claim.
 `window.c:sqlite3WindowRewrite`, `sqlite3WindowCodeStep` and select.c input
 coroutines own the pipeline. Rewrite preserves original outer aggregate depth,
 result/order identity and lifted sourceRow snapshots; grouped input supplies
-AggInfo payload, not raw retained rows. DISTINCT belongs to outer result tuple
+AggInfo payload, not raw retained rows. For a physical single-table grouped
+coroutine, the GROUP sorter can certify unchanged finalized payload columns
+and its `KeyInfo`. A complete partition+order match (column identity, encoding,
+collation, direction, and NULL placement) lets the Window loop resume that
+coroutine directly after frame initialization, as in `select.c:8394ff/8634ff`.
+HAVING still gates the producer's Yield; EOF still enters the Window tail flush.
+No proof is inferred for expressions, adjacent grouping, or retained inputs.
+DISTINCT belongs to outer result tuple
 before ORDER/OFFSET/LIMIT, never input dedup before window evaluation.
 [Original DISTINCT evidence](research/sqlf0003-window-distinct.md).
 For a linked Window EXISTS destination, ignore the enclosing ORDER/DISTINCT

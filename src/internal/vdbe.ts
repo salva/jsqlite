@@ -379,7 +379,7 @@ export interface WindowLoopBinding {
   readonly loopBody:number;
   readonly gosub:number;
   readonly returnAddress:number;
-  readonly sorterCursor:number;
+  readonly sorterCursor:number|null;
   readonly ownedClauses:readonly ("from"|"where"|"groupBy"|"having")[];
   readonly producerOrderBy:WindowRewriteGraph["layers"][number]["producerOrderBy"];
 }
@@ -793,7 +793,7 @@ export function compileWindowSelectLowering(
       return -1;
     }
   };
-  const bindingsPending:{layer:WindowRewriteGraph["layers"][number];producerCoroutine:number;childCoroutine:number;loopBody:number;gosub:number;sorterCursor:number;payload:number;ownedClauses:readonly ("from"|"where"|"groupBy"|"having")[]}[]=[];
+  const bindingsPending:{layer:WindowRewriteGraph["layers"][number];producerCoroutine:number;childCoroutine:number;loopBody:number;gosub:number;sorterCursor:number|null;payload:number;ownedClauses:readonly ("from"|"where"|"groupBy"|"having")[]}[]=[];
 
   // Source coroutine. Nested source scans use the existing SELECT loop shape:
   // each outer row executes the inner Rewind anew, avoiding the former invalid
@@ -801,6 +801,7 @@ export function compileWindowSelectLowering(
   const sourceInit=ops.length;ops.push({code:"InitCoroutine",p1:sourceCoroutine,p2:0,p3:0});
   const sourceStart=ops.length;(ops[sourceInit] as {p3:number}).p3=sourceStart;
   let groupedPayload:number|null=null;
+  let groupedOrder:GroupedCoroutineOrder|undefined;
   const moduleRows=new Map<ResolvedSource,{first:number;rowid:number}>();
   if(owner?.retainedSource&&!groupedProducer){
     // select.c tag-select-0482: retained SrcItem feeds this window rewrite
@@ -863,7 +864,7 @@ export function compileWindowSelectLowering(
     };
     if(recursiveProducer||owner?.retainedSource)resolved.nested.forEach(collectMovedColumns);
     const linkedPlan=recursiveProducer||owner?.retainedSource?resolvedProducerProjection(Object.freeze({...resolved,columnUses:Object.freeze([...resolved.columnUses,...movedColumns])}),groupedProducer):undefined;
-    compileAggregateSelect(groupedProducer,schema!,database!,Number.MAX_SAFE_INTEGER,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,ops,parameters,destination:{kind:'coroutine',register:sourceCoroutine,first:groupedPayload},...(input?{input,linkedPlan:linkedPlan!}:{})});
+    compileAggregateSelect(groupedProducer,schema!,database!,Number.MAX_SAFE_INTEGER,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,ops,parameters,destination:{kind:'coroutine',register:sourceCoroutine,first:groupedPayload},...(input?{input,linkedPlan:linkedPlan!}:{groupedCoroutineOrder:order=>{groupedOrder=order;}})});
     registers=builder.registers;
     nextApplicationCursor=Math.max(nextApplicationCursor,builder.cursors);
     ops.push({code:'EndCoroutine',p1:sourceCoroutine,p2:0});
@@ -901,14 +902,29 @@ export function compileWindowSelectLowering(
 
   let childCoroutine=sourceCoroutine,childStart=sourceStart,allProducerExpressionsRepresented=true;
   for(let index=0;index<compileLayers.length;index++){
-    const layer=compileLayers[index]!,producerCoroutine=producerCoroutines[index]!,sorterCursor=sorterCursors[index]!;
+    const layer=compileLayers[index]!,producerCoroutine=producerCoroutines[index]!;
+    const terms=layer.producerOrderBy;
+    const requestedOrder=keyInfoFor(terms.map(term=>term.expression),terms.map(term=>term.binding),terms,true);
+    // The GROUP owner certifies the finalized payload slots, not SQL names.
+    const order=index===0?groupedOrder:undefined;
+    const directGroups=order!==undefined&&terms.length>0&&order.keyInfo.encoding===requestedOrder.encoding&&
+      order.keyInfo.keyFieldCount===terms.length&&terms.every((term,i)=>{
+        const supplied=order.keyInfo.terms[i]!,requested=requestedOrder.terms[i]!;
+        const column=layer.windows[0]!.argumentColumn-terms.length+i;
+        return !term.copiedIntegerToNull&&layer.bufferExpressions[column]===term.sourceExpression&&
+          order.payloadColumns[i]!.includes(column)&&supplied.collation===requested.collation&&
+          !!supplied.desc===!!requested.desc&&!!supplied.nullsLarge===!!requested.nullsLarge;
+      });
+    const sorterCursor=directGroups?null:sorterCursors[index]!;
     const emitStep=(win:typeof layer.windows[number],source:number,inverse=false):void=>windowAggregateCallback(ops,win,source,inverse,win.window.argumentCount?collation(expressionFromReduction(layer.bufferExpressions[win.argumentColumn]!.reduction!)):'binary');
     const init=ops.length;ops.push({code:"InitCoroutine",p1:producerCoroutine,p2:0,p3:0});const producerStart=ops.length;(ops[init] as {p3:number}).p3=producerStart;
     ops.push({code:"InitCoroutine",p1:childCoroutine,p2:0,p3:childStart});
     // window.c opens the producer sorter once, before sqlite3WhereBegin drives
     // rows into it. Opening it in the child-loop body discarded every prior
     // row and made the apparently executable streaming branch single-row-only.
-    const terms=layer.producerOrderBy;ops.push({code:"SorterOpen",p1:sorterCursor,keyInfo:new KeyInfo({encoding,totalFieldCount:terms.length,keyFieldCount:terms.length,terms:terms.map(term=>({collation:keyCollation(term.expression,term.binding),desc:term.descending,nullsLarge:term.nulls==="last"?!term.descending:term.nulls==="first"?term.descending:false}))})});
+    const directInit=ops.length;
+    if(sorterCursor===null)ops.push({code:"Goto",p2:0});
+    else ops.push({code:"SorterOpen",p1:sorterCursor,keyInfo:requestedOrder});
     const childLoop=ops.length,yieldAt=ops.length;ops.push({code:"Yield",p1:childCoroutine,p2:0});
     let childNotReady:number|null=null;if(index>0){childNotReady=ops.length;ops.push({code:"IfNot",p1:setup[index-1]!.regOutputReady,p2:0});}
     // Resolver-owned provenance is copied alongside generated expressions.
@@ -967,7 +983,7 @@ export function compileWindowSelectLowering(
       if(column<0)ops.push({code:"Rowid",p1:cursor,p2:target});else ops.push({code:"Column",...columnDefault(binding.source.table.columns[column]),p1:column,p2:target,p3:cursor,affinity:binding.source.table.columns[column]!.affinity});
     };
     const key=registers+1;registers+=terms.length;
-    for(let term=0;term<terms.length;term++){
+    for(let term=0;sorterCursor!==null&&term<terms.length;term++){
       const sort=terms[term]!;
       // COLLATE/likelihood do not change the NULL value. It is owned by
       // this generated sort slot, not the original grouped/child payload.
@@ -982,9 +998,11 @@ export function compileWindowSelectLowering(
       for(let column=0;column<layer.bufferExpressions.length;column++)ops.push({code:"Copy",p1:payload+column,p2:setup[index]!.regNew+column});
       for(const win of layer.windows){emitStep(win,setup[index]!.regNew);ops.push({code:"AggValue",name:win.window.functionName,p1:win.regAccum,p2:win.regResult});}
       ops.push({code:"Integer",p1:1n,p2:setup[index]!.regOutputReady},{code:"Yield",p1:producerCoroutine,p2:0});
-    }else ops.push({code:"SorterInsert",p1:sorterCursor,keyStart:key,keyCount:terms.length,payload,payloadCount:layer.bufferExpressions.length});
-    if(index>0)ops.push({code:"Integer",p1:0n,p2:setup[index-1]!.regOutputReady});ops.push({code:"Goto",p2:childLoop});
+    }else if(sorterCursor!==null)ops.push({code:"SorterInsert",p1:sorterCursor,keyStart:key,keyCount:terms.length,payload,payloadCount:layer.bufferExpressions.length});
+    if(index>0)ops.push({code:"Integer",p1:0n,p2:setup[index-1]!.regOutputReady});
+    const inputNext=ops.length;ops.push({code:"Goto",p2:childLoop});
     const childDone=ops.length;if(childNotReady!==null)(ops[childNotReady] as {p2:number}).p2=childLoop;(ops[yieldAt] as {p2:number}).p2=childDone;
+    if(directGroups)(ops[directInit] as {p2:number}).p2=childDone;
     const following=layer.windows.length>0&&layer.windows.every(win=>{const frame=win.window.frame;return frame.type==="rows"&&frame.start.kind==="current"&&frame.end.kind==="following"&&!!frame.end.expr?.reduction&&(frame.exclusion===null||frame.exclusion==="no-others");});
     const explicitFinite=explicitFiniteRowsLayer(layer);
     const followingRange=layer.windows.length>0&&layer.windows.every(win=>sameDirectionRows(win,'following')&&win.window.frame.exclusion===null);
@@ -1821,7 +1839,14 @@ export function compileWindowSelectLowering(
       ops.push({code:"Integer",p1:1n,p2:rangeState!.regOutputReady},{code:"Yield",p1:producerCoroutine,p2:0},{code:"Goto",p2:emptyLoop});
       const complete=ops.length;(ops[output] as {emptyJump:number}).emptyJump=complete;(ops[emptyLoop] as {emptyJump:number}).emptyJump=complete;
         };
-    const sort=ops.length;ops.push({code:"SorterSort",p1:sorterCursor,emptyJump:0});const loopBody=ops.length;ops.push({code:"SorterData",p1:sorterCursor,p2:payload,count:layer.bufferExpressions.length});
+    const sort=ops.length;
+    if(sorterCursor===null){
+      // Initialize frame state once, before requesting the first group.
+      ops.push({code:"Goto",p2:childLoop});
+      (ops[inputNext] as {p2:number}).p2=ops.length;
+    }else ops.push({code:"SorterSort",p1:sorterCursor,emptyJump:0});
+    const loopBody=ops.length;
+    if(sorterCursor!==null)ops.push({code:"SorterData",p1:sorterCursor,p2:payload,count:layer.bufferExpressions.length});
     if((wholePartition||wholePartitionExcluded||directOffset||explicitPrefix||explicitBoundedRows||explicitSuffix||explicitFinite)&&followingState&&followingState.partitionRegisters.length){
       const partitionStart=payload+layer.windows[0]!.argumentColumn-followingState.partitionRegisters.length-layer.windows[0]!.window.orderBy.length;
       const first=ops.length;ops.push({code:"IfNot",p1:followingState.regPartInitialized!,p2:0});
@@ -2026,8 +2051,14 @@ export function compileWindowSelectLowering(
       ops.push({code:'Integer',p1:0n,p2:peerCount!});
       (ops[normal] as {p2:number}).p2=ops.length;
     }
-    const sorterNext=ops.length;ops.push({code:"SorterNext",p1:sorterCursor,p2:loopBody});
-    (ops[sort] as {emptyJump:number}).emptyJump=ops.length;
+    if(sorterCursor===null){
+      // Producer EOF enters the same tail flush as an exhausted sorter.
+      ops.push({code:"Goto",p2:childLoop});
+      (ops[yieldAt] as {p2:number}).p2=ops.length;
+    }else{
+      ops.push({code:"SorterNext",p1:sorterCursor,p2:loopBody});
+      (ops[sort] as {emptyJump:number}).emptyJump=ops.length;
+    }
     sqlite3WindowCodeStep(()=>{
       if(explicitPrefix)emitExplicitPrefixReturn();
       if(explicitCurrentGroups)emitExplicitCurrentGroup(true);
@@ -9531,7 +9562,9 @@ function compileZeroSourceDerivedCount(select:SelectNode,schema:SchemaGraph,data
 
 /** select.c:sqlite3Select aggregate-without-GROUP tranche. AggInfo entries own
  * accumulator registers; ordinary expression lowering consumes AggFinal values. */
-export function compileAggregateSelect(select:SelectNode,schema:SchemaGraph|undefined,database:BtreeDatabase,maxRows:number,maxWorkUnits=10_000_000,maxResultBytes=1_000_000_000,privateStateLimits:PrivateStateLimits=DEFAULT_PRIVATE_STATE_LIMITS, parent?:{builder:SelectProgramBuilder<Op>;ops:Op[];parameters:ParameterBuilder;destination:import("./select-program.ts").SelectDest;compoundLimit?:{registers:LimitRegisters|undefined;stops:number[]};linkedPlan?:ReturnType<typeof expandAndResolveSelect>;scalarPrepared?:boolean;sharedLimit?:LimitRegisters;cursorFor?:(source:ResolvedSource)=>number;retainedCursors?:ReadonlySet<number>;expressionBinding?:ResolvedExpressionBinding;input?:{first:number;sourceRegister?:(index:number)=>number;rowIdentities?:boolean;emit:(consume:()=>void)=>void}}):Program {
+type GroupedCoroutineOrder={readonly keyInfo:KeyInfo;readonly payloadColumns:readonly (readonly number[])[]};
+
+export function compileAggregateSelect(select:SelectNode,schema:SchemaGraph|undefined,database:BtreeDatabase,maxRows:number,maxWorkUnits=10_000_000,maxResultBytes=1_000_000_000,privateStateLimits:PrivateStateLimits=DEFAULT_PRIVATE_STATE_LIMITS, parent?:{builder:SelectProgramBuilder<Op>;ops:Op[];parameters:ParameterBuilder;destination:import("./select-program.ts").SelectDest;compoundLimit?:{registers:LimitRegisters|undefined;stops:number[]};linkedPlan?:ReturnType<typeof expandAndResolveSelect>;scalarPrepared?:boolean;sharedLimit?:LimitRegisters;cursorFor?:(source:ResolvedSource)=>number;retainedCursors?:ReadonlySet<number>;expressionBinding?:ResolvedExpressionBinding;groupedCoroutineOrder?:(order:GroupedCoroutineOrder)=>void;input?:{first:number;sourceRegister?:(index:number)=>number;rowIdentities?:boolean;emit:(consume:()=>void)=>void}}):Program {
 
 
  // select.c:updateAccumulator consumes the positioned WHERE row. Keep the
@@ -9954,7 +9987,20 @@ const outputStart=selectProgramBuilder.range(select.result.length);
   const groupCoroutine=adjacentGroups?allocate():undefined;
   let groupInit=-1,groupStart=0;
   if(groupCoroutine!==undefined){groupInit=ops.length;ops.push({code:'InitCoroutine',p1:groupCoroutine,p2:0,p3:0});groupStart=ops.length;}
-  else ops.push({code:"SorterOpen",p1:sorter,keyInfo});
+  else {
+   ops.push({code:"SorterOpen",p1:sorter,keyInfo});
+   // select.c:8394ff/8634ff: only the actual ordered GROUP path can
+   // satisfy its consumer's ORDER. Adjacent input proves equality, not order.
+   if(parent?.groupedCoroutineOrder&&parent.destination.kind==='coroutine'&&!parent.input&&
+      !groupedStream&&!select.from.derived&&aggregateSources.length===1&&aggregateSources[0]!.table.kind==='table'&&
+      resultSorter===undefined&&distinctResultCursor===undefined){
+    const plainColumn=(value:Expression):value is Extract<Expression,{kind:'column'}>=>
+      value.kind==='column'&&!!value.resolvedSource&&!value.generated&&value.index>=0;
+    const payloadColumns=groups.map(group=>outputs.flatMap((value,column)=>
+      plainColumn(group)&&plainColumn(value)&&value.resolvedSource===group.resolvedSource&&value.index===group.index?[column]:[]));
+    if(payloadColumns.every(columns=>columns.length>0))parent.groupedCoroutineOrder({keyInfo,payloadColumns});
+   }
+  }
   let streamReturn:number|undefined,streamScan:number|undefined;
   const rewinds:number[]=[],bodies:number[]=[],afterOn:number[]=[],predicateJumps:{at:number;level:number}[]=[],leftMatches:(number|undefined)[]=[],emptyAt:number[]=[];
   if(!parent?.input&&groupedStream){

@@ -640,6 +640,9 @@ compatibility credit.
   named inheritance and selected joins/grouped/derived/ordinary-recursive CTE and
   outer ORDER/LIMIT compositions are present. Unrepresented combinations fail
   with temporary unsupported; no blanket window or multisource rejection remains.
+  A grouped coroutine may supply Window order directly when the physical GROUP
+  sorter proves the complete key. HAVING still filters finalized groups before
+  Window evaluation; any required Window or outer result sort is preserved.
   Endpoint private lookup is controlled async linear traversal; complexity is not
   native Btree complexity, but per-visited-entry work/cancel/deadline checks and
   first-error cleanup remain required.

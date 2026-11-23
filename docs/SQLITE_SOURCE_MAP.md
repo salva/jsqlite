@@ -499,6 +499,11 @@ composition is not implied.
 
 `window.c` sqlite3WindowRewrite/sqlite3WindowCodeStep and `select.c` coroutine input
 → compileWindowSelectLowering with lifted sourceRow/rowid and grouped payload.
+`select.c:8065ff,8394ff,8634ff` → `compileAggregateSelect` certifies the
+physical GROUP sorter's `KeyInfo` and unchanged finalized column slots;
+`compileWindowSelectLowering` matches the full rewritten key before feeding
+surviving groups directly into the shared frame loop. `Yield` EOF targets the
+usual flush. See `window-grouped-order-owner.test.mjs` (ordinal 16 and controls).
 `parse.y:window` → `updateWindow` takes only the production's own PARTITION and
 ORDER lists before inheritance; `groupResolvedWindows` consumes the bound graph.
 `window.c:exprListAppendList` → `integerSortTarget` /

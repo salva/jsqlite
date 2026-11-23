@@ -532,6 +532,14 @@ faults are project controls. This paragraph records the preimplementation
 allocation; the execution result below supersedes its former zero-attempt status.
 
 `capture-aggregate-window.py` verifies source identity before capture.
+Ordinal 16 (`window4-4.1`) also has a shared-entry topology and public
+accounting control in `window-grouped-order-owner.test.mjs`: nine raw GROUP
+sorter inserts, no surviving-group sorter, and live reset/finalize refunds.
+The required DESC, NULL placement and collation sorts are negative controls.
+`capture-window-grouped-order.py` captures the representative typed grouped
+coroutines (including partition rollover and HAVING before an explicit frame
+with outer ORDER) on all three physical encodings, without allocating new
+matrix ordinals.
 `aggregate-window-contract-manifest.test.py` fails closed on archive identity,
 source assertion/setup hashes, class partition, case order and all denominators.
 The source-credit partition covers source algorithms; encoding, typed-value,
