@@ -1,0 +1,26 @@
+{
+  "source": {"version": "3.53.4", "sourceId": "2026-07-24 19:02:57 bf7c7f30031888f4e796e429ab3978879485813aaca6f641c7b33e4e09459bcc", "librarySha256": "ff7977483b0c50a8d3c3af2b4969c804343aa79d1c7a418c243886e04e72736c"},
+  "recovery": {"id": "recovery", "sql": "SELECT sum(a.rowid) AS z FROM t0 AS a JOIN t0 AS b ON 1", "cols": [["z", null, null, null, null]], "rows": [[["integer", "6348"]]]},
+  "cases": [
+    {"id": "order-no-source", "sql": "SELECT 1 AS n ORDER BY sum(1)", "cols": [["n", null, null, null, null]], "rows": [[["integer", "1"]]]},
+    {"id": "order-scan", "sql": "SELECT rowid AS n FROM t0 ORDER BY sum(1)", "error": {"phase": "prepare", "kind": "sqlite", "code": 1, "extendedCode": 1, "message": "misuse of aggregate: sum()"}},
+    {"id": "order-one-row", "sql": "SELECT rowid AS n FROM t0 WHERE rowid=1 ORDER BY sum(1)", "cols": [["n", "INTEGER", "main", "t0", "rowid"]], "rows": [[["integer", "1"]]], "tableSeeks": 1, "sorterRows": 0},
+    {"id": "order-zero-limit", "sql": "SELECT rowid AS n FROM t0 ORDER BY sum(1) LIMIT 0", "error": {"phase": "prepare", "kind": "sqlite", "code": 1, "extendedCode": 1, "message": "misuse of aggregate: sum()"}},
+    {"id": "order-no-source-unknown", "sql": "SELECT 1 AS n ORDER BY unknown_xyz(1)", "error": {"phase": "prepare", "kind": "sqlite", "code": 1, "extendedCode": 1, "message": "no such function: unknown_xyz"}},
+    {"id": "order-no-source-bad-arg", "sql": "SELECT 1 AS n ORDER BY sum(missing_col)", "error": {"phase": "prepare", "kind": "sqlite", "code": 1, "extendedCode": 1, "message": "no such column: missing_col"}},
+    {"id": "order-folded", "sql": "SELECT rowid AS n FROM t0 ORDER BY sum(1) OR 1", "cols": [["n", "INTEGER", "main", "t0", "rowid"]], "rows": [[["integer", "1"]], [["integer", "2"]], [["integer", "3"]], [["integer", "4"]], [["integer", "5"]], [["integer", "6"]], [["integer", "7"]], [["integer", "8"]], [["integer", "9"]], [["integer", "10"]], [["integer", "11"]], [["integer", "12"]], [["integer", "13"]], [["integer", "14"]], [["integer", "15"]], [["integer", "16"]], [["integer", "17"]], [["integer", "18"]], [["integer", "19"]], [["integer", "20"]], [["integer", "21"]], [["integer", "22"]], [["integer", "23"]]], "tableSeeks": 0, "sorterRows": 23},
+    {"id": "order-actual", "sql": "SELECT rowid AS n FROM t0 ORDER BY -rowid LIMIT 3", "cols": [["n", "INTEGER", "main", "t0", "rowid"]], "rows": [[["integer", "23"]], [["integer", "22"]], [["integer", "21"]]]},
+    {"id": "order-index", "sql": "SELECT rowid AS n FROM t0 ORDER BY rowid DESC LIMIT 3", "cols": [["n", "INTEGER", "main", "t0", "rowid"]], "rows": [[["integer", "23"]], [["integer", "22"]], [["integer", "21"]]]},
+    {"id": "order-enrolled", "sql": "SELECT sum(rowid) AS z FROM t0 ORDER BY z", "cols": [["z", null, null, null, null]], "rows": [[["integer", "276"]]]},
+    {"id": "order-single-is", "sql": "SELECT rowid AS n FROM t0 WHERE rowid IS 2 ORDER BY sum(1),rowid DESC", "cols": [["n", "INTEGER", "main", "t0", "rowid"]], "rows": [[["integer", "2"]]], "tableSeeks": 1, "sorterRows": 0},
+    {"id": "order-no-match", "sql": "SELECT rowid AS n FROM t0 WHERE rowid=0 ORDER BY sum(1)", "cols": [["n", "INTEGER", "main", "t0", "rowid"]], "rows": [], "tableSeeks": 1, "sorterRows": 0},
+    {"id": "order-range", "sql": "SELECT rowid AS n FROM t0 WHERE rowid<=1 ORDER BY sum(1)", "error": {"phase": "prepare", "kind": "sqlite", "code": 1, "extendedCode": 1, "message": "misuse of aggregate: sum()"}},
+    {"id": "order-missing-single", "sql": "SELECT rowid AS n FROM t0 WHERE rowid=1 ORDER BY sum(missing_col)", "error": {"phase": "prepare", "kind": "sqlite", "code": 1, "extendedCode": 1, "message": "no such column: missing_col"}},
+    {"id": "order-unknown-collation", "sql": "SELECT rowid AS n FROM t0 WHERE rowid=1 ORDER BY sum(1) COLLATE missing_collation", "error": {"phase": "prepare", "kind": "sqlite", "code": 1, "extendedCode": 257, "message": "no such collation sequence: missing_collation"}},
+    {"id": "order-later-error", "sql": "SELECT rowid AS n FROM t0 ORDER BY sum(1), missing_col", "error": {"phase": "prepare", "kind": "sqlite", "code": 1, "extendedCode": 1, "message": "no such column: missing_col"}},
+    {"id": "order-nested-aggregate", "sql": "SELECT rowid AS n FROM t0 WHERE rowid=1 ORDER BY sum(sum(1))", "error": {"phase": "prepare", "kind": "sqlite", "code": 1, "extendedCode": 1, "message": "misuse of aggregate function sum()"}},
+    {"id": "order-single-not-indexed", "sql": "SELECT rowid AS n FROM t0 NOT INDEXED WHERE rowid=1 ORDER BY sum(1)", "error": {"phase": "prepare", "kind": "sqlite", "code": 1, "extendedCode": 1, "message": "misuse of aggregate: sum()"}},
+    {"id": "order-enrolled-direct", "sql": "SELECT sum(rowid) AS z FROM t0 ORDER BY sum(rowid)", "cols": [["z", null, null, null, null]], "rows": [[["integer", "276"]]]},
+    {"id": "order-folded-reverse", "sql": "SELECT rowid AS n FROM t0 ORDER BY 1 OR sum(1), n DESC LIMIT 3", "cols": [["n", "INTEGER", "main", "t0", "rowid"]], "rows": [[["integer", "23"]], [["integer", "22"]], [["integer", "21"]]]}
+  ]
+}

@@ -1883,7 +1883,7 @@ export interface WherePlanRequest {/** Caller can lower paired TEXT/BLOB prefix 
  * explores/rebuilds, then copied without retaining the reusable builder sets. */
 export interface WhereTruthPublication {readonly high:readonly WhereTerm[];readonly heuristic:readonly WhereTerm[];readonly secondPass:boolean}
 function publishTruth(truth?:WhereTruthState):WhereTruthPublication {return freeze({high:Object.freeze([...(truth?.high??[])]),heuristic:Object.freeze([...(truth?.heuristic??[])]),secondPass:truth?.secondPass??false});}
-export interface WherePlanSelection {readonly truth:WhereTruthPublication;readonly analysis:WhereAnalysis;readonly path:WherePath|null;readonly plannerCandidates:number;readonly plannerPaths:number}
+export interface WherePlanSelection {readonly orderSatisfiedByRowidShortcut?:true;readonly truth:WhereTruthPublication;readonly analysis:WhereAnalysis;readonly path:WherePath|null;readonly plannerCandidates:number;readonly plannerPaths:number}
 /** Publish the lowering handoff without asking a caller to reconstruct either
  * term eligibility or INDEXED BY/NOT INDEXED gates. */
 const activeWhereBudgets=new WeakSet<WherePlanBudget>();
@@ -1947,7 +1947,15 @@ function planWhereInvocation(resolved:ResolvedSelect,request:WherePlanRequest):W
   if(!(loop.capability?.nEq||loop.capability?.rowidEquality))break;
   groups=groups.map((group,ordinal)=>ordinal===loop.sourceOrdinal?group.filter(candidate=>candidate.kind!=="table-scan"&&(candidate.kind!=="index"||candidate.capability!.constrainedFields!==0)):group);
  }
- const path=request.orderBy.length?wherePathSolver(groups,resolved.sources.length,wherePathChoiceWidth(resolved.sources.length),request.orderBy.length,resolved.result.length,unsorted.rows+1n,0n,request.orderBy):unsorted;return freeze({analysis,truth:publishTruth(planBudget.truth),path,plannerCandidates:groups.reduce((sum,group)=>sum+group.length,0),plannerPaths:path.loops.length});
+ const path=request.orderBy.length?wherePathSolver(groups,resolved.sources.length,wherePathChoiceWidth(resolved.sources.length),request.orderBy.length,resolved.result.length,unsorted.rows+1n,0n,request.orderBy):unsorted;
+ // whereShortCut publishes the whole ORDER list as satisfied for a rowid
+ // EQ/IS lookup, independent of whether its expressions match physical keys.
+ // Publish the bounded proof only for the selected one-source point seek.
+ const loop=path.loops[0],source=resolved.sources[0];
+ const equality=loop?.kind==='rowid'?loop.capability?.rowidEquality:null;
+ const orderSatisfiedByRowidShortcut=resolved.sources.length===1&&source?.indexedBy===null&&!source.notIndexed
+   &&(equality?.operator==='eq'||equality?.operator==='is')&&equality.term.prereqRight===0n;
+ return freeze({analysis,...(orderSatisfiedByRowidShortcut?{orderSatisfiedByRowidShortcut:true as const}:{}),truth:publishTruth(planBudget.truth),path,plannerCandidates:groups.reduce((sum,group)=>sum+group.length,0),plannerPaths:path.loops.length});
 }
 
 /** SELECT resolver owns alias/ordinal precedence. Only a complete resolved

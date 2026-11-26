@@ -3,9 +3,14 @@ import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {open} from '../../src/index.ts';
+import {privateAccounting} from './public-api-adapter.mjs';
 
 // I-a Review70 native tape; same t0 column names on the tracked SQLF fixture.
-const {fixtures,cases,aggInfoCases}=JSON.parse(readFileSync(new URL('./cases/resolver-prepare-native.json',import.meta.url)));
+const {source,fixtures,cases,aggInfoCases}=JSON.parse(readFileSync(new URL('./cases/resolver-prepare-native.json',import.meta.url)));
+// Review71 supplemental sqlite3_prepare_v2 capture on these same SQLF images.
+const order=JSON.parse(readFileSync(new URL('./cases/order-aggregate-demand-native.json',import.meta.url)));
+assert.deepEqual(order.source,source);
+assert.equal(order.source.sourceId,JSON.parse(readFileSync(new URL('../../reference/sqlite/manifest.json',import.meta.url))).sqliteSourceId);
 for(const {encoding,db:fixture,sha256,header} of fixtures)test(`resolver prepare diagnostics (${encoding})`,async(t)=>{
   const bytes=readFileSync(new URL(`../../${fixture}`,import.meta.url));
   assert.equal(createHash('sha256').update(bytes).digest('hex'),sha256);
@@ -35,15 +40,18 @@ for(const {encoding,db:fixture,sha256,header} of fixtures)test(`resolver prepare
     });
     // Pinned SQLite 3.53.4 C API on these same SQLF images. Test both
     // actual codegen failures and absence of codegen demand after OR folding.
-    for(const {sql,error,cols,rows} of aggInfoCases)await t.test(sql,async()=>{
+    for(const witness of [...aggInfoCases,...order.cases])await t.test(witness.id??witness.sql,async()=>{
+      const {sql,error}=witness;
       if(error){
         assert.throws(()=>db.prepare(sql),({kind,code,extendedCode,message})=>{
           assert.deepEqual({phase:'prepare',kind,code,extendedCode,message},error);
           return true;
         });
-        return;
+        if(!order.cases.includes(witness))return;
       }
-      const {statement}=db.prepare(sql);
+      const expected=error?order.recovery:witness;
+      const {cols,rows,tableSeeks,sorterRows}=expected;
+      const {statement}=db.prepare(expected.sql);
       try{
         assert.equal(statement.parameterCount,0);
         assert.equal(statement.columnCount,cols.length);
@@ -52,14 +60,17 @@ for(const {encoding,db:fixture,sha256,header} of fixtures)test(`resolver prepare
           assert.deepEqual([meta.name,meta.declaredType,meta.database,meta.table,meta.origin],expected);
         }
         for(let drain=0;drain<2;drain++){
+          const actual=[];
           for(const row of rows){
             assert.equal(await statement.step(),'row');
-            for(const [i,[type,value]] of row.entries()){
-              assert.equal(statement.columnType(i),type);
-              assert.equal(statement.column(i),type==='integer'?BigInt(value):value);
-            }
+            actual.push(row.map((_,i)=>[statement.columnType(i),statement.column(i)]));
           }
           assert.equal(await statement.step(),'done');
+          const wanted=rows.map(row=>row.map(([type,value])=>[type,type==='integer'?BigInt(value):value]));
+          if(witness.id==='order-folded')actual.sort((a,b)=>a[0][1]<b[0][1]?-1:a[0][1]>b[0][1]?1:0);
+          assert.deepEqual(actual,wanted);
+          if(tableSeeks!==undefined)assert.equal(privateAccounting(statement).tableSeeks,tableSeeks);
+          if(sorterRows!==undefined)assert.equal(privateAccounting(statement).sorterRows,sorterRows);
           statement.reset();
         }
       }finally{statement.finalize();}

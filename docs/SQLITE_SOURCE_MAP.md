@@ -60,6 +60,19 @@ This is bounded author evidence, not whole-window/R4 acceptance.
   `resolver-prepare.test.mjs` for direct vs alias calls, diagnostic precedence,
   AND compilation vs OR folding, and rejection/reuse across the three images.
 
+## ORDER permission, satisfaction and residual key demand
+
+- `resolve.c:1975–1994,2041ff` → `resolve.ts` resolves ORDER after saving
+  result/GROUP aggregate classification; `select-compiler.ts` consumes that
+  snapshot where a lexical plan is available. `vdbe.ts:selectHasAggregate`
+  excludes ORDER from syntactic producer classification.
+- `where.c:6351–6435,7080` → `where-plan.ts:planWhereInvocation` publishes the
+  bounded rowid EQ/IS shortcut for the selected single-source path.
+  `select.c:8304–8319` → `vdbe.ts:compileTableSelectProducer` suppresses key
+  emission on that proof, retaining collation validation. `expr.c:4895ff,
+  5333–5343` → shared key lowering and demanded unbound-aggregate error.
+  Controls: `resolver-prepare.test.mjs`, `cases/order-aggregate-demand-native.json`.
+
 ## Reviewed G55 checkpoint deltas
 
 - resolve.c/ walker.c callback diagnostics and permissions → resolve.ts;

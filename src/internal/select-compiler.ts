@@ -1,7 +1,7 @@
 import {ReprepareContext} from './reprepare.ts';
 import type {Mem} from './mem.ts';
 import { sqliteAsciiFold } from './sqlite-case.ts';
-import { NameResolutionError, expandAndResolveSelect, type ResolvedSelect } from './resolve.ts';
+import { NameResolutionError, expandAndResolveSelect } from './resolve.ts';
 import { JSQLiteError } from '../index.ts';
 import type { SelectNode } from "./parse.ts";
 import type { SchemaGraph } from "./schema.ts";
@@ -134,8 +134,9 @@ function compileSelectInner(
   const resolveLexical=()=>{try{return expandAndResolveSelect(select,schema);}catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError("sqlite",error.message,{code:1});throw error;}};
   const hasTransientSelect=(node:import('./lemon-runtime.ts').LemonValue<import('./tokenize.ts').SqlToken>):boolean=>node.kind==='reduction'&&((!!node.semantic&&typeof node.semantic==='object'&&'kind' in node.semantic&&node.semantic.kind==='select'&&!!((node.semantic as SelectNode).from.derived||(node.semantic as SelectNode).from.cteDerived?.length))||node.children.some(hasTransientSelect));
   const lexicalPlan = select.from.items.length>0&&!select.result.some(expression=>expression.reduction&&hasTransientSelect(expression.reduction))&&select.result.some(expression=>expression.reduction&&hasNestedSelect(expression.reduction))&&!selectHasAggregate(select)&&!select.hasGroupBy&&!select.hasHaving&&!select.hasCompound&&!select.hasValues&&!select.from.derived&&!select.from.cteDerived?.length ? resolveLexical() : undefined;
-  const ownsNestedAggregate=(plan:ResolvedSelect,depth=0):boolean=>[...(plan.aggregateUses?.values()??[])].some(owner=>owner===depth)||plan.nested.some(child=>ownsNestedAggregate(child,depth+1));
-  const aggregate = selectHasAggregate(select) || (lexicalPlan!==undefined&&ownsNestedAggregate(lexicalPlan)) || select.hasGroupBy || select.hasHaving;
+  // A lexical plan has the resolver's pre-HAVING/WHERE/ORDER snapshot.
+  // The final aggregate-use map also contains calls that cannot classify SELECT.
+  const aggregate = lexicalPlan?.aggregateSelect ?? (selectHasAggregate(select) || select.hasGroupBy || select.hasHaving);
   const window = selectHasWindow(select);
   const jsonTableAggregate = aggregate && select.from.items.length === 1 &&
     ["json_each", "json_tree", "jsonb_each", "jsonb_tree"].includes(select.from.items[0]!.tableName.toLowerCase());

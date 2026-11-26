@@ -254,6 +254,18 @@ compiled even if a prior term rejects every row at runtime.
 Empty membership is not an index IN term and cannot prove its
 original operand non-NULL. Nonempty lists and SELECT RHS retain their lookup.
 
+ORDER permission does not classify SELECT as aggregate. When dispatch uses a
+linked lexical plan, it uses the resolver's result/GROUP snapshot, not the
+completed aggregate-use map that also includes ORDER. The syntactic dispatch
+fallback likewise excludes ORDER. In the single physical rowid-table producer,
+the planner can publish whole-list satisfaction for a selected EQ/IS rowid
+point seek with independent RHS and no index directive. This is separate from
+matching physical ORDER columns. Key collation is still checked, even if the
+sorter is eliminated. A surviving key uses ordinary expression demand: a folded
+Boolean may not emit an aggregate call; a demanded unbound call fails prepare,
+even with LIMIT 0. This proof does not generalize to cost estimates, ranges,
+unique-index shortcuts or JOIN scheduling.
+
 ORDER BY result substitution consumes the resolver's result-column map when
 available. Where used without that map, the shared reduction classifier follows
 `sqlite3ExprIsInteger(..., 0)` after stripping outer COLLATE.
