@@ -58,7 +58,51 @@
     {"id": "aggregate-projected-where-direct", "sql": "SELECT sum(1) FROM t0 WHERE sum(1)", "error": {"phase": "prepare", "kind": "sqlite", "code": 1, "extendedCode": 1, "message": "misuse of aggregate: sum()"}},
     {"id": "aggregate-group-where-direct", "sql": "SELECT c0 FROM t0 WHERE sum(1) GROUP BY c0", "error": {"phase": "prepare", "kind": "sqlite", "code": 1, "extendedCode": 1, "message": "misuse of aggregate: sum()"}},
     {"id": "aggregate-codegen-nested-where", "sql": "SELECT sum(sum(1)) FROM t0 WHERE 1", "error": {"phase": "prepare", "kind": "sqlite", "code": 1, "extendedCode": 1, "message": "misuse of aggregate function sum()"}},
-    {"id": "aggregate-alias-collate-where", "sql": "SELECT sum(1) AS total FROM t0 WHERE total COLLATE BINARY", "error": {"phase": "prepare", "kind": "sqlite", "code": 1, "extendedCode": 1, "message": "misuse of aggregate: sum()"}}
+    {"id": "aggregate-alias-collate-where", "sql": "SELECT sum(1) AS total FROM t0 WHERE total COLLATE BINARY", "error": {"phase": "prepare", "kind": "sqlite", "code": 1, "extendedCode": 1, "message": "misuse of aggregate: sum()"}},
+    {
+      "id": "lexical-agg-1",
+      "sql": "SELECT (SELECT sum(1)) FROM t0 WHERE sum(1) OR 1",
+      "error": {
+        "phase": "prepare",
+        "kind": "sqlite",
+        "code": 1,
+        "extendedCode": 1,
+        "message": "misuse of aggregate function sum()"
+      }
+    },
+    {
+      "id": "lexical-agg-2",
+      "sql": "SELECT (SELECT sum(1)) FROM t0 WHERE sum(1)",
+      "error": {
+        "phase": "prepare",
+        "kind": "sqlite",
+        "code": 1,
+        "extendedCode": 1,
+        "message": "misuse of aggregate function sum()"
+      }
+    },
+    {
+      "id": "lexical-agg-3",
+      "sql": "SELECT (SELECT sum(1)) FROM t0 HAVING 1",
+      "error": {
+        "phase": "prepare",
+        "kind": "sqlite",
+        "code": 1,
+        "extendedCode": 1,
+        "message": "HAVING clause on a non-aggregate query"
+      }
+    },
+    {
+      "id": "lexical-agg-4",
+      "sql": "SELECT (SELECT sum(t0.rowid)) FROM t0 WHERE sum(1)",
+      "error": {
+        "phase": "prepare",
+        "kind": "sqlite",
+        "code": 1,
+        "extendedCode": 1,
+        "message": "misuse of aggregate: sum()"
+      }
+    }
   ],
   "aggInfoCases": [
     {"id": "input-0", "sql": "SELECT sum(1) FROM t0 WHERE sum(1) OR 1", "cols": [["sum(1)", null, null, null, null]], "rows": [[["integer", "23"]]]},

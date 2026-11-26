@@ -235,7 +235,10 @@ retain their Abort/Prune boundaries, and parentheses add no semantic callback.
 This does not change saved execution-error handling.
 
 Result/GROUP classification controls permission to resolve an aggregate in
-WHERE; permission does not enroll that call in AggInfo. Result/HAVING/ORDER
+WHERE. The resolved result walk marks the owning NameContext, not every
+SELECT whose syntax contains the call. A constant call in a scalar child
+stays local; a call bound to an outer source can mark the outer result frame.
+Permission does not enroll a WHERE call in AggInfo. Result/HAVING/ORDER
 lowering binds enrolled calls to finalized registers, whereas a WHERE call
 or copied result alias reaches scalar codegen without that binding. Report
 `TK_AGG_FUNCTION` misuse only if codegen demands the unbound call. Local

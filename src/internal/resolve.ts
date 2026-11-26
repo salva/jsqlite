@@ -68,7 +68,7 @@ export interface ResolvedColumnUse {readonly expression:ExprReduction;readonly s
 export interface ResolvedSelect {readonly valuesResultPlan?:ResolvedSelect;readonly valuesResultColumns?:readonly DerivedField[];readonly valuesRowPlans?:readonly ResolvedSelect[];readonly metadataSchema?:SchemaGraph;readonly compoundArms?:readonly ResolvedSelect[];readonly aggregateUses?:ReadonlyMap<ExprReduction,number>;readonly aliasUses?:ReadonlyMap<ExprReduction,ExprReduction>;readonly orderResultColumns:readonly (number|null)[];readonly source:SelectNode;readonly sources:readonly ResolvedSource[];readonly result:readonly ResolvedResult[];readonly correlated:boolean;readonly nested:readonly ResolvedSelect[];readonly columnUses:readonly ResolvedColumnUse[];readonly windowDefinitions:readonly WindowDefinitionNode[];readonly windows:readonly ResolvedWindow[];readonly multipleWindowPartitions:boolean}
 /** Transient resolve.c NameContext frame; never attached to immutable schema AST. */
 type ResolvedWindowOccurrence = Omit<ResolvedWindow,'compatibleGroup'>;
-interface NameContext {readonly windowUses?:Map<ExprReduction,ResolvedWindowOccurrence>;readonly aggregateUses?:Map<ExprReduction,number>;readonly aliasUses?:Map<ExprReduction,ExprReduction>;readonly sources:readonly ResolvedSource[];readonly pNext:NameContext|null;readonly columnUses:ResolvedColumnUse[];nRef:number}
+interface NameContext {readonly windowUses?:Map<ExprReduction,ResolvedWindowOccurrence>;readonly aggregateUses?:Map<ExprReduction,number>;readonly aliasUses?:Map<ExprReduction,ExprReduction>;readonly sources:readonly ResolvedSource[];readonly pNext:NameContext|null;readonly columnUses:ResolvedColumnUse[];hasAggregate?:boolean;nRef:number}
 type ExprReduction=LemonValue<SqlToken>&{readonly kind:'reduction'};
 export function expressionStructurallyEqual(left:ExprNode,right:ExprNode,sources:SelectNode['arms'][number]['from']['items'],ignoreTopLevelCollate=true,columnUses?:readonly ResolvedColumnUse[]):boolean{
  if(!left.reduction||!right.reduction)return false;
@@ -541,16 +541,15 @@ function resolveAgainstSources(expression:ExprNode,sources:readonly ResolvedSour
    }
    // resolve.c1356: arguments determine the nearest referenced SrcList.
    // Publish depth on the function, not on its independently bound columns.
-   if(!over&&token&&count!==null){
-    const name=sqliteAsciiFold(identifier(token.text));
-    const aggregate=['avg','count','group_concat','string_agg','sum','total','json_group_array','jsonb_group_array','json_group_object','jsonb_group_object','median','percentile','percentile_cont','percentile_disc'].includes(name)||(['min','max'].includes(name)&&count===1);
-    if(aggregate){
-     const contains=(part:ExprReduction,target:ExprReduction):boolean=>part===target||part.children.some(child=>child.kind==='reduction'&&contains(child,target));
-     const references=context.columnUses.filter(use=>contains(node,use.expression));
-     let owner:NameContext|null=context,depth=0;
-     while(owner&&!references.some(use=>owner!.sources.includes(use.source))){owner=owner.pNext;depth++;}
-     context.aggregateUses?.set(node,owner?depth:0);
-    }
+   if(aggregateOwner&&!over&&!aggregateMisuse&&!pendingDiagnostic){
+    const contains=(part:ExprReduction,target:ExprReduction):boolean=>part===target||part.children.some(child=>child.kind==='reduction'&&contains(child,target));
+    const references=context.columnUses.filter(use=>contains(node,use.expression));
+    let owner:NameContext|null=context,depth=0;
+    // expr.c:sqlite3ReferencesSrcList returns -1 for no outside references;
+    // resolve.c advances only on 0, so a constant call stays local.
+    while(owner&&references.length&&!references.some(use=>owner!.sources.includes(use.source))){owner=owner.pNext;depth++;}
+    if(owner)owner.hasAggregate=true;
+    context.aggregateUses?.set(node,owner?depth:0);
    }
    return;
   }
@@ -807,10 +806,11 @@ export function expandAndResolveSelect(select:SelectNode,schema:ResolutionSchema
  const output:ResolvedResult[]=[];
  const {windowDefinitions}=select;
  for(const expression of select.result){const tokens=expression.tokens,star=tokens.length===1&&tokens[0]!.text==='*',qualifiedStar=tokens.length===3&&tokens[1]!.text==='.'&&tokens[2]!.text==='*';if(star||qualifiedStar){const qualifier=qualifiedStar?identifier(tokens[0]!.text):null,selected=qualifier===null?sources:sources.filter(s=>sqliteIdentifierEqual(s.alias??s.table.name,qualifier));if(!selected.length)throw new NameResolutionError(`no such table: ${qualifier}`);for(const source of selected)source.table.columns.forEach((column,columnIndex)=>{if(column.hidden)return;if(qualifier===null&&source.using?.some(name=>sqliteIdentifierEqual(name,column.name)))return;const participates=sources.slice(1).some(rhs=>rhs.joinFromLeft.right&&rhs.using?.some(name=>sqliteIdentifierEqual(name,column.name)));if(participates){const match=direct({kind:'tokens',tokens:Object.freeze([{...tokens[0]!,text:column.name,kind:'id' as const}])},sources);if(match){output.push(result(expression,match.resolved,column.name,match.mergedSources));return;}}output.push(result(expression,{source,columnIndex:columnIndex===integerPrimaryKeyIndex(source.table)?-1:columnIndex,name:column.name},column.name));});continue;}const match=lookupName(expression,context,context,expression.reduction as ExprReduction|undefined);if(!match)resolveAgainstSources(expression,sources,[],false,false,false,windowDefinitions,context,resolveNested);const resolved=match?.resolved??null,name=expression.alias??(resolved&&resultMetadataIsColumn(expression)?resolvedResultColumnName(resolved):null)??expression.sourceText??tokens.map(t=>t.text).join(' ');output.push(result(expression,resolved,name,match?.mergedSources??null));}
- if(select.having){if(!select.groupBy.length&&!select.result.some(hasAggregate))throw new NameResolutionError('HAVING clause on a non-aggregate query');resolveAgainstSources(select.having,sources,select.result,false,false,true,windowDefinitions,context,resolveNested);}
+ const aggregateSelect=select.groupBy.length>0||context.hasAggregate===true;
+ if(select.having){if(!aggregateSelect)throw new NameResolutionError('HAVING clause on a non-aggregate query');resolveAgainstSources(select.having,sources,select.result,false,false,true,windowDefinitions,context,resolveNested);}
  // resolve.c retains NC_AllowAgg after aggregate result/GROUP classification.
  // A WHERE aggregate without AggInfo then fails at expr.c codegen, not here.
- if(select.where)resolveAgainstSources(select.where,sources,select.result,false,!select.groupBy.length&&!select.result.some(hasAggregate),true,windowDefinitions,context,resolveNested);
+ if(select.where)resolveAgainstSources(select.where,sources,select.result,false,!aggregateSelect,true,windowDefinitions,context,resolveNested);
  // resolve.c:resolveSelectStep resolves pFuncArg in this SELECT's linked
  // NameContext after WHERE. Argument-only outer references must mark the
  // child correlated before expr.c chooses Once versus per-row execution.
@@ -824,7 +824,7 @@ export function expandAndResolveSelect(select:SelectNode,schema:ResolutionSchema
  };
  for(const [ordinal,source] of sources.entries())for(const argument of source.arguments??[]){
   const useStart=context.columnUses.length,childStart=nested.length;
-  resolveAgainstSources(argument,sources,select.result,!select.groupBy.length&&!select.result.some(hasAggregate),!select.groupBy.length&&!select.result.some(hasAggregate),true,windowDefinitions,context,resolveNested);
+  resolveAgainstSources(argument,sources,select.result,!aggregateSelect,!aggregateSelect,true,windowDefinitions,context,resolveNested);
   if(source.joinFromLeft.left||source.joinFromLeft.right||source.joinFromLeft.outer)checkJoinUses(ordinal,context.columnUses.slice(useStart),nested.slice(childStart),'table-function argument');
  }
  for(let i=1;i<sources.length;i++){
@@ -880,7 +880,7 @@ export function expandAndResolveSelect(select:SelectNode,schema:ResolutionSchema
   // expr.c reports unbound AggInfo only when SELECT demands a sort key.
   // where.c:6945 satisfies all ORDER terms for a zero-source constant row;
   // select.c:8310 drops that demand (compileScalarSelect likewise emits none).
-  if(aggregate&&sources.length>0&&!select.groupBy.length&&!select.result.some(hasAggregate))throw new NameResolutionError(`misuse of aggregate: ${aggregate}()`);
+  if(aggregate&&sources.length>0&&!aggregateSelect)throw new NameResolutionError(`misuse of aggregate: ${aggregate}()`);
  }
  const resolvedWindowGraph=groupResolvedWindows(select,windowUses.values(),columnUses);
  const plan:ResolvedSelect=Object.freeze({...(schema instanceof SchemaGraph?{metadataSchema:schema}:{}),aggregateUses:context.aggregateUses!,aliasUses:context.aliasUses!,orderResultColumns:Object.freeze(orderResultColumns),source:select,sources,result:Object.freeze(output),correlated:context.nRef>0,nested:Object.freeze(nested),columnUses:Object.freeze(columnUses),windowDefinitions,windows:resolvedWindowGraph.windows,multipleWindowPartitions:resolvedWindowGraph.multiple});
