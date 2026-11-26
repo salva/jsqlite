@@ -402,8 +402,40 @@ function reductionWidth(node:ExprReduction):number {
  }
  return 1;
 }
-function resolveAgainstSources(expression:ExprNode,sources:readonly ResolvedSource[],aliases:readonly ExprNode[]=[],rejectAliasAggregate=false,rejectAggregateFunctions=false,rejectWindowFunctions=false,windowDefinitions:readonly WindowDefinitionNode[]=[],context:NameContext={sources,pNext:null,columnUses:[],nRef:0},resolveNested?:(select:SelectNode,expectedWidth?:number|null)=>number):void{
+// expr.c:7126–7232 excludes cursors introduced inside nested SELECTs.
+// Test resolved source identity against the enclosing SrcLists only: a
+// nested-local binding cannot match any of those lists.
+function aggregateNameContext(context:NameContext,uses:readonly ResolvedColumnUse[],children:readonly ResolvedSelect[]):{owner:NameContext;depth:number}{
+ const referenced=new Set<ResolvedSource>();
+ const record=(items:readonly ResolvedColumnUse[]):void=>{
+  for(const use of items){referenced.add(use.source);for(const ref of use.mergedSources??[])referenced.add(ref.source);}
+ };
+ const seen=new Set<ResolvedSelect>();
+ const visit=(plan:ResolvedSelect):void=>{
+  if(seen.has(plan))return;
+  seen.add(plan);
+  record(plan.columnUses);
+  for(const child of plan.nested)visit(child);
+  for(const arm of plan.compoundArms??[])visit(arm);
+ };
+ record(uses);
+ for(const child of children)visit(child);
+ let depth=0;
+ for(let owner:NameContext|null=context;owner;owner=owner.pNext,depth++){
+  if(owner.sources.some(source=>referenced.has(source)))return {owner,depth};
+ }
+ // No outside reference (-1 in SQLite): stay in the current frame.
+ return {owner:context,depth:0};
+}
+function resolveAgainstSources(expression:ExprNode,sources:readonly ResolvedSource[],aliases:readonly ExprNode[]=[],rejectAliasAggregate=false,rejectAggregateFunctions=false,rejectWindowFunctions=false,windowDefinitions:readonly WindowDefinitionNode[]=[],context:NameContext={sources,pNext:null,columnUses:[],nRef:0},resolveNested?:(select:SelectNode,expectedWidth?:number|null)=>ResolvedSelect|undefined):void{
  const linkedWidths=new Map<ExprReduction,number>();
+ const linkedSelects:ResolvedSelect[]=[];
+ // Record visits, not just newly resolved producers (aliases may reuse one).
+ const linkSelect=resolveNested&&((select:SelectNode,expectedWidth?:number|null)=>{
+  const plan=resolveNested(select,expectedWidth);
+  if(plan)linkedSelects.push(plan);
+  return plan;
+ });
  // Callback entry is unconditional; only its ordinary exit checks nErr.
  let pendingDiagnostic:NameResolutionError|undefined;
  const abortWalk=Symbol();
@@ -438,7 +470,7 @@ function resolveAgainstSources(expression:ExprNode,sources:readonly ResolvedSour
     // x.pSelect before the default exit can abort the pLeft traversal.
     if(inOp?.kind==='reduction'&&inOp.signature==='in_op ::= NOT IN')defaultExit();
     const expected=isIn||node.signature==='expr ::= EXISTS LP select RP'?null:consumerWidth;
-    const width=resolveNested?.(nested as SelectNode,expected);
+    const width=linkSelect?linkSelect(nested as SelectNode,expected)?.result.length??1:undefined;
     defaultExit();
     if(isIn&&left){
      walk(left,null);
@@ -501,6 +533,7 @@ function resolveAgainstSources(expression:ExprNode,sources:readonly ResolvedSour
    if(aggregateMisuse&&token)pendingDiagnostic=new NameResolutionError(`misuse of aggregate function ${identifier(token.text)}()`);
    const restrictArgumentWindows=(aggregateOwner||windowCapable)&&!aggregateMisuse&&!windowMisuse;
    const restrictArgumentAggregates=aggregateOwner&&!over&&!aggregateMisuse;
+   const useStart=context.columnUses.length,childStart=linkedSelects.length;
    if(restrictArgumentWindows)argumentWindowDepth++;
    if(restrictArgumentAggregates)argumentAggregateDepth++;
    const argumentOrder=node.signature.includes(' ORDER BY ')?node.children.find(child=>child.kind==='reduction'&&child.signature.startsWith('sortlist ::=')):undefined;
@@ -539,17 +572,13 @@ function resolveAgainstSources(expression:ExprNode,sources:readonly ResolvedSour
      if(restrictArgumentAggregates)argumentAggregateDepth--;
     }
    }
-   // resolve.c1356: arguments determine the nearest referenced SrcList.
-   // Publish depth on the function, not on its independently bound columns.
+   // expr.c:sqlite3ReferencesSrcList visits resolved args, ORDER and FILTER,
+   // not sibling expressions or earlier SELECT results.
    if(aggregateOwner&&!over&&!aggregateMisuse&&!pendingDiagnostic){
-    const contains=(part:ExprReduction,target:ExprReduction):boolean=>part===target||part.children.some(child=>child.kind==='reduction'&&contains(child,target));
-    const references=context.columnUses.filter(use=>contains(node,use.expression));
-    let owner:NameContext|null=context,depth=0;
-    // expr.c:sqlite3ReferencesSrcList returns -1 for no outside references;
-    // resolve.c advances only on 0, so a constant call stays local.
-    while(owner&&references.length&&!references.some(use=>owner!.sources.includes(use.source))){owner=owner.pNext;depth++;}
-    if(owner)owner.hasAggregate=true;
-    context.aggregateUses?.set(node,owner?depth:0);
+    const {owner,depth}=aggregateNameContext(context,context.columnUses.slice(useStart),linkedSelects.slice(childStart));
+    owner.hasAggregate=true;
+    // Depth belongs to the call, not to its independently bound columns.
+    context.aggregateUses?.set(node,depth);
    }
    return;
   }
@@ -559,7 +588,7 @@ function resolveAgainstSources(expression:ExprNode,sources:readonly ResolvedSour
  // lookupName's literal fallback must follow result-alias lookup, as in
  // resolve.c. A null direct match has not produced any column provenance.
  if(!match&&aliases.some(item=>item.alias&&sqliteIdentifierEqual(item.alias,identifier(tokens[0]!.text))))throw new NameResolutionError(`no such column: ${identifier(tokens[0]!.text)}`);
- }catch(error){if(!(error instanceof NameResolutionError)||!error.message.startsWith('no such column: '))throw error;const name=identifier(tokens[0]!.text),matches=aliases.filter(item=>item.alias&&sqliteIdentifierEqual(item.alias,name));if(!matches[0])throw error;if(rejectAliasAggregate){const aggregate=firstAggregateName(matches[0]);if(aggregate)throw new NameResolutionError(`misuse of aggregate: ${aggregate}()`);}if(argumentAggregateDepth>0&&firstAggregateName(matches[0])){const error=new NameResolutionError(`misuse of aliased aggregate ${name}`);throw error;}if((rejectWindowFunctions||argumentWindowDepth>0)&&firstWindowName(matches[0])){const error=new NameResolutionError(`misuse of aliased window function ${name}`);throw error;}if(matches[0].reduction)context.aliasUses?.set(node,matches[0].reduction as ExprReduction);resolveAgainstSources(matches[0],sources,[],rejectAliasAggregate,rejectAggregateFunctions,rejectWindowFunctions,windowDefinitions,context,resolveNested);}return;}}
+ }catch(error){if(!(error instanceof NameResolutionError)||!error.message.startsWith('no such column: '))throw error;const name=identifier(tokens[0]!.text),matches=aliases.filter(item=>item.alias&&sqliteIdentifierEqual(item.alias,name));if(!matches[0])throw error;if(rejectAliasAggregate){const aggregate=firstAggregateName(matches[0]);if(aggregate)throw new NameResolutionError(`misuse of aggregate: ${aggregate}()`);}if(argumentAggregateDepth>0&&firstAggregateName(matches[0])){const error=new NameResolutionError(`misuse of aliased aggregate ${name}`);throw error;}if((rejectWindowFunctions||argumentWindowDepth>0)&&firstWindowName(matches[0])){const error=new NameResolutionError(`misuse of aliased window function ${name}`);throw error;}if(matches[0].reduction)context.aliasUses?.set(node,matches[0].reduction as ExprReduction);resolveAgainstSources(matches[0],sources,[],rejectAliasAggregate,rejectAggregateFunctions,rejectWindowFunctions,windowDefinitions,context,linkSelect);}return;}}
   let resolvedIsRhs:ExprReduction|undefined;
   const isComparison=/^expr ::= expr IS(?: NOT)?(?: DISTINCT FROM)? expr$/.test(node.signature);
   const postfixNull=node.signature==='expr ::= expr ISNULL|NOTNULL'||node.signature==='expr ::= expr NOT NULL';
@@ -734,7 +763,7 @@ export function expandAndResolveSelect(select:SelectNode,schema:ResolutionSchema
  let nextCursor=cursorBase+sources.length;
  const lastCursor=(resolved:ResolvedSelect):number=>Math.max(-1,...resolved.sources.map(source=>source.cursorId),...resolved.nested.map(lastCursor));
  const seenNested=new Set<SelectNode>();
- const resolveNested=(child:SelectNode,expectedWidth:number|null=1,outerContext:NameContext=context):number=>{if(seenNested.has(child))return nested.find(plan=>plan.source===child)?.result.length??1;seenNested.add(child);// select.c:selectExpander installs a derived SrcItem's transient columns
+ const resolveNested=(child:SelectNode,expectedWidth:number|null=1,outerContext:NameContext=context):ResolvedSelect|undefined=>{if(seenNested.has(child))return nested.find(plan=>plan.source===child);seenNested.add(child);// select.c:selectExpander installs a derived SrcItem's transient columns
  // before resolveSelectStep walks the linked child/parent NameContexts. The
  // storage cursor is supplied later by the derived producer, not schema lookup.
  const derived=child.from.derived;
@@ -801,7 +830,7 @@ export function expandAndResolveSelect(select:SelectNode,schema:ResolutionSchema
  // resolveSelectStep validates compound structure before expression consumers
  // apply expr.c scalar/vector arity. Keep producer errors ahead of admission.
  if(expectedWidth!==null&&resolved.result.length!==expectedWidth)throw new NameResolutionError(`sub-select returns ${resolved.result.length} columns - expected ${expectedWidth}`);
- nested.push(resolved);nextCursor=Math.max(nextCursor,lastCursor(resolved)+1);return resolved.result.length;};
+ nested.push(resolved);nextCursor=Math.max(nextCursor,lastCursor(resolved)+1);return resolved;};
  if(expressionSelect){resolveNested(expressionSelect,null);return nested[0]!;}
  const output:ResolvedResult[]=[];
  const {windowDefinitions}=select;

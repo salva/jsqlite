@@ -48,9 +48,11 @@ This is bounded author evidence, not whole-window/R4 acceptance.
 - `walker.c:64–112` and `resolve.c:1160–1484` → `resolve.ts`
   `resolveAgainstSources`: callback entry, explicit walks and ordinary error
   exit. `util.c:242ff` owns replacement of the pending prepare diagnostic.
-- `resolve.c:674ff,1358–1382,1975–2019` and
-  `expr.c:7193ff` → alias lookup, resolved aggregate ownership and result/GROUP
-  permission in `resolve.ts`. `select.c:8430ff` and `expr.c:5333–5343` → AggInfo
+- `expr.c:7126–7232` and `resolve.c:1358–1382` → `resolve.ts`
+  `aggregateNameContext`: args/ORDER/FILTER carry linked SELECT column provenance
+  and match the nearest enclosing SrcList by resolved source identity.
+  `resolve.c:674ff,1975–2019` → alias lookup and result/GROUP permission.
+  `select.c:8430ff` and `expr.c:5333–5343` → AggInfo
   result-register binding in `vdbe.ts`; an unbound aggregate diagnosed by
   scalar codegen is distinct from resolver permission failure.
 - `where.c:6941`, `whereexpr.c:1599ff` → `where-plan.ts` `whereConjuncts`

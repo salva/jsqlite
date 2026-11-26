@@ -237,7 +237,12 @@ This does not change saved execution-error handling.
 Result/GROUP classification controls permission to resolve an aggregate in
 WHERE. The resolved result walk marks the owning NameContext, not every
 SELECT whose syntax contains the call. A constant call in a scalar child
-stays local; a call bound to an outer source can mark the outer result frame.
+stays local. Aggregate args, aggregate ORDER BY and FILTER use the bindings
+from their own expression walk, including linked child SELECTs. The nearest
+NameContext whose SrcList binds a reference owns the call; nested-local
+sources cannot match those enclosing source identities. With no such
+reference the call stays local. This classifies scope, not whether the
+linked child has a supported execution destination.
 Permission does not enroll a WHERE call in AggInfo. Result/HAVING/ORDER
 lowering binds enrolled calls to finalized registers, whereas a WHERE call
 or copied result alias reaches scalar codegen without that binding. Report

@@ -102,7 +102,19 @@
         "extendedCode": 1,
         "message": "misuse of aggregate: sum()"
       }
-    }
+    },
+    {"id": "lexical-agg-arg-outer", "sql": "SELECT (SELECT sum((SELECT t0.rowid))) FROM t0 WHERE sum(1)", "error": {"phase": "prepare", "kind": "sqlite", "code": 1, "extendedCode": 1, "message": "misuse of aggregate: sum()"}},
+    {"id": "lexical-agg-arg-local", "sql": "SELECT (SELECT sum((SELECT x.rowid FROM t0 x LIMIT 1))) FROM t0 WHERE sum(1)", "error": {"phase": "prepare", "kind": "sqlite", "code": 1, "extendedCode": 1, "message": "misuse of aggregate function sum()"}},
+    {"id": "lexical-agg-arg-mixed", "sql": "SELECT (SELECT sum((SELECT x.rowid + t0.rowid FROM t0 AS x LIMIT 1))) FROM t0 WHERE sum(1)", "error": {"phase": "prepare", "kind": "sqlite", "code": 1, "extendedCode": 1, "message": "misuse of aggregate: sum()"}},
+    {"id": "lexical-agg-filter-outer", "sql": "SELECT (SELECT sum(1) FILTER (WHERE (SELECT t0.rowid))) FROM t0 WHERE sum(1)", "error": {"phase": "prepare", "kind": "sqlite", "code": 1, "extendedCode": 1, "message": "misuse of aggregate: sum()"}},
+    {"id": "lexical-agg-filter-local", "sql": "SELECT (SELECT sum(1) FILTER (WHERE (SELECT x.rowid FROM t0 x LIMIT 1))) FROM t0 WHERE sum(1)", "error": {"phase": "prepare", "kind": "sqlite", "code": 1, "extendedCode": 1, "message": "misuse of aggregate function sum()"}},
+    {"id": "lexical-agg-filter-mixed", "sql": "SELECT (SELECT sum(1) FILTER (WHERE (SELECT x.rowid + t0.rowid FROM t0 AS x LIMIT 1))) FROM t0 WHERE sum(1)", "error": {"phase": "prepare", "kind": "sqlite", "code": 1, "extendedCode": 1, "message": "misuse of aggregate: sum()"}},
+    {"id": "lexical-agg-order-outer", "sql": "SELECT (SELECT sum(1 ORDER BY (SELECT t0.rowid))) FROM t0 WHERE sum(1)", "error": {"phase": "prepare", "kind": "sqlite", "code": 1, "extendedCode": 1, "message": "misuse of aggregate: sum()"}},
+    {"id": "lexical-agg-order-local", "sql": "SELECT (SELECT sum(1 ORDER BY (SELECT x.rowid FROM t0 x LIMIT 1))) FROM t0 WHERE sum(1)", "error": {"phase": "prepare", "kind": "sqlite", "code": 1, "extendedCode": 1, "message": "misuse of aggregate function sum()"}},
+    {"id": "lexical-agg-order-mixed", "sql": "SELECT (SELECT sum(1 ORDER BY (SELECT x.rowid + t0.rowid FROM t0 AS x LIMIT 1))) FROM t0 WHERE sum(1)", "error": {"phase": "prepare", "kind": "sqlite", "code": 1, "extendedCode": 1, "message": "misuse of aggregate: sum()"}},
+    {"id": "lexical-agg-sibling", "sql": "SELECT (SELECT (SELECT t0.rowid) + sum((SELECT x.rowid FROM t0 x LIMIT 1))) FROM t0 WHERE sum(1)", "error": {"phase": "prepare", "kind": "sqlite", "code": 1, "extendedCode": 1, "message": "misuse of aggregate function sum()"}},
+    {"id": "lexical-agg-nearest", "sql": "SELECT (SELECT (SELECT sum((SELECT m.rowid + t0.rowid))) FROM t0 AS m) FROM t0 WHERE sum(1)", "error": {"phase": "prepare", "kind": "sqlite", "code": 1, "extendedCode": 1, "message": "misuse of aggregate function sum()"}},
+    {"id": "lexical-agg-deep", "sql": "SELECT (SELECT sum((SELECT (SELECT x.rowid + t0.rowid) FROM t0 AS x LIMIT 1))) FROM t0 WHERE sum(1)", "error": {"phase": "prepare", "kind": "sqlite", "code": 1, "extendedCode": 1, "message": "misuse of aggregate: sum()"}}
   ],
   "aggInfoCases": [
     {"id": "input-0", "sql": "SELECT sum(1) FROM t0 WHERE sum(1) OR 1", "cols": [["sum(1)", null, null, null, null]], "rows": [[["integer", "23"]]]},

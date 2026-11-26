@@ -20,7 +20,7 @@ for(const {encoding,db:fixture,sha256,header} of fixtures)test(`resolver prepare
         assert.deepEqual({phase:'prepare',kind,code,extendedCode,message},error,sql);
         return true;
       });
-      if(!/^\d+$/.test(id))return;
+      if(!/^\d+$/.test(id)&&!id.startsWith('lexical-agg-'))return;
       const {statement}=db.prepare('SELECT sum(1) AS total FROM t0 HAVING total>0 ORDER BY total');
       try{
         assert.equal(statement.columnMetadata(0).name,'total');
