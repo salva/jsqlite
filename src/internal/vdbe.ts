@@ -9998,6 +9998,8 @@ const outputStart=selectProgramBuilder.range(select.result.length);
    if(!isPostfixNullTest(carrier.reduction.signature))e.right=lowerResult(e.right,child(1));
   }
   else if(e.kind==='between'){e.value=lowerResult(e.value,child(0));e.lower=lowerResult(e.lower,child(1));e.upper=lowerResult(e.upper,child(2));}
+  // walker.c visits TK_VECTOR's ExprList before vector codegen decides which fields run.
+  else if(e.kind==='vector')e.fields=e.fields.map((field,index)=>lowerResult(field,child(index)));
   else if(e.kind==='in-list'){e.left=lowerResult(e.left,child(0));e.values=e.values.map((x,i)=>lowerResult(x,child(i+1)));}
   else if(e.kind==='in-subquery')e.left=lowerResult(e.left,child(0));
   else if(e.kind==='call'){
@@ -10038,7 +10040,24 @@ const outputStart=selectProgramBuilder.range(select.result.length);
  const bareColumns:{source:Expression;register:number}[]=[];
  // TK_AGG_COLUMN also owns an IN probe outside the nested SELECT. Preserve
  // its accumulator value before final output closes the physical scan.
- const cacheBare=(e:Expression):Expression=>{if(e.kind==="column"){const existing=bareColumns.find(item=>{const column=item.source as Extract<Expression,{kind:"column"}>;return column.cursor===e.cursor&&column.index===e.index});const register=existing?.register??allocate();if(!existing)bareColumns.push({source:e,register});return{kind:"register",index:register}}if(e.kind==="unary"||e.kind==="cast"||e.kind==="collate")e.value=cacheBare(e.value);else if(e.kind==="binary"){e.left=cacheBare(e.left);e.right=cacheBare(e.right)}else if(e.kind==="in-subquery")e.left=cacheBare(e.left);else if(e.kind==="call")e.args=e.args.map(cacheBare);else if(e.kind==="case"){if(e.operand)e.operand=cacheBare(e.operand);e.pairs=e.pairs.map(([a,b])=>[cacheBare(a),cacheBare(b)]);if(e.otherwise)e.otherwise=cacheBare(e.otherwise)}return e};
+ const cacheBare=(e:Expression):Expression=>{
+  if(e.kind==='column'){
+   const existing=bareColumns.find(item=>{const column=item.source as Extract<Expression,{kind:'column'}>;return column.cursor===e.cursor&&column.index===e.index;});
+   const register=existing?.register??allocate();
+   if(!existing)bareColumns.push({source:e,register});
+   // TK_AGG_COLUMN still has its source affinity and collation when read from AggInfo.
+   return {kind:'register',index:register,...(e.affinity===undefined?{}:{affinity:e.affinity}),...(e.collation===undefined?{}:{collation:e.collation})};
+  }
+  if(e.kind==='unary'||e.kind==='cast'||e.kind==='collate')e.value=cacheBare(e.value);
+  else if(e.kind==='binary'){e.left=cacheBare(e.left);e.right=cacheBare(e.right);}
+  else if(e.kind==='vector')e.fields=e.fields.map(cacheBare);
+  else if(e.kind==='between'){e.value=cacheBare(e.value);e.lower=cacheBare(e.lower);e.upper=cacheBare(e.upper);}
+  else if(e.kind==='in-list'){e.left=cacheBare(e.left);e.values=e.values.map(cacheBare);}
+  else if(e.kind==='in-subquery')e.left=cacheBare(e.left);
+  else if(e.kind==='call')e.args=e.args.map(cacheBare);
+  else if(e.kind==='case'){if(e.operand)e.operand=cacheBare(e.operand);e.pairs=e.pairs.map(([a,b])=>[cacheBare(a),cacheBare(b)]);if(e.otherwise)e.otherwise=cacheBare(e.otherwise);}
+  return e;
+ };
  if(!select.hasGroupBy){outputs.forEach((output,index)=>outputs[index]=cacheBare(output));if(having)cacheBare(having);orderExpressions.forEach((order,index)=>{if(order)orderExpressions[index]=cacheBare(order)});}
  // analyzeAggregate owns columns reached through nested SELECTs too. Save
  // their first input row for post-finalization scalar WHERE/projection reads.

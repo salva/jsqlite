@@ -299,6 +299,17 @@ shape shared by expression construction, binding and `lowerResult`. Scalar
 codegen reuses IS/IS NOT with a generated NULL that has no resolver edge.
 Controls: `test/conformance/aggregate-postfix-null.test.mjs`.
 
+### Row-value fields in aggregate results
+
+`select.c:sqlite3Select` / `walker.c:sqlite3WalkExprList` /
+`expr.c:analyzeAggregate` → `compileAggregateSelect.lowerResult` visits each
+resolved vector field before accumulator emission and substitutes finalized
+registers. `select.c:updateAccumulator` / `expr.c:TK_AGG_COLUMN` → positioned
+bare-column capture (`cacheBare` for implicit groups), preserving the column's
+comparison properties through register substitution. `expr.c:codeVectorCompare`
+→ shared `compileExpressionTree` scalar field comparison and runtime exit paths.
+Controls: `test/conformance/aggregate-vector-fields.test.mjs`.
+
 ### Physical DISTINCT Mem
 
 `expr.c:sqlite3CodeSubselect`/`resolve.c:NameContext` → physical projection,

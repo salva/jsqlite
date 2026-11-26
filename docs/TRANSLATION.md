@@ -725,6 +725,15 @@ parsed right operand in the TS carrier. Literal construction happens before
 resolution, as described in the expression section above; empty-IN folding
 is separate.
 
+Aggregate row-value operands retain each resolved vector field. AggInfo visits
+all fields in result, HAVING and unmatched ORDER BY expressions before emitting
+accumulator work, even when a later field will be skipped at run time. Implicit
+aggregation captures bare field columns while input is positioned and substitutes
+saved registers with the original column affinity and collation. Grouped rows
+keep the existing sorter payload and representative-row ownership. The shared
+scalar emitter still evaluates fields in comparison order and skips unneeded
+fields, including scalar JSON calls.
+
 Linked scalar/vector/EXISTS/IN uses retained SELECT identity, context-specific
 width and shared destinations. Empty-clause NameContexts still reject invalid
 names. Correlation resets conditional Once/NULL state; EXISTS does not execute
