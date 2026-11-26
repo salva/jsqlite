@@ -328,8 +328,12 @@ test('lookupName applies aliases, qualification, ambiguity, no-such-column, and 
  assert.throws(()=>resolve('SELECT group_concat(a.x,a.x,a.x) FROM a'),e=>e instanceof NameResolutionError&&e.message==='wrong number of arguments to function group_concat()');
  assert.throws(()=>resolve('SELECT a.x FROM a WHERE sum(a.x)>0'),e=>e instanceof NameResolutionError&&e.message==='misuse of aggregate function sum()');
  assert.throws(()=>resolve('SELECT a.x FROM a JOIN b ON count(*)>0'),e=>e instanceof NameResolutionError&&e.message==='misuse of aggregate function count()');
- assert.throws(()=>resolve('SELECT sum(a.x) AS z FROM a WHERE z'),e=>e instanceof NameResolutionError&&e.message==='misuse of aggregate: sum()');
- assert.throws(()=>resolve('SELECT abs(sum(a.x)) AS z FROM a WHERE z+0'),e=>e instanceof NameResolutionError&&e.message==='misuse of aggregate: sum()');
+ // resolve.c: lookupName/resolveAlias admit the copy in an aggregate SELECT.
+ // Public prepare tests cover expr.c's later demanded-unbound diagnostic.
+ for(const sql of ['SELECT sum(a.x) AS z FROM a WHERE z','SELECT abs(sum(a.x)) AS z FROM a WHERE z+0']){
+  const plan=resolve(sql);
+  assert.deepEqual([...plan.aliasUses.values()],[plan.result[0].expression.reduction],sql);
+ }
  assert.throws(()=>resolve('SELECT sum(a.x) AS z FROM a JOIN b ON z'),e=>e instanceof NameResolutionError&&e.message==='misuse of aggregate: sum()');
  assert.throws(()=>resolve('SELECT a.x FROM a LIMIT row_number() OVER ()'),e=>e instanceof NameResolutionError&&e.message==='misuse of window function row_number()');
  assert.throws(()=>resolve('SELECT a.x FROM a LIMIT sum(1) OVER ()'),e=>e instanceof NameResolutionError&&e.message==='misuse of window function sum()');

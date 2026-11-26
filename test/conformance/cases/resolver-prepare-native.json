@@ -120,6 +120,8 @@
     {"id": "input-0", "sql": "SELECT sum(1) FROM t0 WHERE sum(1) OR 1", "cols": [["sum(1)", null, null, null, null]], "rows": [[["integer", "23"]]]},
     {"id": "input-1", "sql": "SELECT sum(1) FROM t0 WHERE 0 AND sum(1)", "error": {"phase": "prepare", "kind": "sqlite", "code": 1, "extendedCode": 1, "message": "misuse of aggregate: sum()"}},
     {"id": "input-2", "sql": "SELECT sum(1) AS s FROM t0 WHERE s OR 1", "cols": [["s", null, null, null, null]], "rows": [[["integer", "23"]]]},
+    {"id": "input-demanded-alias", "sql": "SELECT sum(t0.rowid) AS z FROM t0 WHERE z", "error": {"phase": "prepare", "kind": "sqlite", "code": 1, "extendedCode": 1, "message": "misuse of aggregate: sum()"}},
+    {"id": "input-demanded-wrapped-alias", "sql": "SELECT abs(sum(t0.rowid)) AS z FROM t0 WHERE z+0", "error": {"phase": "prepare", "kind": "sqlite", "code": 1, "extendedCode": 1, "message": "misuse of aggregate: sum()"}},
     {"id": "input-3", "sql": "SELECT sum(1) FROM t0 WHERE sum(1) ORDER BY missing_col", "error": {"phase": "prepare", "kind": "sqlite", "code": 1, "extendedCode": 1, "message": "no such column: missing_col"}},
     {"id": "input-4", "sql": "SELECT sum(1) FROM t0 WHERE sum(1) LIMIT 0", "error": {"phase": "prepare", "kind": "sqlite", "code": 1, "extendedCode": 1, "message": "misuse of aggregate: sum()"}},
     {"id": "input-5", "sql": "SELECT sum(1) WHERE sum(1)", "error": {"phase": "prepare", "kind": "sqlite", "code": 1, "extendedCode": 1, "message": "misuse of aggregate: sum()"}},
