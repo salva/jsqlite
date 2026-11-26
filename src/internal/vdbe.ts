@@ -2632,7 +2632,7 @@ function expressionWithTerminals(n:LemonValue<SqlToken>,terminals?:ReadonlyMap<L
  if(sig==="expr ::= VARIABLE")return{kind:"variable",spelling:t[0]!.text,startByte:t[0]!.startByte};
  if(sig==="expr ::= LP nexprlist COMMA expr RP")return {kind:"vector",fields:all.map(expressionFromReduction)};
  if(sig==="expr ::= LP expr RP")return expressionFromReduction(all[0]!);
- // whereexpr.c canonicalizes IS [NOT] NULL to TK_ISNULL/TK_NOTNULL;
+ // parse.y constructs TK_ISNULL/TK_NOTNULL for a literal NULL RHS;
  // preserve the owning unary production when consuming analyzed terms.
  if(isPostfixNullTest(sig))return {kind:'binary',op:t.at(-1)?.text.toUpperCase()==='ISNULL'?'IS':'IS NOT',left:expressionFromReduction(all[0]!),right:{kind:'literal',value:null}};
 
@@ -2684,7 +2684,7 @@ function expressionWithTerminals(n:LemonValue<SqlToken>,terminals?:ReadonlyMap<L
   // Select the operator from the reduction itself, not from flattened leaves:
   // a child comparison may otherwise be mistaken for the outer AND/OR.
   const directWords=n.children.flatMap(child=>child.kind==="terminal"&&child.value?[child.value.text.toUpperCase()]:[]);
-  const op=sig.includes(" IS NOT ")?"IS NOT":directWords[0]??t.find(token=>["+","-","*","/","%","||","=","==","!=","<>","<",">","<=",">=","IS","AND","OR"].includes(token.text.toUpperCase()))?.text.toUpperCase();
+  const op=sig==="expr ::= expr IS NOT expr"?"IS NOT":directWords[0]??t.find(token=>["+","-","*","/","%","||","=","==","!=","<>","<",">","<=",">=","IS","AND","OR"].includes(token.text.toUpperCase()))?.text.toUpperCase();
   if(op&&["+","-","*","/","%","&","|","<<",">>","||","->","->>","=","==","!=","<>","<",">","<=",">=","IS","IS NOT","AND","OR"].includes(op))return (op==="->"||op==="->>")?{kind:"call",name:op==="->"?"json_arrow":"json_arrow_sql",args:[expressionFromReduction(all[0]!),expressionFromReduction(all[1]!)]}:{kind:"binary",op,left:expressionFromReduction(all[0]!),right:expressionFromReduction(all[1]!)}
  }
  if(sig.startsWith("expr ::= CAST")){const cast=castParts(n);return{kind:"cast",value:expressionFromReduction(cast.operand),affinity:cast.affinity}}

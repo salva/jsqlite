@@ -289,15 +289,19 @@ The former aggregate-private physical RHS scan is removed.
 Controls: `test/select/correlated-in-owner.test.mjs`; independent fixture recipe:
 `correlated-in-fixture.py`. [Scope/evidence](research/aggregate-in-owner.md).
 
-### Postfix NULL predicates in aggregate results
+### IS polarity and NULL specialization
 
-`parse.y:sqlite3PExprIsNull` constructs one operand for `TK_ISNULL` and
-`TK_NOTNULL` unless it constructs a literal INTEGER instead (mapped above).
-`select.c:sqlite3Select` analyzes EList, HAVING and ORDER BY for AggInfo. In
-`vdbe.ts`, `isPostfixNullTest` identifies the surviving one-source-operand
-shape shared by expression construction, binding and `lowerResult`. Scalar
-codegen reuses IS/IS NOT with a generated NULL that has no resolver edge.
-Controls: `test/conformance/aggregate-postfix-null.test.mjs`.
+`parse.y:1415–1446` maps the long forms to `TK_IS` / `TK_ISNOT` before
+`sqlite3PExprIs` specializes a literal NULL RHS. `parse.ts` constructs the
+canonical generated reduction and preserves the original syntax children.
+`resolve.ts` retains `resolve.c:1429–1444` RHS identifier/truth handling for
+infix comparisons; `where-plan.ts` consumes the same production for index
+admission and residual planning. In `vdbe.ts`, generic comparisons lower both
+real operands; `isPostfixNullTest` recognizes the unary form for binding and
+AggInfo, even when scalar codegen represents it with a synthetic right NULL.
+Controls: `test/conformance/review76-is.test.mjs` (pinned 3.53.4 oracle; the
+original `expr-relational.db` and a derived UTF-8 `t2(a)` / `t2_a(a)` image),
+`test/conformance/aggregate-postfix-null.test.mjs`.
 
 ### Row-value fields in aggregate results
 

@@ -1369,22 +1369,6 @@ function producedExpressionTree(v:LemonValue<SqlToken>,produce:(v:ExprReduction)
  const children=next.children.map(c=>producedExpressionTree(c,produce));
  return children.some((c,i)=>c!==next.children[i])?{...next,children}:next;
 }
-function nullIsProduction(node:ExprReduction):ExprReduction {
- node=distinctFromProduction(node);
- if(node.signature!=="expr ::= expr IS expr"&&node.signature!=="expr ::= expr IS NOT expr")return node;
- const es=exprChildren(node);let rhs=es[1];
- while(rhs?.signature==="expr ::= LP expr RP")rhs=exprChildren(rhs)[0];
- if(!rhs||!isNullLiteral(asExpr(rhs)))return node;
- const seed=asExpr(node).tokens[0]!;
- return {...node,signature:"expr ::= expr ISNULL|NOTNULL",children:[es[0]!,{kind:"terminal",tokenId:0,value:{...seed,kind:"keyword",text:node.signature.includes("IS NOT")?"NOTNULL":"ISNULL"}}]};
-}
-function distinctFromProduction(n:ExprReduction):ExprReduction {
-       const op=n.signature==="expr ::= expr IS NOT DISTINCT FROM expr"?"IS":n.signature==="expr ::= expr IS DISTINCT FROM expr"?"IS NOT":null;
-       if(op===null)return n;
-       const es=exprChildren(n),tokens=n.children.filter(c=>c.kind==="terminal");
-       const is=tokens[0]!;if(is.kind!=="terminal")return n;
-       return {...n,signature:`expr ::= expr ${op} expr`,children:op==="IS"?[es[0]!,is,es[1]!]:[es[0]!,is,{...is,kind:"terminal",value:{...is.value,kind:"keyword",text:"NOT"}},es[1]!]};
-}
 function singletonInProduction(n:ExprReduction,produce:(v:ExprReduction)=>ExprReduction=v=>v):ExprReduction {
  const parens=(n:ExprReduction):ExprReduction=>n.signature==="expr ::= LP expr RP"?parens(exprChildren(n)[0]!):n;
        if(n.signature!=="expr ::= expr in_op LP exprlist RP")return n;
@@ -1404,7 +1388,7 @@ function singletonInProduction(n:ExprReduction,produce:(v:ExprReduction)=>ExprRe
        const constant=(v:ExprReduction):boolean=>{
         // Constant walking observes parser-produced empty-IN replacement,
         // not the discarded raw lhs. Reuse that semantic producer.
-        v=distinctFromProduction(produce(parens(v)));
+        v=produce(parens(v));
         const ts=asExpr(v).tokens;
         // TK_ID converts to TK_TRUEFALSE before name resolution in this
         // parser-time mode1 walk; EP_Quoted must prevent that conversion.
@@ -1440,12 +1424,12 @@ function singletonInProduction(n:ExprReduction,produce:(v:ExprReduction)=>ExprRe
        const eq:ExprReduction={kind:"reduction",rule:0,signature:"expr ::= expr EQ|NE expr",children:[lhs,token("=","punct"),plus]};
        return op.signature.includes("NOT")?{kind:"reduction",rule:0,signature:"expr ::= NOT expr",children:[token("NOT","keyword"),eq]}:eq;
 }
-function comparisonOperator(node:ExprReduction,resolved:ResolvedSelect):WhereOperator|null {const text=node.children.filter(x=>x.kind==="terminal").map(x=>x.kind==="terminal"?sqliteAsciiFold(x.value.text):"").join(" ");if(node.signature.startsWith("expr ::= expr EQ|NE expr"))return text.includes("!=")||text.includes("<>")?null:"eq";if(node.signature.startsWith("expr ::= expr LT|GT|GE|LE expr"))return text.includes(">=")?"ge":text.includes("<=")?"le":text.includes(">")?"gt":"lt";if(node.signature==="expr ::= expr in_op LP select RP"){const rhs=selectInLoopRhs(resolved,node,rhsPrereq(resolved,node,'left','in'));return rhs?.scalar?'in':null;}if(node.signature==="expr ::= expr in_op LP exprlist RP")return node.children.some(x=>x.kind==="reduction"&&x.signature==="in_op ::= NOT IN")?null:"in";if(node.signature==="expr ::= expr IS expr"||node.signature==="expr ::= expr IS NOT DISTINCT FROM expr"){const rhs=exprChildren(node)[1];
+function comparisonOperator(node:ExprReduction,resolved:ResolvedSelect):WhereOperator|null {const text=node.children.filter(x=>x.kind==="terminal").map(x=>x.kind==="terminal"?sqliteAsciiFold(x.value.text):"").join(" ");if(node.signature.startsWith("expr ::= expr EQ|NE expr"))return text.includes("!=")||text.includes("<>")?null:"eq";if(node.signature.startsWith("expr ::= expr LT|GT|GE|LE expr"))return text.includes(">=")?"ge":text.includes("<=")?"le":text.includes(">")?"gt":"lt";if(node.signature==="expr ::= expr in_op LP select RP"){const rhs=selectInLoopRhs(resolved,node,rhsPrereq(resolved,node,'left','in'));return rhs?.scalar?'in':null;}if(node.signature==="expr ::= expr in_op LP exprlist RP")return node.children.some(x=>x.kind==="reduction"&&x.signature==="in_op ::= NOT IN")?null:"in";if(node.signature==="expr ::= expr IS expr"){const rhs=exprChildren(node)[1];
  // resolve.c TK_IS resolves a skipped ID/TRUEFALSE RHS to TK_TRUTH.
  if(rhs){const truth=skipCollateAndLikely(rhs,resolved),tokens=asExpr(truth).tokens;
   if(truth.signature===constructedTruthSignature||truth.signature==="expr ::= ID|INDEXED|JOIN_KW"&&tokens.length===1&&/^(true|false)$/i.test(tokens[0]!.text)&&!binding(resolved,truth))return null;
  }
- let raw=rhs;while(raw?.signature==="expr ::= LP expr RP")raw=exprChildren(raw)[0];if(raw&&isNullLiteral(asExpr(raw)))return "is-null";return "is";}if(node.signature==="expr ::= expr ISNULL|NOTNULL"&&!text.includes("notnull"))return "is-null";return null;}
+ return "is";}if(node.signature==="expr ::= expr ISNULL|NOTNULL"&&!text.includes("notnull"))return "is-null";return null;}
 function reverseOperator(op:WhereOperator):WhereOperator{return op==="lt"?"gt":op==="le"?"ge":op==="gt"?"lt":op==="ge"?"le":op;}
 function effectiveCollation(left:ExprReduction,right:ExprReduction,resolved:ResolvedSelect):BuiltinCollation {
  // expr.c sqlite3BinaryCompareCollSeq: explicit flags take precedence,
@@ -1594,15 +1578,10 @@ function analyzeClause(resolved:ResolvedSelect,includeRightTerms:boolean,input?:
       };
       x=unarySign(x);y=unarySign(y);
 
-      // parse.y routes DISTINCT FROM aliases through sqlite3PExprIs
-      // with TK_IS/TK_ISNOT. Normalize the semantic production, not SQL text.
-
-      x=distinctFromProduction(x);y=distinctFromProduction(y);
       // parse.y empty IN replaces a function-free lhs with lower-case
       // TK_TRUEFALSE. EP_HasFunc preserves lhs via AND/OR instead; do not
       // claim that replacement for function, PTR-function or SELECT carriers.
       const nullTest=(n:ExprReduction):{op:"ISNULL"|"NOTNULL";child:ExprReduction}|null=>{
-       n=nullIsProduction(n);
        const es=exprChildren(n);
        if(es.length===1&&(n.signature==="expr ::= expr ISNULL|NOTNULL"||n.signature==="expr ::= expr NOT NULL"))return {op:asExpr(n).tokens.at(-1)?.text.toUpperCase()==="ISNULL"?"ISNULL":"NOTNULL",child:es[0]!};
        return null;
@@ -1611,7 +1590,7 @@ function analyzeClause(resolved:ResolvedSelect,includeRightTerms:boolean,input?:
       // EQ(lhs, UPLUS(rhs)), optionally wrapped in NOT. Prove literal
       // constants here; function/compound constant admission needs its walker.
 
-      x=singletonInProduction(x,distinctFromProduction);y=singletonInProduction(y,distinctFromProduction);
+      x=singletonInProduction(x);y=singletonInProduction(y);
       // parse.y BETWEEN produces a TK_BETWEEN with ordered two-item list,
       // then an optional TK_NOT parent. Normalize the semantic wrapper,
       // not Boolean value equivalence or reassociation of its children.

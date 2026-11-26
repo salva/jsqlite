@@ -202,12 +202,15 @@ and aggregate enrollment still see it. Original children are kept separately
 for source spans, result labels and syntax-time parameter slots. An enclosing
 AND can consume a parse-time false flag from the empty list, an ordinary
 INTEGER reduction or a constructed literal NULL test, producing INTEGER 0
-rather than TRUEFALSE. `sqlite3PExprIs` / `sqlite3PExprIsNull` recognize the
-right literal NULL (including DISTINCT aliases) or postfix NULL-test syntax
-and inspect the produced left opcode through unary signs. This construction
-retains INTEGER equality and positional identity; it does not evaluate CASTs,
-COLLATE wrappers or other expressions for their storage payload. WHERE
-structural comparison consumes the same parser-produced literals. After resolution, value
+rather than TRUEFALSE. At generated-reduction construction, `IS NOT DISTINCT
+FROM` becomes `IS` and `IS DISTINCT FROM` becomes `IS NOT`, as in
+`parse.y:1432–1446`. `sqlite3PExprIs` specializes a literal NULL RHS (including
+parentheses) to a unary null test; `sqlite3PExprIsNull` may fold that test to
+INTEGER after inspecting the left opcode through unary signs. CAST/COLLATE
+wrappers and other genuine RHS expressions keep their own resolver and codegen
+edges. The semantic reduction is shared by resolution, structural comparison,
+WHERE planning and VDBE lowering; original syntax children still own source
+spelling and spans. After resolution, value
 and branch lowering share the symmetric `sqlite3ExprSimplifiedAndOr` selection:
 ordinary unsigned int32 tokens, resolved TRUE/FALSE, and constructed truth
 carry flags; signed, wide, dequoted QNUMBER and COLLATE value nodes do not

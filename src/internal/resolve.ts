@@ -116,7 +116,6 @@ export function expressionStructurallyEqual(left:ExprNode,right:ExprNode,sources
   if(ownsSelect(a)||ownsSelect(b))return false;
   const nullTest=(node:ExprReduction):{operand:ExprReduction;negative:boolean}|null=>{
    if(node.signature==='expr ::= expr ISNULL|NOTNULL'||node.signature==='expr ::= expr NOT NULL'){const operand=node.children.find((value):value is ExprReduction=>value.kind==='reduction'&&value.signature.startsWith('expr ::='));const terminals=node.children.filter(value=>value.kind==='terminal');return operand&&terminals.length?{operand,negative:node.signature==='expr ::= expr NOT NULL'||terminals.some(value=>value.kind==='terminal'&&sqliteAsciiFold(value.value.text)==='notnull')}:null;}
-   if(node.signature==='expr ::= expr IS expr'||node.signature==='expr ::= expr IS NOT expr'){const operands=node.children.filter((value):value is ExprReduction=>value.kind==='reduction'&&value.signature.startsWith('expr ::='));const rhs=operands[1];if(rhs&&rhs.children.some(value=>value.kind==='reduction'&&value.children.some(child=>child.kind==='terminal'&&sqliteAsciiFold(child.value.text)==='null')))return{operand:operands[0]!,negative:node.signature.includes(' IS NOT ')};}
    return null;
   };
   if((a.signature.startsWith('in_op ::=')&&b.signature.startsWith('in_op ::='))||(a.signature.startsWith('between_op ::=')&&b.signature.startsWith('between_op ::=')))return true;
@@ -131,8 +130,6 @@ export function expressionStructurallyEqual(left:ExprNode,right:ExprNode,sources
    const av=aneg.negative!==predicate(aneg.node),bv=bneg.negative!==predicate(bneg.node),as=predicateSignature(aneg.node),bs=predicateSignature(bneg.node);
    if(as===bs&&av===bv){const ar=aneg.node.children.filter((value):value is ExprReduction=>value.kind==='reduction'),br=bneg.node.children.filter((value):value is ExprReduction=>value.kind==='reduction');return ar.length===br.length&&ar.every((value,index)=>compare(value,br[index]!));}
   }
-  const equivalentIs=(node:ExprReduction):{operands:readonly ExprReduction[];operator:'is'|'isnot'}|null=>{const operands=node.children.filter((value):value is ExprReduction=>value.kind==='reduction'&&value.signature.startsWith('expr ::='));if(operands.length!==2)return null;if(node.signature==='expr ::= expr IS DISTINCT FROM expr'||node.signature==='expr ::= expr IS NOT expr')return{operands,operator:'isnot'};if(node.signature==='expr ::= expr IS NOT DISTINCT FROM expr'||node.signature==='expr ::= expr IS expr')return{operands,operator:'is'};return null;};
-  const ai=equivalentIs(a),bi=equivalentIs(b);if(ai||bi)return !!ai&&!!bi&&ai.operator===bi.operator&&compare(ai.operands[0]!,bi.operands[0]!)&&compare(ai.operands[1]!,bi.operands[1]!);
   const signature=(value:string):string=>value;
   if(signature(a.signature)!==signature(b.signature)||a.children.length!==b.children.length)return false;
   return a.children.every((value,index)=>{
@@ -590,16 +587,14 @@ function resolveAgainstSources(expression:ExprNode,sources:readonly ResolvedSour
  if(!match&&aliases.some(item=>item.alias&&sqliteIdentifierEqual(item.alias,identifier(tokens[0]!.text))))throw new NameResolutionError(`no such column: ${identifier(tokens[0]!.text)}`);
  }catch(error){if(!(error instanceof NameResolutionError)||!error.message.startsWith('no such column: '))throw error;const name=identifier(tokens[0]!.text),matches=aliases.filter(item=>item.alias&&sqliteIdentifierEqual(item.alias,name));if(!matches[0])throw error;if(rejectAliasAggregate){const aggregate=firstAggregateName(matches[0]);if(aggregate)throw new NameResolutionError(`misuse of aggregate: ${aggregate}()`);}if(argumentAggregateDepth>0&&firstAggregateName(matches[0])){const error=new NameResolutionError(`misuse of aliased aggregate ${name}`);throw error;}if((rejectWindowFunctions||argumentWindowDepth>0)&&firstWindowName(matches[0])){const error=new NameResolutionError(`misuse of aliased window function ${name}`);throw error;}if(matches[0].reduction)context.aliasUses?.set(node,matches[0].reduction as ExprReduction);resolveAgainstSources(matches[0],sources,[],rejectAliasAggregate,rejectAggregateFunctions,rejectWindowFunctions,windowDefinitions,context,linkSelect);}return;}}
   let resolvedIsRhs:ExprReduction|undefined;
-  const isComparison=/^expr ::= expr IS(?: NOT)?(?: DISTINCT FROM)? expr$/.test(node.signature);
+  const isComparison=/^expr ::= expr IS(?: NOT)? expr$/.test(node.signature);
   const postfixNull=node.signature==='expr ::= expr ISNULL|NOTNULL'||node.signature==='expr ::= expr NOT NULL';
   if(isComparison||postfixNull){
    const [left,right]=node.children.filter(isOperand);
    // parse.y:sqlite3PExprIs folds IS [NOT] NULL to a unary callback.
    // resolve.c walks the unary child even with an existing parse error.
-   const unwrapped=right&&unwrapOperand(right);
-   const nullRight=unwrapped?.signature==='expr ::= term'&&sqliteAsciiFold(tokens(unwrapped)[0]?.text??'')==='null';
-   if(postfixNull||nullRight){walkExplicitly(()=>walk(left!));return;}
-   if(right&&!nullRight){
+   if(postfixNull){walkExplicitly(()=>walk(left!));return;}
+   if(right){
     // resolve.c:1429 resolves RHS ID/TRUEFALSE before the default exit,
     // irrespective of nErr. Parentheses are transparent, COLLATE is skipped;
     // EP_Unlikely is set by function resolution, not by a fresh RHS's syntax.
