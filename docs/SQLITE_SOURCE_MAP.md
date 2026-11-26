@@ -43,6 +43,20 @@ compares typed replay with `r4-window-native.py` pinned read-only capture.
 [Finite family evidence and explicit remaining closure](research/h-b-r4-materializer-matrix.md).
 This is bounded author evidence, not whole-window/R4 acceptance.
 
+## Resolver diagnostic traversal and aggregate WHERE demand
+
+- `walker.c:64–112` and `resolve.c:1160–1484` → `resolve.ts`
+  `resolveAgainstSources`: callback entry, explicit walks and ordinary error
+  exit. `util.c:242ff` owns replacement of the pending prepare diagnostic.
+- `resolve.c:674ff,1975–2019` → result/GROUP classification and WHERE alias
+  lookup in `resolve.ts`. `select.c:8430ff` and `expr.c:5333–5343` → AggInfo
+  result-register binding in `vdbe.ts`; an unbound aggregate diagnosed by
+  scalar codegen is distinct from resolver permission failure.
+- `where.c:6941`, `whereexpr.c:1599ff` → `where-plan.ts` `whereConjuncts`
+  shared by physical WHERE analysis and local aggregate producers. See
+  `resolver-prepare.test.mjs` for direct vs alias calls, diagnostic precedence,
+  AND compilation vs OR folding, and rejection/reuse across the three images.
+
 ## Reviewed G55 checkpoint deltas
 
 - resolve.c/ walker.c callback diagnostics and permissions → resolve.ts;

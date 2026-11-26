@@ -227,6 +227,22 @@ execution-time parameters, not arbitrary volatile or attached SELECT terms,
 and excludes ON-origin terms. The same term identity marks it coded for the
 positioned residual and Case 5 factoring paths; it does not change rowid or
 index constraint admission, arm-local residuals, or OR deduplication.
+Resolver callbacks run before generic expression descent (`walker.c`,
+`resolve.c`). Function lookup, arity and permission checks set a pending
+prepare diagnostic before the explicit argument-list walk. Direct lookup may
+replace it; an ordinary callback exits on the pending error. Explicit walks
+retain their Abort/Prune boundaries, and parentheses add no semantic callback.
+This does not change saved execution-error handling.
+
+Result/GROUP classification controls permission to resolve an aggregate in
+WHERE; permission does not enroll that call in AggInfo. Result/HAVING/ORDER
+lowering binds enrolled calls to finalized registers, whereas a WHERE call
+or copied result alias reaches scalar codegen without that binding. Report
+`TK_AGG_FUNCTION` misuse only if codegen demands the unbound call. Local
+aggregate input producers consume the same top-level WHERE split as physical
+scans; an unsplit OR can fold away a call, but an AND's later term is still
+compiled even if a prior term rejects every row at runtime.
+
 Empty membership is not an index IN term and cannot prove its
 original operand non-NULL. Nonempty lists and SELECT RHS retain their lookup.
 

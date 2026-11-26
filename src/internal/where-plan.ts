@@ -1347,6 +1347,13 @@ export function* scanWhereTerms(clause:WhereClause,target:ColumnBinding,resolved
 function singleIndexMask(term:WhereTerm):SourceMask {
  return term.operator&&term.left&&(term.prereqRight&sourceBit(term.left.sourceOrdinal))===0n?sourceBit(term.left.sourceOrdinal):0n;
 }
+/** WHERE codegen consumes separate top-level AND terms, including on aggregate input. */
+export function whereConjuncts(resolved:ResolvedSelect):readonly ExprReduction[] {
+ const parts:ExprReduction[]=[];
+ const reduction=resolved.source.where?.reduction;
+ if(reduction?.kind==='reduction')splitAnd(reduction,parts,resolved);
+ return parts;
+}
 function splitAnd(node:ExprReduction,out:ExprReduction[],resolved:ResolvedSelect):void {
  // parse.y LP expr RP returns the same Expr; unlike COLLATE it is not an
  // opcode that WhereSplit must preserve as an unsplit residual term.
@@ -1452,7 +1459,7 @@ export interface WhereAnalysis {readonly clause:WhereClause;readonly plannerElig
 export function analyzeWhere(resolved:ResolvedSelect,includeRightTerms=false,likePrefixes=true,reprepare?:ReprepareContext):WhereAnalysis {return analyzeClause(resolved,includeRightTerms,undefined,null,'and',null,likePrefixes,reprepare);}
 function analyzeClause(resolved:ResolvedSelect,includeRightTerms:boolean,input?:readonly {node:ExprReduction;origin:TermOrigin}[],outer:WhereClause|null=null,split:"and"|"or"="and",orOwner:WhereClause|null=null,likePrefixes=false,reprepare?:ReprepareContext):WhereAnalysis {
  if(!includeRightTerms&&resolved.sources.some(source=>source.joinFromLeft.right||source.joinFromLeft.outer||source.leftOfRightJoin))return freeze({clause:whereClause([]),plannerEligible:false,fallback:"right-full"});
- const specs:{node:ExprReduction;origin:TermOrigin}[]=[];if(resolved.source.where?.reduction?.kind==="reduction"){const parts:ExprReduction[]=[];splitAnd(resolved.source.where.reduction as ExprReduction,parts,resolved);for(const node of parts)specs.push({node,origin:{kind:"where"}});}
+ const specs:{node:ExprReduction;origin:TermOrigin}[]=[];for(const node of whereConjuncts(resolved))specs.push({node,origin:{kind:"where"}});
  resolved.sources.forEach((source,index)=>{if(source.on?.reduction?.kind!=="reduction")return;const parts:ExprReduction[]=[];splitAnd(source.on.reduction as ExprReduction,parts,resolved);for(const node of parts)specs.push({node,origin:{kind:"join-on",rightSource:index,join:source.joinFromLeft.left||source.joinFromLeft.right?"left":"inner"}});});
  if(input){specs.length=0;specs.push(...input);}
  type Draft={likePrefix?:WhereTerm['likePrefix'];inField?:number;inRhs?:SelectInLoopRhs;virtualNull?:boolean;node:ExprReduction;origin:TermOrigin;operator:WhereOperator|null;left:ColumnBinding|null;rightNode:ExprReduction;orientation:"left"|"right";prereqAll:SourceMask;prereqRight:SourceMask;collation:BuiltinCollation|null;parentId:number|null;childIds:number[];virtual:boolean;outerJoinSafe:{mayDrive:boolean;mayOmitResidual:boolean}};
