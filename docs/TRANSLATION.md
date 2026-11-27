@@ -500,8 +500,14 @@ The enclosing physical expression caller delegates aggregate Exists to the
 linked SELECT destination, just as for Mem. WHERE positions input rows; the
 implicit group still finalizes on empty input. HAVING and output OFFSET admit
 the finalized row before Exists publishes true. Nested cursor IDs are reserved
-in the parent but the child opens its scan after its gate. This does not widen
-derived-shape admission or bypass ORDER resolution diagnostics.
+in the parent but the child opens its scan after its gate. For a single retained
+limited FROM producer feeding an implicit aggregate, the same linked path also
+serves Set and Exists. Set projects the admitted aggregate into membership
+storage and probes with ordinary affinity and NULL rules. Resolved ORDER can
+make the SELECT correlated without a runtime read of its outer keys: only local
+ORDER columns can enroll as bare accumulator cells for Set/Mem. Exists drops
+output ORDER before AggInfo analysis, not before name resolution. This is not
+general admission of derived, grouped or compound expression subqueries.
 
 LIMIT/OFFSET use VM registers. LIMIT coercion first; zero skips OFFSET coercion
 and producers, negative LIMIT is unlimited, negative OFFSET zero. Scalar/EXISTS
@@ -735,6 +741,11 @@ payload/iAgg; rebinding replaces old physical location. Grouped lifting and
 saved-register phase must not fall through to physical table access. Aggregate
 FILTER skips arguments/step when false; DISTINCT and aggregate ORDER retain
 budgeted typed storage and empty-group/null semantics.
+
+On each physical or retained implicit aggregate invocation, `AggReset` clears
+saved AggInfo cells to SQL NULL and separately initializes the first-row flag
+to integer zero. These writes share one dispatch, but FILTER's min/max magnet
+must consume the integer flag even when FILTER skips the first step.
 
 Ordinary physical-table AggInfo takes the first exact match of resolved
 aggregate expressions within the owning SELECT. Compare the linked argument

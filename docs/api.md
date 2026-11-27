@@ -54,6 +54,12 @@ INTEGER presence independently of projection values. Producer GROUP/HAVING/order
 and LIMIT/OFFSET retain ownership. GROUP private entry admission precedes output
 LIMIT; reducing LIMIT does not promise less grouping storage. Composed consumers
 share limits, saved errors, reset/rebind, cancellation and reservation refunds.
+In a physical enclosing SELECT, a single retained limited FROM producer can
+feed an implicit aggregate for IN or EXISTS. The producer LIMIT is independent
+of consumer LIMIT/OFFSET. IN uses the finalized value and ordinary membership
+rules; EXISTS tests admitted output even when the aggregate input is empty.
+Resolved output ORDER is not sorted for this implicit group; EXISTS still
+validates ORDER names before dropping it.
 Arbitrary derived expression projections and unrepresented compound/window/
 recursive compositions remain typed temporary errors, not partially delivered
 results. [CF03 evidence](research/card-t-c-cf03.md) and

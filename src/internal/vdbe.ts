@@ -153,7 +153,7 @@ type Op =
   | { readonly code: "AggInverse"; readonly name:string; readonly args:readonly number[]; readonly p2:number; readonly collation:BuiltinCollation }
   | { readonly code: "AggFinal"; readonly name:string; readonly p1:number }
   | { readonly code: "AggValue"; readonly name:string; readonly p1:number; readonly p2:number }
-  | { readonly code: "AggReset"; readonly registers:readonly number[] }
+  | { readonly code: "AggReset"; readonly registers:readonly number[]; readonly captureSeen?:number }
   | { readonly code: "CompareJump"; readonly permutation?:readonly number[]; readonly left:number; readonly right:number; readonly count:number; readonly keyInfo:KeyInfo; readonly less:number; readonly equal:number; readonly greater:number }
   | { readonly code: "CompareGroup"; readonly left:number; readonly right:number; readonly count:number; readonly keyInfo:KeyInfo; readonly jump:number }
   | { readonly code: "WindowRangeTest"; readonly bigNull?:boolean; readonly candidate:number; readonly current:number; readonly offset?:number; readonly mode:"end-current"|"end-following"|"end-unbounded"|"start-unbounded"|"start-current"|"start-preceding"|"start-following"; readonly descending:boolean; readonly collation:BuiltinCollation; readonly jump:number }
@@ -9104,9 +9104,15 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
     if((expression.resolved??scalarPlans.get(expression.select))?.result.length!>1||expression.select.result.length>1||expression.kind==='in-subquery'&&expressionVectorWidth(expression.left)>1)return compileWideSubquery(expression,scalarPlans.get(expression.select),builder,ops,parameters,{database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,schema},physicalScalarBinding,compileExpressionSubquery);
     if(expression.kind==='in-subquery'&&!expression.select.from.items.length&&expression.select.hasGroupBy&&!expression.select.hasCompound)return compileWideSubquery(expression,scalarPlans.get(expression.select),builder,ops,parameters,{database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,schema},physicalScalarBinding,compileExpressionSubquery);
     const nested=scalarPlans.get(expression.select),source=nested?.sources[0],item=expression.select.result[0];
-    if(!nested||!item?.reduction||((expression.kind!=='scalar-subquery')&&(nested.sources.length>1||expression.select.hasDistinct||expression.select.hasGroupBy||expression.select.hasHaving))||(expression.select.hasCompound&&expression.kind!=='scalar-subquery')||expression.select.hasValues||(expression.select.offset&&expression.kind!=='scalar-subquery'))throw new JSQLiteError("unsupported","this expression subquery shape is not implemented",{unsupportedClassification:"temporary"});
     const derived=expression.select.from.derived;
-    if(derived&&expression.kind==='scalar-subquery'&&!expression.exists&&selectHasAggregate(expression.select)&&!derived.select.hasCompound)return sharedPhysicalScalar(expression);
+    // expr.c delegates retained aggregate SELECTs to the shared destination
+    // owner. In particular, Set output OFFSET is not a legacy scan clause.
+    if(derived&&nested&&item?.reduction&&!expression.select.hasValues&&!derived.select.hasCompound&&selectHasAggregate(expression.select)&&(
+       (expression.kind==='scalar-subquery'&&!expression.exists)||
+       (derived.index===0&&nested.sources.length===1&&derived.select.hasLimit&&
+        !expression.select.hasCompound&&!expression.select.hasDistinct&&!expression.select.hasGroupBy)))
+      return sharedPhysicalScalar(expression);
+    if(!nested||!item?.reduction||((expression.kind!=='scalar-subquery')&&(nested.sources.length>1||expression.select.hasDistinct||expression.select.hasGroupBy||expression.select.hasHaving))||(expression.select.hasCompound&&expression.kind!=='scalar-subquery')||expression.select.hasValues||(expression.select.offset&&expression.kind!=='scalar-subquery'))throw new JSQLiteError("unsupported","this expression subquery shape is not implemented",{unsupportedClassification:"temporary"});
     if(derived){
       // select.c:multiSelect(TK_ALL) feeds the scalar aggregate in the same
       // Parse. expr.c omits Once when resolve.c links an outer NameContext.
@@ -10076,7 +10082,9 @@ const outputStart=selectProgramBuilder.range(select.result.length);
   if(ordinaryIdentity)walkAggregate(aggregatePlan,carrier,0);
   return lowerResult(x,carrier);
  });
- const orderResultIndices=select.orderBy.map((term,i)=>{
+ // select.c drops Exists ORDER after name resolution, before AggInfo analysis.
+ const ignoresResultClauses=parent?.destination.kind==='exists';
+ const orderResultIndices=ignoresResultClauses?[]:select.orderBy.map((term,i)=>{
   if(!ordinaryIdentity)return aggregateOrderResultIndex(select,term);
   const aliasOrOrdinal=aggregatePlan.orderResultColumns[i];
   if(aliasOrOrdinal!=null)return aliasOrOrdinal;
@@ -10090,7 +10098,7 @@ const outputStart=selectProgramBuilder.range(select.result.length);
  // resolve.c:resolveOrderGroupBy substitutes aliases/ordinals; unmatched
  // expressions are resolved in this same NameContext and lowered into AggInfo.
  // Do this before emitting AggStep so ORDER-only aggregates own registers too.
- const orderExpressions=select.orderBy.map((term,i)=>{
+ const orderExpressions=ignoresResultClauses?[]:select.orderBy.map((term,i)=>{
   if(orderResultIndices[i]!>=0)return null;
   const carrier=resolvedExpressionCarrier(aggregatePlan,term.expr.reduction! as Reduction);
   if(ordinaryIdentity)walkAggregate(aggregatePlan,carrier,0);
@@ -10106,25 +10114,28 @@ const outputStart=selectProgramBuilder.range(select.result.length);
  const bareColumns:{source:Expression;register:number}[]=[];
  // TK_AGG_COLUMN also owns an IN probe outside the nested SELECT. Preserve
  // its accumulator value before final output closes the physical scan.
- const cacheBare=(e:Expression):Expression=>{
+ const cacheBare=(e:Expression,orderOnly=false):Expression=>{
+  const cache=(part:Expression)=>cacheBare(part,orderOnly);
   if(e.kind==='column'){
+   // analyzeAggregate only enrolls columns from AggInfo's own SrcList.
+   if(orderOnly&&e.aggregateColumn?.owner!==columnOwner)return e;
    const existing=bareColumns.find(item=>{const column=item.source as Extract<Expression,{kind:'column'}>;return column.cursor===e.cursor&&column.index===e.index;});
    const register=existing?.register??allocate();
    if(!existing)bareColumns.push({source:e,register});
    // TK_AGG_COLUMN still has its source affinity and collation when read from AggInfo.
    return {kind:'register',index:register,...(e.affinity===undefined?{}:{affinity:e.affinity}),...(e.collation===undefined?{}:{collation:e.collation})};
   }
-  if(e.kind==='unary'||e.kind==='cast'||e.kind==='collate')e.value=cacheBare(e.value);
-  else if(e.kind==='binary'){e.left=cacheBare(e.left);e.right=cacheBare(e.right);}
-  else if(e.kind==='vector')e.fields=e.fields.map(cacheBare);
-  else if(e.kind==='between'){e.value=cacheBare(e.value);e.lower=cacheBare(e.lower);e.upper=cacheBare(e.upper);}
-  else if(e.kind==='in-list'){e.left=cacheBare(e.left);e.values=e.values.map(cacheBare);}
-  else if(e.kind==='in-subquery')e.left=cacheBare(e.left);
-  else if(e.kind==='call')e.args=e.args.map(cacheBare);
-  else if(e.kind==='case'){if(e.operand)e.operand=cacheBare(e.operand);e.pairs=e.pairs.map(([a,b])=>[cacheBare(a),cacheBare(b)]);if(e.otherwise)e.otherwise=cacheBare(e.otherwise);}
+  if(e.kind==='unary'||e.kind==='cast'||e.kind==='collate')e.value=cache(e.value);
+  else if(e.kind==='binary'){e.left=cache(e.left);e.right=cache(e.right);}
+  else if(e.kind==='vector')e.fields=e.fields.map(cache);
+  else if(e.kind==='between'){e.value=cache(e.value);e.lower=cache(e.lower);e.upper=cache(e.upper);}
+  else if(e.kind==='in-list'){e.left=cache(e.left);e.values=e.values.map(cache);}
+  else if(e.kind==='in-subquery')e.left=cache(e.left);
+  else if(e.kind==='call')e.args=e.args.map(cache);
+  else if(e.kind==='case'){if(e.operand)e.operand=cache(e.operand);e.pairs=e.pairs.map(([a,b])=>[cache(a),cache(b)]);if(e.otherwise)e.otherwise=cache(e.otherwise);}
   return e;
  };
- if(!select.hasGroupBy){outputs.forEach((output,index)=>outputs[index]=cacheBare(output));if(having)cacheBare(having);orderExpressions.forEach((order,index)=>{if(order)orderExpressions[index]=cacheBare(order)});}
+ if(!select.hasGroupBy){outputs.forEach((output,index)=>outputs[index]=cacheBare(output));if(having)cacheBare(having);orderExpressions.forEach((order,index)=>{if(order)orderExpressions[index]=cacheBare(order,true)});}
  // analyzeAggregate owns columns reached through nested SELECTs too. Save
  // their first input row for post-finalization scalar WHERE/projection reads.
  if(!select.hasGroupBy){
@@ -10132,8 +10143,6 @@ const outputStart=selectProgramBuilder.range(select.result.length);
   aggregatePlan.nested.forEach(capture);
   for(const item of bareColumns){const column=item.source as Extract<Expression,{kind:'column'}>;if(column.aggregateColumn)columnOwner.columns.set(column.aggregateColumn.iAgg,{iSorterColumn:0,accumulatorRegister:item.register});}
  }
- const bareOnce=bareColumns.length?allocate():undefined;
- const ignoresResultClauses=parent?.destination.kind==='exists';
  // select.c opens the prospective output ORDER cursor before the LIMIT gate.
  // The implicit group later drops ORDER value demand, not this initialization.
  const implicitOrder=!select.hasGroupBy&&select.hasOrderBy&&!ignoresResultClauses;
@@ -10150,7 +10159,7 @@ const outputStart=selectProgramBuilder.range(select.result.length);
  const destinationKind=parent?.destination.kind;
  const groupLimit=parent?.compoundLimit?parent.compoundLimit.registers:parent?.emitLimit?parent.emitLimit():parent?.sharedLimit??(parent?.scalarPrepared?undefined:computeLimitRegisters(select,ops,allocate,parameters,destinationKind==='mem'||destinationKind==='exists'));
  const resolvedOrderResultIndices=select.hasGroupBy&&select.hasOrderBy?orderResultIndices:[];
- const resolvedOrderGroupIndices=select.hasGroupBy&&select.hasOrderBy?select.orderBy.map(term=>aggregateOrderGroupIndex(select,term)):[];
+ const resolvedOrderGroupIndices=!ignoresResultClauses&&select.hasGroupBy&&select.hasOrderBy?select.orderBy.map(term=>aggregateOrderGroupIndex(select,term)):[];
  const orderKeys=resolvedOrderResultIndices.map((index,i)=>index>=0?{result:index}:resolvedOrderGroupIndices[i]!>=0?{group:resolvedOrderGroupIndices[i]!}:{expression:orderExpressions[i]!});
  // where.c:wherePathMatchSubqueryOB compares transient column identity with
  // child iOrderByCol. WHERE_GROUPBY deliberately ignores direction/null flags:
@@ -10270,21 +10279,23 @@ const outputStart=selectProgramBuilder.range(select.result.length);
  }
  // select.c:resetAccumulator precedes WHERE positioning on every invocation.
  // Standalone execution starts NULL too, but linked correlated production does not.
- ops.push({code:"AggReset",registers:entries.map(entry=>entry.register)});
  let rewind=-1,body=0;
  // select.c:updateAccumulator uses one regHit for NEEDCOLL functions.
  // changed is the inverse polarity of skipFlag. FILTER copies regAcc before
  // its jump; DISTINCT skips retain the previous magnet value.
  const captureChange=bareColumns.length&&entries.some(entry=>(entry.name==='min'||entry.name==='max')&&entry.orderCursor===undefined)?allocate():undefined;
- const captureSeen=captureChange!==undefined?allocate():undefined;
- if(captureSeen!==undefined)ops.push({code:'Integer',p1:0n,p2:captureSeen},{code:'Integer',p1:1n,p2:captureChange!});
+ // SQLite nulls saved AggInfo cells but initializes regAcc to integer zero.
+ // Keep both writes in one reset dispatch without making the FILTER flag nullable.
+ const captureSeen=bareColumns.length?allocate():undefined;
+ ops.push({code:'AggReset',registers:[...entries.map(entry=>entry.register),...bareColumns.map(item=>item.register)],...(captureSeen===undefined?{}:{captureSeen})});
+ if(captureChange!==undefined)ops.push({code:'Integer',p1:1n,p2:captureChange});
  const emitPhysicalAccumulator=()=>{
-  emitSteps(captureChange,captureSeen);
+  emitSteps(captureChange,captureChange!==undefined?captureSeen:undefined);
   const guard=ops.length;
   if(captureChange!==undefined)ops.push({code:'IfNot',p1:captureChange,p2:0});
-  else if(bareOnce!==undefined)ops.push({code:'Once',p1:bareOnce,p2:0});
+  else if(captureSeen!==undefined)ops.push({code:'IfNot',p1:captureSeen,p2:0,whenTrue:true});
   for(const item of bareColumns){const value=compileExpressionTree(item.source,ops,allocate,parameters);ops.push({code:'Copy',p1:value,p2:item.register});}
-  if(captureChange!==undefined||bareOnce!==undefined)(ops[guard] as {p2:number}).p2=ops.length;
+  if(captureSeen!==undefined)(ops[guard] as {p2:number}).p2=ops.length;
   if(captureSeen!==undefined)ops.push({code:'Integer',p1:1n,p2:captureSeen});
  };
  if(parent?.input){
@@ -11607,7 +11618,11 @@ export class VdbeStatement implements Statement {
           case "CollSeq": break;
           case "Cast": {const value=new Mem();value.copyFrom(this.#registers[op.p1]!);value.cast(op.affinity,this.#program.encoding);this.#registers[op.p2]!.moveFrom(value);break;}
           case "Binary": {let a=this.#registers[op.p1]!,b=this.#registers[op.p2]!;if(op.affinity&&["=","==","!=","<>","<",">","<=",">=","IS","IS NOT"].includes(op.op)){const left=new Mem(),right=new Mem();left.copyFrom(a);right.copyFrom(b);left.applyAffinity(op.affinity,this.#program.encoding);right.applyAffinity(op.affinity,this.#program.encoding);a=left;b=right}this.#registers[op.p3]!.moveFrom(op.op==="||"?concatenateMem(a,b,this.#program.encoding,this.#program.maxResultBytes):evaluateExpression({kind:"binary",op:op.op,left:{kind:"mem",value:a,collation:op.collation},right:{kind:"mem",value:b}},this.#program.encoding));break;}
-          case "AggReset": for(const register of op.registers)this.#registers[register]!.setNull();break;
+          case "AggReset": {
+            for(const register of op.registers)this.#registers[register]!.setNull();
+            if(op.captureSeen!==undefined)this.#registers[op.captureSeen]!.setInt64(0n);
+            break;
+          }
           case "WindowRangeTest": {if(windowRangeTest(this.#registers[op.candidate]!,this.#registers[op.current]!,op.offset===undefined?undefined:this.#registers[op.offset]!,op.mode,op.descending,op.collation,op.bigNull))this.#pc=op.jump;break;}
           case "CompareJump": {let result=0;const control=this.#privateControl(options,limit,started);for(let i=0;i<op.count;i++){await control.checkpoint(1);const index=op.permutation?.[i]??i,term=op.keyInfo.terms[i]!;result=compareMem(this.#registers[op.left+index]!,this.#registers[op.right+index]!,term.collation);if(result!==0){if(term.nullsLarge&&(this.#registers[op.left+index]!.initialStorageClass === "null"||this.#registers[op.right+index]!.initialStorageClass === "null"))result=-result;if(term.desc)result=-result;break;}}this.#pc=result<0?op.less:result>0?op.greater:op.equal;break;}
           case "CompareGroup": {let equal=true;const control=this.#privateControl(options,limit,started);for(let i=0;i<op.count;i++){await control.checkpoint(1);if(compareMem(this.#registers[op.left+i]!,this.#registers[op.right+i]!,op.keyInfo.terms[i]!.collation)!==0){equal=false;break}}if(equal)this.#pc=op.jump;break;}

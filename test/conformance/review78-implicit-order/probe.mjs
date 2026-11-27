@@ -56,6 +56,27 @@ for(const [id,sql] of Object.entries(read('cases.json'))){
  }
 
  const ops=compileSelect(parseSql(sql).statement,graph,btreeFromStorage(storage),'utf8',100,10_000_000,1_000_000_000,DEFAULT_PRIVATE_STATE_LIMITS,false).ops;
+ // A bare ORDER capture belongs to each implicit group, not statement Once.
+ const retainedOrder=/^corr-(local|mixed|outer-alone|explicit)-(set|exists)$/.exec(id);
+ if(retainedOrder){
+  const [,key,dest]=retainedOrder;
+  const step=ops.findIndex(op=>op.code==='AggStep'), finish=ops.findIndex(op=>op.code==='AggFinal');
+  assert.ok(step>=0&&finish>step,id);
+  const capture=dest==='set'&&(key==='local'||key==='mixed');
+  const between=ops.slice(step+1,finish);
+  assert.equal(between.some(op=>op.code==='Copy'),capture,id);
+  assert.ok(between.every(op=>op.code!=='Once'&&op.code!=='Column'),id);
+  if(capture){
+   const guard=between.find(op=>op.code==='IfNot'&&op.whenTrue);
+   assert.ok(guard&&ops.slice(0,step).some(op=>op.code==='AggReset'&&op.captureSeen===guard.p1&&!op.registers.includes(guard.p1)),id);
+  }
+ }
+ if(id==='mem-filter-first'){
+  const step=ops.findIndex(op=>op.code==='AggStep');
+  const reset=ops.slice(0,step).find(op=>op.code==='AggReset'&&op.captureSeen!==undefined);
+  assert.ok(reset&&reset.registers.length===2&&!reset.registers.includes(reset.captureSeen),id);
+  assert.ok(ops.slice(0,step).some(op=>op.code==='Not'&&op.p1===reset.captureSeen),id);
+ }
  console.log(id,JSON.stringify({first,reset,finalize,ops:ops.map((o,i)=>`${i}:${o.code}`)}));
 }
 

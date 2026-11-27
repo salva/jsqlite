@@ -12,6 +12,17 @@ caller: OFFSET admits aggregate output rather than input rows. The witness
 binds `(2,3)`, drains and resets, then binds `(4,1)`, drains and finalizes
 (INTEGER 0 then 1). Neighbors cover filtered input, HAVING, grouping, reentry,
 ORDER resolution, LIMIT/OFFSET diagnostics and ordinary Exists/Set.
+The retained-source physical enclosure controls keep the exact eight Set/Exists
+witnesses: local `p.x`, outer column alone, mixed local/outer expression, and
+an outer function expression. Neighbors exercise bound output OFFSET, raw vs
+normalized LIMIT, prepare diagnostics, IN NULL/empty/affinity, empty implicit
+group and HAVING for Exists, and local Mem. The ORDER-only `sum` overflow pair
+checks that Set still analyzes the ORDER aggregate while Exists drops it.
+
+The correlated `mem-*` controls check empty reentry, plain first-row capture,
+and min/max change capture. `mem-filter-first` expects two INTEGER 5 values
+followed by two NULLs on each drain: the rejected first-row FILTER must not
+suppress capture or leave a stale value for the later empty invocations.
 The probe opens the ordinary immutable Review77 UTF-8 fixture through the built
 public package and compares typed values, all five metadata fields, statement
 parameters, errors and reset/reuse/finalize with pinned C API outcomes. The

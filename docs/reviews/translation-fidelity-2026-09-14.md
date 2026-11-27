@@ -15,6 +15,17 @@ HAVING, grouped and bad-limiter controls distinguish the caller defect from
 the two local gates. The inner read follows its call-local gate and Exists
 still resolves, but does not set up or evaluate, output ORDER.
 
+The retained-source Set/Exists repair extends that linked delegation to the
+limited FROM producer, without moving either LIMIT gate. Reached execution
+also distinguished local bare-column accumulation for Set from spurious outer
+ORDER reads, and exposed Exists ORDER analysis running after the point where
+SQLite drops the clause. The Review78 physical enclosure controls keep name
+resolution, correlation, aggregate analysis and output delivery separate.
+The correlated Mem reentry controls distinguish empty-input saved-cell clearing
+from first-row capture when FILTER skips min/max. The shared reset nulls saved
+cells without making the first-row flag nullable; a separate integer-zero
+initialization within the same opcode preserves the existing work checkpoints.
+
 Finite ordered and unordered physical DISTINCT Mem preparation now shares
 CodeSubselect/SELECT ownership, including finalized grouped callers. Baseline
 grouped admission refusals are distinct from matching sampled rows and structural

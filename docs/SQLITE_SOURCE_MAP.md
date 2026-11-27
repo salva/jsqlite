@@ -24,6 +24,20 @@ and SELECT destination delivery: no Exists ORDER setup, group finalization,
 HAVING, then output OFFSET and presence. See the correlated bind/reset and
 boundary controls in `test/conformance/review78-implicit-order`.
 
+## Physical expression caller: retained aggregate Set and Exists
+
+`expr.c:3680–3735,3921–3960` → `compileTableSelectProducer` delegates the
+linked aggregate SELECT before legacy scan admission checks. `select.c:4336–4345,8055ff`
+→ `compileAggregateSelect` consumes a coroutine with independent producer LIMIT.
+`resolve.c:846–853,1805–1864` retains outer name binding and correlation;
+`select.c:7637–7653,8432–8450` and `expr.c:analyzeAggregate` distinguish dropping
+Exists ORDER before AggInfo from enrolling local accumulator columns for Set/Mem.
+`select.c:6834–6852,8852–8873,8899` → implicit `AggReset` separates NULL saved
+cells from the integer first-row flag consumed by the min/max FILTER magnet
+(`mem-filter-first` in Review78).
+`select.c:1172,1391–1416,8904–8911` → output admission then Set insertion or Exists
+presence. See the `corr-*` controls in `test/conformance/review78-implicit-order`.
+
 ## Source-free single-arm expression SELECT
 
 expr.c sqlite3CodeSubselect → resolvedScalarSubqueryEmitter/compileWideSubquery
