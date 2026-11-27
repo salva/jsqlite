@@ -14,7 +14,7 @@ for (const sql of ["SELECT abs(-2)","SELECT min('a' COLLATE nocase,'B')"]) {
   assert.ok(!names.includes("Expression"),`${sql}: ${names}`);
 }
 assert.ok(opcodes("SELECT min('a' COLLATE nocase,'B')").includes("CollSeq"));
-// SQLite expr.c:exprCodeAndOr emits only the selected operand and And(r,r,out)
+// SQLite expr.c:exprCodeTargetAndOr emits only the selected operand and And(r,r,out)
 // after sqlite3ExprSimplifiedAndOr. It does not emit an ABS call behind a guard.
 for (const [sql, value] of [
   ["SELECT 0 AND abs(-9223372036854775808)", 0n],

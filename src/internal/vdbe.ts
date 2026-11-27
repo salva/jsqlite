@@ -3076,7 +3076,7 @@ function compileExpressionTree(expression:Expression,ops:Op[],allocate:()=>numbe
       ops.push({code:'Binary',op:expression.op,p1:booleanValue,p2:right,p3:r,collation:'binary',affinity:'blob'});return r;
     }
     if(boolean){
-      // exprCodeAndOr / ExprIfTrue/False: avoid the subquery-bearing operand
+      // exprCodeTargetAndOr / ExprIfTrue/False: avoid the subquery-bearing operand
       // when the first operand decides the result. Ordinary value operands
       // remain eager; predicate branches have their own polarity/NULL policy.
       const reverse=booleanRhsFirst(expression);
