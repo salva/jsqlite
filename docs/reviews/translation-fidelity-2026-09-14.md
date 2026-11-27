@@ -1,5 +1,20 @@
 # Translation fidelity audit — current reading index
 
+Review78's implicit aggregate output ORDER slice distinguishes prospective
+collation/cursor setup from actual key demand. The author controls in
+`test/conformance/review78-implicit-order` cover direct final delivery, setup
+failure, and genuine insertion/drain separately, including the scalar
+retained-source consumer that owns its gate outside `compileAggregateSelect`.
+Local LIMIT follows Mem/Exists versus Set, independent of ORDER; controls
+exercise OFFSET precedence and caller-owned gates. This does not settle
+grouped ORDER proof/KeyInfo, simple count, or native allocation equivalence.
+
+The separate enclosing physical aggregate Exists slice replaces first-input
+presence with linked SELECT output admission. Its bind/reset and filtered,
+HAVING, grouped and bad-limiter controls distinguish the caller defect from
+the two local gates. The inner read follows its call-local gate and Exists
+still resolves, but does not set up or evaluate, output ORDER.
+
 Finite ordered and unordered physical DISTINCT Mem preparation now shares
 CodeSubselect/SELECT ownership, including finalized grouped callers. Baseline
 grouped admission refusals are distinct from matching sampled rows and structural

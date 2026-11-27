@@ -485,6 +485,23 @@ Sorter/ephemeral keys retain full typed comparison and payload; DISTINCT is
 NULL/numeric-equal set membership. ORDER resolves aliases/ordinals and structural
 or admitted source expressions with complete collation/direction/NULL flags.
 Equal complete ORDER keys have no public deterministic tie-order promise.
+For implicit aggregates, build prospective output ORDER KeyInfo and initialize
+its cursor before the local LIMIT gate. A local LIMIT (including scalar Mem's
+implicit limit) uses the typed ephemeral index; unbounded output uses the sorter.
+Finalization then delivers directly without evaluating an ORDER value or
+inserting/draining a key. Exists removes ORDER before prospective setup; that
+is distinct from dropping key demand after setup. The scalar retained-source
+aggregate uses the same prospective setup for its consumer, separate from the
+producer’s own ORDER/LIMIT and from the destination Set. The local gate
+normalizes explicit LIMIT for Mem/Exists before admitting OFFSET, regardless
+of ORDER. Set retains row-count admission; caller-owned gates are reused.
+
+The enclosing physical expression caller delegates aggregate Exists to the
+linked SELECT destination, just as for Mem. WHERE positions input rows; the
+implicit group still finalizes on empty input. HAVING and output OFFSET admit
+the finalized row before Exists publishes true. Nested cursor IDs are reserved
+in the parent but the child opens its scan after its gate. This does not widen
+derived-shape admission or bypass ORDER resolution diagnostics.
 
 LIMIT/OFFSET use VM registers. LIMIT coercion first; zero skips OFFSET coercion
 and producers, negative LIMIT is unlimited, negative OFFSET zero. Scalar/EXISTS

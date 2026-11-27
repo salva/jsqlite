@@ -1,5 +1,29 @@
 # SQLite source map
 
+## Implicit aggregate output ORDER
+
+`select.c:8215–8259,8908–8926` → `compileAggregateSelect` prospective ORDER
+KeyInfo/open before local LIMIT, then direct finalized destination delivery;
+`compileWideSubquery` keeps initialization/Once and delegates the local gate.
+The retained-source aggregate branch in `compileScalarSelect` shares
+`emitImplicitAggregateOrderOpen` and keeps the producer LIMIT separate.
+`expr.c:sqlite3CodeSubselect` → `computeScalarLimitRegisters` through the
+retained consumer and local aggregate fallback for Mem/Exists regardless of
+ORDER. Set keeps row-count LIMIT; caller-owned gates are not emitted again.
+`vdbe.c` OpenEphemeral/SorterOpen and `vdbeaux.c` halt/reset → typed
+`PrivateBlobkeyPages`/`SorterCursor` ownership and VM cleanup, independently
+of sorter insertion. See `test/conformance/review78-implicit-order`.
+
+## Physical expression caller: aggregate Exists
+
+`expr.c:3921–3960` → `compileTableSelectProducer`'s expression callback,
+`resolvedScalarSubqueryEmitter` and `compileWideSubquery`: linked outer
+positions, false initialization and scalar LIMIT/OFFSET before child scan.
+`select.c:7637ff,8734–8754,8904–8912,1172,1412` → `compileAggregateSelect`
+and SELECT destination delivery: no Exists ORDER setup, group finalization,
+HAVING, then output OFFSET and presence. See the correlated bind/reset and
+boundary controls in `test/conformance/review78-implicit-order`.
+
 ## Source-free single-arm expression SELECT
 
 expr.c sqlite3CodeSubselect → resolvedScalarSubqueryEmitter/compileWideSubquery

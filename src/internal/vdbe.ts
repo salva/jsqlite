@@ -3199,6 +3199,19 @@ function computeScalarLimitRegisters(select:SelectNode,ops:Op[],allocate:()=>num
  const ifZero=ops.length;ops.push({code:'IfNot',p1:count,p2:0});return {count,ifZero};
 }
 
+/** select.c:8218–8260,8908–8926. The implicit group drops key demand,
+ * not the prospective output ORDER cursor. Call before the local limiter. */
+function emitImplicitAggregateOrderOpen(plan:ReturnType<typeof expandAndResolveSelect>,width:number,encoding:DatabaseEncoding,builder:SelectProgramBuilder<Op>,ops:Op[],bounded:boolean):void {
+ const terms=plan.source.orderBy.map((term,index)=>({
+  collation:requireCollation(effectiveOrderTerm(plan,index).collation??'binary'),
+  desc:term.descending,
+  nullsLarge:term.nulls==='last'?!term.descending:term.nulls==='first'?term.descending:false,
+ }));
+ const keyInfo=new KeyInfo({encoding,keyFieldCount:terms.length,totalFieldCount:terms.length+width+1,terms});
+ const cursor=builder.cursor();
+ ops.push(bounded?{code:'OpenEphemeral',p1:cursor,keyInfo,p4KeyInfo:keyInfo}:{code:'SorterOpen',p1:cursor,keyInfo});
+}
+
 function computeLimitRegisters(select:SelectNode,ops:Op[],allocate:()=>number,parameters:ParameterBuilder,scalarDestination=false,subquery?:(expression:SubqueryExpression)=>number):LimitRegisters|undefined {
  if(!select.limit)return undefined;
  // select.c:computeLimitRegisters emits OP_Goto for an integer literal zero
@@ -4552,29 +4565,9 @@ export function compileScalarSelect(select: SelectNode, encoding: DatabaseEncodi
           }
           return 'binary';
         };
-        // resolve.c:resolveOrderGroupBy binds aliases, ordinals and column
-        // names before select.c emits even a LIMIT-0 aggregate. The ungrouped
-        // accumulator has one row, so ORDER never needs a second sorter.
-        // resolve.c resolves arguments before sqlite3Select emits producer rows,
-        // including when the producer LIMIT prevents any row from stepping.
-        if(nested.hasOrderBy){
-          // resolve.c:resolveOrderGroupBy checks aliases and ordinals against
-          // the EList, then binds independent ORDER terms against the source.
-          // The non-GROUP aggregate emits only one row; no outer sorter.
-          nested.orderBy.forEach((term,index)=>{
-            const tree=expressionFromReduction(term.expr.reduction!);
-            const ordinal=orderIntegerOrdinal(term.expr);
-            if(ordinal!==null){
-              if(ordinal<1n||ordinal>BigInt(nested.result.length)){
-                const n=index+1,suffix=n%100>=11&&n%100<=13?'th':n%10===1?'st':n%10===2?'nd':n%10===3?'rd':'th';
-                throw new JSQLiteError('sqlite',`${n}${suffix} ORDER BY term out of range - should be between 1 and ${nested.result.length}`,{code:1});
-              }
-              return;
-            }
-            if(tree.kind==='column'&&!tree.name.includes('.')&&nested.result.some(item=>item.alias&&sqliteIdentifierEqual(item.alias,sqlName(tree.name))))return;
-            bindArgument(tree,0);
-          });
-        }
+        // Resolve ORDER against the consumer's transient SrcItem, not
+        // against the producer plan or the accumulator's argument registers.
+        const orderPlan=nested.hasOrderBy?resolveTransientArm(nested,schema):undefined;
         arguments_.forEach(arg=>bindArgument(arg,0));
         if(nested.where?.reduction)bindArgument(expressionFromReduction(nested.where.reduction),0);
         aggregate.orderBy.forEach(term=>bindArgument(term.expression,0));
@@ -4584,10 +4577,14 @@ export function compileScalarSelect(select: SelectNode, encoding: DatabaseEncodi
         if(isIn)resultOps.push({code:'OpenEphemeral',p1:setCursor,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:1,keyFieldCount:1,terms:[{collation:collation(expression.left)}]})});
         else resultOps.push(expression.exists?{code:'Integer',p1:0n,p2:destination}:{code:'Null',p2:destination});
         const once=allocate(),onceAt=resultOps.length;resultOps.push({code:'Once',p1:once,p2:0});
+        const prospectiveOrder=orderPlan&&(isIn||!expression.exists)?orderPlan:undefined;
+        if(prospectiveOrder)emitImplicitAggregateOrderOpen(prospectiveOrder,nested.result.length,database.encoding,selectProgramBuilder,resultOps,!isIn||!!nested.limit);
         // select.c:sqlite3Select initializes its limiter before the scan and
         // emits the sole ungrouped aggregate row through selectInnerLoop.
         // Even SRT_Set/Exists must not receive the row on LIMIT 0/OFFSET 1.
-        const outerLimit=computeLimitRegisters(nested,resultOps,allocate,parameters);
+        // expr.c:sqlite3CodeSubselect normalizes LIMIT for Mem/Exists, even
+        // when there is no prospective ORDER cursor. Set uses a row count.
+        const outerLimit=computeLimitRegisters(nested,resultOps,allocate,parameters,!isIn);
         const accumulator=allocate();resultOps.push({code:'AggReset',registers:[accumulator]});
         // build.c assigns SrcItem cursors from Parse.nTab before expr.c assigns
         // AggInfo DISTINCT cursors. Keep physical producer inputs disjoint here too.
@@ -4829,14 +4826,22 @@ function compileWideSubquery(expression:SubqueryExpression,plan:ReturnType<typeo
  // Scalar SELECTs install LIMIT 1, vector IN retains its own child LIMIT.
  const child=selected;
  const compileClause=(expression:SubqueryExpression)=>compileWideSubquery(expression,expression.resolved??plan?.nested.find(nested=>nested.source===expression.select),builder,ops,parameters,environment,childBinding);
- let preparedLimit:LimitRegisters|undefined;
- if(!isIn){
-  const scalar=computeScalarLimitRegisters(child,ops,()=>builder.register(),parameters,compileClause),count=scalar?.count??builder.register();if(!scalar)ops.push({code:'Integer',p1:1n,p2:count});
-  const ifZero=scalar?.ifZero??ops.length;if(!scalar)ops.push({code:'IfNot',p1:count,p2:0});
-  let offset:number|undefined;if(child.offset){const value=compileExpressionTree(expressionFromReduction(child.offset.reduction!),ops,()=>builder.register(),parameters,compileClause);offset=builder.register();ops.push({code:'Copy',p1:value,p2:offset},{code:'MustBeInt',p1:offset});}
-  const combined=builder.register(),capacity=builder.register();ops.push(offset===undefined?{code:'Copy',p1:count,p2:combined}:{code:'OffsetLimit',p1:count,p2:combined,p3:offset},{code:'Copy',p1:combined,p2:capacity});preparedLimit={count,ifZero,combined,capacity,...(offset===undefined?{}:{offset})};
- }
- if(isIn)preparedLimit=computeLimitRegisters(child,ops,()=>builder.register(),parameters,false,compileClause);
+ const emitLimit=():LimitRegisters|undefined=>{
+  let preparedLimit:LimitRegisters|undefined;
+  if(!isIn){
+   const scalar=computeScalarLimitRegisters(child,ops,()=>builder.register(),parameters,compileClause),count=scalar?.count??builder.register();if(!scalar)ops.push({code:'Integer',p1:1n,p2:count});
+   const ifZero=scalar?.ifZero??ops.length;if(!scalar)ops.push({code:'IfNot',p1:count,p2:0});
+   let offset:number|undefined;if(child.offset){const value=compileExpressionTree(expressionFromReduction(child.offset.reduction!),ops,()=>builder.register(),parameters,compileClause);offset=builder.register();ops.push({code:'Copy',p1:value,p2:offset},{code:'MustBeInt',p1:offset});}
+   const combined=builder.register(),capacity=builder.register();ops.push(offset===undefined?{code:'Copy',p1:count,p2:combined}:{code:'OffsetLimit',p1:count,p2:combined,p3:offset},{code:'Copy',p1:combined,p2:capacity});preparedLimit={count,ifZero,combined,capacity,...(offset===undefined?{}:{offset})};
+  }
+  if(isIn)preparedLimit=computeLimitRegisters(child,ops,()=>builder.register(),parameters,false,compileClause);
+  return preparedLimit;
+ };
+ const physicalAggregate=!!child.from.items.length&&(child.hasGroupBy||(selectHasAggregate(child)&&!(childBinding?.aggregateOutput&&plan?.aggregateUses?.size&&[...plan.aggregateUses.values()].every(depth=>depth>0))));
+ // Keep Once and destination initialization here; emit the local LIMIT
+ // after SELECT initializes its prospective ORDER cursor.
+ const selectOwnsLimit=physicalAggregate&&!tableCompound&&!plan?.windows.length&&!child.hasGroupBy&&child.hasOrderBy&&dest.kind!=='exists';
+ const preparedLimit=selectOwnsLimit?undefined:emitLimit();
  const preparedOwner={...owner,...(preparedLimit?{scalarPrepared:true,sharedLimit:preparedLimit}:{})};
  if(tableCompound){
   if(!environment.schema)throw new JSQLiteError('unsupported','compound SELECT requires schema ownership',{unsupportedClassification:'temporary'});
@@ -4853,7 +4858,7 @@ function compileWideSubquery(expression:SubqueryExpression,plan:ReturnType<typeo
  }
  // resolve.c assigns functions to their owning NameContext. Outer AggInfo
  // values do not make this child's physical input an aggregate SELECT.
- else if(child.hasGroupBy||(selectHasAggregate(child)&&!(childBinding?.aggregateOutput&&plan?.aggregateUses?.size&&[...plan.aggregateUses.values()].every(depth=>depth>0))))compileAggregateSelect(child,environment.schema,environment.database,environment.maxRows,environment.maxWorkUnits,environment.maxResultBytes,environment.privateStateLimits,{...preparedOwner,...(plan?{linkedPlan:plan}:{})});
+ else if(physicalAggregate)compileAggregateSelect(child,environment.schema,environment.database,environment.maxRows,environment.maxWorkUnits,environment.maxResultBytes,environment.privateStateLimits,{...preparedOwner,...(selectOwnsLimit?{emitLimit,hasLimit:!isIn||!!child.limit}:{}),...(plan?{linkedPlan:plan}:{})});
  else if(plan?.sources.length===1&&plan.sources[0]!.table.kind==='metadata-module'&&environment.schema)compileTableSelect(child,environment.schema,environment.database,environment.maxRows,environment.maxWorkUnits,environment.maxResultBytes,environment.privateStateLimits,{...preparedOwner,linkedPlan:plan});
  else if(child.from.derived&&environment.schema)compileResolvedTableProducer(child,environment.schema,environment.database,environment.maxRows,environment.maxWorkUnits,environment.maxResultBytes,environment.privateStateLimits,{...preparedOwner,plan:plan!});
  else compileInnerTableSelect(child,plan!,environment.database,environment.maxRows,environment.maxWorkUnits,environment.maxResultBytes,environment.privateStateLimits,preparedOwner);
@@ -8889,7 +8894,6 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
     if(nestedReadCursors.has(source))continue;
     const cursor=builder.cursor();
     nestedReadCursors.set(source,cursor);
-    if(source.table.kind==='table'&&!nested.source.from.derived?.select.hasCompound)ops.push({code:"OpenRead",p1:source.table.rootPage,p2:cursor});
   }
   if(keyInfo)ops.push({code:"SorterOpen",p1:sorterCursor,keyInfo});
   // select.c's DISTINCT ephemeral key uses the resolved result ExprList
@@ -9145,44 +9149,36 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
       ops.push({code:"AggFinal",name:tree.name,p1:result});
       return result;
     }
-    if(expression.kind==='scalar-subquery'&&!(expression.exists&&expressionFromReduction(item.reduction).kind==='aggregate')){
-          const result=sharedPhysicalScalar(expression);
-      return result;
-    }
+    // expr.c:sqlite3CodeSubselect delegates Exists to SELECT as well: LIMIT
+    // and OFFSET admit finalized aggregate output, not qualifying scan rows.
+    if(expression.kind==='scalar-subquery')return sharedPhysicalScalar(expression);
     if(!source)throw new JSQLiteError('unsupported','this expression subquery shape is not implemented',{unsupportedClassification:'temporary'});
     // resolve.c:lookupName has already selected the lexical NameContext,
     // SrcItem cursor and iColumn. The generated expression reduction is the
     // identity shared by resolution and expr.c-style target lowering.
     const cursorFor=(ref:ResolvedSource)=>nestedReadCursors.get(ref)??ref.cursorId;
-    const result=builder.register(),cursor=builder.cursor(),isIn=expression.kind==="in-subquery";
-    const aggregate=bindResolvedExpression(expressionFromReduction(item.reduction),resolvedExpressionCarrier(nested,item.reduction as Reduction),cursorFor,true);
+    const result=builder.register(),cursor=builder.cursor();
+    const valueExpr=bindResolvedExpression(expressionFromReduction(item.reduction),resolvedExpressionCarrier(nested,item.reduction as Reduction),cursorFor,true);
     const onceRegister=nested.sources.length>0&&!nested.correlated?builder.register():undefined,onceAt=onceRegister===undefined?-1:ops.length;
     if(onceRegister!==undefined)ops.push({code:"Once",p1:onceRegister,p2:0});
-    if(!isIn&&!expression.exists&&aggregate.kind==="aggregate"){
-      if(aggregate.distinct||aggregate.filter||aggregate.orderBy.length)throw new JSQLiteError("unsupported","this scalar subquery aggregate is not implemented",{unsupportedClassification:"temporary"});
-      ops.push({code:"Null",p2:result});
-    }else if(isIn){ops.push({code:"OpenEphemeral",p1:cursor,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:1,keyFieldCount:1,terms:[{collation:collation(expression.left)}]})});}
-    else ops.push(expression.exists?{code:"Integer",p1:0n,p2:result}:{code:"Null",p2:result});
-    // expr.c:sqlite3CodeSubselect retains a pre-existing LIMIT 0 (and
-    // otherwise caps scalar/EXISTS at one row). Initialize SRT_Mem/Exists
-    // before the guard, then skip child scan and result disposal entirely.
-    // This cursor-local guard is part of the parent Vdbe, not a child Program.
-    const childLimit=isIn?computeLimitRegisters(expression.select,ops,()=>builder.register(),parameters,false,compileExpressionSubquery):computeScalarLimitRegisters(expression.select,ops,()=>builder.register(),parameters,compileExpressionSubquery);
+    ops.push({code:"OpenEphemeral",p1:cursor,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:1,keyFieldCount:1,terms:[{collation:collation(expression.left)}]})});
+    const childLimit=computeLimitRegisters(expression.select,ops,()=>builder.register(),parameters,false,compileExpressionSubquery);
     const sourceCursor=nestedReadCursors.get(source)??source.cursorId;
+    // The shared SELECT paths open their own cursors. Only this legacy Set
+    // loop consumes the reserved read slot, and only after its local gate.
+    if(source.table.kind==='table')ops.push({code:"OpenRead",p1:source.table.rootPage,p2:sourceCursor});
     const rewind=ops.length;ops.push({code:"Rewind",p1:sourceCursor,p2:0});const loop=ops.length;let skip:number|undefined;
     if(expression.select.where?.reduction){const predicate=compileExpressionTree(bindResolvedExpression(expressionFromReduction(expression.select.where.reduction),resolvedExpressionCarrier(nested,expression.select.where.reduction as Reduction),cursorFor,true),ops,()=>builder.register(),parameters,compileExpressionSubquery,'false-or-null');skip=ops.length;ops.push({code:"IfNot",p1:predicate,p2:0});}
-    let done=-1, setLimitExit=-1;
-    if(isIn){const value=compileExpressionTree(aggregate,ops,()=>builder.register(),parameters,compileExpressionSubquery);emitSelectDestination(ops,{kind:"set",cursor,packedRegister:builder.register()},value,1);if(childLimit){setLimitExit=ops.length;ops.push({code:"DecrJumpZero",p1:childLimit.count,p2:0});}}
-    else if(expression.exists){ops.push({code:"Integer",p1:1n,p2:result});done=ops.length;ops.push({code:"Goto",p2:0});}
-    else if(aggregate.kind==="aggregate"){const args=aggregate.args.map(arg=>compileExpressionTree(arg,ops,()=>builder.register(),parameters,compileExpressionSubquery));ops.push({code:"AggStep",name:aggregate.name,args,p2:result,collation:aggregate.collation});}
-    else {const value=compileExpressionTree(aggregate,ops,()=>builder.register(),parameters,compileExpressionSubquery);ops.push({code:"Copy",p1:value,p2:result});done=ops.length;ops.push({code:"Goto",p2:0});}
-    const next=ops.length;ops.push({code:"Next",p1:sourceCursor,p2:loop});const finish=ops.length;(ops[rewind] as {p2:number}).p2=finish;if(skip!==undefined)(ops[skip] as {p2:number}).p2=next;if(done>=0)(ops[done] as {p2:number}).p2=finish;
-
-    if(!isIn&&!expression.exists&&aggregate.kind==="aggregate")ops.push({code:"AggFinal",name:aggregate.name,p1:result});
+    const value=compileExpressionTree(valueExpr,ops,()=>builder.register(),parameters,compileExpressionSubquery);
+    emitSelectDestination(ops,{kind:"set",cursor,packedRegister:builder.register()},value,1);
+    const setLimitExit=childLimit?ops.length:-1;if(childLimit)ops.push({code:"DecrJumpZero",p1:childLimit.count,p2:0});
+    const next=ops.length;ops.push({code:"Next",p1:sourceCursor,p2:loop});const finish=ops.length;(ops[rewind] as {p2:number}).p2=finish;if(skip!==undefined)(ops[skip] as {p2:number}).p2=next;
     if(onceAt>=0)(ops[onceAt] as {p2:number}).p2=ops.length;
     if(childLimit)(ops[childLimit.ifZero] as {p2:number}).p2=ops.length;
     if(setLimitExit>=0)(ops[setLimitExit] as {p2:number}).p2=ops.length;
-    if(isIn){const left=compileExpressionTree(expression.left,ops,()=>builder.register(),parameters,compileExpressionSubquery);ops.push({code:"InSet",p1:cursor,key:left,output:result,affinity:expressionAffinity(aggregate)??"numeric",negated:expression.negated});if(nested.correlated)ops.push({code:"ClearEphemeral",p1:cursor});}
+    const left=compileExpressionTree(expression.left,ops,()=>builder.register(),parameters,compileExpressionSubquery);
+    ops.push({code:"InSet",p1:cursor,key:left,output:result,affinity:expressionAffinity(valueExpr)??"numeric",negated:expression.negated});
+    if(nested.correlated)ops.push({code:"ClearEphemeral",p1:cursor});
     return result;
   };
   const selectedConstraints=[...selectedEqualities,selectedIndexLower,selectedIndexUpper].filter((item):item is IndexConstraintAdmission=>item!==null);
@@ -9668,7 +9664,7 @@ function compileZeroSourceDerivedCount(select:SelectNode,schema:SchemaGraph,data
  * accumulator registers; ordinary expression lowering consumes AggFinal values. */
 type GroupedCoroutineOrder={readonly keyInfo:KeyInfo;readonly payloadColumns:readonly (readonly number[])[]};
 
-export function compileAggregateSelect(select:SelectNode,schema:SchemaGraph|undefined,database:BtreeDatabase,maxRows:number,maxWorkUnits=10_000_000,maxResultBytes=1_000_000_000,privateStateLimits:PrivateStateLimits=DEFAULT_PRIVATE_STATE_LIMITS, parent?:{builder:SelectProgramBuilder<Op>;ops:Op[];parameters:ParameterBuilder;destination:import("./select-program.ts").SelectDest;compoundLimit?:{registers:LimitRegisters|undefined;stops:number[]};linkedPlan?:ReturnType<typeof expandAndResolveSelect>;scalarPrepared?:boolean;sharedLimit?:LimitRegisters;cursorFor?:(source:ResolvedSource)=>number;retainedCursors?:ReadonlySet<number>;expressionBinding?:ResolvedExpressionBinding;groupedCoroutineOrder?:(order:GroupedCoroutineOrder)=>void;input?:{first:number;sourceRegister?:(index:number)=>number;rowIdentities?:boolean;emit:(consume:()=>void)=>void}}):Program {
+export function compileAggregateSelect(select:SelectNode,schema:SchemaGraph|undefined,database:BtreeDatabase,maxRows:number,maxWorkUnits=10_000_000,maxResultBytes=1_000_000_000,privateStateLimits:PrivateStateLimits=DEFAULT_PRIVATE_STATE_LIMITS, parent?:{builder:SelectProgramBuilder<Op>;ops:Op[];parameters:ParameterBuilder;destination:import("./select-program.ts").SelectDest;compoundLimit?:{registers:LimitRegisters|undefined;stops:number[]};linkedPlan?:ReturnType<typeof expandAndResolveSelect>;scalarPrepared?:boolean;sharedLimit?:LimitRegisters;emitLimit?:()=>LimitRegisters|undefined;hasLimit?:boolean;cursorFor?:(source:ResolvedSource)=>number;retainedCursors?:ReadonlySet<number>;expressionBinding?:ResolvedExpressionBinding;groupedCoroutineOrder?:(order:GroupedCoroutineOrder)=>void;input?:{first:number;sourceRegister?:(index:number)=>number;rowIdentities?:boolean;emit:(consume:()=>void)=>void}}):Program {
 
 
  // select.c:updateAccumulator consumes the positioned WHERE row. Keep the
@@ -10137,8 +10133,22 @@ const outputStart=selectProgramBuilder.range(select.result.length);
   for(const item of bareColumns){const column=item.source as Extract<Expression,{kind:'column'}>;if(column.aggregateColumn)columnOwner.columns.set(column.aggregateColumn.iAgg,{iSorterColumn:0,accumulatorRegister:item.register});}
  }
  const bareOnce=bareColumns.length?allocate():undefined;
+ const ignoresResultClauses=parent?.destination.kind==='exists';
+ // select.c opens the prospective output ORDER cursor before the LIMIT gate.
+ // The implicit group later drops ORDER value demand, not this initialization.
+ const implicitOrder=!select.hasGroupBy&&select.hasOrderBy&&!ignoresResultClauses;
+ if(implicitOrder){
+  selectProgramBuilder.reserveCursorsThrough(Math.max(2,...aggregateSources.map(source=>source.cursor)));
+  // Only a local LIMIT determines the initial cursor kind. A compound's
+  // shared consumption budget is not a LIMIT on this SELECT's output ORDER.
+  const bounded=parent?.hasLimit??(parent?.destination.kind==='mem'||!!select.limit);
+  emitImplicitAggregateOrderOpen(aggregatePlan,outputs.length,database.encoding,selectProgramBuilder,ops,bounded);
+ }
  // select.c:computeLimitRegisters gates the no-GROUP accumulator too.
- const groupLimit=parent?.compoundLimit?parent.compoundLimit.registers:parent?.sharedLimit??(parent?.scalarPrepared?undefined:computeLimitRegisters(select,ops,allocate,parameters));
+ // Only the local fallback applies expr.c's destination-based normalization;
+ // caller-owned limiters have already selected their admission contract.
+ const destinationKind=parent?.destination.kind;
+ const groupLimit=parent?.compoundLimit?parent.compoundLimit.registers:parent?.emitLimit?parent.emitLimit():parent?.sharedLimit??(parent?.scalarPrepared?undefined:computeLimitRegisters(select,ops,allocate,parameters,destinationKind==='mem'||destinationKind==='exists'));
  const resolvedOrderResultIndices=select.hasGroupBy&&select.hasOrderBy?orderResultIndices:[];
  const resolvedOrderGroupIndices=select.hasGroupBy&&select.hasOrderBy?select.orderBy.map(term=>aggregateOrderGroupIndex(select,term)):[];
  const orderKeys=resolvedOrderResultIndices.map((index,i)=>index>=0?{result:index}:resolvedOrderGroupIndices[i]!>=0?{group:resolvedOrderGroupIndices[i]!}:{expression:orderExpressions[i]!});
@@ -10158,11 +10168,10 @@ const outputStart=selectProgramBuilder.range(select.result.length);
  // select.c:sqlite3Select IgnorableDistinct(SRT_Exists) drops both result
  // DISTINCT and ORDER BY. Keep resolution above, but never compare output
  // registers that selectInnerLoop's Exists destination deliberately does not fill.
- const ignoresResultClauses=parent?.destination.kind==='exists';
  const resultSorter=!ignoresResultClauses&&orderKeys.length>0&&select.orderBy.some((term,index)=>term.descending||term.nulls!==null||!groups.some(group=>'result' in orderKeys[index]!&&sameExpression(rawTrees[orderKeys[index]!.result]!,group)))? (parent?selectProgramBuilder.cursor():2):undefined;
  if(resultSorter!==undefined)ops.push({code:"SorterOpen",p1:resultSorter,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:select.orderBy.length,keyFieldCount:select.orderBy.length,terms:select.orderBy.map((term,index)=>({collation:'result' in orderKeys[index]!?collation(outputs[orderKeys[index]!.result]!):'group' in orderKeys[index]!?collation(groups[orderKeys[index]!.group]!):collation(orderKeys[index]!.expression),desc:term.descending,nullsLarge:term.nulls==="last"?!term.descending:term.nulls==="first"?term.descending:false}))})});
- const distinctResultCursor=!ignoresResultClauses&&select.hasDistinct?(parent?selectProgramBuilder.cursor():Math.max(3,...aggregateSources.map(source=>source.cursor))+3):undefined;if(distinctResultCursor!==undefined)ops.push({code:"OpenEphemeral",p1:distinctResultCursor,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:outputs.length,keyFieldCount:outputs.length,terms:outputs.map(output=>({collation:collation(output)}))})});
- let modifierCursor=Math.max(distinctResultCursor??0,2,...aggregateSources.map(source=>source.cursor))+10;for(const entry of entries){if(entry.distinct){entry.distinctCursor=modifierCursor++;ops.push({code:"OpenEphemeral",p1:entry.distinctCursor,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:entry.args.length,keyFieldCount:entry.args.length,terms:entry.args.map(arg=>({collation:collation(arg)}))})});}if(entry.orderBy.length){entry.orderCursor=modifierCursor++;ops.push({code:"SorterOpen",p1:entry.orderCursor,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:entry.orderBy.length,keyFieldCount:entry.orderBy.length,terms:entry.orderBy.map(term=>({collation:collation(term.expression),desc:term.descending,nullsLarge:term.nullsLarge}))})});}}
+ const distinctResultCursor=!ignoresResultClauses&&select.hasDistinct?(parent||implicitOrder?selectProgramBuilder.cursor():Math.max(3,...aggregateSources.map(source=>source.cursor))+3):undefined;if(distinctResultCursor!==undefined)ops.push({code:"OpenEphemeral",p1:distinctResultCursor,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:outputs.length,keyFieldCount:outputs.length,terms:outputs.map(output=>({collation:collation(output)}))})});
+ let modifierCursor=Math.max(distinctResultCursor??0,2,...aggregateSources.map(source=>source.cursor))+10;const allocateModifier=()=>implicitOrder?selectProgramBuilder.cursor():modifierCursor++;for(const entry of entries){if(entry.distinct){entry.distinctCursor=allocateModifier();ops.push({code:"OpenEphemeral",p1:entry.distinctCursor,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:entry.args.length,keyFieldCount:entry.args.length,terms:entry.args.map(arg=>({collation:collation(arg)}))})});}if(entry.orderBy.length){entry.orderCursor=allocateModifier();ops.push({code:"SorterOpen",p1:entry.orderCursor,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:entry.orderBy.length,keyFieldCount:entry.orderBy.length,terms:entry.orderBy.map(term=>({collation:collation(term.expression),desc:term.descending,nullsLarge:term.nullsLarge}))})});}}
  selectProgramBuilder.reserveCursorsThrough(Math.max(modifierCursor-1,...aggregateSources.map(source=>source.cursor)));
  const groupLimitJumps:number[]=[];
  // expr.c: sqlite3ExprCode invokes the linked subselect producer in AggStep
@@ -11114,7 +11123,12 @@ export class VdbeStatement implements Statement {
           case "IfNotZero": {const value=this.#registers[op.p1]!.integerValue();if(value!==0n){if(value>0n)this.#registers[op.p1]!.setInt64(value-1n);this.#pc=op.p2;}break;}
           case "IfPos": {const value=this.#registers[op.p1]!.integerValue();if(value>0n){this.#registers[op.p1]!.setInt64(value-BigInt(op.p3));this.#pc=op.p2;}break;}
           case "DecrJumpZero": {const value=this.#registers[op.p1]!.integerValue(),next=value>-(1n<<63n)?value-1n:value;this.#registers[op.p1]!.setInt64(next);if(next===0n)this.#pc=op.p2;break;}
-          case "SorterOpen": this.#privateCursors.set(op.p1,new SorterCursor(op.keyInfo,this.#program.privateStateLimits,this.#privateBytes));break;
+          case "SorterOpen": {
+            const previous=this.#privateCursors.get(op.p1);
+            this.#privateCursors.delete(op.p1);
+            previous?.close();
+            this.#privateCursors.set(op.p1,new SorterCursor(op.keyInfo,this.#program.privateStateLimits,this.#privateBytes));break;}
+
           case "OpenFifo": this.#privateCursors.set(op.p1,new FifoCursor(this.#program.privateStateLimits,this.#privateBytes));break;
           case "OpenPriorityQueue": this.#privateCursors.set(op.p1,new PriorityQueueCursor(op.keyInfo,this.#program.privateStateLimits,this.#privateBytes));break;
           case "PriorityInsert": await (this.#privateCursors.get(op.p1) as PriorityQueueCursor).insert(this.#registers.slice(op.keyStart,op.keyStart+op.keyCount),this.#registers.slice(op.payloadStart,op.payloadStart+op.payloadCount),this.#privateControl(options,limit,started));break;
