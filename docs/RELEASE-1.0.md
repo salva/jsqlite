@@ -207,6 +207,67 @@ IDs/applicable submitted corrections (R-1) and finite R1–R7 qualification (R-2
 remain release blockers; named passes do not close either. Preserve dependencies
 and genuine stored-view refusal8ba723d9, with no workaround or new audit quota.
 
+### R4 evidence reconciliation on f6 (gate still open)
+
+Execution base `f6f1c649a0921d93e06f051575cdb4c16a5eb0c4`, tree
+`05daee71f1e1cd6d7a7fa15fa5d564a1a6fe05d4`. Reviews 82, 84, 85 and 86 cover
+public TypeScript in Node 24.18 with fixture-backed Fetch, not an installation
+or HTTP. Source comparisons explain the reached branches; they are not extra
+executions or native threshold parity.
+
+| Mandatory predicate | Accepted observation | Still open / not established here |
+|---|---|---|
+| Reset/rebind/clear, saved errors and failed finalize | [Review82](record:///review.md?card=project&v=82) / [B-a13](record:///status.md?card=card-b-a&v=13): physical GROUP/HAVING, deterministic live abort at the real sorter checkpoint; row invalidated, retry and first reset throw the saved object, adjacent reset succeeds; retained `7n`/clear/rebind `9n` give 3/0/1 rows. Separate failed finalize reports the primary and retires that handle; fresh grouped work succeeds. Separate pinned native progress-handler run corroborates error/reset/finalize and typed outcomes. | Not accumulator-state, general replacement-failure or browser interruption coverage; no native checkpoint or JS identity equivalence. |
+| BUSY, deferred close, overlap, BLOB lifetime | [Review86](record:///review.md?card=project&v=86) / [B-a18](record:///status.md?card=card-b-a&v=18): four predicates on physical `storage-p4096.db`: BUSY preserves admission, deferred close allows two children to retire separately, real host delivery and held scan reject overlap before sibling/fresh work succeeds, and four independent physical BLOB copies survive mutation and DONE/reset/finalize/close. | Refusal alone does not distinguish zombie from closed or prove reclamation; source explains last-child retirement. No new native execution, borrowed-pointer parity, or bound-input-copy observation. |
+| SQL bytes, parser stack and expression depth | [Review84](record:///review.md?card=project&v=84) / [B-a16](record:///status.md?card=card-b-a&v=16): six typed limit/positive controls, three submitted SQL and three cold physical-table declarations. Real reread/no publication on rejection; one publication/cache reuse on success; source-free reuse and close. Empty-table DONE does not evaluate DEFAULT. | Well-formed oversized/deep cases only; not malformed submitted/schema inputs, other schema owners or saved-SQL replacement failure. |
+| Work/result/private caps, step-entry controls and reuse | [Review85](record:///review.md?card=project&v=85): retained derived ORDER/LIMIT aggregate, three physical encodings; 12 cap cases (private bytes/entries, work, result bytes) and six preabort/zero-deadline step-entry cases. Zero observed terminal occupancy, saved reset, two rebound drains, finalize/fresh work/close. | Negative drains do not assert no prior rows. No file/row cap or open/prepare admission credit, or general private-key coverage. Not the ordinary MATERIALIZED report CTE. |
+| Mid-work signal/deadline with private state | Review85 also has six live timer/positive-deadline cases; real yield and successful positive reservation before observed terminal rejection, zero terminal occupancy, saved reset, two typed rebound drains, finalize after replay and close. | No exact interruption site or ordering among yield/reservation/signal, local rollback vs halt attribution, direct failed-state finalize or fresh-statement assertion in this lane. Step-entry cases are not mid-work. |
+| Open/prepare preabort and invalid/expired timeouts; file/row caps; malformed and replacement paths | Earlier [Review35](record:///review.md?card=project&v=35)/[Y6](record:///status.md?card=card-y&v=6) retain G67 bounded admission (including no-Fetch open rejection), malformed SQL/schema, binding cycles and affected reprepare checks. [B9](record:///status.md?card=card-b&v=9) and Y6 retain earlier held-sibling, one-child and bound-copy checks. | No fresh f6 qualification here for remaining admission/malformed/replacement branches or row/file cap rejection plus cleanup/reuse; applying app budgets does not prove rejection. Matching test members do not transfer changed prepare/dispatch closure. |
+| Each stable materializing family | [Review36](record:///review.md?card=project&v=36) records the actual earlier G68 runs for the six representatives above. Fresh f6 observations are bounded to the named GROUP and retained-aggregate routes and the report workload below. | Exact-f6 applicability of the earlier ordinary ORDER sorter, DISTINCT, retained insertion, Window frame and selected-IN movement observations remains to be established. No generic compound/recursive or cross-family credit. |
+
+**Separate installed reporting evidence.** [Review83](record:///review.md?card=project&v=83)
+qualifies the private f6 report tar only (SHA-256
+`413e33ff121ace80167009226cc5b8f4e3b5aba13670e2e59dc1dcf5d9930547`): real
+Chromium HTTP with omitted credentials, 24 batches / 672 typed runs (96 grouped
+MATERIALIZED CTE), both scales and three encodings, with work-zero/preabort and
+normal replay. Six separate installed Node live-signal cases after correlated
+physical-child progress observe sticky step/reset error, retained replay,
+clear/rebind and cleanup. Neither lane proves direct failed finalize, populated
+CTE insertion/refund or browser mid-work cancellation. No catalog, inspection
+or final-byte credit. G65 [Review34](record:///review.md?card=project&v=34) and
+G67 Review35 retain their own installed R3 storage/transport and bounded control
+results, not new f6 evidence; report Fetch does not close eight-size storage,
+corruption, framing/gzip/teardown or CORS/default credentials.
+
+**First owner check (proposed, not run):** [[card:card-h-b]], with independent
+qualification by [[card:card-h-d]], for cleanup of a populated DISTINCT ephemeral
+index on live checkpoint cancellation through public step. Use only the existing
+`SELECT DISTINCT y%2 FROM t1` case from
+[`r4-family-lifecycle.test.mjs`](../test/conformance/r4-family-lifecycle.test.mjs),
+authenticated current `expr-relational.db` (SHA-256
+`0e45488e476dd1b28660784a2ef340a1016df645393130a609657b25fc6eabf1`), the pinned
+3.53.4 manifest, matching two-row typed native receipt and exact source/test/helper
+closure. G68-to-f6 inspection finds unchanged fixture and test but changed
+`index.ts`/`vdbe.ts`. Establish whether this query still reaches unordered
+DISTINCT Found/IdxInsert → `EphemeralIndexCursor.insert` (pinned
+`select.c:codeDistinct` and `vdbe.c:OP_IdxInsert`), rather than a bypass. On an
+independently authorized clean input, select just that test: compare typed
+baseline, delegate real insertion and cancel at its real checkpoint after
+population; check saved step/reset and separate failed finalize, balanced
+refund, exact replay and fresh reuse. A changed route or unmatched oracle
+requires applicability adjudication, not inherited credit. No full-matrix or
+quota cross-product rerun is proposed.
+
+**Diagnostic boundary.** Review86 retains `outcome_unknown` for interrupted
+quoted-function and catalog/inspection activations: no result, absence of effects,
+access, replay or reuse authority. Separately, accepted
+[I-a51](record:///status.md?card=card-i-a&v=51) and
+[I-b109](record:///status.md?card=card-i-b&v=109) preserve the exact-f6 quoted
+`abs` prepare red versus native INTEGER 1, attributed there to raw-token lowering
+after resolution. This is neither a repair nor completion of either activation.
+The 355-open count in the earlier paragraph is historical: current SQLF remains
+361 IDs / 354 open, not a failure count. No prior run is rescored or gate moved.
+
 ## Structural support matrix
 
 Two independent axes: **available / candidate / unknown** describe implementation
