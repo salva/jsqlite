@@ -17,7 +17,7 @@ export function typeAffinity(s:string):MemAffinity {
 /** parse.y CAST / expr.c sqlite3ExprAlloc(dequote=1), util.c sqlite3Dequote.
  * Dequote the production's complete token, not each typename component. The
  * first unescaped closing quote terminates it, even for multiword typenames. */
-export function castTypeAffinity(semantic:unknown):MemAffinity {
+export function castTypeToken(semantic:unknown):string {
  if(typeof semantic!=='string')throw new JSQLiteError('internal','CAST typetoken lost source semantic');
  let name=semantic;
  const first=name[0];
@@ -29,7 +29,11 @@ export function castTypeAffinity(semantic:unknown):MemAffinity {
   }
   name=decoded;
  }
- return typeAffinity(name);
+ return name;
+}
+
+export function castTypeAffinity(semantic:unknown):MemAffinity {
+ return typeAffinity(castTypeToken(semantic));
 }
 /** build.c:sqlite3AddColumn owns absence, not sqlite3AffinityType. */
 export function columnDeclaredAffinity(type:string|null|undefined):MemAffinity {

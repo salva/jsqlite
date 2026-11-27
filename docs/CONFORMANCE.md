@@ -451,13 +451,26 @@ Public typed execution now credits all 15 bounded RIGHT/FULL-adjacent stage-3 ma
 
 The 15-case promotion above remains the complete pinned **single-barrier** denominator; it is not evidence for repeated RIGHT/FULL barriers. Repeated RIGHT, repeated FULL, and mixed RIGHT/FULL statements are now public prepare-time atomic failures. Focused tests cover representative downstream and WHERE shapes and prove no partially lowered execution is returned. Per-barrier execution remains an explicit next tranche.
 
-## Aggregate GROUP/HAVING bounded runtime evidence ([[card:card-l-c]])
+## Aggregate GROUP/HAVING bounded runtime evidence
 
-The immutable pinned-native denominator is
-`test/conformance/cases/stage3-aggregate-group.json`. The current public runner
-attempts 32 card-applicable cases and credits **20/32** exact typed-row/metadata or
-expected-diagnostic comparisons; **12/32** remain atomic typed temporary prepare
-errors. This is bounded credit, not aggregate-surface or SQLite compatibility.
+The original [[card:card-l-c]] slice reported **20/32** exact typed-row/metadata
+or expected-diagnostic comparisons and **12/32** atomic typed temporary prepare
+errors among its 32 applicable cases. Those figures describe that historical
+slice, not the current runner.
+
+[`run-aggregate-group-ts.mjs`](../test/conformance/run-aggregate-group-ts.mjs)
+uses the [pinned native case matrix](../test/conformance/cases/stage3-aggregate-group.json).
+Its execution lane expects all **34** native-prepare-success cases to be admitted,
+with zero temporary exclusions in that lane: 33 typed-row/metadata comparisons
+and one expected step error (`sum-int64-overflow`, including partial-row and
+finalize-code checks). The 34 include the three encoding fixtures, reset/rebind,
+and both mixed aggregate-local ORDER BY controls. The runner separately expects
+**five** pinned prepare-diagnostic comparisons; those cases do not execute and
+are neither admitted executions nor temporary exclusions.
+
+These are runner expectations, not a report of a new run or a statement of
+support for forms outside the matrix. The runner's expression-ownership control
+is separate from both counts.
 `SELECT`-level DISTINCT over admitted grouped output is additional focused public
 companion evidence outside that frozen denominator.
 

@@ -239,37 +239,62 @@ function constantFunction(spelling:string,argc:number):boolean {
  const def=builtinFunction(name==='glob'?'like':name);
  return !!def&&builtinFunctionAccepts(def,argc)&&def.flags.some(f=>f==='constant'||f==='slow-changing'||f==='unlikely'||f==='like');
 }
-// expr.c:sqlite3ExprIsConstant (mode 1), before name resolution.
-// Parameters are allowed; even uncorrelated SELECTs are not.
-function valuesConstant(root:LemonValue<SqlToken>|undefined):boolean {
- if(!root)return false;
- const pending=[root];
- while(pending.length){
-  const n=pending.pop()!;
-  if(n.kind!=='reduction')continue;
-  const sig=n.signature;
-  if(sig.startsWith('select ::=')||sig.startsWith('expr ::= nm DOT')||sig.startsWith('expr ::= RAISE'))return false;
-  const token=sig==='expr ::= ID|INDEXED|JOIN_KW'||sig==='term ::= CTIME_KW'?leaves(n)[0]!.text:undefined;
-  if(token!==undefined){
-   // The TS tokenizer may leave CTIME as ID; parse.y constructs TK_FUNCTION.
-   if(/^current_(time|date|timestamp)$/i.test(token)){if(!constantFunction(token,0))return false;}
-   else if(!/^(true|false)$/i.test(token))return false;
-  }
-  if(sig.startsWith('expr ::= ID|INDEXED|JOIN_KW LP')){
-   if(sig.endsWith(' filter_over')||sig.includes(' ORDER BY '))return false;
-   const args=direct(n,'exprlist ::='),list=args&&direct(args,'nexprlist ::=');
-   if(!constantFunction(sqlIdentifier(leaves(n.children[0])[0]),list?expressionList(list).length:0))return false;
-  }
-  if(sig.startsWith('expr ::= expr likeop ')&&!constantFunction(leaves(direct(n,'likeop ::=')).at(-1)!.text,n.children.filter(expressionReduction).length))return false;
-  if(sig==='expr ::= expr in_op LP exprlist RP'){
-   const args=direct(n,'exprlist ::='),left=n.children[0]!;
-   let core=left;
-   while(core.kind==='reduction'&&core.signature==='expr ::= LP expr RP')core=core.children.find(expressionReduction)!;
-   if(args&&direct(args,'nexprlist ::=')&&core.kind==='reduction'&&core.signature==='expr ::= LP nexprlist COMMA expr RP')return false;
-  }
-  pending.push(...n.children);
+// SQLite mode 1 permits parameters but aborts at SELECTs. Publish edits
+// even when a later child aborts; only visited edges are converted.
+type ParseConstant = {readonly node:LemonValue<SqlToken>;readonly constant:boolean};
+function vectorReduction(node:LemonValue<SqlToken>):boolean {
+ while(node.kind==='reduction'&&node.signature==='expr ::= LP expr RP')node=node.children[1]!;
+ return node.kind==='reduction'&&node.signature==='expr ::= LP nexprlist COMMA expr RP';
+}
+
+// expr.c mode 1: abort stops the walk without undoing conversions. Follow
+// semantic children, not the original syntax of rewritten operands.
+function walkParseConstant(node:LemonValue<SqlToken>):ParseConstant {
+ if(node.kind==='terminal')return {node,constant:true};
+ const sig=node.signature;
+ if(sig.startsWith('select ::=')||sig.startsWith('expr ::= nm DOT')||sig.startsWith('expr ::= RAISE'))return {node,constant:false};
+ if(sig==='expr ::= ID|INDEXED|JOIN_KW'||sig==='term ::= CTIME_KW'){
+  const spelling=leaves(node)[0]!.text.toLowerCase();
+  if(spelling==='true'||spelling==='false')return {node:{...node,signature:parsedTruthSignature},constant:true};
+  return {node,constant:/^current_(time|date|timestamp)$/.test(spelling)&&constantFunction(spelling,0)};
  }
- return true;
+ // Table-IN and vector-list IN visit the left edge before the SELECT abort.
+ const selectRhs=sig.startsWith('expr ::= expr in_op nm ')||sig==='expr ::= expr in_op LP exprlist RP'&&vectorReduction(node.children[0]!);
+ const children=node.children,like=sig.startsWith('expr ::= expr likeop ');
+ const order=selectRhs?[0]:like?[2,0,4].filter(i=>i<children.length):children.keys();
+ const call=sig.startsWith('expr ::= ID|INDEXED|JOIN_KW LP ');
+ let changed:LemonValue<SqlToken>[]|undefined;
+ const result=(constant:boolean):ParseConstant=>({node:changed?{...node,children:changed}:node,constant});
+ for(const i of order){
+  const child=children[i]!;
+  if(child.kind!=='reduction')continue;
+  if(call&&!child.signature.startsWith('exprlist ::='))continue;
+  if(!/^(expr|term|select|exprlist|nexprlist|case_operand|case_exprlist|case_else) ::=/.test(child.signature))continue;
+  const walked=walkParseConstant(child);
+  if(walked.node!==child)(changed??=[...children])[i]=walked.node;
+  if(!walked.constant)return result(false);
+ }
+ if(selectRhs)return result(false);
+ // exprNodeIsConstantFunction walks arguments before checking registration.
+ if(call){
+  const args=direct(node,'exprlist ::='),list=args&&direct(args,'nexprlist ::=');
+  const name=sqlIdentifier(leaves(children[0])[0]).toLowerCase(),arity=list?expressionList(list).length:0;
+  return result(!sig.endsWith(' filter_over')&&!sig.includes(' ORDER BY ')&&
+   !(arity===1&&(name==='min'||name==='max'))&&constantFunction(name,arity));
+ }
+ if(like)return result(constantFunction(leaves(direct(node,'likeop ::=')).at(-1)!.text,children.filter(expressionReduction).length));
+ if(sig==='expr ::= expr PTR expr')return result(constantFunction('json_arrow_sql',2));
+ return result(true);
+}
+
+function walkValuesRow(row:readonly ExprNode[]):{row:readonly ExprNode[];constant:boolean} {
+ let updated:ExprNode[]|undefined;
+ for(let i=0;i<row.length;i++){
+  const expr=row[i]!,walked=walkParseConstant(expr.reduction!);
+  if(walked.node!==expr.reduction)(updated??=[...row])[i]={...expr,reduction:walked.node};
+  if(!walked.constant)return {row:updated?Object.freeze(updated):row,constant:false};
+ }
+ return {row:updated?Object.freeze(updated):row,constant:true};
 }
 function valuesHasAffinity(n:LemonValue<SqlToken>|undefined):boolean {
  while(n?.kind==='reduction'){
@@ -477,6 +502,7 @@ export function expressionHasFunction(node:LemonValue<SqlToken>):boolean {
 
 /** parse.y already constructs TK_TRUEFALSE, independent of name lookup. */
 export const constructedTruthSignature='expr ::= semantic TRUEFALSE';
+export const parsedTruthSignature='expr ::= semantic parsed TRUEFALSE';
 // parse.y INTEGER uses sqlite3GetInt32 on the unsigned token. QNUMBER
 // dequoting sets EP_IntValue but not EP_IsTrue/False (util.c).
 export function integerReductionTruth(node:LemonValue<SqlToken>):boolean|undefined {
@@ -550,6 +576,23 @@ function canonicalExpressionReduction(input:SqlReduction):SqlReduction {
   if(!expressionHasFunction(left))return {...constant,syntaxChildren:node.children};
   const operator=negated?'OR':'AND';
   return {...node,signature:`expr ::= expr ${operator} expr`,children:[constant,{...lp,value:{...lp.value,kind:'keyword',text:operator}},left],syntaxChildren:node.children};
+ }
+ if(node.signature==='expr ::= expr in_op LP exprlist RP'){
+  const [left,op,lp,list]=node.children;
+  const terms=list&&direct(list,'nexprlist ::=');
+  if(left&&lp?.kind==='terminal'&&list?.kind==='reduction'&&terms?.kind==='reduction'&&terms.signature==='nexprlist ::= expr'){
+   const rhs=terms.children[0]!,walked=walkParseConstant(rhs);
+   if(walked.constant&&!vectorReduction(left)){
+    const plus:SqlReduction={kind:'reduction',rule:node.rule,signature:'expr ::= PLUS|MINUS expr',children:[
+     {...lp,tokenId:tokenIds.PLUS,value:{...lp.value,kind:'keyword',text:'+'}},walked.node]};
+    const equal:SqlReduction={...node,signature:'expr ::= expr EQ|NE expr',children:[left,
+     {...lp,tokenId:tokenIds.EQ,value:{...lp.value,text:'='}},plus],syntaxChildren:node.children};
+    return op?.kind==='reduction'&&op.signature==='in_op ::= NOT IN'
+     ?{...node,signature:'expr ::= NOT expr',children:[{...lp,tokenId:tokenIds.NOT,value:{...lp.value,text:'NOT'}},equal],syntaxChildren:node.children}
+     :equal;
+   }
+   if(walked.node!==rhs)return {...node,children:[left,op!,lp,{...list,children:[{...terms,children:[walked.node]}]},node.children[4]!]};
+  }
  }
  // sqlite3ExprAnd consumes EP_IsFalse before name resolution. Parentheses pass it through; COLLATE does not. Retain either
  // child that carries EP_HasFunc. The AND result is INTEGER, not TRUEFALSE.
@@ -665,10 +708,19 @@ function productionAction(signature:string,children:readonly LemonValue<SqlToken
  if(signature==="mvalues ::= values COMMA LP nexprlist RP"||signature==="mvalues ::= mvalues COMMA LP nexprlist RP"){
   const prior=semanticOf<ValuesDraft>(children[0],"mvalues"),list=children[3];
   if(list?.kind!=="reduction")throw new SqlParseError("generated VALUES row is missing");
-  const row=expressionList(list),last=prior.spans.at(-1)!,end=prior.rows.length+1;
-  const extend=!context.hasWith&&!context.schemaInit&&row.every(e=>valuesConstant(e.reduction))&&
-   (last.end-last.start>1||prior.rows[last.start]!.every(e=>valuesConstant(e.reduction)&&!valuesHasAffinity(e.reduction)));
-  return {rows:Object.freeze([...prior.rows,row]),spans:Object.freeze(extend?[...prior.spans.slice(0,-1),{start:last.start,end}]:[...prior.spans,{start:end-1,end}])} satisfies ValuesDraft;
+  let row=expressionList(list),extend=false;
+  const rows=[...prior.rows],last=prior.spans.at(-1)!,end=rows.length+1;
+  if(!context.hasWith&&!context.schemaInit){
+   const next=walkValuesRow(row);row=next.row;
+   if(next.constant){
+    if(last.end-last.start>1)extend=true;
+    else {
+     const previous=walkValuesRow(rows[last.start]!);rows[last.start]=previous.row;
+     extend=previous.constant&&!previous.row.some(e=>valuesHasAffinity(e.reduction));
+    }
+   }
+  }
+  return {rows:Object.freeze([...rows,row]),spans:Object.freeze(extend?[...prior.spans.slice(0,-1),{start:last.start,end}]:[...prior.spans,{start:end-1,end}])} satisfies ValuesDraft;
  }
  if(signature==="oneselect ::= values"||signature==="oneselect ::= mvalues"){
   const {rows,spans}=semanticOf<ValuesDraft>(children[0],"oneselect VALUES");const arm:ArmDraft=Object.freeze({valuesSpans:spans,result:rows[0]!,from:sourceList(undefined),where:null,having:null,groupBy:Object.freeze([]),hasDistinct:false,hasGroupBy:false,hasHaving:false,origin:"values",valuesRows:rows,operatorFromPrior:null});return Object.freeze({arms:Object.freeze([arm]),rightmost:root} as SelectSemantic);

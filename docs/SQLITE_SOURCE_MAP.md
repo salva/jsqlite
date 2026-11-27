@@ -480,6 +480,26 @@ Finite scalar/VALUES ordered ALL/literal-parent eager routes remain an unresolve
 source-alignment/ownership gap. Same-VM coroutines exist; no-native-stack rationale
 is historical, not an accepted exception. [Disposition](record:///status.md?card=card-t&v=96).
 
+`expr.c:7473ff` `analyzeAggregate` / exact `sqlite3ExprCompare(...,-1)` →
+`resolve.ts` `sameLinkedAggregateExpr` and `vdbe.ts` `compileAggregateSelect`
+ordinary physical SELECT slot enrollment. `resolve.c:1824ff` and
+`select.c:8432ff` → alias/ordinal, last exact result match, then unmatched ORDER
+analysis before HAVING; runtime key demand is separate. See
+`test/conformance/review77-agginfo/probe.mjs` for allocation and final readers.
+`parse.y:1306ff,1604,2094ff` builds an empty argument list independently of
+FILTER; `expr.c:6602ff` / `window.c:1354ff` compare the attached predicate.
+`sameLinkedAggregateExpr` models that split for STAR/empty calls without
+changing syntax, ordinary-owner gates or real OVER handling.
+`parse.y` QNUMBER / `util.c:sqlite3DequoteNumber` → semantic numeric opcode
+and dequoted token in `parse.ts`; exact AggInfo comparison uses the token,
+not the LR terminal id, and compares inline int32 literals by value.
+`parse.y:1514ff` / `expr.c:2482ff,2645ff` / `insert.c:603ff,679ff` →
+`parse.ts` `walkParseConstant` publishes visited TRUEFALSE edits before
+singleton-IN rewriting or VALUES span selection; `resolve.ts` `direct` honors
+those semantic nodes rather than looking up display tokens. The walk follows
+native ordering on the represented visited edges, not every SELECT source edge.
+See `test/conformance/review77-truth/probe.mjs` for failed walks and shadowing.
+
 AggInfo/updateAccumulator → aggregate analysis/register phase and shared step,
 FILTER, DISTINCT/ORDER/private storage. Physical column ordinal is not payload/iAgg.
 `expr.c` CodeIN/scalar/Exists → linked width/correlation/Once/NULL reset and shared

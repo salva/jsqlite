@@ -15,7 +15,7 @@ import {beginPrefixLoop,emitPrefixSeek,finishPrefixLoop,type PrefixLoop} from '.
 import { RowSet } from "./rowset.ts";
 import {orderIntegerOrdinal,effectiveOrderTerm,expressionStructurallyEqual,bindRecursiveCurrent,bindSchemaSourceProvenance,resolvedResultColumn,resolvedProducerProjection} from "./resolve.ts";
 import {findSchemaTable,integerPrimaryKeyColumn,freezeTransientTable,tableColumnToStorage} from "./schema.ts";
-import {resolvedColumnCarrier,resolvedGeneratedExpressionCarrier,resolvedExpressionCarrier,type ResolvedExpressionCarrier,type ResolvedSource,type ResolvedExpressionBinding} from './resolve.ts';
+import {sameLinkedAggregateExpr,resolvedColumnCarrier,resolvedGeneratedExpressionCarrier,resolvedExpressionCarrier,type ResolvedExpressionCarrier,type ResolvedSource,type ResolvedExpressionBinding} from './resolve.ts';
 // First compiled no-FROM scalar SELECT slice. The instruction/register split
 // follows expr.c sqlite3ExprCode* and vdbe.c's opcode loop rather than evaluating
 // the parsed ExprNode directly from Statement.step().
@@ -26,7 +26,7 @@ import { SelectProgramBuilder, reachesOwningReturn, emitSelectDestination, type 
 import {castTypeAffinity, columnDeclaredAffinity} from './type-affinity.ts';
 import { BorrowLifetime, Mem, type MemAffinity, memFromPublic, memFromRawRecord, memToPublicInitial } from "./mem.ts";
 import type { ExprNode, SelectNode } from "./parse.ts";
-import {integerReductionTruth,constructedTruthSignature,parseSql,preparedValuesSpans} from "./parse.ts";
+import {integerReductionTruth,constructedTruthSignature,parsedTruthSignature,parseSql,preparedValuesSpans} from "./parse.ts";
 import { lowerOrdinaryCtes } from "./cte.ts";
 import { windowRangeTest, arithmeticBinary, bitwiseBinary, bitwiseNot, booleanValue, logicalNot } from "./vdbe-primitives.ts";
 import { compareMem, compareRecordKey, KeyInfo, UnpackedRecordKey, unpackRecordKey, type BuiltinCollation } from "./comparison.ts";
@@ -2491,8 +2491,10 @@ function bindResolvedExpression(value:Expression,carrier:ResolvedExpressionCarri
         const use=carrier.column;
         // resolve.c lookupName: resolve bare TRUE/FALSE only after column lookup.
         const tokens=value.identifierTokens??[{text:value.name}];
-        const keyword=tokens.length===1?sqliteAsciiFold(sqlName(tokens[0]!.text)):'';
+        const spelling=tokens.length===1?tokens[0]!.text:'';
+        const keyword=sqliteAsciiFold(spelling);
         if(!use&&(keyword==='true'||keyword==='false'))return {kind:'literal',value:keyword==='true'?1n:0n,booleanKeyword:true};
+        if(!use&&spelling.startsWith('"')&&spelling.endsWith('"'))return {kind:'literal',value:sqlName(spelling)};
         if(!use)throw new JSQLiteError('internal',`resolved correlated column lost identity: ${value.name}`);
         const bindColumn=(ref:{source:typeof use.source;columnIndex:number}):Expression=>{
           const location=binding?.location({...ref,name:value.name},use.selectDepth);
@@ -2622,6 +2624,7 @@ function expressionWithTerminals(n:LemonValue<SqlToken>,terminals?:ReadonlyMap<L
  if(n.kind!=="reduction"||!(n.signature.startsWith("expr ::=")||n.signature.startsWith("term ::=")))throw new JSQLiteError("unsupported","expression reduction is not implemented",{unsupportedClassification:"temporary"});
  const sig=n.signature;
  if(sig===constructedTruthSignature)return {kind:'literal',value:exprLeaves(n)[0]!.text==='true'?1n:0n,booleanKeyword:true,emptyListTruthFlag:true};
+ if(sig===parsedTruthSignature)return {kind:'literal',value:sqliteAsciiFold(exprLeaves(n)[0]!.text)==='true'?1n:0n,booleanKeyword:true};
  const t=exprLeaves(n), all=descendantExprs(n);
  if(sig==="expr ::= ID|INDEXED|JOIN_KW"){const keyword=sqliteAsciiFold(t[0]!.text);if(['current_date','current_time','current_timestamp'].includes(keyword))return{kind:"call",name:keyword,args:[]};}
  if(sig.startsWith("term ::=")||sig==="expr ::= term"||sig==="expr ::= VARIABLE"){const x=t[0]!;const keyword=sqliteAsciiFold(x.text);if(['current_date','current_time','current_timestamp'].includes(keyword))return{kind:"call",name:keyword,args:[]};if(x.kind==="integer"){
@@ -9912,6 +9915,8 @@ const outputStart=selectProgramBuilder.range(select.result.length);
  // Reserve the still-fixed parent source, sorter, distinct, and modifier ranges
  // before any expression subquery takes a cursor from the enclosing builder.
  const lexicalAggregateRegisters=new Map<Reduction,number>();
+ const ordinaryIdentity=!parent?.input&&aggregatePlan.sources.length>0&&aggregatePlan.sources.every(source=>source.table.kind==='table');
+ if(ordinaryIdentity)retainSelectParameters(select,parameters);
  const compileAggregateSubquery=(expression:SubqueryExpression):number=>{
   const delegatedScalar=resolvedScalarSubqueryEmitter(aggregatePlan,selectProgramBuilder,parameters,{database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits},{...resultLocation,aggregateOutput:reduction=>lexicalAggregateRegisters.get(reduction)},schema);
   const compileGrouped=expression.select;
@@ -9982,17 +9987,28 @@ const outputStart=selectProgramBuilder.range(select.result.length);
  };
  type Entry={name:string;args:Expression[];collation:BuiltinCollation;register:number;distinct:boolean;filter:Expression|null;orderBy:AggregateOrderTerm[];phase?:ResolvedAggregatePhaseCarrier;distinctCursor?:number;orderCursor?:number};const entries:Entry[]=[];
  // Original and alias-substituted expressions share linked phase lowering.
+ const ordinaryRegisters=new Map<Reduction,number>();
  const lowerResult=(e:Expression,carrier:ResolvedExpressionCarrier):Expression=>{
   const child=(index:number)=>{const found=carrier.children[index];if(!found)throw new JSQLiteError('internal','aggregate result child lost');return found;};
   if(e.kind==='aggregate'){
+   const known=ordinaryRegisters.get(carrier.reduction);
+   if(known!==undefined)return {kind:'register',index:known};
+   const existing=ordinaryIdentity?entries.find(entry=>entry.phase&&sameLinkedAggregateExpr(entry.phase.expression,carrier,parameters.positions)):undefined;
+   if(existing){ordinaryRegisters.set(carrier.reduction,existing.register);return{kind:'register',index:existing.register};}
    const register=allocate(),sortlist=directReduction(carrier.reduction,'sortlist ::=');
    const orderBy=sortlist?sortListItems(sortlist).map(item=>{const node=item.children.find((part):part is Reduction=>part.kind==='reduction'&&(part.signature.startsWith('expr ::=')||part.signature.startsWith('term ::=')));if(!node)throw new JSQLiteError('internal','aggregate order identity lost');return resolvedExpressionCarrier(aggregatePlan,node);}):[];
    const phase:ResolvedAggregatePhaseCarrier=Object.freeze({expression:carrier,arguments:Object.freeze(e.args.map((_,index)=>child(index))),orderBy:Object.freeze(orderBy),accumulator:Object.freeze({phase:'accumulator' as const,register}),output:Object.freeze({phase:'finalized-output' as const,register})});
    const args=e.args,ordered=e.orderBy;
    entries.push({name:e.name,args,collation:functionArgumentCollation(e.name,args),register,distinct:e.distinct,filter:e.filter,orderBy:ordered,phase});
+   if(ordinaryIdentity)ordinaryRegisters.set(carrier.reduction,register);
    return{kind:'register',index:phase.output.register};
   }
-  if(e.kind==='unary'||e.kind==='cast'||e.kind==='collate')e.value=lowerResult(e.value,child(0));
+  if(carrier.reduction.signature.startsWith('expr ::= expr likeop ')){
+   const call=e.kind==='unary'?e.value:e;
+   if(call.kind!=='call')throw new JSQLiteError('internal','infix function lost call');
+   call.args=call.args.map((arg,i)=>lowerResult(arg,child(infixFunctionChild(carrier.reduction.signature,i))));
+  }
+  else if(e.kind==='unary'||e.kind==='cast'||e.kind==='collate')e.value=lowerResult(e.value,child(0));
   else if(e.kind==='binary'){
    e.left=lowerResult(e.left,child(0));
    if(!isPostfixNullTest(carrier.reduction.signature))e.right=lowerResult(e.right,child(1));
@@ -10024,16 +10040,70 @@ const outputStart=selectProgramBuilder.range(select.result.length);
   }
   for(const child of plan.nested)enrollNested(child,depth+1);
  };
- for(const child of aggregatePlan.nested)enrollNested(child,1);
- const outputs=trees.map((x,index)=>lowerResult(x,resolvedExpressionCarrier(aggregatePlan,select.result[index]!.reduction! as Reduction))),having=havingTree?lowerResult(havingTree,havingCarrier!):null;
+ // For ordinary AggInfo, walk expression edges in their native order;
+ // visit a scalar/IN SELECT at its expression edge, not in a prepass over
+ // all nested plans. Do not walk modifiers of an aggregate owned here.
+ const walkAggregate=(plan:import('./resolve.ts').ResolvedSelect,carrier:ResolvedExpressionCarrier,depth:number):void=>{
+  const reduction=carrier.reduction;
+  if(plan.aggregateUses?.get(reduction)===depth){
+   if(depth===0){
+    lowerResult(bindResolvedExpression(expressionFromReduction(reduction),carrier,ref=>ref.cursorId,true,resultLocation),carrier);
+   }else if(!lexicalAggregateRegisters.has(reduction)){
+    const output=lowerResult(bindResolvedExpression(expressionFromReduction(reduction),carrier,ref=>ref.cursorId,true,resultLocation),carrier);
+    if(output.kind!=='register')throw new JSQLiteError('internal','lexical aggregate lost accumulator');
+    lexicalAggregateRegisters.set(reduction,output.index);
+   }
+   return;
+  }
+  const children=carrier.children;
+  const like=reduction.signature.startsWith('expr ::= expr likeop ');
+  for(let i=0;i<children.length;i++)walkAggregate(plan,children[infixFunctionChild(like?reduction.signature:'',i)]!,depth);
+  if(carrier.select)visitAggregateSelect(carrier.select,depth+1);
+ };
+ const walkAggregateNode=(plan:import('./resolve.ts').ResolvedSelect,node:ExprNode|null,depth:number):void=>{
+  if(node?.reduction?.kind==='reduction')walkAggregate(plan,resolvedExpressionCarrier(plan,node.reduction),depth);
+ };
+ const visitAggregateSelect=(plan:import('./resolve.ts').ResolvedSelect,depth:number):void=>{
+  const select=plan.source;
+  for(const node of [...select.result,select.where,...select.groupBy,select.having,...select.orderBy.map(term=>term.expr),select.limit,select.offset])walkAggregateNode(plan,node,depth);
+  // Source SELECTs are visited after the expression list. Expression SELECTs
+  // were already visited at their edge. Do not infer FROM-function parity.
+  const source=select.from.derived;
+  if(source){
+   const child=plan.nested.find(child=>child.source===source.select);
+   if(child)visitAggregateSelect(child,depth+1);
+  }
+ };
+ if(!ordinaryIdentity)for(const child of aggregatePlan.nested)enrollNested(child,1);
+ const outputs=trees.map((x,index)=>{
+  const carrier=resolvedExpressionCarrier(aggregatePlan,select.result[index]!.reduction! as Reduction);
+  if(ordinaryIdentity)walkAggregate(aggregatePlan,carrier,0);
+  return lowerResult(x,carrier);
+ });
+ const orderResultIndices=select.orderBy.map((term,i)=>{
+  if(!ordinaryIdentity)return aggregateOrderResultIndex(select,term);
+  const aliasOrOrdinal=aggregatePlan.orderResultColumns[i];
+  if(aliasOrOrdinal!=null)return aliasOrOrdinal;
+  const order=resolvedExpressionCarrier(aggregatePlan,term.expr.reduction! as Reduction);
+  for(let index=select.result.length-1;index>=0;index--){
+   if(sameLinkedAggregateExpr(order,resolvedExpressionCarrier(aggregatePlan,select.result[index]!.reduction! as Reduction),parameters.positions))return index;
+  }
+  return -1;
+ });
+ const earlyHaving=!ordinaryIdentity&&havingTree?lowerResult(havingTree,havingCarrier!):null;
  // resolve.c:resolveOrderGroupBy substitutes aliases/ordinals; unmatched
  // expressions are resolved in this same NameContext and lowered into AggInfo.
  // Do this before emitting AggStep so ORDER-only aggregates own registers too.
- const orderExpressions=select.orderBy.map(term=>{
-  if(aggregateOrderResultIndex(select,term)>=0||aggregateOrderGroupIndex(select,term)>=0)return null;
+ const orderExpressions=select.orderBy.map((term,i)=>{
+  if(orderResultIndices[i]!>=0)return null;
   const carrier=resolvedExpressionCarrier(aggregatePlan,term.expr.reduction! as Reduction);
+  if(ordinaryIdentity)walkAggregate(aggregatePlan,carrier,0);
+  // Group-key reuse suppresses runtime expression generation, not analysis.
+  if(aggregateOrderGroupIndex(select,term)>=0)return null;
   return lowerResult(bindResolvedExpression(expressionFromReduction(term.expr.reduction!),carrier,ref=>ref.cursorId,true,resultLocation),carrier);
  });
+ if(ordinaryIdentity&&havingCarrier)walkAggregate(aggregatePlan,havingCarrier,0);
+ const having=ordinaryIdentity&&havingTree?lowerResult(havingTree,havingCarrier!):earlyHaving;
  // select.c AggInfo retains bare result columns from the first row that feeds
  // an ordinary (non-GROUP BY) aggregate. Cache those values before Next moves
  // the table cursor; final projection must not reread the last/exhausted cursor.
@@ -10069,7 +10139,7 @@ const outputStart=selectProgramBuilder.range(select.result.length);
  const bareOnce=bareColumns.length?allocate():undefined;
  // select.c:computeLimitRegisters gates the no-GROUP accumulator too.
  const groupLimit=parent?.compoundLimit?parent.compoundLimit.registers:parent?.sharedLimit??(parent?.scalarPrepared?undefined:computeLimitRegisters(select,ops,allocate,parameters));
- const resolvedOrderResultIndices=select.hasGroupBy&&select.hasOrderBy?select.orderBy.map(term=>aggregateOrderResultIndex(select,term)):[];
+ const resolvedOrderResultIndices=select.hasGroupBy&&select.hasOrderBy?orderResultIndices:[];
  const resolvedOrderGroupIndices=select.hasGroupBy&&select.hasOrderBy?select.orderBy.map(term=>aggregateOrderGroupIndex(select,term)):[];
  const orderKeys=resolvedOrderResultIndices.map((index,i)=>index>=0?{result:index}:resolvedOrderGroupIndices[i]!>=0?{group:resolvedOrderGroupIndices[i]!}:{expression:orderExpressions[i]!});
  // where.c:wherePathMatchSubqueryOB compares transient column identity with

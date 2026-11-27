@@ -1,10 +1,10 @@
-import {castTypeAffinity} from './type-affinity.ts';
+import {castTypeAffinity,castTypeToken} from './type-affinity.ts';
 import {builtinFunction,builtinFunctionAccepts,builtinFunctionIsPure} from './functions.ts';
 import {JSQLiteError} from '../index.ts';
 import {METADATA_MODULE_COLUMNS,metadataHiddenColumns,metadataColumnDeclaredType} from './pragma.ts';
 import {jsonTableDeclaration} from './json-table-plan.ts';
 import {SchemaGraph,integerPrimaryKeyColumn,freezeTransientTable,findSchemaTable} from './schema.ts';
-import {chainWindow,preparedValuesSpans,findWindowDefinition,sortTermsForWindow,windowFrame,type WindowDefinitionNode,type OrderTermNode,type ExprNode,type SelectNode,type SourceItem,type WindowFrameNode} from './parse.ts';
+import {chainWindow,parsedTruthSignature,constructedTruthSignature,preparedValuesSpans,findWindowDefinition,sortTermsForWindow,windowFrame,type WindowDefinitionNode,type OrderTermNode,type ExprNode,type SelectNode,type SourceItem,type WindowFrameNode} from './parse.ts';
 import type {ColumnNode,TableNode,ViewNode} from './schema.ts';
 import {sqliteAsciiFold,sqliteIdentifierEqual} from './sqlite-case.ts';
 import type {LemonValue} from './lemon-runtime.ts';
@@ -282,6 +282,8 @@ function direct(expression:ExprNode,sources:readonly ResolvedSource[]):{resolved
  let expressionTokens=[...expression.tokens];
  let reduction=expression.reduction;
  while(reduction?.kind==='reduction'&&(reduction.signature.startsWith('expr ::= LP expr RP')||reduction.signature.startsWith('expr ::= expr COLLATE '))){const nested=reduction.children.find(child=>child.kind==='reduction'&&child.signature.startsWith('expr ::='));if(!nested||nested.kind!=='reduction')break;reduction=nested;expressionTokens=[];const collect=(node:import('./lemon-runtime.ts').LemonValue<import('./tokenize.ts').SqlToken>):void=>{if(node.kind==='terminal'){if(node.value)expressionTokens.push(node.value);return;}node.children.forEach(collect);};collect(nested);}
+ // A parse-time TRUEFALSE keeps its original token for display, not lookup.
+ if(reduction?.kind==='reduction'&&(reduction.signature===parsedTruthSignature||reduction.signature===constructedTruthSignature))return null;
  while(!expression.reduction&&expressionTokens.length>=3&&expressionTokens[0]!.text==='('&&expressionTokens.at(-1)!.text===')')expressionTokens=expressionTokens.slice(1,-1);
  if(expressionTokens.length===1&&['string','integer','float','blob','variable'].includes(expressionTokens[0]!.kind)||expressionTokens.length===1&&expressionTokens[0]!.kind==='keyword'&&sqliteAsciiFold(expressionTokens[0]!.text)==='null')return null;
  const words=expressionTokens.map(t=>t.text);let database:string|null=null,qualifier:string|null=null,name:string;if(words.length===1)name=identifier(words[0]!);else if(words.length===3&&words[1]==='.') {qualifier=identifier(words[0]!);name=identifier(words[2]!);}else if(words.length===5&&words[1]==='.'&&words[3]==='.') {database=identifier(words[0]!);qualifier=identifier(words[2]!);name=identifier(words[4]!);}else return null;
@@ -1322,6 +1324,139 @@ export function resolvedExpressionCarrier(plan:Pick<ResolvedSelect,'columnUses'|
   return Object.freeze({reduction:node,sourceReduction,column:uses.get(node)??null,...(linked?{select:linked}:{}),children:Object.freeze(expressionChildren(node).map(build))});
  };
  return build(reduction);
+}
+
+// expr.c sqlite3ExprCompare(...,-1)==0 after resolve.c, for ordinary
+// AggInfo/ORDER only. Compare semantic reductions, never rederive IN rewrites.
+export function sameLinkedAggregateExpr(a:ResolvedExpressionCarrier,b:ResolvedExpressionCarrier,slots:ReadonlyMap<number,number>|undefined):boolean {
+ const links=new Map<ExprReduction,ResolvedExpressionCarrier>();
+ const collect=(x:ResolvedExpressionCarrier)=>{links.set(x.reduction,x);if(x.sourceReduction)links.set(x.sourceReduction,x);x.children.forEach(collect);};
+ collect(a);collect(b);
+ const token=(n:ExprReduction)=>n.children.find(t=>t.kind==='terminal')?.value;
+ const truth=(n:ExprReduction)=>n.signature===parsedTruthSignature||n.signature===constructedTruthSignature||
+  n.signature==='expr ::= ID|INDEXED|JOIN_KW'&&/^(true|false)$/i.test(token(n)?.text??'');
+ const equal=(l:ExprReduction,r:ExprReduction):boolean=>compare(l,r);
+ // The reduction carrier retains grammar-only wrappers. Native's unary
+ // parse action collapses an immediately nested UPLUS, but the synthesized
+ // singleton-IN UPLUS is constructed directly, not by that action.
+ const grammarPlus=(n:ExprReduction)=>n.signature==='expr ::= PLUS|MINUS expr'&&token(n)?.text==='+';
+ const signOperand=(n:ExprReduction):ExprReduction=>{
+  const child=n.children[1] as ExprReduction;
+  const core=links.get(child)?.reduction??child;
+  return (token(n)?.kind!=='keyword'&&grammarPlus(core))?signOperand(core):child;
+ };
+ const canonical=(n:ExprReduction)=>links.get(n)?.reduction??n;
+ // Native wraps negative predicate forms in one TK_NOT. Preserve multiplicity.
+ const polarity=(n:ExprReduction)=>{
+  let not=0;
+  while(n.signature==='expr ::= NOT expr'){not++;n=canonical(n.children[1] as ExprReduction);}
+  const op=n.children[1];
+  if(op?.kind==='reduction'&&(['in_op ::= NOT IN','between_op ::= NOT BETWEEN'].includes(op.signature)||op.signature.startsWith('likeop ::= NOT ')))not++;
+  return {n,not};
+ };
+ const compare=(l:ExprReduction,r:ExprReduction):boolean=>{
+  const lp=polarity(canonical(l)),rp=polarity(canonical(r));
+  if(lp.not!==rp.not)return false;
+  l=lp.n;r=rp.n;
+  const ll=links.get(l),rr=links.get(r);
+  if((l.signature.startsWith('in_op ::=')&&r.signature.startsWith('in_op ::='))||
+     (l.signature.startsWith('between_op ::=')&&r.signature.startsWith('between_op ::=')))return true;
+  const lc=ll?.column,rc=rr?.column;
+  // Cursor identity spans relative depths; the caller enrolls into one owner.
+  if(lc||rc)return !!lc&&!!rc&&lc.source===rc.source&&lc.columnIndex===rc.columnIndex&&
+   !lc.mergedSources&&!rc.mergedSources;
+  if(truth(l)||truth(r))return truth(l)&&truth(r)&&token(l)?.text===token(r)?.text;
+  if(l.signature==='expr ::= VARIABLE'||r.signature==='expr ::= VARIABLE'){
+   if(l.signature!==r.signature)return false;
+   const x=token(l)!,y=token(r)!;
+   // TK_VARIABLE compares both token and assigned iColumn.
+   return x.text===y.text&&(slots?.get(x.startByte)??x.startByte)===(slots?.get(y.startByte)??y.startByte);
+  }
+  if(l.signature==='expr ::= PLUS|MINUS expr'||r.signature==='expr ::= PLUS|MINUS expr')return l.signature===r.signature&&token(l)?.text===token(r)?.text&&equal(signOperand(l),signOperand(r));
+  const int=(n:ExprReduction)=>{
+   const term=n.signature==='expr ::= term'?n.children[0]:n;
+   if(term?.kind!=='reduction'||term.signature!=='term ::= INTEGER')return;
+   const text=token(term)?.text??'';
+   if(!/^(?:0x[\da-f]+|\d+)$/i.test(text))return;
+   const value=BigInt(text);return value<=2147483647n?value:undefined;
+  };
+  const li=int(l),ri=int(r);
+  if(li!==undefined||ri!==undefined)return li!==undefined&&li===ri;
+  // parse.y QNUMBER publishes the ordinary numeric opcode and dequoted
+  // token value. The LR terminal id still records the original spelling class.
+  const numericToken=(n:ExprReduction)=>{
+   if(n.signature!=='term ::= INTEGER'&&n.signature!=='term ::= NULL|FLOAT|BLOB')return;
+   const t=token(n);
+   if(t?.kind==='integer'||t?.kind==='float')return t;
+  };
+  const ln=numericToken(l),rn=numericToken(r);
+  if(ln||rn)return !!ln&&!!rn&&ln.kind===rn.kind&&ln.text===rn.text;
+  if(l.signature.startsWith('expr ::= expr in_op nm ')||r.signature.startsWith('expr ::= expr in_op nm ')||
+     l.children.some(c=>c.kind==='reduction'&&c.signature.startsWith('select ::='))||r.children.some(c=>c.kind==='reduction'&&c.signature.startsWith('select ::=')))return false;
+  const text=(n:ExprReduction)=>{
+   if(n.signature==='expr ::= term'&&n.children[0]?.kind==='reduction')n=n.children[0];
+   const t=token(n);
+   if(!t)return undefined;
+   if(n.signature==='expr ::= ID|INDEXED|JOIN_KW'&&t.text.startsWith('"'))return identifier(t.text);
+   if(n.signature==='term ::= STRING'&&t.kind==='string')return t.text.slice(1,-1).replaceAll("''", "'");
+  };
+  const lt=text(l),rt=text(r);
+  if(lt!==undefined||rt!==undefined)return lt!==undefined&&lt===rt;
+  const vectorIn=(n:ExprReduction)=>n.signature==='expr ::= expr in_op LP exprlist RP'&&
+   canonical(n.children[0] as ExprReduction).signature==='expr ::= LP nexprlist COMMA expr RP';
+  if(vectorIn(l)||vectorIn(r))return false; // Native synthesizes a VALUES SELECT.
+  const infix=(n:ExprReduction)=>n.signature.startsWith('expr ::= expr likeop ');
+  if(infix(l)||infix(r)){
+   const call=(n:ExprReduction)=>{
+    if(infix(n)){
+     const op=n.children[1] as ExprReduction;
+     const word=op.children.at(-1);
+     if(word?.kind!=='terminal')return undefined;
+     return {name:word.value.text,args:[n.children[2],n.children[0],...(n.children[4]?[n.children[4]]:[])] as ExprReduction[]};
+    }
+    if(n.signature!=='expr ::= ID|INDEXED|JOIN_KW LP distinct exprlist RP'||n.children.some(c=>c.kind==='reduction'&&c.signature==='distinct ::= DISTINCT'))return undefined;
+    return {name:identifier(token(n)!.text),args:links.get(n)?.children.map(c=>c.reduction)??[]};
+   };
+   const a=call(l),b=call(r);
+   return !!a&&!!b&&sqliteIdentifierEqual(a.name,b.name)&&a.args.length===b.args.length&&a.args.every((x,i)=>equal(x,b.args[i]!));
+  }
+  if(l.signature.startsWith('typetoken ::=')&&r.signature.startsWith('typetoken ::='))return castTypeToken(l.semantic)===castTypeToken(r.semantic);
+  if(l.signature.startsWith('distinct ::=')&&r.signature.startsWith('distinct ::='))return (l.signature==='distinct ::= DISTINCT')===(r.signature==='distinct ::= DISTINCT');
+  if(l.signature.startsWith('sortlist ::=')&&l.signature===r.signature){
+   const flags=(n:ExprReduction)=>{
+    const order=n.children.at(-2) as ExprReduction, nulls=n.children.at(-1) as ExprReduction;
+    const desc=order.signature==='sortorder ::= DESC';
+    return [desc,nulls.signature==='nulls ::= NULLS LAST'||(desc&&nulls.signature!=='nulls ::= NULLS FIRST')];
+   };
+   const lf=flags(l),rf=flags(r);
+   return lf[0]===rf[0]&&lf[1]===rf[1]&&l.children.slice(0,-2).every((x,i)=>x.kind==='terminal'||compare(x,r.children[i] as ExprReduction));
+  }
+  // parse.y gives STAR and an empty ExprList the same null argument list.
+  // FILTER is a separate attachment; leave real OVER to its existing path.
+  const zeroArgumentCall=(n:ExprReduction)=>{
+   const shape=/^expr ::= ID\|INDEXED\|JOIN_KW LP (STAR|distinct exprlist) RP( filter_over)?$/.exec(n.signature);
+   if(!shape)return;
+   if(shape[1]!=='STAR'&&(!n.children.some(c=>c.kind==='reduction'&&c.signature==='exprlist ::=')||
+     n.children.some(c=>c.kind==='reduction'&&c.signature==='distinct ::= DISTINCT')))return;
+   const name=identifier(token(n)!.text);
+   if(!shape[2])return {name};
+   const filter=n.children.at(-1);
+   if(filter?.kind==='reduction'&&filter.signature==='filter_over ::= filter_clause')return {name,filter};
+  };
+  const lzero=zeroArgumentCall(l),rzero=zeroArgumentCall(r);
+  if(lzero||rzero)return !!lzero&&!!rzero&&sqliteIdentifierEqual(lzero.name,rzero.name)&&
+   (lzero.filter&&rzero.filter?equal(lzero.filter,rzero.filter):lzero.filter===rzero.filter);
+  if(l.signature!==r.signature||l.children.length!==r.children.length)return false;
+  return l.children.every((x,i)=>{
+   const y=r.children[i]!;
+   if(x.kind==='reduction'||y.kind==='reduction')return x.kind==='reduction'&&y.kind==='reduction'&&compare(x,y);
+   const xt=x.value.text,yt=y.value.text;
+   if(l.signature.startsWith('expr ::= ID|INDEXED|JOIN_KW LP')&&i===0||l.signature.startsWith('expr ::= expr COLLATE')&&i===2)return sqliteIdentifierEqual(identifier(xt),identifier(yt));
+   if(l.signature==='expr ::= expr EQ|NE expr')return (xt==='=='?'=':xt==='<>'?'!=':xt)===(yt==='=='?'=':yt==='<>'?'!=':yt);
+   return x.tokenId===y.tokenId&&(x.value.kind==='keyword'?sqliteIdentifierEqual(xt,yt):xt===yt);
+  });
+ };
+ return compare(a.reduction,b.reduction);
 }
 
 /** Physical location is selected after linked resolution, never by name lookup.

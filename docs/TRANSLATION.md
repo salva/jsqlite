@@ -719,6 +719,27 @@ saved-register phase must not fall through to physical table access. Aggregate
 FILTER skips arguments/step when false; DISTINCT and aggregate ORDER retain
 budgeted typed storage and empty-group/null semantics.
 
+Ordinary physical-table AggInfo takes the first exact match of resolved
+aggregate expressions within the owning SELECT. Compare the linked argument
+and modifier identities, including parameter slots and full dequoted CAST
+tokens, not emitted operations or just type affinity. Numeric literals compare
+the parse-produced opcode and dequoted token, except for inline int32 literals,
+which compare by value. STAR and empty function calls without DISTINCT denote
+the same zero-argument list independently of FILTER. The linked comparison still
+requires equal FILTER presence and predicates; real OVER and local ORDER are
+outside this zero-argument normalization. Labels and binds retain their original
+syntax. ORDER first uses resolved
+alias/ordinal, then the last exactly matching result expression. The analysis
+walk enrolls results, unmatched ORDER, then HAVING, independently of whether
+an ORDER key is needed. Nested expression SELECTs enter at the visited edge;
+this is not a claim of full FROM-function, retained or compound walk parity.
+
+Singleton IN and multirow VALUES share the parse-time mode-1 constancy walk.
+Visited truth IDs become semantic TRUEFALSE nodes even if a later child aborts.
+An eligible singleton gets EQ/UPLUS; unsuccessful or vector cases preserve
+visited edits too. Truth tokens retained for display are not inputs to column
+lookup. An explicit `+TRUE` still resolves against the schema first.
+
 Postfix NULL predicates that survive literal construction have one resolved
 operand, as in `parse.y`'s `sqlite3PExprIsNull`. TS reuses scalar IS/IS NOT
 lowering with a synthetic NULL on the right. Resolved binding and finalized

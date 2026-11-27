@@ -1,0 +1,15 @@
+{
+  "witness": "SELECT total(c0 IN (TRUE)) AS i,total(c0 = +TRUE) AS e FROM t",
+  "reverse": "SELECT total(c0 = +TRUE) AS e,total(c0 IN (TRUE)) AS i FROM t",
+  "no-shadow": "SELECT total(c0 IN (TRUE)) AS i,total(c0 = +TRUE) AS e FROM ng",
+  "quoted": "SELECT total(c0 IN (\"TRUE\")),total(c0 = +\"TRUE\") FROM t",
+  "qualified": "SELECT total(c0 IN (t.TRUE)),total(c0 = +t.TRUE) FROM t",
+  "nested": "SELECT total(c0 IN (((TRUE+4)))),total(c0 = +(TRUE+4)) FROM t",
+  "failed-walk": "SELECT TRUE+c0, c0 IN (TRUE+c0), c0 IN (c0+TRUE), 6 IN (TRUE+c0), 6 IN (c0+TRUE) FROM t",
+  "unvisited-multi": "SELECT c0 IN (TRUE, 9), c0 IN (TRUE), TRUE FROM t",
+  "vector-gate": "SELECT (c0,c0) IN ((TRUE,5)), (c0,c0) IN ((t.TRUE,5)) FROM t",
+  "grouped": "SELECT k,total(c0 IN (TRUE)) AS i FROM g GROUP BY k ORDER BY total(c0 = +TRUE) DESC,k DESC",
+  "enclosing": "SELECT total(a.c0 IN (TRUE)) AS i,(SELECT total(a.c0 = +TRUE) FROM ng LIMIT 1) AS e FROM t a",
+  "values": "SELECT (VALUES(TRUE+c0),(c0+TRUE)), (VALUES(TRUE),(0)), TRUE FROM t",
+  "values-order": "SELECT (VALUES(c0+TRUE),(TRUE)), (VALUES(TRUE),(c0+TRUE)), TRUE FROM t"
+}
