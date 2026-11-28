@@ -51,10 +51,24 @@ bounded work or turn historical beta sequencing into another terminal gate.
    research prerequisite. Preserve qualifications, failures
    and candidate identities. Guards are interim, not closure of applicable issues.
    Independently reviewed finite repairs integrate through G.
-2. Freeze structural support rows, small/larger catalog/report/inspection cases,
+2. **Before freezing 1.0, separate SELECT bytecode generation from VM execution.**
+   After the active bounded `ORDER BY` repair lands, have the SELECT/VDBE owner
+   extract behavior-preserving slices along pinned SQLite's `select.c`/`vdbe.c`
+   boundary. Build on `select-compiler.ts` and `select-program.ts`; leave dispatch
+   and execution state in `vdbe.ts`. Put shared instruction/program contracts in
+   a neutral module where needed to avoid compiler/VM import cycles. Move
+   substantial SELECT emission out of `vdbe.ts`, not just its entry points, so a
+   contributor or LLM can locate and read a coherent compiler slice without
+   searching unrelated VM code. Use upstream ownership rather than a line-count
+   quota. Update the translation guide and source map with the resulting entry
+   points. Check each extraction with type/build, focused affected conformance
+   tests and existing bytecode assertions; reuse applicable evidence and keep
+   semantic fixes separate from the moves. The Planner owns decomposition and
+   normal expected-tip delivery; final installed R1–R7 qualification is unchanged.
+3. Freeze structural support rows, small/larger catalog/report/inspection cases,
    typed expectations, app budgets and source/artifact identities. W/V and subsystem
    owners supply R1–R7 evidence with explicit reuse/applicability accounting.
-3. Validate the combined candidate and actual installed artifact, including real
+4. Validate the combined candidate and actual installed artifact, including real
    Chromium/Fetch, lifecycle/control and native semantic seams. Independent
    acceptance and root readiness identify exact scope/residuals; publication remains
    separately controlled. Broad read-only translation continues after 1.0.
