@@ -6,7 +6,20 @@ Status: Stage 3 storage-slice design with acquisition/header/page-source, record
 
 `open()` owns one copied, complete file for the connection lifetime, as specified by `api.md`. Acquisition rejects a body over `maxFileBytes`, premature EOF, and lengths not consistent with page geometry before exposing a connection. The storage reader uses immutable `Uint8Array` bytes plus `DataView`; page numbers, byte offsets, payload lengths and cell indexes are JS `number` only after checked integer arithmetic proves `0 <= value <= Number.MAX_SAFE_INTEGER`. SQL integers and rowids are signed `bigint`. A page-number-to-offset calculation is checked as `(pgno-1)*pageSize`, never performed with 32-bit bitwise operators.
 
-The 100-byte database header must have format-3 magic, page size 512..65536 (header value 1 means 65536), power-of-two geometry, read/write format 1, reserved byte count 0, supported encoding 1/2/3, a nonzero page count consistent with complete file bytes, and valid payload fractions. Unsupported clean-snapshot state is `unsupported/temporary` only when genuinely untranslated; malformed/impossible geometry is SQLite `SQLITE_CORRUPT` (extended subtype where source establishes one). Fetch/body failures remain `transport`; `maxFileBytes` and traversal budgets are `limit`; impossible translator invariants are `internal`.
+The 100-byte database header must have format-3 magic, a power-of-two page size
+from 512 through 65536 (header value 1 means 65536), read/write format 1,
+reserved byte count 0, and payload fractions 64/32/32. The file must contain
+whole pages. The header page count (offset 28) is valid only when nonzero and
+the change counter (offset 24) equals the version-valid-for number (offset 92).
+A valid header count must equal the count from file length. If the header count
+is zero or the counters differ, the reader ignores it and uses the actual file
+page count.
+Encoding values 1/2/3 mean UTF-8/UTF-16LE/UTF-16BE; value 0 means UTF-8 only for
+an actual one-page file. Unsupported clean-snapshot state is `unsupported/temporary`
+only when genuinely untranslated; malformed/impossible geometry is SQLite
+`SQLITE_CORRUPT` (extended subtype where source establishes one). Fetch/body
+failures remain `transport`; `maxFileBytes` and traversal budgets are `limit`;
+impossible translator invariants are `internal`.
 
 ## Pages, residency, and borrows
 
@@ -16,9 +29,12 @@ immutable copied residency, exact page reads and close invalidation. Public Fetc
 open maps its typed storage failures to `JSQLiteError`; `BtreeDatabase` consumes
 the exact owner held by the returned connection through an internal symbol bridge
 (and may be constructed directly only by internal/tests), rather than reloading or
-revalidating bytes. Closing the public connection invalidates page reads, new tree reads,
-all cursor operations and cursor borrows; already returned owned payload copies
-remain valid. There is no public storage accessor and no schema/SQL claim.
+revalidating bytes. Final connection cleanup closes the storage owner and
+invalidates page reads, new tree reads, cursor operations and cursor borrows.
+Already returned owned payload copies remain valid. `closeDeferred()` with live
+statements keeps the owner resident until the last statement is finalized (see
+[Lifecycle and cleanup](api.md#lifecycle-and-cleanup)). There is no public
+storage accessor.
 
 Because the complete file is resident, Pager/PCache translation is currently a
 checked read-only view over one copied byte array, not asynchronous page I/O, a
@@ -28,10 +44,13 @@ retains the root number when opening a cursor. Seek and first/last descend selec
 pages; table/index movement retains active page/cell ancestry and climbs/descends
 only the adjacent path, without whole-tree descriptor materialization. Payload assembly is
 an owned copy, while its explicit cursor borrow accessor checks both cursor
-movement generation and owner liveness. No `PageRef`, reader reference count,
-parsed-page eviction, or statement-dependent close mechanism is implemented, so
-none is claimed here. Future public strings/blobs must be owned copies, and no
-internal borrow may cross its documented cursor/connection lifetime.
+movement generation and owner liveness. The forward scan also checks both before
+each read from its deferred payload-chunk iterator, including after overflow
+checkpoints. These checks do not revoke raw byte views already returned.
+There is no pager `PageRef`, page-reader reference count, or parsed-page eviction.
+Deferred close is connection-owned, not cursor-owned. Public strings and blobs
+must be owned values, and internal borrows are limited to their cursor/storage
+lifetime.
 
 This adapts `pager.c/h` page acquisition and `pcache.c/h` fetch/release while omitting main-file locks, dirty lists, journal playback and writeback. `btree.c:lockBtree` remains the geometry/header model: page 1 begins its b-tree header at byte 100; other pages at byte 0; usable size is page size minus reserved bytes.
 
@@ -43,10 +62,14 @@ count and pointer/content bounds, right-child pointers and touched cell extent.
 Tree reads enforce `maxBtreeDepth` and active-path cycle detection. Cursor
 construction retains the root number. Seek and boundary positioning retain the
 selected page/cell plus ancestry; next/previous use that stack across leaf boundaries.
-Table moveToChild rejects empty or wrong-kind children, with the page-1 virtual-root
-exception owned by root descent. Movement changes
-an explicit generation, invalidating cursor borrows, while `payload()` returns an
-owned copy. Index interior records occur between their left and following subtree,
+The forward table scan instead suspends its descent at each row. Row traversal
+and physical count apply the same admission rule after page geometry and kind
+checks: a reached child must have cells; an empty leaf root is valid, and an
+empty interior root may descend through its right link only on page 1.
+Successful movement, end of scan, or failed positioning retires the old row
+and invalidates cursor borrow accessors. Reading a position or using a borrow
+accessor requires a live owner, while `payload()` returns an owned copy.
+Index interior records occur between their left and following subtree,
 unlike table interior separator keys. Table and caller-supplied index comparators
 drive binary boundary seeks without introducing schema/collation approximation.
 The implementation is a bounded read primitive rather than a whole-file integrity
@@ -66,25 +89,30 @@ header and cumulative payload lengths before slicing, and preserves serial types
 0..9 as NULL, exact signed `bigint`, REAL `{bits,value,classification}`, and the
 integer constants 0/1. Serial 10/11 are explicit format errors. Types >=12 yield
 borrowed zero-or-more-byte BLOB or encoding-tagged TEXT slices, preserving empty
-TEXT versus empty BLOB. No public export was added; a later public value boundary
-must copy BLOBs and faithfully convert TEXT. Focused TS evidence covers each
-serial class 0..9, each signed width's extrema/negative values, exact bigint,
-finite/signed-zero/infinite/NaN REAL raw bits and classes, all three raw text
-encoding tags, empty/nonempty BLOB/TEXT, and trailing borrow behavior. These
+TEXT versus empty BLOB. The decoder is internal; byte slices are valid only for
+the owning payload's lifetime. The [public value boundary](api.md) converts TEXT
+and returns fresh BLOB copies rather than exposing those slices. Focused TS
+evidence covers serial classes 0..9, every signed width's extrema and negative
+values, exact bigint, raw REAL bits and classes (including signed zero, infinities,
+and NaN), all three text encoding tags, empty/nonempty BLOB and TEXT, and
+trailing borrow behavior. These
 expectations are derived from pinned `sqlite3SmallTypeSizes`,
 `sqlite3VdbeSerialGet` evidence tags, and `sqlite3GetVarint`; they are distinct
 from the native fixture catalog. Labelled local no-credit safety companions cover
 reserved 10/11, malformed/truncated varints and header serials, invalid header
 sizes, payload truncation, and non-wrapping huge serial lengths.
 
-At the historical storage-only delivery, comparison, collation and text conversion
-were explicit gaps in this primitive. The primitive itself still does not use
-WHATWG `TextDecoder`, JS lexical ordering, `localeCompare`, or collapse NaN source
-bits. Later Stage 3 internal slices now implement the shared Mem/UTF conversion,
-`sqlite3VdbeRecordUnpack`, `sqlite3VdbeRecordCompare`, `sqlite3MemCompare`, and
-built-in collations; public SQL consumers remain absent.
+TEXT conversion and comparison belong to the Mem/UTF and record-key consumers,
+not the raw decoder. See the [source map](SQLITE_SOURCE_MAP.md#persistent-cursor-demand-and-comparison-primitives)
+for those owners, and the [API contract](api.md) for admitted public SQL.
+The raw decoder retains serial-7 NaN bits. Pinned `vdbeaux.c:serialGet` maps NaN
+to `MEM_Null`, and TypeScript Mem conversion likewise produces NULL. Raw NaN
+retention is not a public REAL guarantee.
 
-The controlling design remains: port `util.c:sqlite3GetVarint[32]` semantics with bounded reads and bigint intermediates. Record header size, serial varints, serial lengths and body sums are validated against available payload before access. Serial types 0..9 preserve NULL, signed integer widths (including 6-byte), IEEE-754 REAL bits, constants 0/1, and reserved-type corruption behavior; types >=12 derive BLOB/TEXT lengths without overflow. `vdbeaux.c:sqlite3VdbeSerialGet`, `sqlite3VdbeRecordUnpack`, `sqlite3VdbeRecordCompare`, and `sqlite3MemCompare` are controlling algorithms.
+Record header size, serial varints, serial lengths and body sums are checked against
+the available payload before access. Unlike upstream `sqlite3GetVarint32`, which
+saturates values above uint32 max, the raw reader checks exact values against the
+relevant byte bound rather than saturating them.
 
 TEXT starts as `{bytes, encoding}` borrowed from the record. Decode only at the operation boundary that requires text. Port the applicable `utf.c` conversion/invalid-sequence behavior; WHATWG `TextDecoder`, JS lexical comparison and `localeCompare` are not compatibility substitutes. UTF-16 byte counts and endian interpretation remain explicit. Public text is a JS string and public BLOB a fresh `Uint8Array` copy.
 

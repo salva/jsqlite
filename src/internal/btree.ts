@@ -1,6 +1,7 @@
 import { decodeVarint, type DatabaseEncoding } from "./record.ts";
 import { ComparisonError, compareRecordKey, UnpackedRecordKey, type KeyInfo } from "./comparison.ts";
 import type { Mem } from "./mem.ts";
+import type { PrivateStateControl } from "./private-state.ts";
 import { ImmutableStorage, StorageClosedError, StorageCorruptError, storageOwner, type StorageOwnerCarrier } from "./storage.ts";
 
 /** Read-only translation of the pinned btree.c page, cell, payload and cursor paths. */
@@ -34,6 +35,14 @@ interface IndexPosition {
 }
 
 function corrupt(message: string): never { throw new BtreeFormatError(message); }
+
+// btree.c:moveToRoot/moveToChild, after initialization and kind checking.
+function admitTreePage(page: Page, depth: number): Page {
+  if (!page.cells.length && (depth !== 0 || (page.rightChild !== null && page.number !== 1))) {
+    corrupt("empty b-tree child or interior root");
+  }
+  return page;
+}
 function be16(bytes: Uint8Array, at: number): number {
   if (at < 0 || at + 2 > bytes.byteLength) corrupt("truncated u16");
   return bytes[at]! * 256 + bytes[at + 1]!;
@@ -84,6 +93,52 @@ export class BtreeDatabase {
   tableScanCursor(root: number): TableScanCursor { return new TableScanCursor(this, this.iterateTable(root, 0, new Set())); }
   indexCursor(root: number): IndexCursor { this.assertOpen(); return new IndexCursor(this, root); }
 
+  /** btree.c:sqlite3BtreeCount. A private descent stack preserves any live
+   * row cursors. Only table leaves and all index pages contribute cells. */
+  async countEntries(root: number, kind: "table" | "index", control: Pick<PrivateStateControl, "checkpoint">): Promise<bigint> {
+    this.assertOpen();
+    const allowed = kind === "table" ? [0x05, 0x0d] : [0x02, 0x0a];
+    const pending: { page: Page; depth: number; nextChild: number }[] = [];
+    const seen = new Set<number>();
+    let pgno = root, depth = 0, count = 0n;
+    for (;;) {
+      if (depth >= this.maxBtreeDepth) throw new BtreeLimitError("maxBtreeDepth");
+      if (seen.has(pgno)) corrupt("repeated b-tree page in count");
+      seen.add(pgno);
+      await control.checkpoint(1); // page entry and header geometry
+      const geometry = this.#pageGeometry(pgno, allowed);
+      let next = geometry.next();
+      while (!next.done) {
+        await control.checkpoint(1); // bounded batch of cell-pointer validation
+        this.assertOpen();
+        next = geometry.next();
+      }
+      const page = admitTreePage(next.value, depth);
+      const leaf = page.rightChild === null;
+      if (leaf || kind === "index") {
+        count += BigInt(page.cells.length);
+        if (count > 0x7fff_ffff_ffff_ffffn) corrupt("b-tree count exceeds signed 64-bit range");
+      }
+      if (!leaf) pending.push({ page, depth, nextChild: 0 });
+      const parent = pending.at(-1);
+      if (!parent) return count;
+
+      await control.checkpoint(1); // one child edge, including the final right edge
+      this.assertOpen();
+      const index = parent.nextChild++;
+      depth = parent.depth + 1;
+      if (index === parent.page.cells.length) {
+        // No more siblings after this descent; drop the exhausted frame now.
+        pgno = parent.page.rightChild!;
+        pending.pop();
+      } else {
+        const at = parent.page.cells[index]!;
+        if (at + 4 > this.usableSize) corrupt("truncated b-tree interior child link");
+        pgno = be32(parent.page.bytes, at);
+      }
+    }
+  }
+
   pageBytes(pgno: number): Uint8Array {
     this.assertOpen();
     if (!Number.isSafeInteger(pgno) || pgno < 1 || pgno > this.pageCount) corrupt("page number outside database");
@@ -92,6 +147,14 @@ export class BtreeDatabase {
     catch (error) { if (error instanceof StorageCorruptError) corrupt(error.message); throw error; }
   }
   page(pgno: number, allowed: readonly number[]): Page {
+    const geometry = this.#pageGeometry(pgno, allowed);
+    let next = geometry.next();
+    while (!next.done) next = geometry.next();
+    return next.value;
+  }
+  // The same geometry checks serve synchronous cursor reads and the
+  // interruptible count; yield before each bounded pointer batch.
+  *#pageGeometry(pgno: number, allowed: readonly number[]): Generator<void, Page> {
     const bytes = this.pageBytes(pgno);
     const h = pgno === 1 ? 100 : 0;
     if (h + 8 > this.usableSize) corrupt("truncated b-tree header");
@@ -108,6 +171,7 @@ export class BtreeDatabase {
     const cells: number[] = [];
     const seen = new Set<number>();
     for (let i = 0; i < count; i++) {
+      if (i % 64 === 0) yield;
       const cell = be16(bytes, h + hs + i * 2);
       if (cell < content || cell >= this.usableSize || seen.has(cell)) corrupt("invalid or duplicate cell pointer");
       seen.add(cell); cells.push(cell);
@@ -154,10 +218,7 @@ export class BtreeDatabase {
     this.assertOpen();
     if (ancestors.length >= this.maxBtreeDepth) throw new BtreeLimitError("maxBtreeDepth");
     if (ancestors.some(a => a.pageNumber === pgno)) corrupt("b-tree cycle");
-    const page = this.page(pgno, [0x05, 0x0d]);
-    // moveToChild rejects empty children; moveToRoot permits page-1's virtual root.
-    if (!page.cells.length && (ancestors.length || (page.type === 0x05 && pgno !== 1))) corrupt("empty table child");
-    return page;
+    return admitTreePage(this.page(pgno, [0x05, 0x0d]), ancestors.length);
   }
   private tableChild(page: Page, index: number): number {
     return index < page.cells.length ? be32(page.bytes, page.cells[index]!) : page.rightChild!;
@@ -224,7 +285,7 @@ export class BtreeDatabase {
       if (path.has(pgno)) corrupt("b-tree cycle");
       path.add(pgno);
       try {
-        const page = retained.get(pgno) ?? this.page(pgno, [0x02, 0x0a]);
+        const page = admitTreePage(retained.get(pgno) ?? this.page(pgno, [0x02, 0x0a]), depth);
         // btree.c sqlite3BtreeIndexMoveto parses the probed cell, not
         // every payload on the page. Retain pointer validation in page(),
         // but decode payload headers only for binary-search probes/results.
@@ -281,7 +342,7 @@ export class BtreeDatabase {
     if (path.has(pgno)) corrupt("b-tree cycle");
     path.add(pgno);
     try {
-      const page = this.page(pgno, [0x02, 0x0a]);
+      const page = admitTreePage(this.page(pgno, [0x02, 0x0a]), ancestors.length);
       if (page.type === 0x0a) {
         if (page.cells.length === 0) return null;
         const cellIndex = direction === "first" ? 0 : page.cells.length - 1;
@@ -323,7 +384,7 @@ export class BtreeDatabase {
     if (depth >= this.maxBtreeDepth) throw new BtreeLimitError("maxBtreeDepth");
     if (path.has(pgno)) corrupt("b-tree cycle"); path.add(pgno);
     try {
-      const page = this.page(pgno, [0x05, 0x0d]);
+      const page = admitTreePage(this.page(pgno, [0x05, 0x0d]), depth);
       if (page.type === 0x0d) {
         for (const offset of page.cells) yield this.#payloadCell(page, offset, true) as TableEntry;
       } else {
@@ -454,18 +515,46 @@ export class TableScanCursor {
   first(): boolean { if (this.#generation !== 0) throw new BtreeCursorStateError("scan cursor already started"); return this.#advance(); }
   next(): boolean { if (this.#generation === 0) throw new BtreeCursorStateError("scan cursor is not positioned"); return this.#advance(); }
   #advance(): boolean {
-    this.#database.assertOpen(); const result=this.#entries.next(); this.#generation++;
-    if (result.done) { this.#entry=null; return false; }
+    this.#database.assertOpen();
+    // Retire the previous row and its borrows before any fallible movement.
+    this.#entry = null;
+    this.#generation++;
+    const result = this.#entries.next();
+    if (result.done) return false;
     if (this.#previousRowid !== null && this.#previousRowid >= result.value.rowid) corrupt("unordered table b-tree");
     this.#previousRowid=result.value.rowid; this.#entry=result.value; return true;
   }
-  get rowid(): bigint { if (!this.#entry) throw new BtreeCursorStateError("cursor is not positioned"); return this.#entry.rowid; }
-  payload(): Uint8Array { if (!this.#entry) throw new BtreeCursorStateError("cursor is not positioned"); return this.#database.payload(this.#entry); }
-  payloadChunks(): Iterator<Uint8Array> { if (!this.#entry) throw new BtreeCursorStateError("cursor is not positioned"); return this.#database.payloadChunks(this.#entry); }
-  borrowPayload(): { bytes(): Uint8Array } {
+  #positionedEntry(): TableEntry {
+    this.#database.assertOpen();
     if (!this.#entry) throw new BtreeCursorStateError("cursor is not positioned");
-    const born=this.#generation, value=this.#database.payload(this.#entry);
-    return {bytes:()=>{this.#database.assertOpen();if(born!==this.#generation)throw new BtreeCursorStateError("borrow invalidated by cursor movement");return value;}};
+    return this.#entry;
+  }
+  get rowid(): bigint { return this.#positionedEntry().rowid; }
+  payload(): Uint8Array { return this.#database.payload(this.#positionedEntry()); }
+  #assertBorrowLive(generation: number): void {
+    this.#database.assertOpen();
+    if (generation !== this.#generation) throw new BtreeCursorStateError("borrow invalidated by cursor movement");
+  }
+  payloadChunks(): Iterator<Uint8Array> {
+    const entry = this.#positionedEntry();
+    return this.#borrowChunks(entry, this.#generation);
+  }
+  // sqlite3BtreePayload reads synchronously from a valid cursor. This adapter
+  // suspends between chunks, so recheck the captured row before each read.
+  *#borrowChunks(entry: TableEntry, generation: number): Generator<Uint8Array> {
+    const chunks = this.#database.payloadChunks(entry);
+    try {
+      for (;;) {
+        this.#assertBorrowLive(generation);
+        const chunk = chunks.next();
+        if (chunk.done) return;
+        yield chunk.value;
+      }
+    } finally { chunks.return(undefined); }
+  }
+  borrowPayload(): { bytes(): Uint8Array } {
+    const born = this.#generation, value = this.payload();
+    return { bytes: () => { this.#assertBorrowLive(born); return value; } };
   }
 }
 export class IndexCursor extends CursorBase<IndexEntry> {
@@ -491,25 +580,33 @@ export class IndexCursor extends CursorBase<IndexEntry> {
   // btree.c:sqlite3BtreeClearCursor sets CURSOR_INVALID. Invalidate the
   // physical path as well as decoded position and payload borrow generation.
   override clearPosition(): void { this.#set(null); }
-  override first(): boolean { return this.#set(this.database.indexBoundary(this.#root, "first")); }
-  override last(): boolean { return this.#set(this.database.indexBoundary(this.#root, "last")); }
+  #run<T>(position: () => T): T {
+    this.database.assertOpen();
+    try { return position(); } catch (error) { this.#set(null); throw error; }
+  }
+  override first(): boolean { return this.#run(() => this.#set(this.database.indexBoundary(this.#root, "first"))); }
+  override last(): boolean { return this.#run(() => this.#set(this.database.indexBoundary(this.#root, "last"))); }
   override next(): boolean {
-    return this.#set(this.#indexPosition === null ? null : this.database.indexMove(this.#indexPosition, "next"));
+    return this.#run(() => this.#set(this.#indexPosition === null ? null : this.database.indexMove(this.#indexPosition, "next")));
   }
   override previous(): boolean {
-    return this.#set(this.#indexPosition === null ? null : this.database.indexMove(this.#indexPosition, "previous"));
+    return this.#run(() => this.#set(this.#indexPosition === null ? null : this.database.indexMove(this.#indexPosition, "previous")));
   }
   /** OP_Found/NotFound default_rc0: any exact matching entry suffices.
    * Misses retain the existing GE boundary; callers must test the result. */
   seekExact(compareCurrentToTarget: (payload: Uint8Array) => number): boolean {
-    const result = this.database.indexSeek(this.#root, compareCurrentToTarget, "ge", this.#indexPosition, true);
-    this.#set(result.position);
-    return result.exact;
+    return this.#run(() => {
+      const result = this.database.indexSeek(this.#root, compareCurrentToTarget, "ge", this.#indexPosition, true);
+      this.#set(result.position);
+      return result.exact;
+    });
   }
   seek(compareCurrentToTarget: (payload: Uint8Array) => number, bias: "ge" | "le"): boolean {
-    const result = this.database.indexSeek(this.#root, compareCurrentToTarget, bias, this.#indexPosition);
-    this.#set(result.position);
-    return result.exact;
+    return this.#run(() => {
+      const result = this.database.indexSeek(this.#root, compareCurrentToTarget, bias, this.#indexPosition);
+      this.#set(result.position);
+      return result.exact;
+    });
   }
   /** vdbe.c:4935–5025 / btreeIndexMoveto: nField is the supplied prefix.
    * Strict GT/LT bias equal prefixes before descent, without a pre-scan.

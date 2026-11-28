@@ -190,12 +190,28 @@ Index prefix GE/LE must retain before/after equal-interior separator bias.
 encoding, collation, direction and NULL order are consumer-owned.
 
 - `btree.c` moveToRoot/moveToChild, First/Last, TableMoveto, Next/Previous
-  → `btree.ts` tablePage/tableBoundary/tablePosition/tableMove and TableCursor:
-  active ancestry, binary probes and selected-path child validation; VDBE
-  Rewind/Last/Seek/Next/Prev retain the same cursor consumer surface.
-  `test/storage/table-active-path.test.mjs`, `btree-reader.test.mjs` and
+  → `btree.ts` positioned TableCursor and IndexCursor use active ancestry and
+  binary probes; VDBE forward table Rewind/Next use TableScanCursor's suspended
+  `iterateTable`. All use `admitTreePage` for reached root/child admission.
+  Cursor owners invalidate their position and borrow accessors on failed movement.
+  `test/storage/table-active-path.test.mjs`, `btree-reader.test.mjs`,
+  `btree-row-admission.test.mjs` and
   [R3-DE-1 correction](research/card-d-d-table-movement.md).
-- `test/storage/record-primitives.test.mjs` and
+- `btree.c:sqlite3BtreePayload` / `accessPayload` → `btree.ts` payload reads;
+  forward `TableScanCursor.payloadChunks` rechecks the owner and captured row
+  before each deferred read. `btree-row-admission.test.mjs` covers resumption
+  across overflow, movement, failure, EOF and close.
+- `btree.c:sqlite3BtreeCount` → `btree.ts:countEntries`: visit table leaf
+  and all index cells by page totals, with left and final right edges and no
+  payload access. The TS stack is private, so it needs no cursor reset;
+  caller checkpoints and repeated-page checks bound traversal.
+  `test/storage/btree-count.test.mjs` (internal controls, not SQL coverage).
+  `select.c:isSimpleCount` and exact `vdbe.c:OP_Count` are separate callers;
+  the storage primitive does not select roots or dispatch opcodes.
+- `util.c:sqlite3GetVarint` and `vdbeaux.c:sqlite3VdbeSerialTypeLen` /
+  `sqlite3VdbeSerialGet` → `record.ts` bounded varints and raw serial values →
+  [`record-primitives.test.mjs`](../test/storage/record-primitives.test.mjs)
+  (pinned-source layout assertions and separate local safety checks). See
   [primitive consolidation](research/wr-matched-evidence.md#persistent-primitive-consolidation--author-decisions).
 - [Prefix boundary source repair](research/card-s-f-or/verification.md#multi-page-prefix-seek-boundary-repair).
 - `build.c` declaration/root/link construction → `schema.ts` load-local WR

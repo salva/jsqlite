@@ -124,9 +124,24 @@ immutability or mutate-and-restore detection.
 record, Mem and UTF owners. Bounded immutable bytes replace dirty-page journals
 and write locks, not read traversal algorithms. Table first/last and seek retain
 page/cell ancestry; next/previous climb then descend only the adjacent path.
-Table child descent rejects empty/wrong-kind pages; page-1's virtual root is a
-root-only exception. No whole-tree descriptor loading remains in TableCursor.
+Forward table scans suspend at the current row; index seeks and movement also
+follow selected ancestry. Row traversal and count reject reached empty or
+wrong-kind children; empty leaf roots and page 1's virtual interior root stay
+valid. Failed positioning clears the prior row and invalidates its borrow
+accessors; close prevents reading even a cached rowid. The forward payload
+iterator rechecks both owner and row generation on resumption, since unlike
+SQLite’s synchronous payload read it can suspend between overflow pages.
+Neither rule requires reading unrelated subtrees.
 [Table movement correction and bounded evidence](research/card-d-d-table-movement.md).
+The internal `countEntries(root, kind, control)` walk counts cells on table
+leaves and on every index page. It takes the caller-selected physical root
+and B-tree kind (including index-form primary storage). A disposable ancestry
+stack follows each child including the final right edge; count neither moves
+row cursors nor decodes payload or visits overflow. It validates shared page
+geometry and rejects repeated pages, and checkpoints per page, child edge and
+batch of at most 64 cell pointers. Only successful traversal returns a signed
+64-bit `bigint`; this is not an integrity check of unread cell contents or a
+SELECT/VM fast path.
 Validate pages, records and
 overflow chains. Next/Prev invalidate demand records and rowid at EOF as well as
 successful movement. OP_Column's terminal header consumption check applies when

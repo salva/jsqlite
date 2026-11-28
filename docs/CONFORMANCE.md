@@ -289,16 +289,25 @@ count-derived pass.
 
 [`file-format.md`](file-format.md) documents the implemented full-file acquisition,
 immutable storage owner, header/page validation, record decoding, overflow
-traversal, and known-root table/index b-tree cursor. A later Stage 3 tranche now
-uses those primitives for bounded immutable internal schema discovery across all
-three database encodings. Generated SQL parsing is also implemented; public
-resolver/compiler/VDBE execution remains unimplemented.
+traversal, and known-root table/index b-tree cursor. At the historical
+storage-and-schema checkpoint, these primitives supported internal schema discovery
+across all three encodings, but not public SQL execution. The current
+[API contract](api.md) describes admitted public SQL. The
+[`r3-public-matrix`](../test/storage/r3-public-matrix.test.mjs) separately checks
+public open, prepare, step, reset and typed reads against captured fixture results;
+it does not turn the internal checks below into public SQL conformance credit.
 
 `test/conformance/cases/stage3-storage.json` records **7 source-derived entries** and **7 local safety adaptations**. These are a mapping, not seven public SQL passes. The source-derived entries cover page-size reopen/header observations, integrity after population, the three database encodings, and an uncorrupted multilevel table/index database. The local entries cover larger product-required page sizes, reserved-byte policy, exact int64 rowids, serial classes, multilevel/overflow shapes, malformed geometry/chains, and partially exercised resource limits.
 
 The fixture producer described in [`file-format.md`](file-format.md) creates 18 databases total: the original eight Stage 2 fixtures plus ten storage fixtures (eight page sizes from 512 through 65536 and UTF-16le/UTF-16be 4096-byte companions). Internal TS tests—not public SQL conformance—exercise b-tree movement/seeks, table/index ordering, overflow reconstruction/corruption, all supported page sizes and encodings, depth/cell bounds, owner invalidation, varints, record serial types, exact integers/REAL bits, TEXT/BLOB distinctions, and malformed record safety.
 
-A recovery-time focused run of `node --test test/storage/record-primitives.test.mjs test/storage/btree-reader.test.mjs` passed **15/15** tests. This result grants no public SQL/API credit. At that **historical storage-only checkpoint**, `maxWorkUnits`, schema discovery, comparison/collations, public value conversion, and SQL execution were gaps. Schema discovery, parser work, internal Mem/public value conversion boundaries, and internal comparison/collation/record-key foundations later landed; the current first-SELECT compiler/VDBE/full-table-scan slice is documented below, while general resolver/VDBE and index/sorter consumers remain gaps. `maxFileBytes` belongs to separate acquisition coverage.
+A recovery-time focused run of `node --test test/storage/record-primitives.test.mjs test/storage/btree-reader.test.mjs` passed **15/15** tests. This historical result grants no public SQL/API credit. At that storage-only checkpoint, `maxWorkUnits`, schema discovery, comparison/collations, public value conversion, and SQL execution were gaps.
+
+The first-SELECT evidence below covers a later bounded checkpoint, not the current
+execution limit. See the [API contract](api.md) for current admission, including
+supported index routes and typed sorter use, and the
+[source map](SQLITE_SOURCE_MAP.md#persistent-cursor-demand-and-comparison-primitives)
+for record ownership. `maxFileBytes` belongs to separate acquisition coverage.
 
 ## Parser foundation evidence ([[card:card-e-b]])
 

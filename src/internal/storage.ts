@@ -105,7 +105,7 @@ export class ImmutableStorage {
     const headerEncoding = u32(view, 56);
     const encoding = headerEncoding === 0 && actualPages === 1 ? 1 : headerEncoding;
     if (encoding !== 1 && encoding !== 2 && encoding !== 3) corrupt("unsupported database text encoding");
-    // Copy at owner boundary so caller mutation cannot alter immutable residency.
-    return new ImmutableStorage(bytes.slice(), pageSize, encoding, maxFileBytes);
+    // Copy the typed-array view into plain bytes; a subtype's slice can alias it.
+    return new ImmutableStorage(new Uint8Array(bytes), pageSize, encoding, maxFileBytes);
   }
 }

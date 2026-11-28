@@ -108,8 +108,10 @@ original applicability; none is a fresh execution.
 
 - R3-DE-1 found TableCursor Last and seek→movement eagerly read unrelated
   subtrees despite valid-file matrix passes. The storage-owner correction replaces
-  descriptor materialization with selected ancestry and rejects empty nonroot
-  children. Historical synthetic sparse acceptance was not native-valid.
+  descriptor materialization with selected ancestry and rejects empty reached
+  children in positioned TableCursor. That historical correction did not cover
+  the separate forward table scan or index cursor. Historical synthetic sparse
+  acceptance was not native-valid.
   [Correction/evidence](../research/card-d-d-table-movement.md); bounded affected
   acceptance is established by [reviewer50](record:///status.md?card=card-d-e&v=50),
   [Y4](record:///status.md?card=card-y&v=4) and
