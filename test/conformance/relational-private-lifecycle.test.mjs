@@ -87,7 +87,7 @@ test('unordered OFFSET continues the scan after filtering and DISTINCT',async()=
  }finally{try{statement?.finalize()}catch{}try{db?.closeDeferred()}catch{}await new Promise((resolve,reject)=>bridge.server.close(error=>error?reject(error):resolve()))}
 });
 
-test('unordered OFFSET and LIMIT targets name final Next and Halt labels',()=>{
+test('physical SELECT OFFSET and LIMIT targets distinguish ordered drain from unordered scan',()=>{
  const current=JSON.parse(fs.readFileSync('test/fixtures/CURRENT.json','utf8'));
  const bytes=fs.readFileSync(`test/fixtures/generations/${current.generationId}/generated/expr-relational.db`);
  const storage=ImmutableStorage.open(bytes),owner={[storageOwner]:storage};
@@ -100,8 +100,71 @@ test('unordered OFFSET and LIMIT targets name final Next and Halt labels',()=>{
   const ordered=parseSql('SELECT x FROM t1 ORDER BY x LIMIT 1 OFFSET 1');assert.equal(ordered.statement?.kind,'select');
   const orderedTargets=programControlTargets(compileTableSelect(ordered.statement,loadSchemaGraph(owner),btreeFromStorage(storage),100));
   assert.equal(orderedTargets.find(x=>x.code==='IfPos')?.targetCode,'SorterNext');
-  assert.equal(orderedTargets.find(x=>x.code==='DecrJumpZero')?.targetCode,'Halt');
+  assert.equal(orderedTargets.find(x=>x.code==='DecrJumpZero')?.targetCode,'PrivateCursorClose');
  }finally{storage.close()}
+});
+
+test('ordered physical SELECT closes its drained sorter before Halt',async t=>{
+ const bridge=await startFixtureServer(path.resolve('test/fixtures'));
+ const proto=SorterCursor.prototype;
+ const {first,next,data,close}=proto;
+ let db,statement,events=[],sorter;
+ try{
+  db=await openRelational(bridge);
+  statement=db.prepare('SELECT x FROM t1 ORDER BY x LIMIT ? OFFSET ?').statement;
+  // Observe the actual cursor. A fallback close also refunds sorter bytes,
+  // so terminal accounting alone cannot prove a producer-local close.
+  proto.first=function(){sorter=this;events.push('first');return first.call(this)};
+  proto.next=function(){assert.equal(this,sorter);const more=next.call(this);events.push(more?'next':'end');return more};
+  proto.data=function(){assert.equal(this,sorter);events.push('data');return data.call(this)};
+  proto.close=function(){
+   const before=statement.privateAccounting();
+   const result=close.call(this);
+   const after=statement.privateAccounting();
+   events.push({sameSorter:this===sorter,local:before.executedOps.includes('PrivateCursorClose'),
+    halted:before.executedOps.includes('Halt'),refunded:before.ownedBytes>after.ownedBytes});
+   return result;
+  };
+  const assertReleased=()=>{
+   const a=statement.privateAccounting();
+   assert.equal(a.openCursors,0);assert.equal(a.ownedBytes,0);assert.equal(a.chargedBytes,a.refundedBytes);
+  };
+  for(const [count,exit] of [[1,'limit reached'],[99,'natural exhaustion']])await t.test(exit,async()=>{
+   events=[];sorter=undefined;
+   statement.bind(1,String(count));statement.bind(2,'1');
+   const rows=[];
+   while(await statement.step()==='row'){
+    assert.equal(statement.columnType(0),'integer');rows.push(statement.columnInteger(0));events.push('row');
+    assert.ok(statement.privateAccounting().ownedBytes>0,'sorter stays live while a row is returned');
+   }
+   assert.deepEqual(rows,Array.from({length:count===1?1:31},(_,i)=>BigInt(i+1)));
+   assertReleased();
+   const cleanup=events.pop();
+   assert.deepEqual(events,count===1?['first','next','data','row']:
+    ['first',...rows.flatMap(()=>['next','data','row']),'end']);
+   // Reset only after capturing the reached close and checking terminal accounting.
+   statement.reset();
+   assert.deepEqual(cleanup,{sameSorter:true,local:true,halted:false,refunded:true},
+    'producer closes its own sorter before Halt');
+  });
+  await t.test('cancelled row resume uses error cleanup',async()=>{
+   events=[];sorter=undefined;
+   statement.bind(1,'1');statement.bind(2,'1');
+   assert.equal(await statement.step(),'row');
+   assert.deepEqual(events,['first','next','data']);
+   const controller=new AbortController();controller.abort();
+   await assert.rejects(statement.step({signal:controller.signal}),{kind:'cancelled'});
+   assertReleased();
+   assert.deepEqual(events.pop(),{sameSorter:true,local:false,halted:false,refunded:true});
+   assert.deepEqual(events,['first','next','data']);
+   assert.throws(()=>statement.reset(),{kind:'cancelled'});
+   assert.deepEqual(events,['first','next','data'],'reset does not close the sorter again');
+  });
+ }finally{
+  Object.assign(proto,{first,next,data,close});
+  try{statement?.finalize()}catch{}try{db?.closeDeferred()}catch{}
+  await new Promise((resolve,reject)=>bridge.server.close(error=>error?reject(error):resolve()));
+ }
 });
 
 test('public multi-key sorter enforces entry and byte bounds atomically',async()=>{
