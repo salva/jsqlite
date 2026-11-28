@@ -276,8 +276,8 @@ WhereEnd restart/exit patching.
 ### Ordinary physical ORDER with local LIMIT
 
 `select.c:8215–8323` prospective KeyInfo/open, LIMIT and `WhereBegin` proof
-cancellation → `compileTableSelectProducer` comparator/open, `computeLimitRegisters`
-and existing physical access proofs. The mixed-module aggregate caller passes
+cancellation → `compileTableSelectProducer` comparator/open, `select-bounds.ts:emitLimitRegisters`
+via the local binding, and existing physical access proofs. The mixed-module aggregate caller passes
 the real `SRT_EphemTab` result-table open to the ordinary producer for emission
 between ORDER setup and LIMIT (`select.c:8232–8236`). `flattenOrdinaryDerived`
 and `flattenImmutableView` re-enter that producer with the same pending open;
@@ -450,9 +450,16 @@ like-prefix-branches-native.json receipts.
 
 ## Sort, compound and aggregates
 
-`select.c` selectInnerLoop/pushOntoSorter/generateSortTail/computeLimitRegisters →
-VM result registers, typed private sorter/set cursors and destinations. Zero LIMIT
-skips OFFSET and producers; scalar FIRST normalization is separate.
+`select.c:computeLimitRegisters` → `select-bounds.ts:emitLimitRegisters`;
+`expr.c:sqlite3CodeSubselect` Mem/Exists normalization → `emitScalarLimitRegisters`.
+The `vdbe.ts` binding delegates bound expressions to `compileExpressionTree`
+with the caller's parameters and optional subquery emitter. Ordinary physical,
+positioned/retained, aggregate, compound, recursive and expression SELECT callers
+retain setup, shared/prepared gates and zero-target patching; Set does not
+normalize. `vdbe.c` MustBeInt/IfNot/OffsetLimit → `VdbeStatement` dispatch.
+`select.c` selectInnerLoop/pushOntoSorter/generateSortTail → VM result registers,
+typed private sorter/set cursors and destinations. Zero LIMIT skips OFFSET and
+producers after the caller's setup.
 [LIMIT adjudication](research/card-u-rule-correction/README.md).
 
 `multiSelect`, `multiSelectByMerge`, ORDER resolution → source-free scalar

@@ -22,6 +22,7 @@ import {sameLinkedAggregateExpr,resolvedColumnCarrier,resolvedGeneratedExpressio
 import type { ColumnMetadata, OperationOptions, SqliteStorageClass, SqliteValue, Statement, StepResult } from "../index.ts";
 import {requireCollation} from './collation.ts';
 import { JSQLiteError } from "../index.ts";
+import { emitLimitRegisters, emitScalarLimitRegisters, type LimitRegisters, type SelectBoundsEmitter } from "./select-bounds.ts";
 import { SelectProgramBuilder, reachesOwningReturn, emitSelectDestination, type SelectDest } from "./select-program.ts";
 import {castTypeAffinity, columnDeclaredAffinity} from './type-affinity.ts';
 import { BorrowLifetime, Mem, type MemAffinity, memFromPublic, memFromRawRecord, memToPublicInitial } from "./mem.ts";
@@ -3191,15 +3192,22 @@ function compileExpression(expression: SelectNode["result"][number], ops: Op[], 
   return { register, name: expressionName(expression) };
 }
 
-interface LimitRegisters { count:number; offset?:number; combined:number; capacity:number; ifZero:number }
-// expr.c:sqlite3CodeSubselect3933–3958 rewrites scalar/EXISTS X to
-// X<>0 with numeric affinity before SELECT integer admission. IN retains
-// ordinary row-count LIMIT. Caller initializes destination before this guard.
-function computeScalarLimitRegisters(select:SelectNode,ops:Op[],allocate:()=>number,parameters:ParameterBuilder,subquery?:(expression:SubqueryExpression)=>number):{count:number;ifZero:number}|undefined {
- if(!select.limit)return undefined;
- const value=compileExpressionTree(expressionFromReduction(select.limit.reduction!),ops,allocate,parameters,subquery),zero=allocate(),count=allocate();
- ops.push({code:'Integer',p1:0n,p2:zero},{code:'Binary',op:'!=',p1:value,p2:zero,p3:count,affinity:'numeric',collation:'binary'},{code:'MustBeInt',p1:count});
- const ifZero=ops.length;ops.push({code:'IfNot',p1:count,p2:0});return {count,ifZero};
+// Bind bounds to the caller's existing instruction buffer, register allocator,
+// parameter numbering and optional nested SELECT compiler (including staged ops).
+function selectBoundsEmitter(ops:Op[],allocate:()=>number,parameters:ParameterBuilder,subquery?:(expression:SubqueryExpression)=>number):SelectBoundsEmitter {
+ return {
+  emit:op=>ops.push(op)-1,
+  register:allocate,
+  expression:node=>compileExpressionTree(expressionFromReduction(node.reduction!),ops,allocate,parameters,subquery),
+ };
+}
+
+function computeScalarLimitRegisters(select:SelectNode,ops:Op[],allocate:()=>number,parameters:ParameterBuilder,subquery?:(expression:SubqueryExpression)=>number) {
+ return emitScalarLimitRegisters(select,selectBoundsEmitter(ops,allocate,parameters,subquery));
+}
+
+function computeLimitRegisters(select:SelectNode,ops:Op[],allocate:()=>number,parameters:ParameterBuilder,scalarDestination=false,subquery?:(expression:SubqueryExpression)=>number):LimitRegisters|undefined {
+ return emitLimitRegisters(select,selectBoundsEmitter(ops,allocate,parameters,subquery),scalarDestination);
 }
 
 /** select.c:8218–8260,8908–8926. The implicit group drops key demand,
@@ -3213,28 +3221,6 @@ function emitImplicitAggregateOrderOpen(plan:ReturnType<typeof expandAndResolveS
  const keyInfo=new KeyInfo({encoding,keyFieldCount:terms.length,totalFieldCount:terms.length+width+1,terms});
  const cursor=builder.cursor();
  ops.push(bounded?{code:'OpenEphemeral',p1:cursor,keyInfo,p4KeyInfo:keyInfo}:{code:'SorterOpen',p1:cursor,keyInfo});
-}
-
-function computeLimitRegisters(select:SelectNode,ops:Op[],allocate:()=>number,parameters:ParameterBuilder,scalarDestination=false,subquery?:(expression:SubqueryExpression)=>number):LimitRegisters|undefined {
- if(!select.limit)return undefined;
- // select.c:computeLimitRegisters emits OP_Goto for an integer literal zero
- // (or OP_IfNot for an evaluated LIMIT) before compiling the OFFSET expression.
- // expr.c normalizes the SELECT owned by Mem/Exists, not IN or a retained
- // derived producer feeding a post-producer predicate. Reuse its semantic owner
- // before OFFSET admission; count/combined/capacity still belong to this SELECT.
- const scalar=scalarDestination?computeScalarLimitRegisters(select,ops,allocate,parameters,subquery):undefined;
- const value=scalar?.count??compileExpressionTree(expressionFromReduction(select.limit.reduction!),ops,allocate,parameters,subquery);
- // select.c owns iLimit separately from the expression result. A cached
- // scalar subquery register must not become the decremented row counter.
- const count=scalar?.count??allocate();if(!scalar)ops.push({code:'Copy',p1:value,p2:count});
- let ifZero:number;
- if(scalar)ifZero=scalar.ifZero;
- else {ops.push({code:"MustBeInt",p1:count});ifZero=ops.length;ops.push({code:"IfNot",p1:count,p2:0});}
- let offset:number|undefined;
- if(select.offset){const value=compileExpressionTree(expressionFromReduction(select.offset.reduction!),ops,allocate,parameters,subquery);offset=allocate();ops.push({code:'Copy',p1:value,p2:offset},{code:"MustBeInt",p1:offset});}
- const combined=allocate();if(offset===undefined){ops.push({code:"Copy",p1:count,p2:combined});}else ops.push({code:"OffsetLimit",p1:count,p2:combined,p3:offset});
- const capacity=allocate();ops.push({code:"Copy",p1:combined,p2:capacity});
- return {count,...(offset===undefined?{}:{offset}),combined,capacity,ifZero};
 }
 
 export function compileRecursiveCteSelect(select:SelectNode,encoding:DatabaseEncoding,maxWorkUnits=10_000_000,maxResultBytes=1_000_000_000,privateStateLimits:PrivateStateLimits=DEFAULT_PRIVATE_STATE_LIMITS,maxRows=Number.MAX_SAFE_INTEGER,producerOnly=false, shared?:{builder:SelectProgramBuilder<Op>; destination:SelectDest;parameters?:ParameterBuilder;schema?:SchemaGraph;database?:BtreeDatabase;recursivePlan?:ReturnType<typeof prepareRecursiveSource>}):Program{

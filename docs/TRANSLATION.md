@@ -481,6 +481,19 @@ optimization gaps. Native-FIRST controls are in
 
 `select.c:selectInnerLoop`, `pushOntoSorter`, `generateSortTail`,
 `computeLimitRegisters`, `multiSelect`, `multiSelectByMerge` own delivery.
+
+`select-bounds.ts` emits the local SELECT count, zero guard, OFFSET validation,
+combined count and separate sorter capacity. Its Mem/Exists path emits the
+`expr.c` numeric `X<>0` guard; Set uses the raw count. The binding in `vdbe.ts`
+supplies the caller's register allocator, instruction buffer and expression
+codegen, retaining parameter numbering and any nested SELECT compiler. Physical,
+retained, aggregate, recursive, compound and scalar producers place the block,
+choose shared/prepared counters or local emission, and patch the zero target.
+Direct scalar-guard callers still supply their own default and OFFSET plumbing.
+The VM still performs integer admission, overflow-to-unlimited capacity and
+branch/counter execution. Literal LIMIT still uses the translated
+`MustBeInt`/`IfNot` sequence rather than SQLite's literal fast path.
+
 Sorter/ephemeral keys retain full typed comparison and payload; DISTINCT is
 NULL/numeric-equal set membership. ORDER resolves aliases/ordinals and structural
 or admitted source expressions with complete collation/direction/NULL flags.

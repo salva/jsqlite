@@ -30,4 +30,6 @@ export const limitCases = [
   {sql:"SELECT v FROM (SELECT 1 AS v LIMIT 0 OFFSET NULL)",rows:[]},
   {sql:"SELECT count(*) OVER () FROM storage_values LIMIT 0 OFFSET 'x'",rows:[]},
   {sql:"SELECT 1 UNION ALL SELECT 2 LIMIT 0 OFFSET 'x'",rows:[]},
+  // Positive LIMIT + OFFSET overflows the signed int64 sorter capacity.
+  {sql:'SELECT v FROM (SELECT 1 AS v UNION ALL SELECT 2 UNION ALL SELECT 3) ORDER BY v DESC LIMIT 9223372036854775807 OFFSET 1',rows:[[2],[1]]},
 ];

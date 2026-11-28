@@ -62,16 +62,39 @@ function mergeOwner(source){
  const forbidden=/OpenEphemeral|SetDelete|SetRetainIntersection|child\.ops|relocateControlTargets/;
  // These reachable helpers produce binding/key/LIMIT state, not set graphs.
  // Scan complete syntax bodies as well as the caller and recursive merge.
- for(const name of ['resolveTransientArm','resolveCompoundMergeOrder','computeLimitRegisters']){
-  const helper=parsed.statements.find(node=>ts.isFunctionDeclaration(node)&&node.name?.text===name);
-  assert.ok(helper?.body,`missing ${name}`);
-  assert.doesNotMatch(helper.getText(parsed),forbidden);
- }
+ assertBoundsOwner(source,forbidden);
  const destinations=fs.readFileSync(new URL('../../src/internal/select-program.ts',import.meta.url),'utf8');
  assert.doesNotMatch(destinations,forbidden);
  assert.match(destinations,/if\(dest.kind==="coroutine"\)\{[\s\S]*?code:"Copy"[\s\S]*?code:"Yield"/);
  return node.getText(parsed);
 }
+
+function assertBoundsOwner(source,forbidden){
+ const parsed=ts.createSourceFile('vdbe.ts',source,ts.ScriptTarget.Latest,true);
+ const body=name=>{
+  const helper=parsed.statements.find(node=>ts.isFunctionDeclaration(node)&&node.name?.text===name);
+  assert.ok(helper?.body,`missing ${name}`);
+  return helper.getText(parsed);
+ };
+ for(const name of ['resolveTransientArm','resolveCompoundMergeOrder','computeLimitRegisters','selectBoundsEmitter']){
+  assert.doesNotMatch(body(name),forbidden);
+ }
+ // Follow the binding adapter to the production owner, not just its wrapper.
+ assert.match(source,/import \{ emitLimitRegisters, emitScalarLimitRegisters, .*from "\.\/select-bounds\.ts"/);
+ assert.match(body('computeLimitRegisters'),/return emitLimitRegisters\(select,selectBoundsEmitter\(/);
+ assert.match(body('computeScalarLimitRegisters'),/return emitScalarLimitRegisters\(select,selectBoundsEmitter\(/);
+ for(const name of ['computeLimitRegisters','computeScalarLimitRegisters','selectBoundsEmitter'])
+  assert.doesNotMatch(body(name),/MustBeInt|OffsetLimit|IfNot/);
+ const bounds=fs.readFileSync(new URL('../../src/internal/select-bounds.ts',import.meta.url),'utf8');
+ assert.doesNotMatch(bounds,forbidden);
+ assert.match(bounds,/code:"MustBeInt"[^]*?code:"IfNot"[^]*?out\.expression\(select\.offset\)[^]*?code:"OffsetLimit"/);
+ assert.match(bounds,/code:"Binary",op:"!="[^]*?affinity:"numeric"[^]*?code:"MustBeInt"/);
+}
+
+test('production LIMIT adapters bind SELECT bounds generation without owning opcodes',()=>{
+ const source=fs.readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');
+ assertBoundsOwner(source,/OpenEphemeral|SetDelete|SetRetainIntersection|child\.ops|relocateControlTargets/);
+});
 
 // select.c:multiSelect and tag-select-0482 share the enclosing Parse/Vdbe.
 // This slice gate complements, and does not replace, the broader owner gate.
