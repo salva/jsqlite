@@ -522,7 +522,7 @@ test('nonaggregate joined child consumes enclosing builder at scan and sorter dr
  assert.match(producer,/createSelectDelivery\(builder,\{[^]*?first:resultStart,count:expanded.result.length,destination:owner\?\.destination\?\?\{kind:'output'\}/);
  assert.match(producer,/delivery.innerLoop\(\)/);
  assert.match(producer,/delivery.sortTail\(\)/);
- const delivery=text.slice(text.indexOf('function createSelectDelivery('),text.indexOf('function compileInnerTableSelect('));
+ const delivery=fs.readFileSync(new URL('../../src/internal/select-delivery.ts',import.meta.url),'utf8');
  assert.match(delivery,/const ops=builder.ops/);
  assert.match(delivery,/emitSelectDestination\(ops,row.destination,row.first,row.count\)/);
  assert.match(caller,/compileWideSubquery\(expression,expanded,selectProgramBuilder,resultOps,parameters/);

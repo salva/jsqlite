@@ -30,6 +30,14 @@ export const limitCases = [
   {sql:"SELECT v FROM (SELECT 1 AS v LIMIT 0 OFFSET NULL)",rows:[]},
   {sql:"SELECT count(*) OVER () FROM storage_values LIMIT 0 OFFSET 'x'",rows:[]},
   {sql:"SELECT 1 UNION ALL SELECT 2 LIMIT 0 OFFSET 'x'",rows:[]},
+  // Positioned multi-source delivery: both WHERE continuation and sorter drain.
+  ...['', ' ORDER BY b.k COLLATE BINARY,a.k COLLATE BINARY'].flatMap(order=>{
+   const sql=`SELECT a.k='min' AS matched FROM storage_values a CROSS JOIN storage_values b WHERE a.k='min' AND b.k IN ('min','max')${order} LIMIT ? OFFSET ?`;
+   const metadata=[{name:'matched',declaredType:null,database:null,table:null,origin:null}];
+   return [{sql,metadata,bindings:[1,1],rows:[[1]]},
+           {sql,metadata,bindings:[0,'bad'],rows:[]},
+           {sql,metadata,bindings:[1,'bad'],error:20}];
+  }),
   // Positive LIMIT + OFFSET overflows the signed int64 sorter capacity.
   {sql:'SELECT v FROM (SELECT 1 AS v UNION ALL SELECT 2 UNION ALL SELECT 3) ORDER BY v DESC LIMIT 9223372036854775807 OFFSET 1',rows:[[2],[1]]},
 ];

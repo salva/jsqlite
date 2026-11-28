@@ -457,9 +457,23 @@ with the caller's parameters and optional subquery emitter. Ordinary physical,
 positioned/retained, aggregate, compound, recursive and expression SELECT callers
 retain setup, shared/prepared gates and zero-target patching; Set does not
 normalize. `vdbe.c` MustBeInt/IfNot/OffsetLimit → `VdbeStatement` dispatch.
-`select.c` selectInnerLoop/pushOntoSorter/generateSortTail → VM result registers,
-typed private sorter/set cursors and destinations. Zero LIMIT skips OFFSET and
-producers after the caller's setup.
+Pinned `select.c:1139` `selectInnerLoop`, `:730` `pushOntoSorter`, and `:1673`
+`generateSortTail` → positioned `select-delivery.ts:createSelectDelivery` and
+`select-program.ts:emitSelectDestination`; `vdbe.ts:compileInnerTableSelect`
+places these phases around WHERE positioning/advance and patches continuations
+and the caller-owned zero target. Native `select.c:8904,8926` closes WHERE before
+the sort tail. The distinct ordinary `compileTableSelectProducer` still emits
+its inline admission, scan delivery and drain around `sqlite3WhereEnd`, with
+OFFSET before payload reload and explicit sorter close at its producer exit.
+The positioned drain retains payload reload before OFFSET. Native bounded
+ORDER uses an ephemeral index rather than this translated bounded sorter.
+`vdbeaux.c:637,871` label/fixup phases → `SelectProgramBuilder` and caller
+patches; `vdbe.c` executes publication/sorter/counter operations in
+`VdbeStatement`. The ordinary explicit close releases browser-owned sorter
+state before Halt; it is not an assertion of identical `vdbeaux.c` terminal
+cleanup timing. See `select-delivery-phase`, `limit-offset-adjudication`, and
+`relational-private-lifecycle` (the last is the ordinary cleanup witness).
+Zero LIMIT skips OFFSET and producers after the caller's setup.
 [LIMIT adjudication](research/card-u-rule-correction/README.md).
 
 `multiSelect`, `multiSelectByMerge`, ORDER resolution → source-free scalar

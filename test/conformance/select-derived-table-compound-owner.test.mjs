@@ -2,11 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import ts from 'typescript';
+import {createSelectDelivery} from '../../src/internal/select-delivery.ts';
 import {stripTypeScriptTypes} from 'node:module';
 import {SelectProgramBuilder,emitSelectDestination} from '../../src/internal/select-program.ts';
 
 // Bound observations to the actual operation owners, not another producer's text.
-function commonBreakOwners(source){
+function commonBreakOwners(source,create=createSelectDelivery){
  const parsed=ts.createSourceFile('vdbe.ts',source,ts.ScriptTarget.Latest,true);
  const body=name=>{
   const node=parsed.statements.find(node=>ts.isFunctionDeclaration(node)&&node.name?.text===name&&node.body);
@@ -24,11 +25,10 @@ function commonBreakOwners(source){
  assert.match(scan,/createSelectDelivery\(builder,\{\s*first:resultStart,count:expanded.result.length,destination:owner\?\.destination\?\?\{kind:'output'\},limit,\s*compoundStops:owner\?\.compoundLimit\?\.stops/);
  assert.match(scan,/delivery.innerLoop\(\)/);
  assert.match(scan,/if\(limit&&!owner\?\.compoundLimit\)\(ops\[limit.ifZero\]/);
- const create=Function('emitSelectDestination',`${stripTypeScriptTypes(body('createSelectDelivery'))};return createSelectDelivery`)(emitSelectDestination);
  // Execute the real helper/builder for both shared and local stop ownership.
  for(const shared of [true,false]){
   const builder=new SelectProgramBuilder(),stops=[];
-  const delivery=create(builder,{first:1,count:1,destination:{kind:'output'},limit:{count:2,capacity:3},...(shared?{compoundStops:stops}:{})});
+  const delivery=create(builder,{first:1,count:1,destination:{kind:'output'},limit:{count:2,capacity:3},...(shared?{compoundStops:stops}:{})},emitSelectDestination);
   delivery.innerLoop();const end=delivery.finish();const ops=builder.finish();
   assert.deepEqual(ops.map(op=>op.code),['ResultRow','DecrJumpZero']);
   assert.equal(ops[1].p1,2);assert.equal(ops[1].p2,shared?0:end);
@@ -258,13 +258,15 @@ test('mixed grouped ALL ordinary arm uses parent producer and common break',()=>
  const source=fs.readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');
  commonBreakOwners(source);
  // In-memory negatives retain production bytes and prove responsibility checks.
- for(const [before,after] of [
-  ['compoundStops:owner?.compoundLimit?.stops','compoundStops:undefined'],
-  ['if(row.compoundStops){','if(false){'],
- ]){
-  assert.ok(source.includes(before),`mutation target ${before}`);
-  assert.throws(()=>commonBreakOwners(source.replace(before,after)),assert.AssertionError);
- }
+ const binding='compoundStops:owner?.compoundLimit?.stops';
+ assert.ok(source.includes(binding),`mutation target ${binding}`);
+ assert.throws(()=>commonBreakOwners(source.replace(binding,'compoundStops:undefined')),assert.AssertionError);
+ const delivery=fs.readFileSync(new URL('../../src/internal/select-delivery.ts',import.meta.url),'utf8');
+ const start=delivery.indexOf('export function createSelectDelivery('),branch='if(row.compoundStops){';
+ assert.ok(start>=0&&delivery.indexOf(branch,start)>=0,`mutation target ${branch}`);
+ const mutant=delivery.slice(start+'export '.length).replace(branch,'if(false){');
+ const create=Function(`${stripTypeScriptTypes(mutant)};return createSelectDelivery`)();
+ assert.throws(()=>commonBreakOwners(source,create),assert.AssertionError);
 });
 
 test('grouped compound descriptor production resolves rightmost arm carriers',()=>{

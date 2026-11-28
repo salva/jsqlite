@@ -12,6 +12,16 @@ for fixture in ['storage-p4096','storage-p4096-utf16le','storage-p4096-utf16be']
  h=C.c_void_p();assert d.sqlite3_open(str(root/'test/fixtures/generations'/current['generationId']/'generated'/f'{fixture}.db').encode(),C.byref(h))==0
  for c in cases:
   st=C.c_void_p();tail=C.c_char_p();assert d.sqlite3_prepare_v2(h,c['sql'].encode(),-1,C.byref(st),C.byref(tail))==0
+  if 'metadata' in c:
+   fields={'name':'name','declaredType':'decltype','database':'database_name','table':'table_name','origin':'origin_name'}
+   metadata=[]
+   for i in range(d.sqlite3_column_count(st)):
+    column={}
+    for key,suffix in fields.items():
+     fn=getattr(d,'sqlite3_column_'+suffix);fn.argtypes=[C.c_void_p,C.c_int]
+     column[key]=m.text_at(fn,st,i)
+    metadata.append(column)
+   assert metadata==c['metadata'],(c,metadata)
   for i,v in enumerate(c.get('bindings',[]),1):
    assert (d.sqlite3_bind_int64(st,i,v) if isinstance(v,int) else d.sqlite3_bind_text(st,i,v.encode(),-1,C.c_void_p(-1)))==0
   traces=[]
@@ -22,7 +32,9 @@ for fixture in ['storage-p4096','storage-p4096-utf16le','storage-p4096-utf16be']
     if rc!=100:break
     row=[]
     for i in range(d.sqlite3_column_count(st)):
-     t=d.sqlite3_column_type(st,i);row.append(None if t==5 else d.sqlite3_column_int64(st,i))
+     t=d.sqlite3_column_type(st,i)
+     assert t in (1,5),(c,t)
+     row.append(None if t==5 else d.sqlite3_column_int64(st,i))
     rows.append(row)
    assert rc==c.get('error',101),(c,rc);assert rows==c.get('rows',[]),(c,rows)
    reset=d.sqlite3_reset(st) if attempt==0 else None

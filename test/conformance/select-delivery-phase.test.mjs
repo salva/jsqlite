@@ -1,18 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import {stripTypeScriptTypes} from 'node:module';
+import {createSelectDelivery} from '../../src/internal/select-delivery.ts';
 import {SelectProgramBuilder,emitSelectDestination} from '../../src/internal/select-program.ts';
 const source=fs.readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');
-function load(){
- const start=source.indexOf('function createSelectDelivery(');
- assert.ok(start>=0,'SELECT delivery has a semantic-phase owner distinct from WHERE movement');
- const end=source.indexOf('\nfunction compileInnerTableSelect(',start);
- return Function('emitSelectDestination',`${stripTypeScriptTypes(source.slice(start,end))};return createSelectDelivery`)(emitSelectDestination);
-}
 function setup(extra={}){
  const builder=new SelectProgramBuilder();
- const delivery=load()(builder,{first:1,count:2,destination:{kind:'output'},...extra});
+ const delivery=createSelectDelivery(builder,{first:1,count:2,destination:{kind:'output'},...extra},emitSelectDestination);
  return {builder,delivery};
 }
 test('inline DISTINCT -> offset -> destination -> limit; duplicate continuation belongs to WHERE',()=>{
@@ -49,6 +43,8 @@ test('empty sorter and projection errors preserve boundary and original failure'
  assert.throws(()=>state.delivery.innerLoop(),e=>e===error);assert.deepEqual([...state.delivery.producerStops],[]);
 });
 test('production caller delegates both SELECT phases without moving WHERE or cleanup ownership',()=>{
+ assert.match(source,/import \{ createSelectDelivery \} from "\.\/select-delivery\.ts"/);
+ assert.doesNotMatch(source,/function createSelectDelivery\(/);
  const start=source.indexOf('):Program|NonNullable<Program["whereAccounting"]> {',source.indexOf('function compileInnerTableSelect('));
  const body=source.slice(start,source.indexOf('\nfunction sqlName(',start));
  assert.match(body,/createSelectDelivery\(builder,/);assert.match(body,/delivery.innerLoop\(\)/);assert.match(body,/delivery.sortTail\(\)/);

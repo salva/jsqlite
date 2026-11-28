@@ -494,6 +494,26 @@ The VM still performs integer admission, overflow-to-unlimited capacity and
 branch/counter execution. Literal LIMIT still uses the translated
 `MustBeInt`/`IfNot` sequence rather than SQLite's literal fast path.
 
+`select-delivery.ts:createSelectDelivery` emits positioned multi-source SELECT
+row delivery on `SelectProgramBuilder` and the caller's shared
+`emitSelectDestination` callback (no new runtime cycle through the public
+error class). The
+`compileInnerTableSelect` caller still positions rows, builds projections and
+sort keys, owns cursor setup, picks local/shared/prepared bounds, and supplies
+WHERE's continuation and compound stop sites. Unsorted ALL can skip projection
+on OFFSET; DISTINCT rejects duplicates into the caller's actual WHERE advance.
+Sorted delivery inserts without publishing, reloads the payload before OFFSET,
+and advances with `SorterNext`. Inline local stops are reported for RIGHT
+interior validation; deferred compound stops are patched by the enclosing
+producer. The caller places the producer exit before its own cleanup or Halt.
+
+The inline ordinary physical `compileTableSelectProducer` block is distinct:
+its key-before-payload admission can reserve an `admittedSlot`, its covering
+rewrite runs before the drain, and the drain skips OFFSET before `SorterData`.
+Its empty, bounded and exhausted paths converge on the local sorter close.
+Do not route it through positioned delivery or move its WHERE/setup or execution
+state merely to share sorter opcodes.
+
 Sorter/ephemeral keys retain full typed comparison and payload; DISTINCT is
 NULL/numeric-equal set membership. ORDER resolves aliases/ordinals and structural
 or admitted source expressions with complete collation/direction/NULL flags.

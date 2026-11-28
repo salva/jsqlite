@@ -1,0 +1,76 @@
+import type {LimitRegisters} from './select-bounds.ts';
+import type {SelectDest,SelectProgramBuilder} from './select-program.ts';
+import type {Op} from './vdbe.ts';
+
+type DeliveryBuilder=Pick<SelectProgramBuilder<Op>,'ops'|'label'|'jump'|'mark'|'resolveLabel'>;
+
+// select.c selectInnerLoop / generateSortTail: SELECT owns delivery, WHERE
+// owns positioning/continuation. No runtime VDBE policy or source identity here.
+export function createSelectDelivery(builder:DeliveryBuilder,row:{
+  first:number;count:number;destination:SelectDest;
+  limit?:Pick<LimitRegisters,'count'|'offset'|'capacity'>|undefined;
+  compoundStops?:number[]|undefined;distinctCursor?:number|undefined;
+  sort?:{cursor:number;keyCount:number;emitKeys:()=>number}|undefined;
+  emitProjection?:(()=>void)|undefined;
+  emitPositionedRow?:(()=>void)|undefined;
+},emitSelectDestination:(ops:Op[],dest:SelectDest,first:number,count:number)=>void) {
+  // The caller supplies the shared destination emitter: select-program.ts
+  // currently reaches the public error class through index.ts.
+  const ops=builder.ops,exit=builder.label(),producerStops=new Set<number>();
+  let distinctAt:number|undefined;
+  const offset=(next:number):void=>{
+    if(row.limit?.offset!==undefined)builder.jump(next,{code:'IfPos',p1:row.limit.offset,p2:0,p3:1},(op,pc)=>({...op,p2:pc} as Op));
+  };
+  const stopAfterRow=(inline:boolean):void=>{
+    if(row.limit){
+      if(row.compoundStops){row.compoundStops.push(ops.length);ops.push({code:'DecrJumpZero',p1:row.limit.count,p2:0});}
+      else {
+        if(inline)producerStops.add(ops.length);
+        builder.jump(exit,{code:'DecrJumpZero',p1:row.limit.count,p2:0},(op,pc)=>({...op,p2:pc} as Op));
+      }
+    }
+    if(row.destination.kind==='mem'||row.destination.kind==='exists'){
+      if(inline)producerStops.add(ops.length);
+      builder.jump(exit,{code:'Goto',p2:0},(op,pc)=>({...op,p2:pc} as Op));
+    }
+  };
+  return {
+    producerStops,
+    innerLoop():void {
+      const next=builder.label();
+      // select.c:selectInnerLoop: skip qualified unsorted ALL input before EList.
+      const earlyOffset=!row.sort&&row.distinctCursor===undefined&&row.emitProjection!==undefined;
+      if(earlyOffset)offset(next);
+      row.emitProjection?.();
+      if(row.distinctCursor!==undefined){
+        distinctAt=ops.length;
+        ops.push({code:'Found',p1:row.distinctCursor,keyStart:row.first,keyCount:row.count,jump:0},{code:'IdxInsert',p1:row.distinctCursor,keyStart:row.first,keyCount:row.count});
+      }
+      if(row.sort){
+        const keyStart=row.sort.emitKeys();
+        ops.push({code:'SorterInsert',p1:row.sort.cursor,keyStart,keyCount:row.sort.keyCount,payload:row.first,payloadCount:row.count,...(row.limit?{topN:row.limit.capacity}:{})});
+      }else {
+        if(!earlyOffset)offset(next);
+        if(row.emitPositionedRow)row.emitPositionedRow();
+        else emitSelectDestination(ops,row.destination,row.first,row.count);
+        stopAfterRow(true);
+      }
+      builder.mark(next);builder.resolveLabel(next);
+    },
+    continueAt(pc:number):void {
+      if(distinctAt!==undefined)(ops[distinctAt] as {jump:number}).jump=pc;
+    },
+    sortTail():void {
+      if(!row.sort)return;
+      const drain=builder.label(),next=builder.label();
+      builder.jump(exit,{code:'SorterSort',p1:row.sort.cursor,emptyJump:0},(op,pc)=>({...op,emptyJump:pc} as Op));
+      builder.mark(drain);ops.push({code:'SorterData',p1:row.sort.cursor,p2:row.first,count:row.count});
+      offset(next);emitSelectDestination(ops,row.destination,row.first,row.count);stopAfterRow(false);
+      builder.mark(next);builder.jump(drain,{code:'SorterNext',p1:row.sort.cursor,p2:0},(op,pc)=>({...op,p2:pc} as Op));
+      builder.resolveLabel(drain);builder.resolveLabel(next);
+    },
+    finish():number {
+      const end=ops.length;builder.mark(exit);builder.resolveLabel(exit);return end;
+    },
+  };
+}

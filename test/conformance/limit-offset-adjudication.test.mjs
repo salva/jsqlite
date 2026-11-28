@@ -14,6 +14,7 @@ for(const fixture of ['storage-p4096','storage-p4096-utf16le','storage-p4096-utf
     s=db.prepare(c.sql).statement;assert.ok(s,c.sql);
     c.bindings?.forEach((v,i)=>s.bind(i+1,typeof v==='number'?BigInt(v):v));
     const metadata=Array.from({length:s.columnCount},(_,i)=>s.columnMetadata(i));
+    if(c.metadata)assert.deepEqual(metadata,c.metadata,c.sql);
     for(const column of metadata)assert.deepEqual(Object.keys(column).sort(),['database','declaredType','name','origin','table']);
     const expected=c.rows?.map(row=>row.map(v=>typeof v==='number'?BigInt(v):v));
     const execute=async()=>{const rows=[];while(await s.step()==='row')rows.push(Array.from({length:s.columnCount},(_,i)=>s.column(i)));return rows};
