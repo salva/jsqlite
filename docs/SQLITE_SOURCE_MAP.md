@@ -273,6 +273,24 @@ for zero keys and preserves the already positioned all-skip prefix before
 WhereEnd restart/exit patching.
 [Direction/end and no-start controls](research/card-s-g/IMPLEMENTATION.md#notnull-linked-range-repair-continuation).
 
+### Ordinary physical ORDER with local LIMIT
+
+`select.c:8215–8323` prospective KeyInfo/open, LIMIT and `WhereBegin` proof
+cancellation → `compileTableSelectProducer` comparator/open, `computeLimitRegisters`
+and existing physical access proofs. The mixed-module aggregate caller passes
+the real `SRT_EphemTab` result-table open to the ordinary producer for emission
+between ORDER setup and LIMIT (`select.c:8232–8236`). `flattenOrdinaryDerived`
+and `flattenImmutableView` re-enter that producer with the same pending open;
+distinct producer delegates do not inherit it. Retained payload remains eager
+(`select.c:1216ff`). `select.c:691–724,745–873,1216–1287`
+row load/admission → `SorterAdmit`'s key-only comparison and a branch around
+result-only loads, then `SorterInsert` / `SorterCursor.insertAdmitted`.
+`select.c:1748ff` and `vdbe.c:5903,6254,6348–6570,6827` ordered-index positioning,
+replacement and drain → bounded array admission, sort/advance, OFFSET before
+`SorterData`. `vdbeaux.c:2838,3315–3339` halt/cursor release → normal sorter
+close or statement halt/error cleanup. Controls:
+`test/select/physical-bounded-order-owner.test.mjs` and `test/value/private-state.test.mjs`.
+
 ### Ordinary ordered physical Exists
 
 `expr.c3880–3968 CodeSubselect` -> ordinary ordered physical Exists dispatch

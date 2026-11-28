@@ -187,7 +187,8 @@ type Op =
   | { readonly code: "PrivateCursorClose"; readonly p1:number }
   | { readonly code: "JsonTableNext"; readonly p1:number; readonly rowStart:number; readonly columns?:ReadonlySet<number>; readonly rowIdentity?:number; readonly p2:number }
   | { readonly code: "SorterOpen"; readonly p1:number; readonly keyInfo:KeyInfo }
-  | { readonly code: "SorterInsert"; readonly p1:number; readonly keyStart:number; readonly keyCount:number; readonly payload:number; readonly payloadCount:number; readonly topN?:number }
+  | { readonly code: "SorterAdmit"; readonly p1:number; readonly keyStart:number; readonly keyCount:number; readonly capacity:number; readonly slot:number; readonly jump:number }
+  | { readonly code: "SorterInsert"; readonly p1:number; readonly keyStart:number; readonly keyCount:number; readonly payload:number; readonly payloadCount:number; readonly topN?:number; readonly admittedSlot?:number }
   | { readonly code: "SorterSort"; readonly p1:number; readonly emptyJump:number }
   | { readonly code: "SorterData"; readonly p1:number; readonly p2:number; readonly count:number }
   | { readonly code: "SorterNext"; readonly p1:number; readonly p2:number }
@@ -279,6 +280,8 @@ function visitControlTargets(original:Op,target:(pc:number)=>void):void {
       if(original.p2!==0)target(original.p2);target(original.p3);return;
     case "Yield":case "EndCoroutine":
       if(original.p2!==0)target(original.p2);return;
+    case "SorterAdmit":
+      target(original.jump);return;
     case "SorterSort":
       target(original.emptyJump);return;
     case "PriorityShift":case "FifoShift":
@@ -8126,7 +8129,7 @@ export function compileTableSelect(select: SelectNode, schema: SchemaGraph, data
   return Object.freeze({...produced,ops:builder.finish(),registers:builder.registers,parameters:Object.freeze(parameters.names.map(name=>Object.freeze({name})))});
 }
 
-function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, database: BtreeDatabase, maxRows: number, maxWorkUnits = 10_000_000, maxResultBytes = 1_000_000_000, privateStateLimits:PrivateStateLimits=DEFAULT_PRIVATE_STATE_LIMITS, shared?:{builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest;consume?:(first:number,count:number)=>void;scalarPrepared?:boolean;sharedLimit?:LimitRegisters;linkedPlan?:ReturnType<typeof expandAndResolveSelect>;expressionBinding?:ResolvedExpressionBinding}): Program {
+function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, database: BtreeDatabase, maxRows: number, maxWorkUnits = 10_000_000, maxResultBytes = 1_000_000_000, privateStateLimits:PrivateStateLimits=DEFAULT_PRIVATE_STATE_LIMITS, shared?:{builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest;consume?:(first:number,count:number)=>void;scalarPrepared?:boolean;sharedLimit?:LimitRegisters;linkedPlan?:ReturnType<typeof expandAndResolveSelect>;expressionBinding?:ResolvedExpressionBinding}, resultTableOpen?:Readonly<{code:'OpenEphemeral';p1:number;keyInfo:KeyInfo;insertionOrder:true}>): Program {
   const builder=shared?.builder??new SelectProgramBuilder<Op>();
   // The parser's bounded flattenSubquery translation retains the generated
   // child in flattenedDerived even though its SrcList has already been spliced.
@@ -8138,6 +8141,23 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
   // json.c's eponymous-only JSON table cursors.  Inputs are evaluated by the
   // ordinary expression VM, then xFilter-shaped state is owned by the statement.
   const jsonNames=new Set(["json_each","json_tree","jsonb_each","jsonb_tree"]);
+  const metadataNames=new Set(Object.keys(METADATA_MODULE_COLUMNS)),privateNames=new Set([...jsonNames,...metadataNames]);
+  if(resultTableOpen){
+    // Keep the destination open pending through same-producer rewrites.
+    // The earlier single-derived delegates require a LIMIT or compound child.
+    // Otherwise let the usual flattening decision run before opening its table.
+    const source=select.from.items.length===1?select.from.items[0]:undefined;
+    const child=select.from.derived?.select;
+    const name=source?sqlName(source.tableName):'';
+    const canDefer=source&&!select.hasCompound&&!selectHasWindow(select)&&
+      !select.from.cteDerived?.length&&!privateNames.has(source.tableName.toLowerCase())&&
+      (child?!child.hasLimit&&!child.hasCompound:!select.from.derivedSources?.length&&
+        (schema.views.has(sqliteAsciiFold(name))||(schema.findTable(name)?.rootPage??0)>0));
+    if(!canDefer){
+      builder.ops.push(resultTableOpen);
+      resultTableOpen=undefined;
+    }
+  }
   const resolveModulePlan=()=>{try{return expandAndResolveSelect(select,schema);}catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}};
   // RIGHT completion uses the shared per-WhereLevel owner, not the legacy
   // two-source LEFT adapter. Module rowid remains a register, never a B-tree.
@@ -8157,7 +8177,6 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
   if(!shared?.linkedPlan&&!select.from.derived&&!select.from.cteDerived?.length&&select.from.items.length===1&&jsonNames.has(select.from.items[0]!.tableName.toLowerCase())){
     shared={...shared,builder,parameters:shared?.parameters??{maximum:0,names:[],named:new Map<string,number>()},destination:shared?.destination??{kind:'output'},linkedPlan:resolveModulePlan()};
   }
-  const metadataNames=new Set(Object.keys(METADATA_MODULE_COLUMNS)),privateNames=new Set([...jsonNames,...metadataNames]);
   // WindowRewrite owns the outer ORDER/LIMIT. Keep the genuine module SrcItem
   // on its shared WHERE coroutine instead of the scalar-only module shortcut.
   if(selectHasWindow(select)&&select.from.items.some(item=>privateNames.has(item.tableName.toLowerCase()))){
@@ -8640,7 +8659,13 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
   if(derived&&derived.index===0&&select.from.items.length===1&&select.orderBy.length>0&&derived.select.from.items.length&&!selectHasWindow(derived.select)&&!derived.select.hasOrderBy&&!derived.select.where)
     throw new JSQLiteError("unsupported","this derived table scan shape is not implemented",{unsupportedClassification:"temporary"});
   const flattened=flattenOrdinaryDerived(select,schema);
-  if(flattened!==select)return compileTableSelect(flattened,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,shared);
+  if(flattened!==select)return shared
+    ?compileTableSelectProducer(flattened,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,shared,resultTableOpen)
+    :compileTableSelect(flattened,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits);
+  if(derived&&resultTableOpen){
+    builder.ops.push(resultTableOpen);
+    resultTableOpen=undefined;
+  }
   const materialized=compileDerivedProducer(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,shared);if(materialized)return materialized;
   // select.c resolves a CTE SrcItem to its Select before ordinary schema-table
   // lookup. If a represented derived/CTE owner reaches this point, none of the
@@ -8654,7 +8679,9 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
     const source=select.from.items[0]!,view=schema.views.get(sqliteAsciiFold(sqlName(source.tableName)));
     if(view){
       const expandedView=flattenImmutableView(select,view);
-      return compileTableSelect(expandedView,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,shared);
+      return shared
+        ?compileTableSelectProducer(expandedView,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,shared,resultTableOpen)
+        :compileTableSelect(expandedView,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits);
     }
   }
   let expanded;
@@ -8804,7 +8831,6 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
   builder.reserveCursorsThrough(30);
   const resultStart=builder.range(projected.length);
   const destination=shared?.destination??{kind:"output"} as SelectDest;
-  const tokens=select.tokens,orderAt=tokens.findIndex(t=>t.text.toUpperCase()==="ORDER"),limitAt=tokens.findIndex(t=>t.text.toUpperCase()==="LIMIT");
   // resolve.c:resolveOrderGroupBy walks every ExprList item. Preserve that
   // cardinality here so select.c:pushOntoSorter receives a complete key.
   // SELECT * and direct result-column fast paths must share GetColumnOfTable
@@ -8814,66 +8840,68 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
     delete item.column;
   }
   const orderTerms:{expression:Expression;resultIndex?:number;descending:boolean;nullsLarge:boolean}[]=[];
-  if(orderAt>=0){
-    for(let termNumber=0;termNumber<select.orderBy.length;termNumber++){
-      const term=select.orderBy[termNumber]!,leaf=term.expr.tokens;
-      const parsedOrderExpression=expressionFromReduction(term.expr.reduction!);
-      // resolve.c:resolveOrderGroupBy calls sqlite3ExprSkipCollateAndLikely()
-      // before testing aliases and ordinals. resolveAlias() then substitutes
-      // the result expression below the existing TK_COLLATE wrapper.
-      let orderIdentity=parsedOrderExpression;
-      while(orderIdentity.kind==="collate")orderIdentity=orderIdentity.value;
-      let resultIndex=expanded.orderResultColumns[termNumber]??-1;
-      if(resultIndex<0&&orderIdentity.kind==="column"&&!orderIdentity.name.includes("."))resultIndex=projected.findIndex(x=>sqliteIdentifierEqual(x.name,sqlName(orderIdentity.name)));
-      // resolve.c also reuses an identical result expression before ordinary
-      // name resolution. Token identity is sufficient for this generated slice.
-      if(resultIndex<0)resultIndex=select.result.findIndex(x=>x.tokens.map(t=>t.text).join(" ")===leaf.map(t=>t.text).join(" "));
-      let expression:Expression;
-      if(resultIndex>=0){
-        const projection=projected[resultIndex]!;
-        let resultExpression=projection.expression;
-        // resolveOrderGroupBy() substitutes the expanded result Expr, not the
-        // syntactic '*' that produced it. In particular, ORDER BY on a column
-        // expanded from a derived-table '*' has no matching Select.result node.
-        if(!resultExpression){
-          const index=projection.rowid?-1:projection.column!;
-          if(index<0)resultExpression={kind:"column",index,name:projection.name,affinity:"integer",collation:"binary"};
-          else {
-            const column=table.columns[index]!,collationName=sqliteAsciiFold(column.collation??"binary");
-            if(collationName!=="binary"&&collationName!=="nocase"&&collationName!=="rtrim")throw new JSQLiteError("sqlite",`no such collation sequence: ${column.collation}`,{code:1});
-            resultExpression={kind:"column",index,name:projection.name,affinity:columnDeclaredAffinity(column.declaredType??""),collation:collationName};
-          }
+  for(let termNumber=0;termNumber<select.orderBy.length;termNumber++){
+    const term=select.orderBy[termNumber]!,leaf=term.expr.tokens;
+    const parsedOrderExpression=expressionFromReduction(term.expr.reduction!);
+    // resolve.c:resolveOrderGroupBy calls sqlite3ExprSkipCollateAndLikely()
+    // before testing aliases and ordinals. resolveAlias() then substitutes
+    // the result expression below the existing TK_COLLATE wrapper.
+    let orderIdentity=parsedOrderExpression;
+    while(orderIdentity.kind==="collate")orderIdentity=orderIdentity.value;
+    let resultIndex=expanded.orderResultColumns[termNumber]??-1;
+    if(resultIndex<0&&orderIdentity.kind==="column"&&!orderIdentity.name.includes("."))resultIndex=projected.findIndex(x=>sqliteIdentifierEqual(x.name,sqlName(orderIdentity.name)));
+    // resolve.c also reuses an identical result expression before ordinary
+    // name resolution. Token identity is sufficient for this generated slice.
+    if(resultIndex<0)resultIndex=select.result.findIndex(x=>x.tokens.map(t=>t.text).join(" ")===leaf.map(t=>t.text).join(" "));
+    let expression:Expression;
+    if(resultIndex>=0){
+      const projection=projected[resultIndex]!;
+      let resultExpression=projection.expression;
+      // resolveOrderGroupBy() substitutes the expanded result Expr, not the
+      // syntactic '*' that produced it. In particular, ORDER BY on a column
+      // expanded from a derived-table '*' has no matching Select.result node.
+      if(!resultExpression){
+        const index=projection.rowid?-1:projection.column!;
+        if(index<0)resultExpression={kind:"column",index,name:projection.name,affinity:"integer",collation:"binary"};
+        else {
+          const column=table.columns[index]!,collationName=sqliteAsciiFold(column.collation??"binary");
+          if(collationName!=="binary"&&collationName!=="nocase"&&collationName!=="rtrim")throw new JSQLiteError("sqlite",`no such collation sequence: ${column.collation}`,{code:1});
+          resultExpression={kind:"column",index,name:projection.name,affinity:columnDeclaredAffinity(column.declaredType??""),collation:collationName};
         }
-        const substitute=(node:Expression):Expression=>node.kind==="collate"?{...node,value:substitute(node.value)}:resultExpression;
-        expression=substitute(parsedOrderExpression);
-      }else expression=resolveExpression(term.expr);
-      const nullsLarge=term.nulls==="last"?!term.descending:term.nulls==="first"?term.descending:false;
-      // select.c builds ORDER KeyInfo before WHERE can remove the sorter.
-      // Even a rowid scan which satisfies ORDER must acquire its comparator.
-      collation(expression);
-      if(!rowidOrderConsumed&&!indexOrderConsumed)orderTerms.push({expression,...(resultIndex>=0?{resultIndex}:{}),descending:term.descending,nullsLarge});
-    }
+      }
+      const substitute=(node:Expression):Expression=>node.kind==="collate"?{...node,value:substitute(node.value)}:resultExpression;
+      expression=substitute(parsedOrderExpression);
+    }else expression=resolveExpression(term.expr);
+    const nullsLarge=term.nulls==="last"?!term.descending:term.nulls==="first"?term.descending:false;
+    orderTerms.push({expression,...(resultIndex>=0?{resultIndex}:{}),descending:term.descending,nullsLarge});
   }
-  const hasLimit=select.limit!==null;
   const scalarPlans=new Map<SelectNode,ReturnType<typeof expandAndResolveSelect>>();
   const rememberNested=(parent:ReturnType<typeof expandAndResolveSelect>):void=>{for(const nested of parent.nested){scalarPlans.set(nested.source,nested);rememberNested(nested);}};
   rememberNested(expanded);
   const ops=builder.ops;
-  const producerExit=builder.label(),scanNext=builder.label();
+  const producerExit=builder.label(),scanNext=builder.label(),sortTail=builder.label();
   const parameters:ParameterBuilder=shared?.parameters??{maximum:0,names:[],named:new Map()};
   // Parse.nVar is established before access-path pruning. A range parameter
   // emitted as both seek input and residual retains one original slot.
   retainSelectParameters(select,parameters);
+  const prospectiveKeyInfo=orderTerms.length===0?null:new KeyInfo({encoding:database.encoding,totalFieldCount:orderTerms.length,keyFieldCount:orderTerms.length,terms:orderTerms.map(term=>({collation:collation(term.expression),desc:term.descending,nullsLarge:term.nullsLarge}))});
+  // select.c: prepare the ORDER comparator even when WHERE proves the order.
+  // The proof cancels the open; a demanded cursor opens before the LIMIT gate.
+  const keyInfo=rowidOrderConsumed||indexOrderConsumed?null:prospectiveKeyInfo;
+  const sorterCursor=keyInfo?builder.cursor():undefined,distinctCursor=builder.cursor();
+  if(keyInfo&&sorterCursor!==undefined)ops.push({code:'SorterOpen',p1:sorterCursor,keyInfo});
+  // select.c:8232 SRT_EphemTab open is after the prospective ORDER open
+  // (or its proof-elision), but before either LIMIT gate or WHERE positioning.
+  if(resultTableOpen)ops.push(resultTableOpen);
   const limit=computeLimitRegisters(select,ops,()=>builder.register(),parameters);
-  const sorterCursor=builder.cursor(),distinctCursor=builder.cursor(),keyInfo=orderTerms.length===0?null:new KeyInfo({encoding:database.encoding,totalFieldCount:orderTerms.length,keyFieldCount:orderTerms.length,terms:orderTerms.map(term=>({collation:collation(term.expression),desc:term.descending,nullsLarge:term.nullsLarge}))});
   const accessCursor=selectedOr?builder.cursor():selectedPhysical&&selectedNeedsTableLookup?3:0;
   // where.c emits prerequisite-free guards once, before access positioning.
-  // Their rejection bypasses both the scan and the sorter drain.
+  // Their rejection bypasses access but still reaches a demanded sort tail.
   const preLoopTerms=physicalPreLoopTerms(selectedClauseTerms,expanded);
   const preLoopCoded=new Set(preLoopTerms);
   for(const term of preLoopTerms){
     const output=compileExpressionTree(resolveExpression(term.expression),ops,()=>builder.register(),parameters,undefined,'false-or-null');
-    builder.jump(producerExit,{code:"IfNot",p1:output,p2:0,residual:true},(op,pc)=>({...op,p2:pc} as Op));
+    builder.jump(keyInfo?sortTail:producerExit,{code:"IfNot",p1:output,p2:0,residual:true},(op,pc)=>({...op,p2:pc} as Op));
   }
   if(selectedPhysical){
     if(selectedNeedsTableLookup){
@@ -8895,7 +8923,6 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
     const cursor=builder.cursor();
     nestedReadCursors.set(source,cursor);
   }
-  if(keyInfo)ops.push({code:"SorterOpen",p1:sorterCursor,keyInfo});
   // select.c's DISTINCT ephemeral key uses the resolved result ExprList
   // collation. In particular, an explicit COLLATE on a direct table column
   // overrides the column's declared collation even though the projection can
@@ -9216,10 +9243,40 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
       builder.jump(scanNext,{code:"IfNot",p1:output,p2:0,residual:true},(op,pc)=>({...op,p2:pc} as Op));
     }
   }
-  const body=ops.length;
-  projected.forEach((x,i)=>{if(x.rowid)ops.push({code:"Rowid",p2:resultStart+i});else if(x.column===undefined){const expression=x.expression!,source=compileExpressionTree(expression,ops,()=>builder.register(),parameters,compileExpressionSubquery);ops.push({code:"Copy",p1:source,p2:resultStart+i})}else{const physicalField=selectedPhysical?.fields.findIndex(field=>field.column===table.columns[x.column!]);if(selectedPhysical&&physicalField!==undefined&&physicalField>=0)ops.push({code:"Column",...columnDefault(table.columns[x.column!]),p1:physicalField,p2:resultStart+i,p3:accessCursor});else ops.push({code:"Column",...columnDefault(table.columns[x.column!]),p1:tableStorageColumn(x.column),p2:resultStart+i});if(x.realAffinity)ops.push({code:"RealAffinity",p1:resultStart+i});}});
+  const loadResult=(x:typeof projected[number],i:number)=>{if(x.rowid)ops.push({code:"Rowid",p2:resultStart+i});else if(x.column===undefined){const expression=x.expression!,source=compileExpressionTree(expression,ops,()=>builder.register(),parameters,compileExpressionSubquery);ops.push({code:"Copy",p1:source,p2:resultStart+i})}else{const physicalField=selectedPhysical?.fields.findIndex(field=>field.column===table.columns[x.column!]);if(selectedPhysical&&physicalField!==undefined&&physicalField>=0)ops.push({code:"Column",...columnDefault(table.columns[x.column!]),p1:physicalField,p2:resultStart+i,p3:accessCursor});else ops.push({code:"Column",...columnDefault(table.columns[x.column!]),p1:tableStorageColumn(x.column),p2:resultStart+i});if(x.realAffinity)ops.push({code:"RealAffinity",p1:resultStart+i});}};
+  const boundedLoad=sorterCursor!==undefined&&limit!==undefined&&!select.hasDistinct&&
+    (destination.kind==='output'||destination.kind==='coroutine'||destination.kind==='mem'||destination.kind==='set');
+  const keyStart=sorterCursor===undefined?undefined:builder.range(orderTerms.length);
+  const loadedResults=new Set<number>();
+  const loadOrder=()=>{
+    orderTerms.forEach((term,i)=>{
+      if(term.resultIndex!==undefined){
+        if(boundedLoad&&!loadedResults.has(term.resultIndex)){
+          loadResult(projected[term.resultIndex]!,term.resultIndex);
+          loadedResults.add(term.resultIndex);
+        }
+        ops.push({code:'Copy',p1:resultStart+term.resultIndex,p2:keyStart!+i});
+      }else{
+        const source=compileExpressionTree(term.expression,ops,()=>builder.register(),parameters,compileExpressionSubquery);
+        ops.push({code:'Copy',p1:source,p2:keyStart!+i});
+      }
+    });
+  };
+  let admittedSlot:number|undefined;
+  if(boundedLoad){
+    // select.c:pushOntoSorter tests keys before makeSorterRecord loads
+    // the rest of the row. Result expressions used by ORDER are loaded once.
+    loadOrder();
+    admittedSlot=builder.register();
+    builder.jump(scanNext,{code:'SorterAdmit',p1:sorterCursor!,keyStart:keyStart!,keyCount:orderTerms.length,capacity:limit.capacity,slot:admittedSlot,jump:0},(op,pc)=>({...op,jump:pc} as Op));
+  }
+  projected.forEach((x,i)=>{if(!loadedResults.has(i))loadResult(x,i);});
   if(select.hasDistinct){builder.jump(scanNext,{code:"Found",p1:distinctCursor,keyStart:resultStart,keyCount:projected.length,jump:0},(op,pc)=>({...op,jump:pc} as Op));ops.push({code:"IdxInsert",p1:distinctCursor,keyStart:resultStart,keyCount:projected.length});}
-  if(keyInfo){const keyStart=builder.range(orderTerms.length);orderTerms.forEach((term,i)=>{if(term.resultIndex!==undefined)ops.push({code:"Copy",p1:resultStart+term.resultIndex,p2:keyStart+i});else{const source=compileExpressionTree(term.expression,ops,()=>builder.register(),parameters,compileExpressionSubquery);ops.push({code:"Copy",p1:source,p2:keyStart+i})}});if(limit)ops.push({code:"IfNotZero",p1:limit.combined,p2:ops.length+1});ops.push({code:"SorterInsert",p1:sorterCursor,keyStart,keyCount:orderTerms.length,payload:resultStart,payloadCount:projected.length,...(limit?{topN:limit.capacity}:{})});}
+  if(sorterCursor!==undefined){
+    if(!boundedLoad)loadOrder();
+    ops.push({code:'SorterInsert',p1:sorterCursor,keyStart:keyStart!,keyCount:orderTerms.length,payload:resultStart,payloadCount:projected.length,
+      ...(admittedSlot!==undefined?{admittedSlot}:limit?{topN:limit.capacity}:{})});
+  }
   if(!keyInfo){
     if(limit?.offset!==undefined)builder.jump(scanNext,{code:"IfPos",p1:limit.offset,p2:0,p3:1},(op,pc)=>({...op,p2:pc} as Op));
     emitSelectDestination(ops,destination,resultStart,projected.length);
@@ -9251,17 +9308,20 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
     }
     ops.push({code:'Return',p1:continuation.returnRegister});(ops[continuation.skipBody] as {p2:number}).p2=ops.length;
   }
-  if(keyInfo){
+  if(sorterCursor!==undefined){
+    builder.mark(sortTail);
     const drain=builder.label(),drainNext=builder.label();
     builder.jump(producerExit,{code:"SorterSort",p1:sorterCursor,emptyJump:0},(op,pc)=>({...op,emptyJump:pc} as Op));
-    builder.mark(drain);ops.push({code:"SorterData",p1:sorterCursor,p2:resultStart,count:projected.length});
+    builder.mark(drain);
     if(limit?.offset!==undefined)builder.jump(drainNext,{code:"IfPos",p1:limit.offset,p2:0,p3:1},(op,pc)=>({...op,p2:pc} as Op));
+    ops.push({code:"SorterData",p1:sorterCursor,p2:resultStart,count:projected.length});
     emitSelectDestination(ops,destination,resultStart,projected.length);
     if(limit)builder.jump(producerExit,{code:"DecrJumpZero",p1:limit.count,p2:0},(op,pc)=>({...op,p2:pc} as Op));
     builder.mark(drainNext);builder.jump(drain,{code:"SorterNext",p1:sorterCursor,p2:0},(op,pc)=>({...op,p2:pc} as Op));
   }
   builder.mark(producerExit);
   if(limit)(ops[limit.ifZero] as {p2:number}).p2=ops.length;
+  if(sorterCursor!==undefined)ops.push({code:"PrivateCursorClose",p1:sorterCursor});
   const columns=expanded.result.map((x,i)=>{
     let descriptor=x.descriptor;
     const expression=projected[i]?.expression;
@@ -9755,8 +9815,8 @@ export function compileAggregateSelect(select:SelectNode,schema:SchemaGraph|unde
   const retainedCursor=retained?builder.cursor():undefined;
   if(retained&&physical&&retainedCursor!==undefined){
    const keyInfo=new KeyInfo({encoding:database.encoding,totalFieldCount:physical.columns.length,keyFieldCount:physical.columns.length,terms:transientResultCollations(retained.select,schema).map(collation=>({collation}))});
-   builder.ops.push({code:'OpenEphemeral',p1:retainedCursor,keyInfo,insertionOrder:true});
-   compileTableSelectProducer(retained.select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,parameters,destination:{kind:'ephemeral',cursor:retainedCursor}});
+   compileTableSelectProducer(retained.select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,parameters,destination:{kind:'ephemeral',cursor:retainedCursor}},
+    {code:'OpenEphemeral',p1:retainedCursor,keyInfo,insertionOrder:true});
    builder.ops.push({code:'EphemeralSort',p1:retainedCursor});
   }
   const input={first,rowIdentities:true,emit:(consume:()=>void)=>{compileInnerTableSelect(producer,producerPlan,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{
@@ -11214,7 +11274,15 @@ export class VdbeStatement implements Statement {
             try{await (this.#privateCursors.get(op.p1) as EphemeralIndexCursor).insert(values,this.#privateControl(options,limit,started))}finally{for(const value of values)value.release()}
             this.#privateBytes.releaseRecord(record.charge);this.#packedRecords.delete(op.p2);break;
           }
-          case "SorterInsert": {this.#privateAccounting={...this.#privateAccounting,sorterRows:this.#privateAccounting.sorterRows+1};const cursor=this.#privateCursors.get(op.p1) as SorterCursor,key=this.#registers.slice(op.keyStart,op.keyStart+op.keyCount),payload=this.#registers.slice(op.payload,op.payload+op.payloadCount),control=this.#privateControl(options,limit,started);if(op.topN!==undefined){const capacity=this.#registers[op.topN]!.integerValue();if(capacity>=0n)await cursor.insertBounded(key,payload,capacity,control);else await cursor.insert(key,payload,control);}else await cursor.insert(key,payload,control);break;}
+          case "SorterAdmit": {
+            const cursor=this.#privateCursors.get(op.p1) as SorterCursor;
+            const key=this.#registers.slice(op.keyStart,op.keyStart+op.keyCount);
+            const slot=await cursor.admit(key,this.#registers[op.capacity]!.integerValue(),this.#privateControl(options,limit,started));
+            if(slot===null)this.#pc=op.jump;
+            else this.#registers[op.slot]!.setInt64(BigInt(slot));
+            break;
+          }
+          case "SorterInsert": {this.#privateAccounting={...this.#privateAccounting,sorterRows:this.#privateAccounting.sorterRows+1};const cursor=this.#privateCursors.get(op.p1) as SorterCursor,key=this.#registers.slice(op.keyStart,op.keyStart+op.keyCount),payload=this.#registers.slice(op.payload,op.payload+op.payloadCount),control=this.#privateControl(options,limit,started);if(op.admittedSlot!==undefined)await cursor.insertAdmitted(key,payload,Number(this.#registers[op.admittedSlot]!.integerValue()),control);else if(op.topN!==undefined){const capacity=this.#registers[op.topN]!.integerValue();if(capacity>=0n)await cursor.insertBounded(key,payload,capacity,control);else await cursor.insert(key,payload,control);}else await cursor.insert(key,payload,control);break;}
           case "SorterSort": {const cursor=this.#privateCursors.get(op.p1) as SorterCursor;await cursor.sort(this.#privateControl(options,limit,started));if(!cursor.first())this.#pc=op.emptyJump;break;}
           case "SorterData": {const values=(this.#privateCursors.get(op.p1) as SorterCursor).data();for(let i=0;i<op.count;i++)this.#registers[op.p2+i]!.copyFrom(values[i]!);break;}
           case "SorterNext": if((this.#privateCursors.get(op.p1) as SorterCursor).next())this.#pc=op.p2;break;

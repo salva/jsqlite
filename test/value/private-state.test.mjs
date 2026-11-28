@@ -96,3 +96,32 @@ test('one execution byte budget is atomic across simultaneous cursor kinds',asyn
  assert.equal(budget.usedBytes,0,'post-growth rollback releases aggregate reservation');
  await set.insert([m(4)],noopControl);set.close();assert.equal(budget.usedBytes,0);
 });
+
+test('sorter admission does not mutate retention before the producer commits payload', async()=>{
+ const info=new KeyInfo({encoding:'utf-8',totalFieldCount:1,keyFieldCount:1,terms:[{}]});
+ const limits={maxEntries:1,maxKeyBytes:8,maxBytes:16}, budget=new PrivateStateByteBudget(limits.maxBytes);
+ const sorter=new SorterCursor(info,limits,budget);
+ const seed=[m(5)], better=[m(1)], equal=[m(5)], payload=[m(50)], next=[m(10)];
+ try{
+  await sorter.insert(seed,payload,noopControl);
+  const initial=budget.snapshot();
+  const cancelled=new Error('admission cancelled');
+  await assert.rejects(sorter.admit(better,1n,{async checkpoint(){throw cancelled}}),error=>error===cancelled);
+  assert.equal(await sorter.admit(equal,1n,noopControl),null,'the later tie loses');
+  const slot=await sorter.admit(better,1n,noopControl);
+  assert.equal(slot,0);
+  assert.deepEqual(budget.snapshot(),initial,'no mutation or reservation before payload');
+  let calls=0;
+  await assert.rejects(sorter.insertAdmitted(better,next,slot,{async checkpoint(){if(++calls===3)throw cancelled}}),error=>error===cancelled);
+  await sorter.sort(noopControl);
+  assert.equal(sorter.first(),true);
+  assert.equal(sorter.data()[0].integerValue(),50n,'late cancellation restores the old entry');
+  assert.equal(budget.snapshot().ownedBytes,initial.ownedBytes);
+ }finally{
+  sorter.close();
+  for(const cell of [...seed,...better,...equal,...payload,...next])cell.release();
+ }
+ const closed=budget.snapshot();
+ assert.equal(closed.ownedBytes,0);
+ assert.equal(closed.chargedBytes,closed.refundedBytes);
+});

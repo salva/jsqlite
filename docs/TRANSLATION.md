@@ -485,6 +485,28 @@ Sorter/ephemeral keys retain full typed comparison and payload; DISTINCT is
 NULL/numeric-equal set membership. ORDER resolves aliases/ordinals and structural
 or admitted source expressions with complete collation/direction/NULL flags.
 Equal complete ORDER keys have no public deterministic tie-order promise.
+For ordinary physical SELECT, prepare the prospective ORDER comparator even
+on complete rowid/index order proofs. Those proofs cancel cursor demand; a
+demanded cursor opens before LIMIT and access positioning. When the ordinary
+producer fills a retained result table for a mixed-module aggregate, it opens
+that insertion-order table after the demanded sorter (or proof elision), but
+before LIMIT. Ordinary derived flattening and immutable-view substitution carry
+the same pending open through to that phase. A separate retained child producer
+still receives an already-open destination. Retained payload remains eager.
+A false pre-scan guard reaches the empty sort tail; zero LIMIT exits without
+the scan or tail.
+For a local LIMIT and eligible non-DISTINCT destination, compute ORDER values
+(including result-owned keys) before testing admission. A losing key skips
+result-only expressions; an admitted row still loads them even if later
+discarded by OFFSET. OFFSET precedes payload reload in the drain.
+
+Unlike SQLite's bounded ephemeral B-tree versus unbounded sorter, the ordinary
+physical path shares a typed, in-memory sorter for both. Its bounded mode
+compares the candidate to the worst retained entry with the same ORDER flags
+and insertion-sequence tie break; it retains at most LIMIT+OFFSET entries
+and commits replacement atomically after payload evaluation. This preserves
+the admission/positioning boundary without temporary file I/O in the browser;
+it does not duplicate native record packing, allocation, spill or work costs.
 For implicit aggregates, build prospective output ORDER KeyInfo and initialize
 its cursor before the local LIMIT gate. A local LIMIT (including scalar Mem's
 implicit limit) uses the typed ephemeral index; unbounded output uses the sorter.

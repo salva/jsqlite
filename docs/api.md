@@ -598,7 +598,13 @@ compatibility credit.
   first step, otherwise SQLite code 20. Negative LIMIT is unlimited; negative
   OFFSET is zero. SELECT coerces LIMIT first; LIMIT-zero bypasses OFFSET
   evaluation/coercion and producers, including compounds. Positive ordered LIMIT
-  bounds sorter retention by LIMIT+OFFSET.
+  bounds sorter retention by LIMIT+OFFSET. In the ordinary physical
+  non-DISTINCT sorted output path, a key that cannot enter the bounded sorter
+  does not evaluate result-only expressions. ORDER-key expressions and payload
+  of admitted candidates still run, even when an admitted row is later dropped
+  by OFFSET. Proof-elided ORDER and unbounded ORDER are not this pruning path.
+  Retained result tables in the physical producer do not defer payload this way,
+  including when an admitted derived source or view is flattened into that producer.
 - Scalar/VALUES UNION ALL, UNION, INTERSECT and EXCEPT, represented multi-output ordinary table arms with retained WHERE/projections
   and direct-table arms and selected aggregate/CTE compounds execute with compound-wide ORDER/
   LIMIT/OFFSET. Width and compound ORDER errors are prepare errors. Result COLLATE

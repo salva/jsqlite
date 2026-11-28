@@ -94,11 +94,21 @@ export class SorterCursor {
    }
   }
   async insertBounded(key:readonly Mem[],payload:readonly Mem[],capacity:bigint,control:PrivateStateControl):Promise<void>{
-   this.#live();if(capacity<0n)return this.insert(key,payload,control);if(capacity===0n)return;
-   if(BigInt(this.#entries.length)<capacity)return this.insert(key,payload,control);
+   const slot=await this.admit(key,capacity,control);
+   if(slot!==null)await this.insertAdmitted(key,payload,slot,control);
+  }
+  // The producer commits before its next candidate. Admission retains no key
+  // or payload and leaves the old record intact; -1 denotes an append.
+  async admit(key:readonly Mem[],capacity:bigint,control:PrivateStateControl):Promise<number|null>{
+   this.#live();if(capacity<0n)return -1;if(capacity===0n)return null;
+   if(BigInt(this.#entries.length)<capacity)return -1;
    let worst=0;for(let i=1;i<this.#entries.length;i++)if(await compareEntry(this.#entries[worst]!,this.#entries[i]!,this.keyInfo,control)<0)worst=i;
-   const candidate:Entry={key:key as Mem[],payload:payload as Mem[],sequence:this.#sequence,bytes:0};
-   if(await compareEntry(candidate,this.#entries[worst]!,this.keyInfo,control)>=0){await control.checkpoint(1);return}
+   const candidate:Entry={key:key as Mem[],payload:[],sequence:this.#sequence,bytes:0};
+   if(await compareEntry(candidate,this.#entries[worst]!,this.keyInfo,control)>=0){await control.checkpoint(1);return null}
+   return worst;
+  }
+  async insertAdmitted(key:readonly Mem[],payload:readonly Mem[],worst:number,control:PrivateStateControl):Promise<void>{
+   this.#live();if(worst===-1)return this.insert(key,payload,control);
    const keyBytes=logicalBytes(key),bytes=keyBytes+logicalBytes(payload),old=this.#entries[worst]!;
    if(keyBytes>this.limits.maxKeyBytes)throw new PrivateStateLimitError("sorter key exceeds byte limit");
    this.#budget.observeDemand(this.#entries.length,keyBytes);

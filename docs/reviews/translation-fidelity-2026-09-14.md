@@ -9,6 +9,20 @@ Local LIMIT follows Mem/Exists versus Set, independent of ORDER; controls
 exercise OFFSET precedence and caller-owned gates. This does not settle
 grouped ORDER proof/KeyInfo, simple count, or native allocation equivalence.
 
+The ordinary physical bounded ORDER slice is separate. On U31 the array already
+bounded storage, but its admission came after result evaluation. The pinned
+losing-NULL-key overflow witness now reaches a key-only admission branch;
+replacement, admitted/ORDER-key errors, DISTINCT, and OFFSET remain observable.
+Demanded open now precedes LIMIT/scan and a false guard reaches the empty
+tail. In the affected retained mixed-module aggregate, the ordinary producer
+opens the real result table between ORDER setup and LIMIT, retaining eager
+payload. The same order is reached after flattening a filtered derived source
+or substituting an immutable view. Complete order proofs still remove sorter
+work, not result-table allocation. A retained LIMIT child continues to use
+its own producer and the already-open destination. See the
+[ordinary physical ORDER map](../SQLITE_SOURCE_MAP.md#ordinary-physical-order-with-local-limit).
+No native spill/quota equivalence or partial-ORDER early-out claim follows.
+
 The separate enclosing physical aggregate Exists slice replaces first-input
 presence with linked SELECT output admission. Its bind/reset and filtered,
 HAVING, grouped and bad-limiter controls distinguish the caller defect from
