@@ -1688,6 +1688,232 @@
      "reset": 0
     }
    ]
+  },
+  {
+   "label": "nested-right-before-left-source-output",
+   "sql": "SELECT count(*) AS n FROM missing_l UNION ALL SELECT count((SELECT a FROM missing_inner)) FROM t1 LIMIT 0",
+   "prepare": 1,
+   "error": [
+    1,
+    "no such table: missing_inner"
+   ]
+  },
+  {
+   "label": "nested-right-before-left-source-derived",
+   "sql": "SELECT d.n FROM (SELECT count(*) AS n FROM missing_l UNION ALL SELECT count((SELECT a FROM missing_inner)) FROM t1 LIMIT 0) d",
+   "prepare": 1,
+   "error": [
+    1,
+    "no such table: missing_inner"
+   ]
+  },
+  {
+   "label": "nested-right-before-limit-output",
+   "sql": "SELECT count(*) AS n FROM t1 UNION ALL SELECT count((SELECT a FROM missing_inner)) FROM t1 LIMIT missing_limit",
+   "prepare": 1,
+   "error": [
+    1,
+    "no such table: missing_inner"
+   ]
+  },
+  {
+   "label": "nested-right-before-limit-derived",
+   "sql": "SELECT d.n FROM (SELECT count(*) AS n FROM t1 UNION ALL SELECT count((SELECT a FROM missing_inner)) FROM t1 LIMIT missing_limit) d",
+   "prepare": 1,
+   "error": [
+    1,
+    "no such table: missing_inner"
+   ]
+  },
+  {
+   "label": "nested-valid-output",
+   "sql": "SELECT count(*) AS n FROM t1 UNION ALL SELECT count((SELECT a FROM t1)) FROM t1 LIMIT 1 OFFSET 1",
+   "prepare": 0,
+   "metadata": [
+    "n",
+    null,
+    null,
+    null,
+    null
+   ],
+   "cycles": [
+    {
+     "binds": [],
+     "early": false,
+     "rows": [
+      [
+       "integer",
+       4
+      ]
+     ],
+     "step": 101,
+     "reset": 0
+    },
+    {
+     "binds": [],
+     "early": true,
+     "rows": [
+      [
+       "integer",
+       4
+      ]
+     ],
+     "step": 100,
+     "reset": 0
+    },
+    {
+     "binds": [],
+     "early": false,
+     "rows": [
+      [
+       "integer",
+       4
+      ]
+     ],
+     "step": 101,
+     "reset": 0
+    }
+   ]
+  },
+  {
+   "label": "nested-valid-derived",
+   "sql": "SELECT d.n FROM (SELECT count(*) AS n FROM t1 UNION ALL SELECT count((SELECT a FROM t1)) FROM t1 LIMIT 1 OFFSET 1) d",
+   "prepare": 0,
+   "metadata": [
+    "n",
+    null,
+    null,
+    null,
+    null
+   ],
+   "cycles": [
+    {
+     "binds": [],
+     "early": false,
+     "rows": [
+      [
+       "integer",
+       4
+      ]
+     ],
+     "step": 101,
+     "reset": 0
+    },
+    {
+     "binds": [],
+     "early": true,
+     "rows": [
+      [
+       "integer",
+       4
+      ]
+     ],
+     "step": 100,
+     "reset": 0
+    },
+    {
+     "binds": [],
+     "early": false,
+     "rows": [
+      [
+       "integer",
+       4
+      ]
+     ],
+     "step": 101,
+     "reset": 0
+    }
+   ]
+  },
+  {
+   "label": "nested-column-resolution-output",
+   "sql": "SELECT count(*) AS n FROM t1 UNION ALL SELECT count((SELECT missing_inner_col FROM t1)) FROM t1 LIMIT 0",
+   "prepare": 1,
+   "error": [
+    1,
+    "no such column: missing_inner_col"
+   ]
+  },
+  {
+   "label": "nested-column-resolution-derived",
+   "sql": "SELECT d.n FROM (SELECT count(*) AS n FROM t1 UNION ALL SELECT count((SELECT missing_inner_col FROM t1)) FROM t1 LIMIT 0) d",
+   "prepare": 1,
+   "error": [
+    1,
+    "no such column: missing_inner_col"
+   ]
+  },
+  {
+   "label": "nested-column-vs-limit-output",
+   "sql": "SELECT count(*) AS n FROM t1 UNION ALL SELECT count((SELECT missing_inner_col FROM t1)) FROM t1 LIMIT missing_limit",
+   "prepare": 1,
+   "error": [
+    1,
+    "no such column: missing_limit"
+   ]
+  },
+  {
+   "label": "nested-column-vs-limit-derived",
+   "sql": "SELECT d.n FROM (SELECT count(*) AS n FROM t1 UNION ALL SELECT count((SELECT missing_inner_col FROM t1)) FROM t1 LIMIT missing_limit) d",
+   "prepare": 1,
+   "error": [
+    1,
+    "no such column: missing_limit"
+   ]
+  },
+  {
+   "label": "nested-index-expansion-output",
+   "sql": "SELECT count(*) AS n FROM missing_l UNION ALL SELECT count((SELECT a FROM t1 INDEXED BY missing_inner_idx)) FROM t1 LIMIT 0",
+   "prepare": 1,
+   "error": [
+    1,
+    "no such index: missing_inner_idx"
+   ]
+  },
+  {
+   "label": "nested-index-expansion-derived",
+   "sql": "SELECT d.n FROM (SELECT count(*) AS n FROM missing_l UNION ALL SELECT count((SELECT a FROM t1 INDEXED BY missing_inner_idx)) FROM t1 LIMIT 0) d",
+   "prepare": 1,
+   "error": [
+    1,
+    "no such index: missing_inner_idx"
+   ]
+  },
+  {
+   "label": "nested-star-expansion-output",
+   "sql": "SELECT count(*) AS n FROM missing_l UNION ALL SELECT count((SELECT wrong.* FROM t1)) FROM t1 LIMIT 0",
+   "prepare": 1,
+   "error": [
+    1,
+    "no such table: missing_l"
+   ]
+  },
+  {
+   "label": "nested-star-expansion-derived",
+   "sql": "SELECT d.n FROM (SELECT count(*) AS n FROM missing_l UNION ALL SELECT count((SELECT wrong.* FROM t1)) FROM t1 LIMIT 0) d",
+   "prepare": 1,
+   "error": [
+    1,
+    "no such table: missing_l"
+   ]
+  },
+  {
+   "label": "nested-descendant-expansion-output",
+   "sql": "SELECT count(*) AS n FROM missing_l UNION ALL SELECT count((SELECT (SELECT a FROM missing_inner) FROM t1)) FROM t1 LIMIT 0",
+   "prepare": 1,
+   "error": [
+    1,
+    "no such table: missing_inner"
+   ]
+  },
+  {
+   "label": "nested-descendant-expansion-derived",
+   "sql": "SELECT d.n FROM (SELECT count(*) AS n FROM missing_l UNION ALL SELECT count((SELECT (SELECT a FROM missing_inner) FROM t1)) FROM t1 LIMIT 0) d",
+   "prepare": 1,
+   "error": [
+    1,
+    "no such table: missing_inner"
+   ]
   }
  ],
  "images": {
