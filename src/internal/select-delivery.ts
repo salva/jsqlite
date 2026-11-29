@@ -64,8 +64,9 @@ export function createSelectDelivery(builder:DeliveryBuilder,row:{
       if(!row.sort)return;
       const drain=builder.label(),next=builder.label();
       builder.jump(exit,{code:'SorterSort',p1:row.sort.cursor,emptyJump:0},(op,pc)=>({...op,emptyJump:pc} as Op));
-      builder.mark(drain);ops.push({code:'SorterData',p1:row.sort.cursor,p2:row.first,count:row.count});
-      offset(next);emitSelectDestination(ops,row.destination,row.first,row.count);stopAfterRow(false);
+      builder.mark(drain);offset(next);
+      ops.push({code:'SorterData',p1:row.sort.cursor,p2:row.first,count:row.count});
+      emitSelectDestination(ops,row.destination,row.first,row.count);stopAfterRow(false);
       builder.mark(next);builder.jump(drain,{code:'SorterNext',p1:row.sort.cursor,p2:0},(op,pc)=>({...op,p2:pc} as Op));
       builder.resolveLabel(drain);builder.resolveLabel(next);
     },

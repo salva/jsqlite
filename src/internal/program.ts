@@ -61,6 +61,7 @@ export type Op =
   | { readonly code:"JsonTableColumn";readonly p1:number;readonly column:number;readonly p2:number }
   | { readonly code:"JsonTableNullColumn";readonly p1:number;readonly column:number;readonly p2:number }
   | { readonly code: "JsonTableClose"; readonly p1:number }
+  | { readonly code: "ScanCursorClose"; readonly p1:number }
   | { readonly code: "PrivateCursorClose"; readonly p1:number }
   | { readonly code: "JsonTableNext"; readonly p1:number; readonly rowStart:number; readonly columns?:ReadonlySet<number>; readonly rowIdentity?:number; readonly p2:number }
   | { readonly code: "SorterOpen"; readonly p1:number; readonly keyInfo:KeyInfo }

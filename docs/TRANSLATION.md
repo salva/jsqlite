@@ -573,6 +573,18 @@ For a local LIMIT and eligible non-DISTINCT destination, compute ORDER values
 result-only expressions; an admitted row still loads them even if later
 discarded by OFFSET. OFFSET precedes payload reload in the drain.
 
+For ordered ordinary physical scalar Mem, linked and width-adapted callers
+share scalar preparation and this producer's ORDER phase. Open the demanded
+sorter before the normalized scalar bounds and scan; a complete order proof
+needs no sorter. Mem retains eager insertion payload, not Output's key-only
+admission, and skips OFFSET records before reloading payload. Ordinary physical
+Exists resolves ORDER and result expressions, but drops runtime ORDER, DISTINCT
+and projection demand, applying OFFSET to eligible scan rows. Inline scalar
+completion releases its own scan and sort slots before the caller continues;
+statement halt/reset/error cleanup still handles interrupted execution. This
+local lifetime does not close enclosing, positioned, retained or Once-cached
+access state.
+
 Unlike SQLite's bounded ephemeral B-tree versus unbounded sorter, the ordinary
 physical path shares a typed, in-memory sorter for both. Its bounded mode
 compares the candidate to the worst retained entry with the same ORDER flags

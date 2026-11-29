@@ -324,25 +324,28 @@ close or statement halt/error cleanup. Controls:
 
 ### Ordinary ordered physical Exists
 
-`expr.c3880–3968 CodeSubselect` -> ordinary ordered physical Exists dispatch
-in resolvedScalarSubqueryEmitter -> compileWideSubquery Once/false/scalar limits/
-childBinding -> compileInnerTableSelect/createSelectDelivery WHERE/OFFSET/first
-accepted row. `select.c7637–7653 tag-select-0100` -> physical orderTerms suppression
-for Exists; `select.c1412ff SRT_Exists` -> Integer1 destination and limit exit.
-Aggregate saved-output ordered ordinary caller delegates this same owner.
-Tests: aggregate-exists-owner.test.mjs, including same-statement int64 binding
-controls. [Branch/evidence map](research/ordinary-ordered-exists-owner.md).
+`expr.c:3888–3968 sqlite3CodeSubselect` → linked or width-adapted
+`compileWideSubquery` Once/false initialization, then
+`compileInnerTableSelect` normalized bounds and WHERE scan. After resolution,
+`select.c:7637–7654` → suppress ORDER planning and DISTINCT for Exists;
+`selectInnerLoop:1202ff,1412ff` → no EList evaluation, OFFSET over scan rows,
+Integer 1 destination on first admitted row. Table/join and grouped saved-output
+callers share the linked route. See `ordinary-physical-scalar-owner.test.mjs`
+and `aggregate-exists-owner.test.mjs`.
 
 ### Ordinary ordered physical scalar Mem
 
-`expr.c` sqlite3CodeSubselect3888–3965 -> `resolvedScalarSubqueryEmitter`
-ordinary ordered physical dispatch -> `compileWideSubquery` Once/NULL/scalar
-LIMIT/OFFSET/childBinding -> `compileInnerTableSelect` KeyInfo and
-`createSelectDelivery` innerLoop/sortTail. `select.c` SRT_Mem1422ff and
-generateSortTail1734ff/1844ff own ordered payload delivery/offset/first row.
-Controls: `aggregate-scalar-mem-owner.test.mjs` ordinary ordered rows and bound
-reset/clear/rebind, with `sqlf0004-native.py` optional same-statement integer
-bindings. [Scope and residuals](research/ordinary-ordered-mem-owner.md).
+`expr.c:3888–3968` → linked or width-adapted `compileWideSubquery`
+Once/NULL initialization and normalized-bound emitter;
+`select.c:8215–8259` → `compileInnerTableSelect` stages demanded sorter before
+bounds and access, or elides sorter on a complete order proof. `where.c`
+prerequisite-free guard → empty tail without child access;
+`select.c:1216–1287` → eager Mem payload (not Output key-only admission);
+`generateSortTail:1748ff` → OFFSET before `SorterData`, then Mem delivery.
+`vdbeaux.c:closeAllCursors` maps to statement fallback; inline local scan/sorter
+close additionally releases child slots before the caller resumes. Controls:
+`ordinary-physical-scalar-owner.test.mjs`, `sqlf0004`, and
+[scope and residuals](research/ordinary-ordered-mem-owner.md).
 
 ### Aggregate lexical scalar Mem
 

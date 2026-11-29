@@ -50,9 +50,10 @@ const fixtureDir=process.env.CF_EXISTS_FIXTURE_DIR??mkdtempSync(join(tmpdir(),'n
 test('ordinary ordered Exists uses shared preparation before residual cursor assembly',()=>{
  const source=readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');
  const body=source.slice(source.indexOf('function resolvedScalarSubqueryEmitter'),source.indexOf('function jsonColumnDemand'));
- const route=body.indexOf("if(expression.kind==='scalar-subquery'&&expression.exists&&expression.select.hasOrderBy");
- assert.ok(route>=0&&route<body.indexOf('const localCursors='));
- assert.match(body.slice(route,body.indexOf('\n',route)),/return compileWideSubquery\(expression,expression.resolved/);
+ const route=body.slice(0,body.indexOf('const localCursors='));
+ // Mem and Exists now use the same ordinary physical gate. Reached
+ // demand tests distinguish this route from residual cursor assembly.
+ assert.match(route,/if\(expression\.kind==='scalar-subquery'&&ordinaryPhysicalScalar\(expression\.select\)&&\s*\(expression\.select\.hasOrderBy\|\|\(expression\.exists&&expression\.select\.hasDistinct\)\)\)\s*return compileWideSubquery\(expression,expression\.resolved/);
 });
 if(!process.env.CF_EXISTS_FIXTURE_DIR){
  const generated=spawnSync('/usr/bin/python3.12',['-B',fileURLToPath(new URL('correlated-in-fixture.py',import.meta.url)),process.env.SQLF_NATIVE_LIBRARY,fixtureDir],{encoding:'utf8',timeout:80000});

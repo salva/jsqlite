@@ -30,6 +30,16 @@ its own producer and the already-open destination. See the
 [ordinary physical ORDER map](../SQLITE_SOURCE_MAP.md#ordinary-physical-order-with-local-limit).
 No native spill/quota equivalence or partial-ORDER early-out claim follows.
 
+At Review103, ordered ordinary physical Mem could bypass sorter setup on a
+bound error and reload OFFSET-skipped payload; DISTINCT Exists could probe
+unpublished result registers and count too few rows, or be refused by the
+saved aggregate caller. The linked and width paths now share ordinary SELECT
+staging after scalar initialization. Exists drops DISTINCT with ORDER and
+projection demand after resolution. Mem keeps eager insertion, gates tail
+payload on OFFSET, and closes its owned scan/sorter before caller continuation
+instead of relying on terminal fallback. See the
+[scalar source map](../SQLITE_SOURCE_MAP.md#ordinary-ordered-physical-scalar-mem).
+
 The separate enclosing physical aggregate Exists slice replaces first-input
 presence with linked SELECT output admission. Its bind/reset and filtered,
 HAVING, grouped and bad-limiter controls distinguish the caller defect from

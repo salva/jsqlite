@@ -173,9 +173,13 @@ test('linked ordered scalar destination uses shared SELECT sort-tail contract',(
   'shared scalar owner rejects ORDER');
  assert.match(scalarOwner,/compileInnerTableSelect\(expression\.select,entry\.plan,[^;]+destination:[^;]+sharedLimit:preparedLimit/,
   'ordered fallback lost shared SELECT destination/prepared scalar limit');
- const physical=source.slice(source.indexOf('  const sharedPhysicalScalar='),source.indexOf('    const saved',source.indexOf('  const sharedPhysicalScalar=')));
- assert.match(physical,/if\(expression\.kind==='scalar-subquery'[^\n]+\)\{\s+const result=sharedPhysicalScalar\(expression\);/,
-  'physical scalar caller lost unconditional shared scalar destination dispatch');
+ // Width adapters can enter the wide preparer directly; the linked
+ // scalar path must enter that same preparer before using the fast path.
+ // Reached demand/cleanup controls: ordinary-physical-scalar-owner.test.mjs.
+ assert.match(scalarOwner,/ordinaryPhysicalScalar\(expression\.select\)&&\s*\(expression\.select\.hasOrderBy\|\|\(expression\.exists&&expression\.select\.hasDistinct\)\)\)\s*return compileWideSubquery\(/);
+ const wide=source.slice(source.indexOf('function compileWideSubquery('),source.indexOf('function resolvedScalarSubqueryEmitter('));
+ assert.match(wide,/else compileInnerTableSelect\(child,plan![^\n]+emitPhysicalScalarLimit/,
+  'wide preparation must delegate ordered SELECT delivery and receive the producer-owned LIMIT phase');
 });
 
 test('ordered scalar NULL LIMIT preserves saved datatype mismatch',async()=>{
