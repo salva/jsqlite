@@ -5778,7 +5778,7 @@ function compileJoinedUnionAll(select:SelectNode,schema:SchemaGraph,database:Btr
 export const compileOrderedCteUnionAll = createOrderedUnionAllCompiler({
   expressionFromReduction,expressionName,sameExpression,isConstructedTruth,
   flattenOrdinaryDerived,substituteViewExpression,andViewPredicates,
-  retainSelectParameters,compoundArmColumns,emitScalarCompoundMerge,
+  retainSelectParameters,computeLimitRegisters,compoundArmColumns,emitScalarCompoundMerge,
   selectHasAggregate,selectHasWindow,compileDerivedProducer,
   compileWindowSelectLowering,compileAggregateSelect,compileInnerTableSelect,compileScalarSelect,
 });

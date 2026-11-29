@@ -8,6 +8,7 @@ import type {SelectNode} from './parse.ts';
 import type {SchemaGraph} from './schema.ts';
 import type {BtreeDatabase} from './btree.ts';
 import type {Op, ParameterBuilder, Program} from './program.ts';
+import type {LimitRegisters} from './select-bounds.ts';
 import type {PrivateStateLimits} from './private-state.ts';
 
 type DestinationOwner={builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest};
@@ -25,11 +26,12 @@ interface OrderedArmCompilers {
   substituteViewExpression(item:Result,columns:ReadonlyMap<string,Result>,qualifier:string):Result;
   andViewPredicates(left:SelectNode['where'],right:SelectNode['where']):SelectNode['where'];
   retainSelectParameters(select:SelectNode,parameters:ParameterBuilder):void;
+  computeLimitRegisters(select:SelectNode,ops:Op[],allocate:()=>number,parameters:ParameterBuilder):LimitRegisters|undefined;
   compoundArmColumns(select:SelectNode,schema:SchemaGraph):Program['columns'];
   emitScalarCompoundMerge(...args:[...CompileArgs,SelectProgramBuilder<Op>,ParameterBuilder,SelectDest,(arm:SelectNode,emitRow:RowEmitter,destination:SelectDest)=>void]):void;
   selectHasAggregate(select:SelectNode):boolean;
   selectHasWindow(select:SelectNode):boolean;
-  compileDerivedProducer(...args:[...CompileArgs,DestinationOwner&{scalarRetained:true;emitRow:RowEmitter}]):Program|undefined;
+  compileDerivedProducer(...args:[...CompileArgs,DestinationOwner&{linkedPlan?:Plan;scalarRetained?:true;emitRow?:RowEmitter}]):Program|undefined;
   compileWindowSelectLowering(plan:Plan,encoding:BtreeDatabase['encoding'],database:BtreeDatabase,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,schema:SchemaGraph,recursive:undefined,owner:DestinationOwner):unknown;
   compileAggregateSelect(...args:[...CompileArgs,DestinationOwner&{ops:Op[]}]):{columns:Program['columns']};
   compileInnerTableSelect(select:SelectNode,plan:Plan,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner:DestinationOwner&{ops:Op[]}):unknown;
@@ -41,7 +43,7 @@ interface OrderedArmCompilers {
 export function createOrderedUnionAllCompiler({
   expressionFromReduction,expressionName,sameExpression,isConstructedTruth,
   flattenOrdinaryDerived,substituteViewExpression,andViewPredicates,
-  retainSelectParameters,compoundArmColumns,emitScalarCompoundMerge,
+  retainSelectParameters,computeLimitRegisters,compoundArmColumns,emitScalarCompoundMerge,
   selectHasAggregate,selectHasWindow,compileDerivedProducer,
   compileWindowSelectLowering,compileAggregateSelect,compileInnerTableSelect,compileScalarSelect,
 }:OrderedArmCompilers) {
@@ -138,6 +140,7 @@ export function createOrderedUnionAllCompiler({
     const resultCollations:(BuiltinCollation|undefined)[]=Array(width).fill(undefined);
     const sorterOpen=ops.length;
     ops.push({code:'SorterOpen',p1:sorter,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:width,keyFieldCount:width,terms:select.orderBy.map((term,index)=>({collation:explicitCollation(expressionFromReduction(term.expr.reduction!))??'binary',desc:term.descending,nullsLarge:term.nulls==='last'?!term.descending:term.nulls==='first'?term.descending:false}))})});
+    const limit=computeLimitRegisters(select,ops,()=>builder.register(),parameters);
     let columns:Program['columns']|undefined;
     for(const originalArm of arms){
       const arm=originalArm;
@@ -161,8 +164,14 @@ export function createOrderedUnionAllCompiler({
         if(arm.hasHaving)throw new JSQLiteError('sqlite','HAVING clause on a non-aggregate query',{code:1});
         const expanded=collationPlan;
         columns??=Object.freeze(expanded.result.map(result=>Object.freeze({name:result.name,declaredType:result.descriptor.declaredType,database:result.descriptor.database,table:result.descriptor.table,origin:result.descriptor.origin})));
-        if(expanded.sources.length)compileInnerTableSelect(arm,expanded,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,ops,parameters,destination});
-        else{
+        if(arm.from.derived||arm.from.derivedSources?.length){
+          // select.c tags 0482/0488: install the retained producer before WHERE
+          // positions its reader. A transient table descriptor is not an OpenRead root.
+          const produced=compileDerivedProducer(arm,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,parameters,destination,linkedPlan:expanded});
+          if(!produced)throw new JSQLiteError('unsupported','ordered retained arm is not represented',{unsupportedClassification:'temporary'});
+        }else if(expanded.sources.length){
+          compileInnerTableSelect(arm,expanded,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,ops,parameters,destination});
+        }else{
           if(arm.hasDistinct&&arm.hasValues)throw new JSQLiteError('unsupported','DISTINCT multirow VALUES producer is not represented',{unsupportedClassification:'temporary'});
           // selectInnerLoop destinations consume rows during shared expression
           // lowering, including every VALUES EList and scalar WHERE hooks.
@@ -173,9 +182,17 @@ export function createOrderedUnionAllCompiler({
     (ops[sorterOpen] as {keyInfo:KeyInfo}).keyInfo=new KeyInfo({encoding:database.encoding,totalFieldCount:width,keyFieldCount:width,terms:select.orderBy.map((term,index)=>({collation:explicitCollation(expressionFromReduction(term.expr.reduction!))??resultCollations[orderIndexes[index]!]??'binary',desc:term.descending,nullsLarge:term.nulls==='last'?!term.descending:term.nulls==='first'?term.descending:false}))});
     const output=builder.range(width),sort=ops.length;
     ops.push({code:'SorterSort',p1:sorter,emptyJump:0},{code:'SorterData',p1:sorter,p2:output,count:width});
+    // select.c:generateOutputSubroutine: OFFSET skips publication and LIMIT
+    // is debited only for a published row. All exits use the caller continuation.
+    const skip=limit?.offset===undefined?undefined:ops.push({code:'IfPos',p1:limit.offset,p2:0,p3:1})-1;
     emitSelectDestination(ops,owner?.destination??{kind:'output'},output,width);
+    const exhausted=limit?ops.push({code:'DecrJumpZero',p1:limit.count,p2:0})-1:undefined;
+    if(skip!==undefined)(ops[skip] as {p2:number}).p2=ops.length;
     ops.push({code:'SorterNext',p1:sorter,p2:sort+1});
-    (ops[sort] as {emptyJump:number}).emptyJump=ops.length;
+    const end=ops.length;
+    (ops[sort] as {emptyJump:number}).emptyJump=end;
+    if(limit)(ops[limit.ifZero] as {p2:number}).p2=end;
+    if(exhausted!==undefined)(ops[exhausted] as {p2:number}).p2=end;
     if(owner)return {columns:columns!};
     ops.push({code:'Halt'});
     return Object.freeze({ops:builder.finish(),registers:builder.registers,encoding:database.encoding,columns:columns!,parameters:Object.freeze(parameters.names.map(name=>Object.freeze({name}))),database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits});

@@ -786,6 +786,21 @@ intermediate errors, work, storage or suspension schedules. This remains an
 browser necessity. [Finite disposition](record:///status.md?card=card-t&v=96)
 is not all-compound parity, a materialization ban or a refactor authorization here.
 
+For a retained bounded table arm of ordered UNION ALL, `select.c` flattening
+restriction (19) keeps the child LIMIT ahead of the parent WHERE. The ordered
+composer passes its resolved arm and live destination to the same positioned
+producer as ordinary retained SELECT. A transient descriptor carries source
+identity and provenance, not a b-tree root. The positioned producer maps that
+source to the child coroutine's result registers or the materialized reader
+(`select.c` tags 0482/0488, `where.c` coroutine column rewrite). The parent
+filters yielded rows before publishing them to the arm destination.
+
+The existing ordered ALL fallback still collects the arms in one typed sorter;
+SQLite sorts as needed per arm and runs `multiSelectByMerge`. The fallback
+applies compound OFFSET before publication and debits LIMIT afterward via the
+shared bounds carrier. This repairs the retained source and drain contracts,
+not the eager schedule, resource profile or general sorter parity.
+
 ## Aggregate expression EXISTS ownership
 
 The aggregate expression callback delegates its represented physical EXISTS
