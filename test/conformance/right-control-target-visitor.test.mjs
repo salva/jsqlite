@@ -2,12 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {stripTypeScriptTypes} from 'node:module';
+import ts from 'typescript';
 import {SelectProgramBuilder,reachesOwningReturn} from '../../src/internal/select-program.ts';
 const source=fs.readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');
-const start=source.indexOf('function visitControlTargets(');
-const old=source.indexOf('function relocateControlTargets(');
-const body=source.slice(start<0?old:start,source.indexOf('export interface ParameterDescriptor',start<0?old:start));
-const visit=Function(`${stripTypeScriptTypes(body)};return ${start<0?'relocateControlTargets':'visitControlTargets'}`)();
+const parsed=ts.createSourceFile('vdbe.ts',source,ts.ScriptTarget.Latest);
+const declarations=parsed.statements.filter(node=>ts.isFunctionDeclaration(node)&&node.name?.text==='visitControlTargets'&&node.body);
+assert.equal(declarations.length,1,'expected one production visitControlTargets implementation');
+const [visitor]=declarations;
+// Use the declaration's own boundaries, independent of neighboring code.
+const body=visitor.getText(parsed);
+const visit=Function(`${stripTypeScriptTypes(body)};return visitControlTargets`)();
 const p2=['Goto','Once','Gosub','RowSetTest','JsonTableRewind','JsonTableNext','MetadataFilter','MetadataNext','SorterNext','EphemeralRewind','EphemeralNext','IfNotZero','IfPos','DecrJumpZero','Rewind','Last','SeekRowid','SeekRowidRange','RowidUpperBound','RowidLowerBound','IndexRewind','IndexLast','InListValue','IndexIfNoHope','IndexSeekPrefix','IndexPrefixEnd','Filter','IndexRangeEnd','IsNull','IfNot','Next','Prev','IndexNext','IndexPrev'];
 function check(op,want){
  const expression=Object.freeze({kind:'literal',value:null}),sourceIdentity=Object.freeze({name:'source'});
@@ -24,6 +28,7 @@ function check(op,want){
 }
 test('instruction address visitation preserves every family, sentinels, ordering and first throw',()=>{
  for(const code of p2){check({code,p2:0},[0]);check({code,p2:7},[7]);}
+ check({code:'Rewind',p1:2,p2:7},[7]); // p1 is a cursor, not a target.
  check({code:'MustBeInt'},[]);check({code:'MustBeInt',p2:0},[]);check({code:'MustBeInt',p2:7},[7]);
  check({code:'CompareJump',less:9,equal:0,greater:4},[9,0,4]);
  check({code:'InitCoroutine',p2:0,p3:0},[0]);check({code:'InitCoroutine',p2:8,p3:3},[8,3]);
@@ -41,7 +46,7 @@ test('owning Return chain and deferred validation retain original first error',(
  assert.deepEqual(seen,[]);assert.throws(()=>builder.finish(),e=>e===error);assert.deepEqual(seen,['first']);
 });
 test('RIGHT verifier uses read-only visitation, not unused operation cloning',()=>{
- assert.ok(start>=0,'explicit visitor replaces obsolete relocator');
+ assert.equal(visitor.name.text,'visitControlTargets','explicit visitor replaces obsolete relocator');
  assert.doesNotMatch(body,/\.\.\.original|=>number\):Op|Relocate/);
  assert.match(body,/target:\(pc:number\)=>void/);
  const caller=source.slice(source.indexOf('const validateRightInterior='),source.indexOf('function sqlName'));
