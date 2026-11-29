@@ -538,6 +538,15 @@ schema and linked saved/positioned/aggregate bindings. For unordered ALL,
 `compileInnerTableSelect`'s qualified-row handoff and `createSelectDelivery`'s
 pre-EList skip to live scan continuation. Singleton WHERE uses the same OFFSET;
 Exists stays projection-free. Sorter and DISTINCT delivery retain their later OFFSET.
+For single-source physical aggregate arms in unordered ALL, `expr.c:3889–3959`
+prepares Mem/Exists and the normalized bound in `compileWideSubquery`;
+`select.c:3004–3040` maps to `compileCteUnionAll` emitting complete linked arms in
+the caller builder. `select.c:8729–8751,8904–8911` maps to the grouped and
+implicit branches of `compileAggregateSelect`; HAVING and pre-EList OFFSET
+(`select.c:1168–1173`) precede publication and the shared stop
+(`select.c:1412–1437`). See `test/conformance/physical-aggregate-all-owner.test.mjs`
+for public and finalized Program controls at physical, positioned and aggregate
+expression callers.
 See [branch/caller/retirement evidence](research/compound-scalar-mem-owner.md)
 and `test/select/compound-scalar-mem-owner.test.mjs`.
 Independent reader allocation, linked arm

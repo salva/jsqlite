@@ -722,8 +722,14 @@ the represented full-row table contract, not the legacy token-bound fixed-cursor
 single-table fast path; access-plan choices and work schedules of those two live
 callers are not asserted identical. Mixed source-free/ordinary single-table RHS
 arms compose those same per-arm producers, including singleton WHERE before
-projection/Yield and shared limits/destinations. DISTINCT/group/window/derived
-arms retain their separate admission boundaries. See [ALL migration evidence](research/scalar-ordered-all-merge.md)
+projection/Yield and shared limits/destinations. Outside that simple route, unordered physical-only UNION ALL with one ordinary
+source per arm and at least one aggregate/grouped arm uses `compileCteUnionAll`
+with the linked plans, destination and bound already prepared by
+`compileWideSubquery`. This is the same complete-arm builder contract as the
+retained route, without a retained fill. Aggregate finalization and HAVING
+precede OFFSET; an OFFSET-skipped candidate does not evaluate its EList or spend
+LIMIT. Mem and Exists share the stop across all arms. DISTINCT, window and
+unrelated derived shapes retain their separate admission boundaries. See [ALL migration evidence](research/scalar-ordered-all-merge.md)
 and [set caller/encoding boundary](research/scalar-ordered-distinct-merge.md).
 Other finite scalar/VALUES destinations and literal-parent set routes still eagerly
 materialize typed sorter/set storage. Pinned multiSelectByMerge uses same-VM A/B

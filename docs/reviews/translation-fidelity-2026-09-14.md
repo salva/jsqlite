@@ -277,6 +277,10 @@ original applicability; none is a fresh execution.
   all361 rows remain, mandatory OPEN357→356. SQLF-0002/0003/0010 stay OPEN;
   SQLF-0003 partial and89/117 evidence-only do not imply group closure.
   Roadmap/release obligations remain.
+- The private Brief44 CF03 repair uses complete linked physical aggregate ALL
+  producers for Mem/Exists and preserves the separate retained v930 commit.
+  The original CF03 and new Program controls cover this bounded shape, not
+  linked VALUES diagnostics, general compound composition or landing.
 - Author-green VALUES, substitution and Window/CF03/CF04 evidence alone is not
   combined independent acceptance. Historical reds, timeouts, unrun inputs,
   package/browser gaps, refusal/resource facts and pending release gates survive.
