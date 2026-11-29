@@ -28,13 +28,16 @@ interface OrderedArmCompilers {
   retainSelectParameters(select:SelectNode,parameters:ParameterBuilder):void;
   computeLimitRegisters(select:SelectNode,ops:Op[],allocate:()=>number,parameters:ParameterBuilder):LimitRegisters|undefined;
   compoundArmColumns(select:SelectNode,schema:SchemaGraph):Program['columns'];
-  emitScalarCompoundMerge(...args:[...CompileArgs,SelectProgramBuilder<Op>,ParameterBuilder,SelectDest,(arm:SelectNode,emitRow:RowEmitter,destination:SelectDest)=>void]):void;
+  positionedRetainedLimitArm(select:SelectNode,schema:SchemaGraph):boolean;
+  compileResolvedTableProducer(...args:[...CompileArgs,DestinationOwner&{closeScan:true}]):Program;
+  positionedArmColumns(select:SelectNode,schema:SchemaGraph):Program['columns'];
+  emitScalarCompoundMerge(...args:[...CompileArgs,SelectProgramBuilder<Op>,ParameterBuilder,SelectDest,(arm:SelectNode,emitRow:RowEmitter,destination:SelectDest)=>void,undefined?,boolean?]):void;
   selectHasAggregate(select:SelectNode):boolean;
   selectHasWindow(select:SelectNode):boolean;
-  compileDerivedProducer(...args:[...CompileArgs,DestinationOwner&{linkedPlan?:Plan;scalarRetained?:true;emitRow?:RowEmitter}]):Program|undefined;
+  compileDerivedProducer(...args:[...CompileArgs,DestinationOwner&{linkedPlan?:Plan;scalarRetained?:true;closeScan?:boolean;emitRow?:RowEmitter}]):Program|undefined;
   compileWindowSelectLowering(plan:Plan,encoding:BtreeDatabase['encoding'],database:BtreeDatabase,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,schema:SchemaGraph,recursive:undefined,owner:DestinationOwner):unknown;
   compileAggregateSelect(...args:[...CompileArgs,DestinationOwner&{ops:Op[]}]):{columns:Program['columns']};
-  compileInnerTableSelect(select:SelectNode,plan:Plan,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner:DestinationOwner&{ops:Op[]}):unknown;
+  compileInnerTableSelect(select:SelectNode,plan:Plan,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner:DestinationOwner&{ops:Op[];closeScan?:boolean}):unknown;
   compileScalarSelect(select:SelectNode,encoding:BtreeDatabase['encoding'],maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,owner:{builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;emitRow:RowEmitter}):unknown;
 }
 
@@ -43,7 +46,7 @@ interface OrderedArmCompilers {
 export function createOrderedUnionAllCompiler({
   expressionFromReduction,expressionName,sameExpression,isConstructedTruth,
   flattenOrdinaryDerived,substituteViewExpression,andViewPredicates,
-  retainSelectParameters,computeLimitRegisters,compoundArmColumns,emitScalarCompoundMerge,
+  retainSelectParameters,computeLimitRegisters,compoundArmColumns,positionedRetainedLimitArm,positionedArmColumns,compileResolvedTableProducer,emitScalarCompoundMerge,
   selectHasAggregate,selectHasWindow,compileDerivedProducer,
   compileWindowSelectLowering,compileAggregateSelect,compileInnerTableSelect,compileScalarSelect,
 }:OrderedArmCompilers) {
@@ -101,13 +104,24 @@ export function createOrderedUnionAllCompiler({
       return Number(ordinal)-1;
     });
     if(orderIndexes.length!==width||orderIndexes.some((value,index)=>value!==index))return undefined;
-    // Physical/scalar/aggregate/window arms compose the shared merge. Keep
-    // retained derived specializations until their destination contract
-    // is integrated, rather than feeding them to a scalar expression owner.
-    if(arms.every(arm=>(!arm.hasDistinct||arm.from.items.length>0||!arm.hasValues)&&(!arm.from.derived||!arm.where&&!arm.hasDistinct&&!arm.hasGroupBy&&!arm.hasHaving&&!arm.from.derived.select.from.derived)&&!arm.from.cteDerived?.length)){
+    // Preserve the legacy merge when no filtered arm needs positioned reads.
+    // For a newly migrated compound every leaf must have an owned cleanup
+    // path. Keep the residual collector for mixed specialized producers.
+    const positioned=arms.some(arm=>arm.where&&positionedRetainedLimitArm(arm,schema));
+    const canMerge=(arm:SelectNode)=>positioned
+      ? !arm.from.cteDerived?.length && (arm.from.derived
+        ? positionedRetainedLimitArm(arm,schema)
+        : !arm.from.derivedSources?.length&&!arm.hasValues&&!arm.hasGroupBy&&!arm.hasHaving&&!selectHasAggregate(arm)&&!selectHasWindow(arm))
+      : (!arm.hasDistinct||arm.from.items.length>0||!arm.hasValues)&&
+        (!arm.from.derived||!arm.where&&!arm.hasDistinct&&!arm.hasGroupBy&&!arm.hasHaving&&!arm.from.derived.select.from.derived)&&!arm.from.cteDerived?.length;
+    if(arms.every(canMerge)){
       const builder=owner?.builder??new SelectProgramBuilder<Op>(),parameters=owner?.parameters??{maximum:0,names:[],named:new Map()};retainSelectParameters(select,parameters);
-      const columns=compoundArmColumns(arms[0]!,schema);
+      const columns=positioned&&positionedRetainedLimitArm(arms[0]!,schema)?positionedArmColumns(arms[0]!,schema):compoundArmColumns(arms[0]!,schema);
       emitScalarCompoundMerge({...select,arms:Object.freeze(arms.map((arm,index)=>({...arm.arms[0]!,result:arm.result,from:arm.from,where:arm.where,operatorFromPrior:select.arms[index]!.operatorFromPrior})))},schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,builder,parameters,owner?.destination??{kind:'output'},(arm,emitRow,destination)=>{
+        if(positioned&&positionedRetainedLimitArm(arm,schema)){
+          compileResolvedTableProducer(arm,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,parameters,destination,closeScan:true});
+          return;
+        }
         if(arm.from.derived){
           const produced=compileDerivedProducer(arm,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,parameters,destination,scalarRetained:true,emitRow});
           if(!produced)throw new JSQLiteError('unsupported','ordered retained arm is not represented',{unsupportedClassification:'temporary'});
@@ -120,20 +134,19 @@ export function createOrderedUnionAllCompiler({
         if(selectHasAggregate(arm)||arm.hasGroupBy){compileAggregateSelect(arm,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,ops:builder.ops,parameters,destination});return;}
         if(arm.hasHaving)throw new JSQLiteError('sqlite','HAVING clause on a non-aggregate query',{code:1});
         const expanded=expandAndResolveSelect(arm,schema,null,builder.cursors);
-        if(expanded.sources.length)compileInnerTableSelect(arm,expanded,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,ops:builder.ops,parameters,destination});
+        if(expanded.sources.length)compileInnerTableSelect(arm,expanded,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,ops:builder.ops,parameters,destination,closeScan:positioned});
         else{
           // where.c WHERE_DISTINCT_UNIQUE: no FROM emits at most one
           // candidate. Retain lexical resolution above; omit only dedup state.
-          compileScalarSelect({...arm,hasDistinct:false,arms:Object.freeze(arm.arms.map(item=>({...item,hasDistinct:false})))},database.encoding,maxWorkUnits,maxResultBytes,privateStateLimits,schema,database,maxRows,{builder,parameters,emitRow});
+          compileScalarSelect({...arm,hasDistinct:false,arms:Object.freeze(arm.arms.map(item=>({...item,hasDistinct:false})))},database.encoding,maxWorkUnits,maxResultBytes,privateStateLimits,schema,database,maxRows,{builder,parameters,emitRow:destination.kind==='coroutine'?(first,count)=>emitSelectDestination(builder.ops,destination,first,count):emitRow});
         }
-      });
+      },undefined,positioned);
       if(owner)return {columns};
       builder.ops.push({code:'Halt'});
       return Object.freeze({database,maxRows,ops:Object.freeze(builder.ops),registers:builder.registers,encoding:database.encoding,maxWorkUnits,maxResultBytes,privateStateLimits,parameters:Object.freeze(parameters.names.map(name=>Object.freeze({name}))),columns});
     }
-    // select.c:multiSelectByMerge constructs both arm bodies on one Parse/Vdbe.
-    // This bounded ordered route collects rows in a typed sorter (a browser/async
-    // adaptation of the merge coroutine), never relocating published Programs.
+    // Residual carriers still collect both arms in one typed sorter. This
+    // is not the arm-local schedule of select.c:multiSelectByMerge.
     const builder=owner?.builder??new SelectProgramBuilder<Op>(),ops=builder.ops,parameters:ParameterBuilder=owner?.parameters??{maximum:0,names:[],named:new Map()};retainSelectParameters(select,parameters);
     const sorter=builder.cursor(),destination:SelectDest={kind:'sorter',cursor:sorter};
     // select.c:multiSelectCollSeq: first actual expression collation wins.

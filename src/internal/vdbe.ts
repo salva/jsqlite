@@ -4593,8 +4593,8 @@ interface ScalarScanResources {
 }
 
 function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof expandAndResolveSelect>,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner?:undefined,schema?:SchemaGraph):Program;
-function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof expandAndResolveSelect>,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner:{schema?:SchemaGraph;builder:SelectProgramBuilder<Op>;ops:Op[];parameters:ParameterBuilder;destination:SelectDest;sharedLimit?:LimitRegisters;emitPhysicalScalarLimit?:()=>LimitRegisters;scalarPrepared?:boolean;expressionBinding?:ResolvedExpressionBinding;cursorFor?:(source:ResolvedSource)=>number;retainedCursors?:ReadonlySet<number>;sourceProducers?:ReadonlyMap<ResolvedSource,{coroutine?:{register:number;first:number;entry:number};materialize?:{register:number;entry:number}}>;sourceRowPolicy?:'all'|'modules';positionedRows?:ReadonlyMap<ResolvedSource,{first:number}>;sourceRow?:(source:ResolvedSource,first:number,rowIdentity:number)=>void;consumeRow?:(columnAccess:(source:ResolvedSource,column:number)=>{cursor:number;physicalColumnIndex?:number})=>void;rightJoinDrain?:{borrowedCursor:number;scalarResources:ScalarScanResources|undefined};projectedRow?:(first:number,count:number)=>void;compoundLimit?:CompoundSelectLimit}):NonNullable<Program["whereAccounting"]>;
-function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof expandAndResolveSelect>,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner?:{schema?:SchemaGraph;builder:SelectProgramBuilder<Op>;ops:Op[];parameters:ParameterBuilder;destination:SelectDest;sharedLimit?:LimitRegisters;emitPhysicalScalarLimit?:()=>LimitRegisters;scalarPrepared?:boolean;expressionBinding?:ResolvedExpressionBinding;cursorFor?:(source:ResolvedSource)=>number;retainedCursors?:ReadonlySet<number>;sourceProducers?:ReadonlyMap<ResolvedSource,{coroutine?:{register:number;first:number;entry:number};materialize?:{register:number;entry:number}}>;sourceRowPolicy?:'all'|'modules';positionedRows?:ReadonlyMap<ResolvedSource,{first:number}>;sourceRow?:(source:ResolvedSource,first:number,rowIdentity:number)=>void;consumeRow?:(columnAccess:(source:ResolvedSource,column:number)=>{cursor:number;physicalColumnIndex?:number})=>void;rightJoinDrain?:{borrowedCursor:number;scalarResources:ScalarScanResources|undefined};projectedRow?:(first:number,count:number)=>void;compoundLimit?:CompoundSelectLimit},schema=owner?.schema):Program|NonNullable<Program["whereAccounting"]> {
+function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof expandAndResolveSelect>,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner:{schema?:SchemaGraph;builder:SelectProgramBuilder<Op>;ops:Op[];parameters:ParameterBuilder;destination:SelectDest;sharedLimit?:LimitRegisters;emitPhysicalScalarLimit?:()=>LimitRegisters;scalarPrepared?:boolean;expressionBinding?:ResolvedExpressionBinding;cursorFor?:(source:ResolvedSource)=>number;retainedCursors?:ReadonlySet<number>;sourceProducers?:ReadonlyMap<ResolvedSource,{coroutine?:{register:number;first:number;entry:number};materialize?:{register:number;entry:number}}>;sourceRowPolicy?:'all'|'modules';positionedRows?:ReadonlyMap<ResolvedSource,{first:number}>;sourceRow?:(source:ResolvedSource,first:number,rowIdentity:number)=>void;consumeRow?:(columnAccess:(source:ResolvedSource,column:number)=>{cursor:number;physicalColumnIndex?:number})=>void;rightJoinDrain?:{borrowedCursor:number;scalarResources:ScalarScanResources|undefined};closeScan?:boolean;projectedRow?:(first:number,count:number)=>void;compoundLimit?:CompoundSelectLimit}):NonNullable<Program["whereAccounting"]>;
+function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof expandAndResolveSelect>,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner?:{schema?:SchemaGraph;builder:SelectProgramBuilder<Op>;ops:Op[];parameters:ParameterBuilder;destination:SelectDest;sharedLimit?:LimitRegisters;emitPhysicalScalarLimit?:()=>LimitRegisters;scalarPrepared?:boolean;expressionBinding?:ResolvedExpressionBinding;cursorFor?:(source:ResolvedSource)=>number;retainedCursors?:ReadonlySet<number>;sourceProducers?:ReadonlyMap<ResolvedSource,{coroutine?:{register:number;first:number;entry:number};materialize?:{register:number;entry:number}}>;sourceRowPolicy?:'all'|'modules';positionedRows?:ReadonlyMap<ResolvedSource,{first:number}>;sourceRow?:(source:ResolvedSource,first:number,rowIdentity:number)=>void;consumeRow?:(columnAccess:(source:ResolvedSource,column:number)=>{cursor:number;physicalColumnIndex?:number})=>void;rightJoinDrain?:{borrowedCursor:number;scalarResources:ScalarScanResources|undefined};closeScan?:boolean;projectedRow?:(first:number,count:number)=>void;compoundLimit?:CompoundSelectLimit},schema=owner?.schema):Program|NonNullable<Program["whereAccounting"]> {
   // select.c selectInnerLoop: a positioned module row feeds the same
   // destination and LIMIT registers as an ordinary table row. The selected
   // virtual loop owns argv; EList is evaluated only outside SRT_Exists.
@@ -4747,7 +4747,8 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
   const exists=owner?.destination.kind==='exists';
   const distinct=select.hasDistinct&&!exists;
   const ownsScalarScan=!!owner?.emitPhysicalScalarLimit;
-  const scalarResources:ScalarScanResources|undefined=ownsScalarScan
+  const releaseScan=ownsScalarScan||!!owner?.closeScan;
+  const scalarResources:ScalarScanResources|undefined=releaseScan
     ?{cursors:new Set(),privateCursors:new Set(),rowSets:new Set()}
     :owner?.rightJoinDrain?.scalarResources;
   const trackScanCursor=(cursor:number)=>{
@@ -5614,7 +5615,7 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
   const halt=delivery.finish();
   // Only release producer-owned state, including acquisitions made by the
   // drain. The zero gate may skip initialization; close/Null are safe then.
-  if(ownsScalarScan&&scalarResources){
+  if(releaseScan&&scalarResources){
     for(const cursor of scalarResources.cursors)ops.push({code:'ScanCursorClose',p1:cursor});
     for(const cursor of scalarResources.privateCursors)ops.push({code:'PrivateCursorClose',p1:cursor});
     // OP_RowSetTest attaches the budgeted RowSet to this Mem. Clearing the
@@ -5778,7 +5779,7 @@ function compileJoinedUnionAll(select:SelectNode,schema:SchemaGraph,database:Btr
 export const compileOrderedCteUnionAll = createOrderedUnionAllCompiler({
   expressionFromReduction,expressionName,sameExpression,isConstructedTruth,
   flattenOrdinaryDerived,substituteViewExpression,andViewPredicates,
-  retainSelectParameters,computeLimitRegisters,compoundArmColumns,emitScalarCompoundMerge,
+  retainSelectParameters,computeLimitRegisters,compoundArmColumns,positionedRetainedLimitArm,positionedArmColumns,compileResolvedTableProducer,emitScalarCompoundMerge,
   selectHasAggregate,selectHasWindow,compileDerivedProducer,
   compileWindowSelectLowering,compileAggregateSelect,compileInnerTableSelect,compileScalarSelect,
 });
@@ -6303,7 +6304,7 @@ function compoundOrderRequiresSubquery(child:SelectNode):boolean{
 }
 
 // select.c multiSelectByMerge: mutable shared Parse/Vdbe plus destination.
-function emitScalarCompoundMerge(child:SelectNode,schema:SchemaGraph|undefined,database:BtreeDatabase|undefined,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,builder:SelectProgramBuilder<Op>,parameters:ParameterBuilder,destination:SelectDest,emitArm?:(arm:SelectNode,emitRow:(first:number,count:number)=>void,destination:SelectDest)=>void,prepared?:{plans:readonly ReturnType<typeof expandAndResolveSelect>[];limit:LimitRegisters|undefined;encoding?:DatabaseEncoding}):void{
+function emitScalarCompoundMerge(child:SelectNode,schema:SchemaGraph|undefined,database:BtreeDatabase|undefined,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,builder:SelectProgramBuilder<Op>,parameters:ParameterBuilder,destination:SelectDest,emitArm?:(arm:SelectNode,emitRow:(first:number,count:number)=>void,destination:SelectDest)=>void,prepared?:{plans:readonly ReturnType<typeof expandAndResolveSelect>[];limit:LimitRegisters|undefined;encoding?:DatabaseEncoding},orderedAllPositioned=false):void{
     const encoding=database?.encoding??prepared?.encoding??'utf-8';
     const ops=builder.ops;
     // select.c2987-3003 invents ascending ORDER BY 1 for non-ALL; full
@@ -6355,6 +6356,7 @@ function emitScalarCompoundMerge(child:SelectNode,schema:SchemaGraph|undefined,d
     const mergeKeyInfo=new KeyInfo({encoding,totalFieldCount:mergeOrder.length,keyFieldCount:mergeOrder.length,terms:mergeOrder});
     const permutation=mergeOrder.map(term=>term.resultIndex);
     const limit=prepared?.limit??computeLimitRegisters(child,ops,()=>builder.register(),parameters);
+    const ownedSorters:number[]=[];
     const emitMerge=(firstArm:number,count:number,destination:SelectDest,root:boolean,producerLimit?:number)=>{
     const operator=child.arms[firstArm+count-1]!.operatorFromPrior;
     // select.c BalancedMerge splits only the maximal identical UNION/ALL
@@ -6379,13 +6381,26 @@ function emitScalarCompoundMerge(child:SelectNode,schema:SchemaGraph|undefined,d
         (ops[initArm] as {p2:number}).p2=ops.length;
         return {returnReg,row};
       }
+      const expressions=arm.result;
+      const rowSelect={...child,result:expressions,from:arm.from,where:arm.where,hasDistinct:arm.hasDistinct,hasGroupBy:arm.hasGroupBy,hasHaving:arm.hasHaving,groupBy:arm.groupBy??Object.freeze([]),having:arm.having??null,hasCompound:false,hasValues:!!arm.valuesRows,hasOrderBy:false,orderBy:Object.freeze([]),limit:null,...(orderedAllPositioned?{offset:null,hasLimit:false}:{}),arms:Object.freeze([arm])};
+      // A single source-free candidate is already ordered. Demand it via
+      // the same coroutine destination, not a private one-row sorter.
+      if(orderedAllPositioned&&!rowSelect.from.items.length&&!arm.valuesRows&&!rowSelect.hasGroupBy&&!selectHasAggregate(rowSelect)&&!selectHasWindow(rowSelect)){
+        emitArm!(rowSelect,()=>{}, {kind:'coroutine',register:returnReg,first:row});
+        ops.push({code:'EndCoroutine',p1:returnReg,p2:0});
+        (ops[initArm] as {p2:number}).p2=ops.length;
+        return {returnReg,row};
+      }
       const keys=builder.range(mergeOrder.length);ops.push({code:'SorterOpen',p1:cursor,keyInfo:mergeKeyInfo});
+      if(orderedAllPositioned)ownedSorters.push(cursor);
       {
-        const expressions=arm.result;
-        const rowSelect={...child,result:expressions,from:arm.from,where:arm.where,hasDistinct:arm.hasDistinct,hasGroupBy:arm.hasGroupBy,hasHaving:arm.hasHaving,groupBy:arm.groupBy??Object.freeze([]),having:arm.having??null,hasCompound:false,hasValues:!!arm.valuesRows,hasOrderBy:false,orderBy:Object.freeze([]),limit:null,arms:Object.freeze([arm])};
         try{if(!emitArm)expandAndResolveSelect(rowSelect,schema!)}catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}
-        const emitRow=(first:number,count:number)=>{mergeOrder.forEach((term,index)=>ops.push({code:'Copy',p1:first+term.resultIndex,p2:keys+index}));ops.push({code:'SorterInsert',p1:cursor,keyStart:keys,keyCount:mergeOrder.length,payload:first,payloadCount:count,...(caps?{topN:caps[side]!}:{})});};
-        if(emitArm)emitArm(rowSelect,emitRow,{kind:'sorter',cursor,keyCount:width});
+        // select.c: multiSelectByMerge hands each leaf its own iLimit before
+        // sqlite3Select emits the arm's store; this is not its publication limit.
+        const capacity=caps?.[side];
+        const store={kind:'sorter',cursor,keys:{first:keys,indexes:permutation},...(capacity===undefined?{}:{capacity})} as const;
+        const emitRow=(first:number,count:number)=>emitSelectDestination(ops,store,first,count);
+        if(emitArm)emitArm(rowSelect,emitRow,orderedAllPositioned?store:{kind:'sorter',cursor,keyCount:width});
         else compileScalarSelect(rowSelect,encoding,maxWorkUnits,maxResultBytes,privateStateLimits,schema,database,maxRows,{builder,parameters,emitRow});
       }
       const sort=ops.length;ops.push({code:'SorterSort',p1:cursor,emptyJump:0},{code:'SorterData',p1:cursor,p2:row,count:width},{code:'Yield',p1:returnReg,p2:0});
@@ -6437,6 +6452,8 @@ function emitScalarCompoundMerge(child:SelectNode,schema:SchemaGraph|undefined,d
     const lastSet=child.hasOrderBy?child.arms.length-1:child.arms.reduce((last,arm,index)=>arm.operatorFromPrior==='union-all'?last:index,0);
     const sequentialAll=prepared!==undefined&&!child.hasOrderBy&&child.arms.every(arm=>!arm.operatorFromPrior||arm.operatorFromPrior==='union-all');
     if(!sequentialAll)emitMerge(0,lastSet+1,destination,true);
+    // Both normal EOF and the compound LIMIT exit release arm-local sorters.
+    for(const cursor of ownedSorters)ops.push({code:'PrivateCursorClose',p1:cursor});
     // multiSelect TK_ALL: same destination/common LIMIT, sequential right
     // arms after the sorted prefix. Never sort or deduplicate this ALL tail.
     const tailEnds:number[]=[];
@@ -6500,7 +6517,7 @@ function compileRetainedFilter(select:SelectNode,schema:SchemaGraph,database:Btr
 /** select.c tags0482/0488: install retained sources in the caller's VDBE.
  * Physical sources keep their resolved cursor identities; retained readers and
  * coroutine locations are mapped by ResolvedSource identity, not EList text. */
-function compileResolvedTableProducer(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner?:{builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest;plan?:ReturnType<typeof expandAndResolveSelect>;expressionBinding?:ResolvedExpressionBinding;scalarPrepared?:boolean;sharedLimit?:LimitRegisters;compoundLimit?:CompoundSelectLimit;projectedRow?:(first:number,count:number)=>void;sourceProducers?:ReadonlyMap<ResolvedSource,{coroutine?:{register:number;first:number;entry:number};materialize?:{register:number;entry:number}}> }):Program {
+function compileResolvedTableProducer(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner?:{builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest;plan?:ReturnType<typeof expandAndResolveSelect>;expressionBinding?:ResolvedExpressionBinding;scalarPrepared?:boolean;sharedLimit?:LimitRegisters;compoundLimit?:CompoundSelectLimit;closeScan?:boolean;projectedRow?:(first:number,count:number)=>void;sourceProducers?:ReadonlyMap<ResolvedSource,{coroutine?:{register:number;first:number;entry:number};materialize?:{register:number;entry:number}}> }):Program {
  const sources=select.from.cteDerived?.length?select.from.cteDerived:select.from.derivedSources?.length?select.from.derivedSources:select.from.derived?[select.from.derived]:[];
  const builder=owner?.builder??new SelectProgramBuilder<Op>(),ops=builder.ops,parameters:ParameterBuilder=owner?.parameters??{maximum:0,names:[],named:new Map()},destination:SelectDest=owner?.destination??{kind:'output'};
  const tables=new Map<number,TableNode>();
@@ -6518,7 +6535,7 @@ function compileResolvedTableProducer(select:SelectNode,schema:SchemaGraph,datab
    ?compileAggregateSelect(child,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,shared?{...shared,ops:shared.builder.ops}:undefined)
    :child.from.items.length
     ?shared&&!child.hasCompound&&!child.from.derived&&!child.from.cteDerived?.length&&!selectHasWindow(child)
-      ?compileInnerTableSelect(child,expandAndResolveSelect(child,schema,null,shared.builder.cursors),database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{...shared,ops:shared.builder.ops})
+      ?compileInnerTableSelect(child,expandAndResolveSelect(child,schema,null,shared.builder.cursors),database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{...shared,ops:shared.builder.ops,closeScan:!!owner?.closeScan})
       :compileTableSelect(child,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,shared)
     :compileScalarSelect(child,database.encoding,maxWorkUnits,maxResultBytes,privateStateLimits,schema,database,maxRows,shared?{...shared,emitRow:(first,count)=>emitSelectDestination(ops,shared.destination,first,count)}:undefined);
  const materializations=new Map<object,{cursor:number;register:number;entry:number}>();
@@ -6570,7 +6587,26 @@ function compileResolvedTableProducer(select:SelectNode,schema:SchemaGraph,datab
  return Object.freeze({ops:owner?ops:builder.finish(),registers:builder.registers,encoding:database.encoding,columns:Object.freeze(expanded.result.map(result=>Object.freeze({name:result.name,declaredType:result.descriptor.declaredType,database:result.descriptor.database,table:result.descriptor.table,origin:result.descriptor.origin}))),parameters:Object.freeze(parameters.names.map(name=>Object.freeze({name}))),database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,whereAccounting});
 }
 
-function compileDerivedProducer(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner?:{builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest;linkedPlan?:ReturnType<typeof expandAndResolveSelect>;expressionBinding?:ResolvedExpressionBinding;scalarPrepared?:boolean;sharedLimit?:LimitRegisters;scalarRetained?:boolean;emitRow?:(first:number,count:number)=>void}):Program|undefined {
+// The ordinary positioned LIMIT-child route is also a merge arm. Keep its
+// admission in one place so composition cannot select the scalar-retained gate.
+function positionedRetainedLimitArm(select:SelectNode,physicalSchema?:SchemaGraph):boolean {
+ const derived=select.from.derived;
+ return !!(derived&&derived.index===0&&select.from.items.length===1&&
+    !select.hasCompound&&!select.hasDistinct&&!select.hasGroupBy&&!select.hasHaving&&
+    !selectHasAggregate(select)&&!selectHasWindow(select)&&
+    derived.select.hasLimit&&derived.select.from.items.length===1&&!derived.select.from.derived&&!derived.select.from.cteDerived?.length&&
+    !derived.select.hasCompound&&!derived.select.hasValues&&!derived.select.hasDistinct&&
+    !derived.select.hasGroupBy&&!derived.select.hasHaving&&!selectHasAggregate(derived.select)&&!selectHasWindow(derived.select)&&
+    // The merge adapter installs the ordinary positioned producer directly;
+    // view expansion, modules and other special children retain their dispatch.
+    (!physicalSchema||!!findSchemaTable(physicalSchema,sqlName(derived.select.from.items[0]!.tableName))));
+}
+
+function positionedArmColumns(arm:SelectNode,schema:SchemaGraph):Program['columns'] {
+ return Object.freeze(resolveTransientArm(arm,schema).result.map(({name,descriptor:{declaredType,database,table,origin}})=>Object.freeze({name,declaredType,database,table,origin})));
+}
+
+function compileDerivedProducer(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner?:{builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest;linkedPlan?:ReturnType<typeof expandAndResolveSelect>;expressionBinding?:ResolvedExpressionBinding;scalarPrepared?:boolean;sharedLimit?:LimitRegisters;scalarRetained?:boolean;closeScan?:boolean;emitRow?:(first:number,count:number)=>void}):Program|undefined {
  const retained=select.from.derivedSources?.length?select.from.derivedSources:select.from.derived?[select.from.derived]:[];
  // select.c restrictions (4), (8)/(9), (11), (19) retain DISTINCT and
  // ORDER/LIMIT children. Retention is not rejection: tags0482/0488 install
@@ -6658,12 +6694,7 @@ function compileDerivedProducer(select:SelectNode,schema:SchemaGraph,database:Bt
  }
  // Ordinary retained table rows consume parent WHERE/EList/ORDER through the
  // positioned SELECT owner, without changing child coroutine/materialization.
- if(derived&&derived.index===0&&select.from.items.length===1&&
-    !select.hasCompound&&!select.hasDistinct&&!select.hasGroupBy&&!select.hasHaving&&
-    !selectHasAggregate(select)&&!selectHasWindow(select)&&!owner?.scalarRetained&&
-    derived.select.hasLimit&&derived.select.from.items.length===1&&!derived.select.from.derived&&!derived.select.from.cteDerived?.length&&
-    !derived.select.hasCompound&&!derived.select.hasValues&&!derived.select.hasDistinct&&
-    !derived.select.hasGroupBy&&!derived.select.hasHaving&&!selectHasAggregate(derived.select)&&!selectHasWindow(derived.select))
+ if(!owner?.scalarRetained&&positionedRetainedLimitArm(select))
    return compileResolvedTableProducer(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,owner?{...owner,...(owner.linkedPlan?{plan:owner.linkedPlan}:{}),...(owner.emitRow?{projectedRow:owner.emitRow}:{})}:undefined);
  if(derived&&derived.index===0&&select.from.items.length===1&&!select.where&&!select.hasDistinct&&!select.hasGroupBy&&!select.hasHaving&&select.orderBy.length<=1){
   // The embedded table compiler currently admits scan directions and residual

@@ -116,8 +116,14 @@ original applicability; none is a fresh execution.
   follows the terminal EList, not the first joined arm's physical descriptor.
   The three-encoding retained ordered ALL tests distinguish this from the
   already admitted computed inner arm and from attributed physical columns.
-  The eager global typed-sorter fallback still differs from native arm-local
-  sorting and coroutine merge; this repair does not change that schedule.
+  The provenance repair did not change the schedule. The subsequent filtered
+  singular physical LIMIT-child slice replaces the reached global sorter with
+  shared coroutine merge and arm-local ordering; both textual orders now reach
+  comparison before publication. Public samples of the original witness had
+  agreed already. Bounded positioned merges now pass each arm's independent
+  capacity through ordinary EList delivery, so physical and module peers no
+  longer fill unbounded before publication. Residual collectors, including specialized mixed
+  arms and other retained shapes, are not evidence of merge fidelity.
 
 - The bounded ordinary table aggregate ALL admission repair exercises the
   existing retained coroutine and top-level Output destinations. It covers

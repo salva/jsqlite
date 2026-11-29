@@ -794,6 +794,21 @@ identity and provenance, not a b-tree root. The positioned producer maps that
 source to the child coroutine's result registers or the materialized reader
 (`select.c` tags 0482/0488, `where.c` coroutine column rewrite). The parent
 filters yielded rows before publishing them to the arm destination.
+For the singular physical LIMIT child with a parent filter, the ordered ALL
+adapter now feeds those rows to the shared `multiSelectByMerge` graph: a
+retained arm orders locally, and a singleton source-free SELECT needs no
+sorter. As in `select.c:multiSelectByMerge` and `pushOntoSorter`, a bounded
+merge gives each sorted arm its own copy of LIMIT (or LIMIT+OFFSET). Retained
+and ordinary peers deliver EList rows to the same sorter destination, which
+carries merge keys and arm-local capacity into the existing bounded insert.
+This bounds fill independently of publication. The caller demands A then B,
+advances the smaller key (A on equality),
+and drains the survivor. The shared output routine skips OFFSET before
+publication and debits LIMIT after publication. Ordinary scan completion and
+the merge exit release their respective cursors, including when the enclosing
+producer continues. Mixed specialized arms (such as GROUP or VALUES companions),
+retained view/CTE carriers and ineligible retained shapes still have their
+existing dispatch and do not establish general ordered-ALL merge coverage.
 
 For the bounded retained joined-first, scalar-tail ordered ALL, the same
 positioned producer reads the child with the ordinary parent EList and
