@@ -375,9 +375,13 @@ fallback). `program.ts` is the type-only instruction and Program contract.
 `select-union-all.ts` owns complete unordered `multiSelect` scheduling on
 that builder: arm resolution and dispatch, local linked scan IDs, guarded
 retained fill with independent readers, and common destination and stop
-patching. The separately admitted derived ALL coroutine performs its existing
-resolution preflight there and uses the same publication/stop emitter before
-returning to the parent consumer. `vdbe.ts` supplies compile-time per-arm
+patching. For admitted unordered ordinary table aggregate ALL, `resolve.ts`
+resolves isolated arms from right to left and checks expanded adjacent widths
+before returning plans in publication order. The retained coroutine and bounded
+Output consume those plans with live scan IDs and one set of compound bounds.
+The accumulator finalizes and tests HAVING before OFFSET; a qualified offset
+skip does not evaluate the result expressions. Older derived routes retain
+their separate preflight. `vdbe.ts` supplies compile-time per-arm
 adapters and caller bindings (including positioned sources and saved AggInfo).
 It still hosts scalar, table/join, aggregate and window code generation,
 ordered/set and narrow scan-only compound routes, and statement execution.

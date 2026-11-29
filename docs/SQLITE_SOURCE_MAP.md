@@ -685,7 +685,12 @@ than omitting it. [Containment](research/cf01-containment.md),
 `expr.c` `sqlite3CodeSubselect` → `compileWideSubquery` (Mem/Exists and
 LIMIT); `select.c` unordered `multiSelect` / `TK_ALL` → `select-union-all.ts`
 `compileCteUnionAll` and `emitDerivedUnionAll` (common destination and stop,
-including coroutine Yield). `build.c` `sqlite3SrcListAssignCursors` → live
+including coroutine Yield). For ordinary table aggregate ALL, `resolve.c`
+`resolveSelectStep` (rightmost then `pPrior`, adjacent width) → `resolve.ts`
+`resolveOrdinaryUnionAll`; `select.c` aggregate finalization/HAVING and
+`selectInnerLoop` OFFSET-before-EList → `vdbe.ts` `compileAggregateSelect`.
+[Public admission and lifecycle controls](../test/conformance/aggregate-union-admission.test.mjs).
+`build.c` `sqlite3SrcListAssignCursors` → live
 linked scan allocation on the caller's builder, not on metadata carriers.
 `select.c` retained fill → Once/Gosub/Return and independent OpenDup readers
 in the scheduler; `compileAggregateSelect` and other VM-hosted per-arm

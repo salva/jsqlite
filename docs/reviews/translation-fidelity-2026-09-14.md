@@ -97,6 +97,13 @@ original applicability; none is a fresh execution.
   caller repair ([source/behavior evidence](../research/physical-distinct-in-owner.md)). See
   [bounded author evidence](../research/scalar-ordered-distinct-merge.md).
 
+- The bounded ordinary table aggregate ALL admission repair exercises the
+  existing retained coroutine and top-level Output destinations. It covers
+  resolved width/diagnostic precedence and finalized HAVING before OFFSET and
+  projection, not expression-linked SELECT/VALUES diagnostic reconciliation
+  or ordered/set/positioned consumers. See the
+  [public three-encoding controls](../../test/conformance/aggregate-union-admission.test.mjs).
+
 - Physical-table projection compound IN now reaches the shared linked SRT_Set
   caller instead of the scalar-only guard. Ordered merge retains resolved outer
   arm context and caller limits. Scalar and wide IN consumers now share prepared

@@ -1,14 +1,14 @@
 import {ReprepareContext} from './reprepare.ts';
 import type {Mem} from './mem.ts';
 import { sqliteAsciiFold } from './sqlite-case.ts';
-import { NameResolutionError, expandAndResolveSelect } from './resolve.ts';
+import { NameResolutionError, expandAndResolveSelect, resolveOrdinaryUnionAll } from './resolve.ts';
 import { JSQLiteError } from '../index.ts';
 import type { SelectNode } from "./parse.ts";
 import type { SchemaGraph } from "./schema.ts";
 import type { BtreeDatabase } from "./btree.ts";
 import type { Program } from './program.ts';
 import { SelectProgramBuilder, emitSelectDestination, type SelectDest } from "./select-program.ts";
-import { compileRecursiveCompoundSelect, compileAggregateSelect, compileCteUnionAll, compileOrderedCteUnionAll, compileMultipleRecursiveCtes, compileRecursiveJoinedSelect, compileRecursiveAggregateSelect, compileRecursiveCteSelect, compileRecursiveWindowSelect, compileScalarSelect, compileTableSelect, selectHasAggregate, selectHasWindow } from "./vdbe.ts";
+import { compileRecursiveCompoundSelect, compileAggregateSelect, compileCteUnionAll, compileOrderedCteUnionAll, compileMultipleRecursiveCtes, compileRecursiveJoinedSelect, compileRecursiveAggregateSelect, compileRecursiveCteSelect, compileRecursiveWindowSelect, compileScalarSelect, compileTableSelect, selectHasAggregate, selectHasWindow, supportsUngroupedTableAggregateAll } from "./vdbe.ts";
 
 /**
  * Production SELECT program entry. The graph has already passed public parse,
@@ -92,14 +92,23 @@ function compileSelectInner(
   // select.c:sqlite3Select dispatches a compound to multiSelect before
   // coding the rightmost arm's aggregate. Each arm owns its own aggregate
   // context; the rightmost expression must not classify the whole compound.
-  if (select.hasCompound && !select.orderBy.length && !select.limit && !select.offset && select.arms.slice(1).every(arm=>arm.operatorFromPrior==='union-all') && select.arms.every(arm=>arm.origin==='select')) {
+  // For bounded Output, admit the same ordinary table aggregate arms as the
+  // retained coroutine. multiSelect owns the bounds, not either accumulator.
+  const boundedTableAggregateAll = !!(select.limit || select.offset) && supportsUngroupedTableAggregateAll(select);
+  if (select.hasCompound && !select.orderBy.length && select.arms.slice(1).every(arm=>arm.operatorFromPrior==='union-all') && select.arms.every(arm=>arm.origin==='select') &&
+      ((!select.limit && !select.offset) || boundedTableAggregateAll)) {
     // multiSelect receives the enclosing Parse/Vdbe and output destination.
     // Existing arm producers (including c's aggregate carriers) append to this
     // owner. Admission is complete before emission; exceptions are terminal.
     const builder = new SelectProgramBuilder<Program["ops"][number]>(progressCheck,reprepare);
     const parameters = { maximum: 0, names: [] as (string | null)[], named: new Map<string, number>() };
     const destination: SelectDest = { kind: "output" };
-    const compiled = compileCteUnionAll(select, schema, database, maxRows, maxWorkUnits, maxResultBytes, privateStateLimits, { builder, parameters, destination });
+    let linkedPlan;
+    if (boundedTableAggregateAll) {
+      try { linkedPlan = resolveOrdinaryUnionAll(select, schema); }
+      catch (error) { if (error instanceof NameResolutionError) throw new JSQLiteError("sqlite", error.message, {code:1, extendedCode:error.extendedCode}); throw error; }
+    }
+    const compiled = compileCteUnionAll(select, schema, database, maxRows, maxWorkUnits, maxResultBytes, privateStateLimits, { builder, parameters, destination, ...(linkedPlan ? { linkedPlan } : {}) });
     if (compiled) {
       builder.ops.push({ code: "Halt" });
       return Object.freeze({ ops: builder.finish(), registers: builder.registers, encoding,

@@ -777,6 +777,14 @@ An ordered physical-derived filter outside the represented producer route still
 fails with typed temporary unsupported, including repeated RIGHT/FULL producers.
 This is not a general derived ORDER admission (card-k-h-b post-v24 checkpoint).
 
+Unordered UNION ALL with ordinary single-table ungrouped aggregate arms can
+use a shared LIMIT/OFFSET at top level and through the retained single-source
+derived projection route (including mixed ordinary table arms). Prepare still
+validates all arms, including those execution will not reach. A row rejected
+by HAVING does not consume OFFSET, and an OFFSET-skipped row does not evaluate
+its result expressions. This is not wider admission of ordered, DISTINCT,
+window, or arbitrary retained parent expressions.
+
 ## Schema, vectors and selected consumers
 
 Retained immutable triggers do not authorize write execution. STORED/VIRTUAL
