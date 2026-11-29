@@ -386,9 +386,14 @@ The accumulator finalizes and tests HAVING before OFFSET; a qualified offset
 skip does not evaluate the result expressions. Older derived routes retain
 their separate preflight. `vdbe.ts` supplies compile-time per-arm
 adapters and caller bindings (including positioned sources and saved AggInfo).
-It still hosts scalar, table/join, aggregate and window code generation,
-ordered/set and narrow scan-only compound routes, and statement execution.
-Neither compiler emitter imports the VM.
+`select-ordered-union-all.ts` owns the finite ordered ALL producer: it isolates
+and flattens arms, checks the identity ORDER prefix, and composes arm emission
+and destination delivery on the live builder. It supplies arm dispatch to the
+shared coroutine merge or emits the existing typed sorter and drain directly.
+A caller-supplied builder keeps its enclosing continuation and finalization.
+Neither compound emitter imports the VM. `vdbe.ts` still hosts shared merge
+mechanics, distinct scalar/set and narrow compound routes, per-arm lowering,
+and statement execution.
 
 Tuple widths survive resolution and lowering; scalar consumers remain width one.
 BETWEEN saves its left once and retains field affinity/collation through GE/LE and

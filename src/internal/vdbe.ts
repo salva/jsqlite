@@ -1,3 +1,4 @@
+import {createOrderedUnionAllCompiler} from './select-ordered-union-all.ts';
 import {createUnionAllCompiler} from './select-union-all.ts';
 import {createExpressionCompiler, simplifyBoolean, booleanRhsFirst, expressionVectorWidth, comparisonAffinity, expressionCollation, collation, explicitCollation, binaryCollation, functionArgumentCollation, derivedSemanticField, columnDefault, type Expression, type SubqueryExpression, type AggregateOrderTerm} from './expression-compiler.ts';
 import type {Op, ParameterBuilder, Program} from './program.ts';
@@ -5773,141 +5774,14 @@ function compileJoinedUnionAll(select:SelectNode,schema:SchemaGraph,database:Btr
  return Object.freeze({ops:Object.freeze(ops),registers:builder.registers,encoding:database.encoding,columns:Object.freeze(expanded.result.map(result=>Object.freeze({name:result.name,declaredType:result.descriptor.declaredType,database:result.descriptor.database,table:result.descriptor.table,origin:result.descriptor.origin}))),parameters:Object.freeze(parameters.names.map(name=>Object.freeze({name}))),database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits});
 }
 
-export function compileOrderedCteUnionAll(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits):Program|undefined;
-export function compileOrderedCteUnionAll(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner:{builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest}): {columns:Program['columns']}|undefined;
-export function compileOrderedCteUnionAll(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner?:{builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest}):Program|{columns:Program['columns']}|undefined {
-  if(!select.orderBy.length||!select.hasCompound||select.arms.slice(1).some(arm=>arm.operatorFromPrior!=="union-all"))return undefined;
-  const arms=select.arms.map(arm=>({...select,result:arm.result,from:arm.from,where:arm.where,hasDistinct:arm.hasDistinct,hasGroupBy:arm.hasGroupBy,hasHaving:arm.hasHaving,groupBy:arm.groupBy??Object.freeze([]),having:arm.having??null,orderBy:Object.freeze([]),limit:null,offset:null,hasOrderBy:false,hasLimit:false,hasCompound:false,hasValues:arm.origin==='values',arms:Object.freeze([{...arm,operatorFromPrior:null,prior:null,next:null}])} as SelectNode));
-  // Keep the existing bounded single-use CTE flatten restriction carrier,
-  // but substitute before merge admission/key resolution as sqlite3Select does.
-  for(let index=0;index<arms.length;index++){
-    const arm=arms[index]!,derived=arm.from.derived,cte=arm.from.cteDerived;
-    if(!derived)continue;
-    if(!cte?.length){
-      const lexicalColumns=arm.result.map(item=>{const tree=expressionFromReduction(item.reduction!);return {name:item.alias??(tree.kind==='column'?tree.name.split('.').at(-1)!:expressionName(item))};});
-      const flattened=flattenOrdinaryDerived(arm,schema);
-      if(flattened.from.derived)continue;
-      // sqlite3Select column names are generated from the lexical EList
-      // before flattening substitutes producer expressions.
-      arms[index]={...flattened,result:Object.freeze(flattened.result.map((item,column)=>({...item,alias:lexicalColumns[column]!.name})))};continue;
-    }
-    if(!cte?.length||cte.length!==1||derived.index!==0||arm.from.items.length!==1||cte[0]!.materialization==='materialized'||cte[0]!.use.nUse!==1||derived.select.hasCompound||derived.select.hasDistinct||derived.select.hasGroupBy||derived.select.hasHaving||derived.select.hasOrderBy||derived.select.hasLimit||derived.select.from.derived||derived.select.from.items.length>1)return undefined;
-    const producer=derived.select,qualifier=arm.from.items[0]!.alias??arm.from.items[0]!.tableName;
-    const names=uniqueTransientColumnNames(producer.result.map(item=>item.alias??expressionName(item))),exposed=new Map(producer.result.map((item,index)=>[sqliteAsciiFold(names[index]!),item]));
-    arms[index]={...arm,result:Object.freeze(arm.result.map(item=>substituteViewExpression(item,exposed,qualifier))),where:andViewPredicates(producer.where,arm.where?substituteViewExpression(arm.where,exposed,qualifier):null),from:producer.from};
-  }
-
-  if(arms.some(arm=>arm.hasGroupBy&&!arm.groupBy.length||arm.hasHaving&&!arm.having))throw new JSQLiteError('unsupported','unrepresented compound GROUP/HAVING carrier',{unsupportedClassification:'temporary'});
-  const width=arms[0]!.result.length;
-  if(arms.some(arm=>arm.result.length!==width))throw new JSQLiteError('sqlite','SELECTs to the left and right of UNION ALL do not have the same number of result columns',{code:1});
-  // This prefix probe is not resolve.c:resolveCompoundOrderBy. Preserve the
-  // lowered-shape split, but retain genuine structural TRUEFALSE matches
-  // hidden by empty-list lowering. A rejected ordinal cannot match a result
-  // INTEGER by payload; expr.c:sqlite3ExprCompare compares expression identity.
-  const orderIndexes=select.orderBy.map((term,index)=>{
-    let tree=expressionFromReduction(term.expr.reduction!);
-    while(tree.kind==='collate')tree=tree.value;
-    if(tree.kind!=='literal'||typeof tree.value!=='bigint'){
-      return arms[0]!.result.findIndex(item=>item.reduction&&(sameExpression(tree,expressionFromReduction(item.reduction),true)||tree.kind==='column'&&sqliteIdentifierEqual(tree.name,item.alias??expressionName(item))));
-    }
-    const ordinal=orderIntegerOrdinal(term.expr);
-    if(ordinal===null){
-      if(!isConstructedTruth(tree))return -1;
-      const truth=tree.value;
-      return arms[0]!.result.findIndex(item=>{
-        if(!item.reduction)return false;
-        const result=expressionFromReduction(item.reduction);
-        return result.kind==='literal'&&isConstructedTruth(result)&&result.value===truth;
-      });
-    }
-    if(ordinal<1n||ordinal>BigInt(width)){
-      const n=index+1,suffix=n%100>=11&&n%100<=13?'th':n%10===1?'st':n%10===2?'nd':n%10===3?'rd':'th';
-      throw new JSQLiteError('sqlite',`${n}${suffix} ORDER BY term out of range - should be between 1 and ${width}`,{code:1});
-    }
-    return Number(ordinal)-1;
-  });
-  if(orderIndexes.length!==width||orderIndexes.some((value,index)=>value!==index))return undefined;
-  // Physical/scalar/aggregate/window arms compose the shared merge. Keep
-  // retained derived specializations until their destination contract
-  // is integrated, rather than feeding them to a scalar expression owner.
-  if(arms.every(arm=>(!arm.hasDistinct||arm.from.items.length>0||!arm.hasValues)&&(!arm.from.derived||!arm.where&&!arm.hasDistinct&&!arm.hasGroupBy&&!arm.hasHaving&&!arm.from.derived.select.from.derived)&&!arm.from.cteDerived?.length)){
-    const builder=owner?.builder??new SelectProgramBuilder<Op>(),parameters=owner?.parameters??{maximum:0,names:[],named:new Map()};retainSelectParameters(select,parameters);
-    const columns=compoundArmColumns(arms[0]!,schema);
-    emitScalarCompoundMerge({...select,arms:Object.freeze(arms.map((arm,index)=>({...arm.arms[0]!,result:arm.result,from:arm.from,where:arm.where,operatorFromPrior:select.arms[index]!.operatorFromPrior})))},schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,builder,parameters,owner?.destination??{kind:'output'},(arm,emitRow,destination)=>{
-      if(arm.from.derived){
-        const produced=compileDerivedProducer(arm,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,parameters,destination,scalarRetained:true,emitRow});
-        if(!produced)throw new JSQLiteError('unsupported','ordered retained arm is not represented',{unsupportedClassification:'temporary'});
-        return;
-      }
-      if(selectHasWindow(arm)){
-        const expanded=expandAndResolveSelect(arm,schema,null,builder.cursors);
-        compileWindowSelectLowering(expanded,database.encoding,database,maxWorkUnits,maxResultBytes,privateStateLimits,schema,undefined,{builder,parameters,destination});return;
-      }
-      if(selectHasAggregate(arm)||arm.hasGroupBy){compileAggregateSelect(arm,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,ops:builder.ops,parameters,destination});return;}
-      if(arm.hasHaving)throw new JSQLiteError('sqlite','HAVING clause on a non-aggregate query',{code:1});
-      const expanded=expandAndResolveSelect(arm,schema,null,builder.cursors);
-      if(expanded.sources.length)compileInnerTableSelect(arm,expanded,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,ops:builder.ops,parameters,destination});
-      else{
-        // where.c WHERE_DISTINCT_UNIQUE: no FROM emits at most one
-        // candidate. Retain lexical resolution above; omit only dedup state.
-        compileScalarSelect({...arm,hasDistinct:false,arms:Object.freeze(arm.arms.map(item=>({...item,hasDistinct:false})))},database.encoding,maxWorkUnits,maxResultBytes,privateStateLimits,schema,database,maxRows,{builder,parameters,emitRow});
-      }
-    });
-    if(owner)return {columns};
-    builder.ops.push({code:'Halt'});
-    return Object.freeze({database,maxRows,ops:Object.freeze(builder.ops),registers:builder.registers,encoding:database.encoding,maxWorkUnits,maxResultBytes,privateStateLimits,parameters:Object.freeze(parameters.names.map(name=>Object.freeze({name}))),columns});
-  }
-  // select.c:multiSelectByMerge constructs both arm bodies on one Parse/Vdbe.
-  // This bounded ordered route collects rows in a typed sorter (a browser/async
-  // adaptation of the merge coroutine), never relocating published Programs.
-  const builder=owner?.builder??new SelectProgramBuilder<Op>(),ops=builder.ops,parameters:ParameterBuilder=owner?.parameters??{maximum:0,names:[],named:new Map()};retainSelectParameters(select,parameters);
-  const sorter=builder.cursor(),destination:SelectDest={kind:'sorter',cursor:sorter};
-  // select.c:multiSelectCollSeq: first actual expression collation wins.
-  const resultCollations:(BuiltinCollation|undefined)[]=Array(width).fill(undefined);
-  const sorterOpen=ops.length;
-  ops.push({code:'SorterOpen',p1:sorter,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:width,keyFieldCount:width,terms:select.orderBy.map((term,index)=>({collation:explicitCollation(expressionFromReduction(term.expr.reduction!))??'binary',desc:term.descending,nullsLarge:term.nulls==='last'?!term.descending:term.nulls==='first'?term.descending:false}))})});
-  let columns:Program['columns']|undefined;
-  for(const originalArm of arms){
-    const arm=originalArm;
-    if(selectHasWindow(arm))return undefined;
-    // Use the actual flattened/resolved arm, not the lexical CTE placeholder.
-    let collationPlan:ReturnType<typeof expandAndResolveSelect>;
-    try{collationPlan=expandAndResolveSelect(arm,schema,null,builder.cursors)}catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}
-    for(let column=0;column<width;column++){
-      if(resultCollations[column]!==undefined)continue;
-      const expression=arm.result[column]!,result=collationPlan.result[column];
-      const implicit=resolvedExpressionCollation(expression.reduction!,collationPlan)??(result?.source||result?.mergedSources?result.descriptor.collation:undefined);
-      if(implicit!==undefined){
-        const named=sqliteAsciiFold(implicit);
-        if(named!=='binary'&&named!=='nocase'&&named!=='rtrim')throw new JSQLiteError('sqlite',`no such collation sequence: ${named}`,{code:1});
-        resultCollations[column]=named;
-      }
-    }
-    if(selectHasAggregate(arm)||arm.hasGroupBy){
-      const result=compileAggregateSelect(arm,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,ops,parameters,destination});columns??=result.columns;
-    }else{
-      if(arm.hasHaving)throw new JSQLiteError('sqlite','HAVING clause on a non-aggregate query',{code:1});
-      const expanded=collationPlan;
-      columns??=Object.freeze(expanded.result.map(result=>Object.freeze({name:result.name,declaredType:result.descriptor.declaredType,database:result.descriptor.database,table:result.descriptor.table,origin:result.descriptor.origin})));
-      if(expanded.sources.length)compileInnerTableSelect(arm,expanded,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,ops,parameters,destination});
-      else{
-        if(arm.hasDistinct&&arm.hasValues)throw new JSQLiteError('unsupported','DISTINCT multirow VALUES producer is not represented',{unsupportedClassification:'temporary'});
-        // selectInnerLoop destinations consume rows during shared expression
-        // lowering, including every VALUES EList and scalar WHERE hooks.
-        compileScalarSelect(arm,database.encoding,maxWorkUnits,maxResultBytes,privateStateLimits,schema,database,maxRows,{builder,parameters,emitRow:(first,count)=>emitSelectDestination(ops,destination,first,count)});
-      }
-    }
-  }
-  (ops[sorterOpen] as {keyInfo:KeyInfo}).keyInfo=new KeyInfo({encoding:database.encoding,totalFieldCount:width,keyFieldCount:width,terms:select.orderBy.map((term,index)=>({collation:explicitCollation(expressionFromReduction(term.expr.reduction!))??resultCollations[orderIndexes[index]!]??'binary',desc:term.descending,nullsLarge:term.nulls==='last'?!term.descending:term.nulls==='first'?term.descending:false}))});
-  const output=builder.range(width),sort=ops.length;
-  ops.push({code:'SorterSort',p1:sorter,emptyJump:0},{code:'SorterData',p1:sorter,p2:output,count:width});
-  emitSelectDestination(ops,owner?.destination??{kind:'output'},output,width);
-  ops.push({code:'SorterNext',p1:sorter,p2:sort+1});
-  (ops[sort] as {emptyJump:number}).emptyJump=ops.length;
-  if(owner)return {columns:columns!};
-  ops.push({code:'Halt'});
-  return Object.freeze({ops:builder.finish(),registers:builder.registers,encoding:database.encoding,columns:columns!,parameters:Object.freeze(parameters.names.map(name=>Object.freeze({name}))),database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits});
-}
+// Wire compile-time arm adapters without a SELECT compiler → VM import.
+export const compileOrderedCteUnionAll = createOrderedUnionAllCompiler({
+  expressionFromReduction,expressionName,sameExpression,isConstructedTruth,
+  flattenOrdinaryDerived,substituteViewExpression,andViewPredicates,
+  retainSelectParameters,compoundArmColumns,emitScalarCompoundMerge,
+  selectHasAggregate,selectHasWindow,compileDerivedProducer,
+  compileWindowSelectLowering,compileAggregateSelect,compileInnerTableSelect,compileScalarSelect,
+});
 
 // These are compile-time adapters, not VM callbacks. The scheduler and its
 // derived coroutine variant emit directly into the caller's builder.

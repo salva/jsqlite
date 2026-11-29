@@ -85,7 +85,12 @@ test('unordered compound arms retain first-arm metadata, row order and atomic pr
 // is not the destination/program-construction contract.
 test('ordered compound arm caller does not relocate completed child Programs',()=>{
  const source=fs.readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');
- const owner=source.slice(source.indexOf('function compileOrderedCteUnionAll('),source.indexOf('function compileCteUnionAll('));
+ const compiler=fs.readFileSync(new URL('../../src/internal/select-ordered-union-all.ts',import.meta.url),'utf8');
+ const owner=compiler.slice(compiler.indexOf('function compileOrderedCteUnionAll('));
+ assert.doesNotMatch(source,/function compileOrderedCteUnionAll\(/);
+ assert.doesNotMatch(compiler,/from .*vdbe\.ts/);
+ assert.match(owner,/emitScalarCompoundMerge\(/);
+ assert.match(owner,/emitSelectDestination\(ops,owner\?\.destination/);
  assert.ok(owner.startsWith('function compileOrderedCteUnionAll('));
  assert.doesNotMatch(owner,/const children=select\.arms\.map\(|for\(const child of children\)|registerOffset|cursorOffset|original\.code==="Halt"/);
 });
@@ -111,6 +116,46 @@ test('pinned ordered compound public control: output, limit, CTE, VALUES and ORD
    }}finally{statement.finalize()}
   }
   for(const sql of ['VALUES(2),(1) ORDER BY 1','SELECT 2 AS v UNION ALL SELECT 1 ORDER BY 2'])assert.throws(()=>db.prepare(sql),error=>error?.kind==='sqlite'&&error?.code===1);
+ }finally{db?.closeDeferred();await new Promise((resolve,reject)=>bridge.server.close(error=>error?reject(error):resolve()))}
+});
+
+// Native SQLite 3.53.4, prepare_v2 and prepare16_v2 on each pinned image.
+// Direct Output and retained coroutine reached the same ordered ALL composer.
+for(const encoding of ['utf8','utf16le','utf16be'])test(`ordered ALL publishes bound output and retained rows (${encoding})`,async()=>{
+ const {startFixtureServer}=await import('./fixture-server.mjs');
+ const {openFixture}=await import('./public-api-adapter.mjs');
+ const bridge=await startFixtureServer(new URL('../fixtures',import.meta.url).pathname);let db;
+ try{
+  db=await openFixture(new Request(`http://127.0.0.1:${bridge.port}/fixture/${bridge.token}/subquery-${encoding}`));
+  const join=(result,ordinal=1)=>`SELECT ${result} AS a FROM t1 x JOIN t1 y ON y.a=x.a WHERE x.a<?1 UNION ALL SELECT 20 ORDER BY ${ordinal}`;
+  const retain=sql=>`SELECT d.a FROM (${sql}) d`;
+  const bounded='SELECT a AS a FROM t1 WHERE a<?1 UNION ALL SELECT 20 ORDER BY 1 LIMIT ?2 OFFSET ?3';
+  const physical=['a','INTEGER','main','t1','a'],computed=['a',null,null,null,null];
+  const joinedRuns=[[[5],[1n,3n,20n]],[[0],[20n]],[[100],[1n,3n,5n,7n,20n]]];
+  const boundedRuns=[[[5,2,1],[3n,20n]],[[5,0,0],[]],[[5,-1,1],[3n,20n]],[[0,1,0],[20n]]];
+  for(const [sql,metadata,runs] of [
+   [join('x.a'),physical,joinedRuns],
+   [retain(join('x.a+0')),computed,joinedRuns],
+   [bounded,physical,boundedRuns],
+   [retain(bounded),computed,boundedRuns],
+  ]){
+   const stmt=db.prepare(sql).statement;
+   try{
+    assert.equal(stmt.columnCount,1);
+    assert.deepEqual(['name','declaredType','database','table','origin'].map(key=>stmt.columnMetadata(0)[key]),metadata);
+    for(const [bindings,rows,early] of [...runs,[runs[0][0],runs[0][1].slice(0,1),true],runs[0]]){
+     bindings.forEach((value,i)=>stmt.bind(i+1,BigInt(value)));
+     for(const value of rows){
+      assert.equal(await stmt.step(),'row');
+      assert.deepEqual([stmt.columnType(0),stmt.column(0)],['integer',value]);
+     }
+     if(!early)assert.equal(await stmt.step(),'done');
+     stmt.reset();
+    }
+   }finally{stmt.finalize()}
+  }
+  for(const sql of [join('x.a',2),retain(join('x.a',2))])assert.throws(()=>db.prepare(sql),e=>
+   e.kind==='sqlite'&&e.code===1&&e.extendedCode===1&&e.message==='1st ORDER BY term out of range - should be between 1 and 1');
  }finally{db?.closeDeferred();await new Promise((resolve,reject)=>bridge.server.close(error=>error?reject(error):resolve()))}
 });
 

@@ -269,6 +269,10 @@ original applicability; none is a fresh execution.
   `c31af30db11d64c3d6245873899a3fd78e2406f8`; original independent-review
   attribution survives in the historical archive. Neither closes broader
   lifecycle, integration or release obligations.
+- The separate finite ordered table-containing ALL producer is composed in
+  `select-ordered-union-all.ts`, using the same destination for merge or sorter
+  output on the live builder. This extraction neither migrates the shared
+  scalar/set mechanics below nor repairs retained metadata or admission.
 - The source-free scalar Mem homogeneous ordered ALL/UNION/EXCEPT/INTERSECT and
   unordered non-ALL callers, plus homogeneous source-free non-ALL Exists callers,
   are migrated to existing per-arm coroutine merge. Exists drops explicit ORDER

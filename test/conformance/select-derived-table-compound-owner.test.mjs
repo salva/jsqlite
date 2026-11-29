@@ -284,15 +284,15 @@ test('physical compound derived names and origins have separate semantic owners'
 
 test('specialized joined ordered ALL emits first scan into parent sorter destination',()=>{
  const source=fs.readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');
- const start=source.indexOf('function compileJoinedUnionAll('),branch=source.slice(start,source.indexOf('function compileOrderedCteUnionAll(',start));
+ const start=source.indexOf('function compileJoinedUnionAll('),branch=source.slice(start,source.indexOf('export const compileOrderedCteUnionAll',start));
  assert.match(branch,/new SelectProgramBuilder<Op>/);
  assert.match(branch,/compileInnerTableSelect\(leftSelect.*destination:\{kind:'sorter',cursor:sorterCursor\}/);
  assert.doesNotMatch(branch,/producer\.ops|producer\.registers|producerEnd|relocateControlTargets|p2:op.p2\+1/);
 });
 
 test('live ordered ALL composer emits every VALUES row to its destination',()=>{
- const source=fs.readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');
- const start=source.indexOf('function compileOrderedCteUnionAll('),branch=source.slice(start,source.indexOf('function compileCteUnionAll(',start));
+ const ordered=fs.readFileSync(new URL('../../src/internal/select-ordered-union-all.ts',import.meta.url),'utf8');
+ const branch=ordered.slice(ordered.indexOf('function compileOrderedCteUnionAll('));
  assert.match(branch,/hasValues:arm.origin==='values'/);
  assert.match(branch,/compileScalarSelect\(arm,database.encoding/);
  assert.match(branch,/emitSelectDestination\(ops,destination,first,count\)/);
@@ -300,11 +300,12 @@ test('live ordered ALL composer emits every VALUES row to its destination',()=>{
 });
 
 test('ordered compound producers retain arm GROUP/HAVING and dispatch groups to aggregate owner',()=>{
- const source=fs.readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');
- const start=source.indexOf('function compileOrderedCteUnionAll('),branch=source.slice(start,source.indexOf('function compileCteUnionAll(',start));
+ const ordered=fs.readFileSync(new URL('../../src/internal/select-ordered-union-all.ts',import.meta.url),'utf8');
+ const branch=ordered.slice(ordered.indexOf('function compileOrderedCteUnionAll('));
  assert.match(branch,/groupBy:arm.groupBy\?\?Object.freeze\(\[\]\),having:arm.having\?\?null/);
  assert.match(branch,/if\(selectHasAggregate\(arm\)\|\|arm.hasGroupBy\)/);
  assert.match(branch,/compileAggregateSelect\(arm.*builder,ops,parameters,destination/);
+ const source=fs.readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');
  assert.match(source,/if\(select.hasCompound\)\{\s*const compiled=compileTableCompoundProducer\([^;]*privateStateLimits,shared\)/);
  assert.match(source,/if\(compiled&&'ops' in compiled\)return compiled/);
  assert.match(source,/ops:shared\.builder\.ops,registers:shared\.builder\.registers[^\n]*columns:compiled\.columns/);
@@ -312,16 +313,16 @@ test('ordered compound producers retain arm GROUP/HAVING and dispatch groups to 
 });
 
 test('ordered compound collation is first available resolved arm collation with ORDER override',()=>{
- const source=fs.readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');
- const start=source.indexOf('function compileOrderedCteUnionAll('),branch=source.slice(start,source.indexOf('function compileCteUnionAll(',start));
+ const ordered=fs.readFileSync(new URL('../../src/internal/select-ordered-union-all.ts',import.meta.url),'utf8');
+ const branch=ordered.slice(ordered.indexOf('function compileOrderedCteUnionAll('));
  assert.match(branch,/if\(resultCollations\[column\]!==undefined\)continue/);
  assert.match(branch,/const expanded=collationPlan/);
  assert.match(branch,/explicitCollation.*\?\?resultCollations\[orderIndexes\[index\]!\]\?\?'binary'/);
 });
 
 test('ordered compound implicit collation consumes resolver-linked source primitive',()=>{
- const source=fs.readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');
- const start=source.indexOf('function compileOrderedCteUnionAll('),branch=source.slice(start,source.indexOf('function compileCteUnionAll(',start));
+ const ordered=fs.readFileSync(new URL('../../src/internal/select-ordered-union-all.ts',import.meta.url),'utf8');
+ const branch=ordered.slice(ordered.indexOf('function compileOrderedCteUnionAll('));
  assert.match(branch,/resolvedExpressionCollation\(expression.reduction!,collationPlan\)/);
  const resolver=fs.readFileSync(new URL('../../src/internal/resolve.ts',import.meta.url),'utf8');
  assert.match(resolver,/use.expression===node/);
@@ -345,8 +346,8 @@ test('scalar NEEDCOLL producer and constant consumer share first available argum
 });
 
 test('ordered ALL admits per-arm DISTINCT without compound-wide rejection',()=>{
- const source=fs.readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');
- const start=source.indexOf('function compileOrderedCteUnionAll('),branch=source.slice(start,source.indexOf('function compileCteUnionAll(',start));
+ const ordered=fs.readFileSync(new URL('../../src/internal/select-ordered-union-all.ts',import.meta.url),'utf8');
+ const branch=ordered.slice(ordered.indexOf('function compileOrderedCteUnionAll('));
  assert.doesNotMatch(branch.split('\n')[1],/select.hasDistinct/);
  assert.match(branch,/compileInnerTableSelect\(arm,expanded/);
  assert.match(branch,/arm.hasDistinct&&arm.hasValues/);
@@ -379,11 +380,12 @@ test('unordered retained sets recursively compose source merge coroutine graph',
 });
 
 test('ordered physical DISTINCT arms compose shared merge and retain arm DISTINCT carrier',()=>{
- const source=fs.readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');
- const start=source.indexOf('function compileOrderedCteUnionAll('),branch=source.slice(start,source.indexOf('function compileCteUnionAll(',start));
+ const ordered=fs.readFileSync(new URL('../../src/internal/select-ordered-union-all.ts',import.meta.url),'utf8');
+ const branch=ordered.slice(ordered.indexOf('function compileOrderedCteUnionAll('));
  assert.match(branch,/!arm.hasDistinct\|\|arm.from.items.length>0/);
  assert.match(branch,/emitScalarCompoundMerge\(\{\.\.\.select,arms:Object.freeze/);
  assert.match(branch,/compileInnerTableSelect\(arm,expanded/);
+ const source=fs.readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');
  const merge=source.slice(source.indexOf('function emitScalarCompoundMerge('));
  assert.match(merge,/hasDistinct:arm.hasDistinct/);
 });

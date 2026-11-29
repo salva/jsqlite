@@ -63,6 +63,9 @@ source. Within that path, FROM/index and wildcard expansion visits nested SELECT
 expressions before advancing to the preceding arm; child column resolution still
 follows the owning name-resolution context. This does not admit arbitrary
 grouped, DISTINCT, ordered or derived-source compound arms.
+The separate finite ordered ALL producer shares a live builder for standalone
+rows and admitted retained coroutine rows. This ownership does not widen ORDER
+resolution, retained projection admission, or metadata guarantees.
 In a physical enclosing SELECT, a single retained limited FROM producer can
 feed an implicit aggregate for IN or EXISTS. The producer LIMIT is independent
 of consumer LIMIT/OFFSET. IN uses the finalized value and ordinary membership
