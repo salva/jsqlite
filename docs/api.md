@@ -352,6 +352,12 @@ OFFSET/LIMIT and final IN comparison affinity. Correlated calls rebuild; ordinar
 reset/clear/rebind and sticky execution errors retain the public lifecycle.
 [Finite controls and remaining owner boundaries](research/physical-distinct-in-owner.md).
 
+Represented unordered scalar and EXISTS UNION ALL subqueries over an explicit
+MATERIALIZED CTE support single-source arms, including ungrouped aggregate
+arms with HAVING. A suppressed row does not exhaust the scalar limit; the
+next arm can supply the result. This does not extend admission to ordered or
+set-operator compounds, grouped/window arms, or retained compound IN.
+
 For represented linked scalar/vector/EXISTS/IN subqueries, expanded result width
 and original field metadata are retained through the shared producer. Aggregate
 output IN callers use the same linked SELECT/Set producer and comparison descriptors,

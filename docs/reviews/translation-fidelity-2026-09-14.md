@@ -9,6 +9,13 @@ Local LIMIT follows Mem/Exists versus Set, independent of ORDER; controls
 exercise OFFSET precedence and caller-owned gates. This does not settle
 grouped ORDER proof/KeyInfo, simple count, or native allocation equivalence.
 
+The retained scalar UNION ALL slice is distinct from implicit ORDER. The
+expression owner initializes Mem/Exists and LIMIT, then hands the linked
+arms to the unordered retained compound producer. An independent CteUse
+Once guards the real fill, while HAVING bypasses publication and the shared
+stop. The expression compound and retained scalar owner controls distinguish
+actual fill/refund, suppressed output, and skipped right-arm execution.
+
 The ordinary physical bounded ORDER slice is separate. On U31 the array already
 bounded storage, but its admission came after result evaluation. The pinned
 losing-NULL-key overflow witness now reaches a key-only admission branch;

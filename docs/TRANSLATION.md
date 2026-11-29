@@ -888,6 +888,13 @@ readers. Window/set fallback still rejects outer WHERE after resolution rather
 than dropping it. [Containment](research/cf01-containment.md),
 [retained composition](research/retained-constant-composition.md).
 
+For unordered scalar/EXISTS UNION ALL with an explicit MATERIALIZED source,
+`compileWideSubquery` supplies the initialized expression destination and row
+budget to `compileCteUnionAll`. Each linked arm retains its own producer:
+aggregate finalization and HAVING precede delivery, and only a delivered row
+consumes the shared stop. The CteUse fill has its own Once guard, separate from
+the scalar result cache when the consumer is correlated.
+
 An ORDER/LIMIT child retained by flatten restriction9 feeds the installed
 transient AggInfo identity without a second flatten. Shared builder cursor
 allocation separates child, DISTINCT/order and suspended outer cursors; Mem/Exists

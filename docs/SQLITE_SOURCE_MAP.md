@@ -652,6 +652,13 @@ child LIMIT stays child-owned. MATERIALIZED CteUse shares Once fill but independ
 OpenDup readers; window/set fallback rejects outer WHERE after resolution rather
 than omitting it. [Containment](research/cf01-containment.md),
 [retained composition](research/retained-constant-composition.md).
+`expr.c` `sqlite3CodeSubselect` → `compileWideSubquery` (Mem/Exists and
+LIMIT); `select.c` unordered `multiSelect` / `TK_ALL` → `compileCteUnionAll`
+(shared destination and stop), ungrouped aggregate/HAVING →
+`compileAggregateSelect`, and CteUse materialization → Once/Gosub and OpenDup
+in the linked arm producer. See `cte-expression-compound.test.mjs` and
+`cte-scalar-union-all-owner.test.mjs`.
+
 Recursive `generateWithRecursiveQuery` → `compileRecursiveCteSelect` resolves
 single-reference step arms against shared Current schema; `wherecode.c` Case 6 →
 `compileInnerTableSelect.positionedRows` avoids Current Rewind/Next and binds
