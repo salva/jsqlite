@@ -1,5 +1,20 @@
 # SQLite source map
 
+## Expression bytecode ownership
+
+- `expr.c:4950` (`sqlite3ExprCodeTarget`), `6048` (`exprCodeBetween`),
+  `6120/6286` (`sqlite3ExprIfTrue/False`) → `expression-compiler.ts`
+  `compileExpressionTree`: value registers, saved vector fields, ordered
+  GE/LE under AND, and predicate polarity/NULL policy. Outer-ON propagation
+  stops at the attached SELECT. The TS register-valued branch adaptation emits
+  `ShortCircuit`/`Boolean`; these are not native opcode sequence equivalents.
+- `select.c:688/720/1285` → projection and deferred row consumption by
+  enclosing SELECT producers, with `select-delivery.ts` for destinations.
+  `vdbeaux.c:272/637/1321/2647` → append, patch and finalize via the expression
+  emitter and `select-program.ts`; `vdbe.c:sqlite3VdbeExec` → dispatch in
+  `vdbe.ts`. See `test/conformance/expression-compiler.test.mjs` for finalized
+  Program and reached typed caller controls, including retained nested SELECTs.
+
 ## Implicit aggregate output ORDER
 
 `select.c:8215–8259,8908–8926` → `compileAggregateSelect` prospective ORDER

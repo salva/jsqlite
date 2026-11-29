@@ -1,5 +1,5 @@
 import {atoi64Prefix} from './mem.ts';
-import {JSQLiteError} from '../index.ts';
+import {JSQLiteError} from './sqlite-error.ts';
 
 /** util.c:sqlite3DecOrHexToI64. Input is the parser-owned numeric token. */
 export function decOrHexToI64(text:string):{value:bigint;rc:number}{

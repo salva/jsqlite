@@ -365,6 +365,20 @@ masking them as unsupported. [Integer evidence](research/sqlf-0001-grouped.md),
 [signed-hex evidence](research/signed-hex.md),
 [WhereLevel emission evidence](research/where-level-g30.md).
 
+`expression-compiler.ts` owns recursive expression bytecode emission: value
+registers, predicate polarity/NULL policy, vector operands and absolute branch
+targets. Producers supply their register allocator and parameter builder, and
+retain linked SELECT destinations via a callback. Reduction lowering and
+binding still belong to the enclosing compiler; the syntax adapter is consulted
+only where the emitter already needs a reduction (including the finite scalar
+fallback). `program.ts` is the type-only instruction and Program contract.
+`vdbe.ts` still hosts scalar, table/join, aggregate, CTE/compound and window
+scheduling as well as execution; `select-compiler.ts` still imports those
+retained generators. Expression bytecode generation itself does not load the VM.
+In particular the complete linked ALL callback keeps the enclosing builder,
+live scan cursor allocation, retained fill and saved outer aggregate bindings
+with the SELECT producer, not with the expression emitter.
+
 Tuple widths survive resolution and lowering; scalar consumers remain width one.
 BETWEEN saves its left once and retains field affinity/collation through GE/LE and
 synthetic AND. Predicate polarity/NULL policy belongs to branch consumers, not a

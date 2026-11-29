@@ -1,0 +1,406 @@
+import {JSQLiteError} from './sqlite-error.ts';
+import {requireCollation} from './collation.ts';
+import {KeyInfo, type BuiltinCollation} from './comparison.ts';
+import {builtinFunction} from './functions.ts';
+import type {LemonValue} from './lemon-runtime.ts';
+import type {Mem, MemAffinity} from './mem.ts';
+import type {ExprNode, SelectNode} from './parse.ts';
+import type {Op, ParameterBuilder} from './program.ts';
+import {resolvedExpressionAffinity, resolvedExpressionCollation, resolvedResultColumn, type resolvedDerivedField, type ResolvedSelect, type ResolvedSource} from './resolve.ts';
+import type {TableNode} from './schema.ts';
+import {sqliteAsciiFold} from './sqlite-case.ts';
+import type {SqlToken} from './tokenize.ts';
+
+export type SubqueryExpression=Extract<Expression,{kind:"scalar-subquery"}>|Extract<Expression,{kind:"in-subquery"}>;
+export type AggregateOrderTerm={expression:Expression;descending:boolean;nullsLarge:boolean};
+export type Expression =
+ | {kind:"variable";spelling:string;startByte?:number}
+ | {kind:"mem";value:Mem;collation?:BuiltinCollation}
+ | {kind:"literal";value:null|bigint|number|string|Uint8Array;integerTokenTruth?:boolean;booleanKeyword?:boolean; emptyListTruthFlag?:true}
+ | {kind:"column";defaultColumn?:TableNode['columns'][number]|null|undefined;resolvedSource?:ResolvedSource;identifierTokens?:readonly {text:string}[];generated?:Expression;strictGenerated?:{table:string;column:string;type:string};index:number;name:string;cursor?:number;payloadIndex?:number;physicalColumnIndex?:number|undefined;aggregateColumn?:{owner:import("./resolve.ts").AggregateColumnOwner;iAgg:number};collation?:BuiltinCollation;affinity?:MemAffinity}
+ | {kind:"unary";op:string;value:Expression}
+ | {kind:"binary";op:string;left:Expression;right:Expression}
+ | {kind:"vector";fields:Expression[]}
+ | {kind:"collate";value:Expression;collation:BuiltinCollation}
+ | {kind:"cast";value:Expression;affinity:MemAffinity}
+ | {kind:"call";name:string;args:Expression[];pureContext?:'generated';deferredAffinity?:true}
+ | {kind:"aggregate";name:string;args:Expression[];collation:BuiltinCollation;distinct:boolean;filter:Expression|null;orderBy:AggregateOrderTerm[]}
+ | {kind:"scalar-subquery";select:SelectNode;exists?:true;resolved?:import('./resolve.ts').ResolvedSelect|undefined}
+ | {kind:"in-subquery";left:Expression;select:SelectNode;negated:boolean;resolved?:import('./resolve.ts').ResolvedSelect|undefined}
+ | {kind:"in-list";left:Expression;values:Expression[];negated:boolean}
+ | {kind:"between";value:Expression;lower:Expression;upper:Expression;negated:boolean}
+ | {kind:"register";index:number;affinity?:MemAffinity;collation?:BuiltinCollation}
+ | {kind:"case";operand:Expression|null;pairs:[Expression,Expression][];otherwise:Expression|null};
+
+// expr.c sqlite3ExprVectorSize: scalar consumers remain width one.
+export function expressionVectorWidth(value:Expression):number {
+ return value.kind==='vector'?value.fields.length:value.kind==='scalar-subquery'&&!value.exists?(value.resolved?.result.length??value.select.result.length):1;
+}
+
+function hasBooleanSubquery(node:Expression):boolean {
+  switch(node.kind){
+    case 'scalar-subquery':case 'in-subquery':return true;
+    case 'binary':return hasBooleanSubquery(node.left)||hasBooleanSubquery(node.right);
+    case 'unary':case 'cast':return hasBooleanSubquery(node.value);
+    // sqlite3ExprAddCollateToken attaches the child without EP_Propagate.
+    case 'collate':return false;
+    case 'column':return !!node.generated&&hasBooleanSubquery(node.generated);
+    case 'call':return node.args.some(hasBooleanSubquery);
+    case 'aggregate':return node.args.some(hasBooleanSubquery)||!!node.filter&&hasBooleanSubquery(node.filter)||node.orderBy.some(term=>hasBooleanSubquery(term.expression));
+    case 'vector':return node.fields.some(hasBooleanSubquery);
+    case 'in-list':return hasBooleanSubquery(node.left)||node.values.some(hasBooleanSubquery);
+    case 'between':return hasBooleanSubquery(node.value)||hasBooleanSubquery(node.lower)||hasBooleanSubquery(node.upper);
+    case 'case':return !!node.operand&&hasBooleanSubquery(node.operand)||node.pairs.some(pair=>pair.some(hasBooleanSubquery))||!!node.otherwise&&hasBooleanSubquery(node.otherwise);
+    default:return false;
+  }
+}
+export function booleanRhsFirst(node:Extract<Expression,{kind:'binary'}>):boolean {
+  return hasBooleanSubquery(node.left)&&!hasBooleanSubquery(node.right);
+}
+
+// expr.c sqlite3ExprSimplifiedAndOr, for truth flags supplied by the
+// EP_IsTrue/False provenance. Keep this out of binding and aggregate traversal.
+export function simplifyBoolean(expression:Expression):Expression {
+  if(expression.kind!=='binary'||(expression.op!=='AND'&&expression.op!=='OR'))return expression;
+  const right=simplifyBoolean(expression.right),left=simplifyBoolean(expression.left);
+  const truth=(operand:Expression,value:bigint)=>operand.kind==='literal'&&(operand.emptyListTruthFlag||operand.integerTokenTruth||operand.booleanKeyword)&&(value===0n?operand.value===0n:operand.value!==0n);
+  if(truth(left,1n)||truth(right,0n))return expression.op==='AND'?right:left;
+  if(truth(right,1n)||truth(left,0n))return expression.op==='AND'?left:right;
+  return expression;
+}
+
+export function comparisonAffinity(a:MemAffinity|undefined,b:MemAffinity|undefined):MemAffinity{
+ if(a&&b)return a==="integer"||a==="real"||a==="numeric"||a==="flexnum"||b==="integer"||b==="real"||b==="numeric"||b==="flexnum"?"numeric":"blob";
+ return a??b??"blob";
+}
+// expr.c:sqlite3ExprCollSeq follows CAST/unary-plus and EP_Collate, choosing
+// the first collated child in source order. Keep undefined distinct from BINARY
+// so select.c:multiSelectCollSeq can continue to a later compound arm.
+export const expressionCollation=(x:Expression):BuiltinCollation|undefined=>{
+ if(x.kind==='call'&&x.deferredAffinity)return expressionCollation(x.args[0]!);
+ if(x.kind==='collate')return x.collation;
+ if(x.kind==='mem'||x.kind==='column'||x.kind==='register')return x.collation;
+ if(x.kind==='cast'||x.kind==='unary'&&x.op==='+')return expressionCollation(x.value);
+ return explicitCollation(x);
+};
+export const collation=(x:Expression):BuiltinCollation=>requireCollation(expressionCollation(x)??"binary");
+// expr.c sqlite3BinaryCompareCollSeq: explicit left, then explicit right, then derived left/right.
+export const explicitCollation=(x:Expression):BuiltinCollation|undefined=>{
+ if(x.kind==="collate")return x.collation;
+ if(x.kind==="unary"||x.kind==="cast")return explicitCollation(x.value);
+ if(x.kind==="binary")return explicitCollation(x.left)??explicitCollation(x.right);
+ if(x.kind==="call"||x.kind==="aggregate")return x.args.map(explicitCollation).find((value):value is BuiltinCollation=>value!==undefined);
+ if(x.kind==="case")return (x.operand?explicitCollation(x.operand):undefined)??x.pairs.flatMap(([when,then])=>[when,then]).map(explicitCollation).find((value):value is BuiltinCollation=>value!==undefined)??(x.otherwise?explicitCollation(x.otherwise):undefined);
+ return undefined;
+};
+export const binaryCollation=(left:Expression,right:Expression):BuiltinCollation=>requireCollation(explicitCollation(left)??explicitCollation(right)??expressionCollation(left)??expressionCollation(right)??"binary");
+// expr.c TK_FUNCTION and select.c:updateAccumulator acquire only for
+// SQLITE_FUNC_NEEDCOLL (the registry's need-collation flag). The first
+// non-null argument collation wins, even over a later explicit COLLATE.
+// Function result collation is a different contract (sqlite3ExprCollSeq).
+export function functionArgumentCollation(name:string,args:readonly Expression[]):BuiltinCollation{
+ if(!builtinFunction(name)?.flags.includes('need-collation'))return 'binary';
+ for(const arg of args){const named=expressionCollation(arg);if(named!==undefined)return requireCollation(named);}
+ return 'binary';
+}
+
+// A generated TK_COLUMN carries affinity and implicit CollSeq, not EP_Collate.
+export function derivedSemanticField({affinity,collation}:ReturnType<typeof resolvedDerivedField>):Expression {
+ return {kind:'register',index:0,...(affinity?{affinity}:{}),collation:requireCollation(sqliteAsciiFold(collation))};
+}
+export function columnDefault(column:TableNode['columns'][number]|null|undefined):Pick<Extract<Op,{code:'Column'}>,'columnDefault'> {
+ return column?.defaultExpr?{columnDefault:{expression:column.defaultExpr,affinity:column.affinity}}:{};
+}
+
+// The enclosing compiler owns reduction lowering (including aggregate lookup)
+// and SELECT production. Consult it only at the existing operand syntax sites;
+// allocate, parameter slots and any linked SELECT destination remain call-owned.
+export function createExpressionCompiler(expressionFromReduction:(node:LemonValue<SqlToken>)=>Expression) {
+ const expressionAffinity=(x:Expression):MemAffinity|undefined=>{
+  if(x.kind==='scalar-subquery'&&!x.exists){
+   const item=x.resolved?.result[0],node=item?.expression.reduction??x.select.result[0]?.reduction;
+   if(x.resolved?.valuesResultPlan&&item)return expressionAffinity(subquerySemanticField(item.expression,x.resolved,0));
+   if(x.resolved&&item)return node?resolvedExpressionAffinity(node,x.resolved):item.columnIndex===-1?'integer':resolvedResultColumn(item)?.affinity;
+   return node?expressionAffinity(expressionFromReduction(node)):undefined;
+  }
+  return x.kind==="call"&&x.deferredAffinity?expressionAffinity(x.args[0]!):x.kind==="column"||x.kind==="register"?x.affinity:x.kind==="cast"?x.affinity:x.kind==="collate"?expressionAffinity(x.value):undefined;
+ };
+ // expr.c:sqlite3CompareAffinity for IN(SELECT): two affine operands use
+ // NUMERIC if either is numeric, otherwise NONE (Mem BLOB affinity).
+ function inComparisonAffinity(left:Expression,right:Expression):MemAffinity{
+  return comparisonAffinity(expressionAffinity(left),expressionAffinity(right));
+ }
+ function subquerySemanticField(item:ExprNode,linked:ResolvedSelect|undefined,index:number):Expression {
+  const column=linked?.valuesResultColumns?.[index];
+  if(column)return derivedSemanticField(column);
+  const prepared=linked?.valuesResultPlan;
+  if(prepared)return subquerySemanticField(prepared.result[index]!.expression,prepared,index);
+  if(linked){const column=resolvedResultColumn(linked.result[index]!);const node=item.reduction;const affinity=node?resolvedExpressionAffinity(node,linked):linked.result[index]!.columnIndex===-1?'integer':column?.affinity,collation=node?resolvedExpressionCollation(node,linked):column?.collation;const field:Expression={kind:'register',index:0,...(affinity?{affinity}:{}),...(collation?{collation:sqliteAsciiFold(collation) as BuiltinCollation}:{})};const explicit=node?explicitCollation(expressionFromReduction(node)):undefined;return explicit?{kind:'collate',value:field,collation:explicit}:field;}
+  if(!item.reduction)throw new JSQLiteError('unsupported','SELECT field semantics require linked result',{unsupportedClassification:'temporary'});
+  return expressionFromReduction(item.reduction);
+ }
+
+ function compileExpressionTree(expression:Expression,ops:Op[],allocate:()=>number,parameters?:ParameterBuilder,compileSubquery?:(expression:SubqueryExpression)=>number,predicateContext:false|"false-or-null"|"true-or-null"|"false-only"|"true-only"=false,outerOn=false):number {
+   // expr.c ExprIfTrue/False: only boolean branch owners delegate this
+   // contract. Arithmetic, comparisons, function args and CASE values code values.
+   // Rejection consumers use false-or-null; a branch leaf must pass its actual
+   // polarity/NULL policy. A boolean true here cannot describe that contract.
+   const invertContext=(context:typeof predicateContext):typeof predicateContext=>context==='false-or-null'?'true-or-null':context==='true-or-null'?'false-or-null':context==='false-only'?'true-only':context==='true-only'?'false-only':context;
+   // select.c sqlite3SetJoinExpr marks expression children, not attached SELECTs.
+   const emit=(e:Expression,context:typeof predicateContext=false):number=>compileExpressionTree(e,ops,allocate,parameters,compileSubquery,context,outerOn);
+   // Shared exprCodeVector carrier for comparisons and saved BETWEEN operands.
+   const vectorOperand=(value:Expression):Expression=>{
+     if(value.kind!=='scalar-subquery'||value.exists||expressionVectorWidth(value)<=1)return value;
+     if(!compileSubquery)throw new JSQLiteError('unsupported','vector SELECT destination is not implemented',{unsupportedClassification:'temporary'});
+     const first=compileSubquery(value);
+     const fields=value.resolved?.result??value.select.result.map(expression=>({expression}));
+     return {kind:'vector',fields:fields.map((item,i)=>{
+       const node=item.expression.reduction;
+       const tree=!value.resolved&&node?expressionFromReduction(node):undefined;
+       const column=value.resolved?resolvedResultColumn(value.resolved.result[i]!):undefined;
+       const affinity=value.resolved?(node?resolvedExpressionAffinity(node,value.resolved):(value.resolved.result[i]!.columnIndex===-1?'integer':column?.affinity)):tree?expressionAffinity(tree):undefined;
+       const collation=value.resolved?(node?resolvedExpressionCollation(node,value.resolved):column?.collation):tree?expressionCollation(tree):undefined;
+       const field:Expression={kind:'register',index:first+i,...(affinity?{affinity}:{}),...(collation?{collation:sqliteAsciiFold(collation) as BuiltinCollation}:{})};
+       const explicit=node?explicitCollation(expressionFromReduction(node)):undefined;
+       return explicit?{kind:'collate',value:field,collation:explicit}:field;
+     })};
+   };
+   if(expression.kind==="register") { const r=allocate();ops.push({code:"Copy",p1:expression.index,p2:r});return r; }
+   if(expression.kind==="variable") { if(!parameters)throw new JSQLiteError("internal","missing parameter builder");const spelling=expression.spelling;let index:number;const retained=expression.startByte===undefined?undefined:parameters.positions?.get(expression.startByte);if(retained!==undefined)index=retained;else if(spelling==="?")index=parameters.maximum+1;else if(spelling[0]==="?")index=Number(spelling.slice(1));else index=parameters.named.get(spelling)??parameters.maximum+1;if(!Number.isSafeInteger(index)||index<1||index>32766)throw new JSQLiteError("sqlite","variable number must be between ?1 and ?32766",{code:1});if(spelling!=="?"&&!parameters.named.has(spelling))parameters.named.set(spelling,index);while(parameters.names.length<index)parameters.names.push(null);if(spelling!=="?"&&parameters.names[index-1]===null)parameters.names[index-1]=spelling;parameters.maximum=Math.max(parameters.maximum,index);const r=allocate();ops.push({code:"Variable",p1:index,p2:r});return r; }
+   if(expression.kind==="literal") { const r=allocate(),v=expression.value;if(v===null)ops.push({code:"Null",p2:r});else if(typeof v==="bigint")ops.push({code:"Integer",p1:v,p2:r});else if(typeof v==="number")ops.push({code:"Real",p1:v,p2:r});else if(typeof v==="string")ops.push({code:"String8",p1:new TextEncoder().encode(v),p2:r});else ops.push({code:"Blob",p1:v,p2:r});return r; }
+   if(expression.kind==="scalar-subquery") {
+     const width=expressionVectorWidth(expression);
+     if(!expression.exists&&width!==1)throw new JSQLiteError("sqlite",`sub-select returns ${width} columns - expected 1`,{code:1});
+     if(compileSubquery)return compileSubquery(expression);
+     // expr.c:sqlite3CodeSubselect initializes SRT_Mem to NULL and replaces it
+     // from only the first row. This initial route admits the finite no-FROM
+     // producer; all source/correlation shapes remain atomic prepare failures.
+     const select=expression.select;
+     if(select.result.length!==1)throw new JSQLiteError("sqlite",`sub-select returns ${select.result.length} columns - expected 1`,{code:1});
+     if(select.from.items.length||select.where||select.hasDistinct||select.hasGroupBy||select.hasHaving||select.hasOrderBy||select.hasCompound||select.hasValues||select.offset||select.hasLimit)
+       throw new JSQLiteError("unsupported","this scalar subquery shape is not implemented",{unsupportedClassification:"temporary"});
+     const result=allocate();ops.push({code:"Null",p2:result});
+     const item=select.result[0]!;
+     if(!item.reduction)throw new JSQLiteError("internal","generated scalar subquery result lost its expression");
+     const value=compileExpressionTree(expressionFromReduction(item.reduction),ops,allocate,parameters);
+     ops.push({code:"Copy",p1:value,p2:result});
+     return result;
+   }
+   if(expression.kind==="in-subquery") {
+     if(compileSubquery)return compileSubquery(expression);
+     throw new JSQLiteError("unsupported","this IN subquery shape is not implemented",{unsupportedClassification:"temporary"});
+   }
+   if(expression.kind==="between") {
+     // expr.c:exprCodeBetween saves exprCodeVector's entire left before either
+     // comparison. Registers keep each field's affinity and EP_Collate carrier;
+     // the ordinary binary/AND owners then handle width, NULL and branch order.
+     const save=(field:Expression):Expression=>{
+       const index=emit(field),affinity=expressionAffinity(field),collation=expressionCollation(field);
+       const saved:Expression={kind:'register',index,...(affinity?{affinity}:{}),...(collation?{collation}:{})};
+       const explicit=explicitCollation(field);
+       return explicit?{kind:'collate',value:saved,collation:explicit}:saved;
+     };
+     const operand=vectorOperand(expression.value);
+     const left:Expression=operand.kind==='vector'?{kind:'vector',fields:operand.fields.map(save)}:save(operand);
+     const context=expression.negated?invertContext(predicateContext):predicateContext;
+     const result=emit({kind:'binary',op:'AND',left:{kind:'binary',op:'>=',left,right:expression.lower},right:{kind:'binary',op:'<=',left,right:expression.upper}},context);
+     if(!expression.negated)return result;
+     const negated=allocate();ops.push({code:'Not',p1:result,p2:negated});return negated;
+   }
+   if(expression.kind==="in-list") {
+     if(expression.left.kind==="vector") {
+       // parse.y turns a literal row RHS into a VALUES producer. Materialize
+       // its ordered fields in the shared ephemeral KeyInfo destination; do not
+       // reuse scalar INDEX_NOOP (it cannot decide vector NULL fallbacks).
+       const fields=expression.left.fields,width=fields.length,result=allocate(),cursor=-1000000-result;
+       for(const row of expression.values)if(row.kind!=="vector"||row.fields.length!==width)
+         throw new JSQLiteError("sqlite",`sub-select returns ${row.kind==="vector"?row.fields.length:1} columns - expected ${width}`,{code:1});
+       const affinities=fields.map(field=>expressionAffinity(field)??"blob" as MemAffinity);
+       const firstRow=expression.values[0];
+       const info=new KeyInfo({encoding:"utf-8",totalFieldCount:width,keyFieldCount:width,terms:fields.map((field,i)=>({collation:binaryCollation(field,firstRow?.kind==="vector"?firstRow.fields[i]!:field)}))});
+       ops.push({code:"OpenEphemeral",p1:cursor,statementEncoding:true,keyInfo:info,p4KeyInfo:info});
+       const rowStart=allocate();for(let i=1;i<width;i++)allocate();
+       const packed=allocate();
+       for(const row of expression.values){if(row.kind!=="vector")continue;row.fields.forEach((field,i)=>{const value=emit(field);ops.push({code:"Copy",p1:value,p2:rowStart+i},{code:"Affinity",p1:rowStart+i,affinity:affinities[i]!});});ops.push({code:"MakeRecord",p1:rowStart,p2:width,p3:packed},{code:"IdxInsert",p1:cursor,p2:packed,keyStart:rowStart,keyCount:width,consumeRecord:true});}
+       const key=allocate();for(let i=1;i<width;i++)allocate();
+       fields.forEach((field,i)=>{const value=emit(field);ops.push({code:"Copy",p1:value,p2:key+i});});
+       ops.push({code:"InSet",p1:cursor,key,output:result,affinity:"blob",affinities,count:width,negated:expression.negated},{code:"ClearEphemeral",p1:cursor});
+       return result;
+     }
+     // sqlite3ExprCodeIN's INDEX_NOOP path compares from left to right.  Compile
+     // the chain into registers so a hit jumps over later (possibly erroring)
+     // RHS terms while misses retain SQL's false/NULL distinction.
+     const left=emit(expression.left),result=allocate();
+     if(expression.values.length===0)ops.push({code:"Integer",p1:0n,p2:result});
+     else {
+       const affinity=expressionAffinity(expression.left);
+       for(let i=0;i<expression.values.length;i++){
+         const value=expression.values[i]!,guard=i>0?ops.length:-1;
+         if(i>0)ops.push({code:"ShortCircuit",kind:"or",p1:result,p2:result,jump:0});
+         const right=emit(value),equal=i===0?result:allocate();
+         ops.push({code:"Binary",op:"=",p1:left,p2:right,p3:equal,collation:binaryCollation(expression.left,value),...(affinity?{affinity}:{})});
+         if(i>0){ops.push({code:"Boolean",kind:"or",p1:result,p2:equal,p3:result});(ops[guard] as {jump:number}).jump=ops.length;}
+       }
+     }
+     if(!expression.negated)return result;
+     const negated=allocate();ops.push({code:"Not",p1:result,p2:negated});return negated;
+   }
+   if(expression.kind==="column") {
+     const aggregate=expression.aggregateColumn;
+     if(aggregate?.owner.directMode&&!aggregate.owner.useSortingIdx&&aggregate.owner.sourceRegisters!==undefined){
+       const target=allocate();ops.push({code:"Copy",p1:aggregate.owner.sourceRegister?.(aggregate.iAgg)??aggregate.owner.sourceRegisters+aggregate.iAgg,p2:target});
+       if(expression.index>=0&&expression.affinity==="real")ops.push({code:"RealAffinity",p1:target});
+       return target;
+     }
+     if(aggregate&&(!aggregate.owner.directMode||aggregate.owner.useSortingIdx)){
+       const column=aggregate.owner.columns.get(aggregate.iAgg);
+       if(!column){const target=allocate();ops.push({code:"Null",p2:target});return target;}
+       if(!aggregate.owner.directMode)return column.accumulatorRegister;
+       if(expression.index>=0&&expression.affinity==="real"){const target=allocate();ops.push({code:"Copy",p1:aggregate.owner.sortingIndexRegister+column.iSorterColumn,p2:target},{code:"RealAffinity",p1:target});return target;}
+       return aggregate.owner.sortingIndexRegister+column.iSorterColumn;
+     }
+     if(expression.generated){
+       // expr.c sqlite3ExprCodeGeneratedColumn: initialize only on NullRow,
+       // otherwise code shared expression then STRICT read TypeCheck or affinity.
+       const target=allocate(),jump=ops.length;
+       ops.push({code:"IfNullRow",p1:expression.cursor??0,p2:0,p3:target});
+       const value=emit(expression.generated);ops.push({code:"Copy",p1:value,p2:target});
+       if(expression.strictGenerated)ops.push({code:"TypeCheck",p1:target,affinity:expression.affinity!,...expression.strictGenerated});
+       else if(expression.affinity&&expression.affinity!=="blob")ops.push({code:"Affinity",p1:target,affinity:expression.affinity});
+       (ops[jump] as {p2:number}).p2=ops.length;return target;
+     }
+     const r=allocate();if(expression.index<0&&expression.physicalColumnIndex===undefined)ops.push({code:"Rowid",p1:expression.cursor??0,p2:r});else {ops.push({code:"Column",...columnDefault(expression.defaultColumn),p1:expression.physicalColumnIndex??expression.index,p2:r,...(expression.cursor===undefined?{}:{p3:expression.cursor})});if(expression.affinity==="real")ops.push({code:"RealAffinity",p1:r});}return r; }
+   if(expression.kind==="collate") { ops.push({code:"CollSeq",collation:expression.collation});return emit(expression.value); }
+   if(expression.kind==="cast") { const a=emit(expression.value),r=allocate();ops.push({code:"Cast",p1:a,p2:r,affinity:expression.affinity});return r; }
+   if(expression.kind==="unary") { if(expression.op==="-"&&expression.value.kind==="literal"&&typeof expression.value.value==="number"){const r=allocate();ops.push({code:"Real",p1:-expression.value.value,p2:r});return r}const a=emit(expression.value,expression.op==='NOT'?invertContext(predicateContext):false);if(expression.op==="+")return a;const r=allocate();if(expression.op==="-"){const z=allocate();ops.push({code:"Integer",p1:0n,p2:z},{code:"Subtract",p1:z,p2:a,p3:r})}else ops.push({code:expression.op==="~"?"BitNot":"Not",p1:a,p2:r});return r; }
+   if(expression.kind==="vector")throw new JSQLiteError("sqlite","row value misused",{code:1});
+   if(expression.kind==="binary") {
+     if(expressionVectorWidth(expression.left)>1||expressionVectorWidth(expression.right)>1) {
+       if(!['=','==','!=','<>','<','>','<=','>=','IS','IS NOT'].includes(expression.op)){
+         const operand=expressionVectorWidth(expression.left)>1?expression.left:expression.right;
+         throw new JSQLiteError('sqlite',operand.kind==='scalar-subquery'?`sub-select returns ${expressionVectorWidth(operand)} columns - expected 1`:'row value misused',{code:1});
+       }
+       // expr.c codeVectorCompare: fields are scalar Mem values, not a new
+       // storage class. Compare in order, retaining NULL until a later definite
+       // mismatch. Ordering continues only on equal non-NULL fields (ElseEq).
+       // codeVectorCompare checks widths before generating either child.
+       if(expressionVectorWidth(expression.left)!==expressionVectorWidth(expression.right))
+         throw new JSQLiteError('sqlite','row value misused',{code:1});
+     const left=vectorOperand(expression.left),right=vectorOperand(expression.right);
+       if(left.kind!=="vector"||right.kind!=="vector"||left.fields.length!==right.fields.length||
+          !["=","==","!=","<>","<",">","<=",">=","IS","IS NOT"].includes(expression.op))
+         throw new JSQLiteError("sqlite","row value misused",{code:1});
+       const result=allocate(),done:number[]=[],equality=["=","==","!=","<>","IS","IS NOT"].includes(expression.op),
+         negated=["!=","<>","IS NOT"].includes(expression.op),nullEqual=expression.op==="IS"||expression.op==="IS NOT";
+       ops.push({code:"Integer",p1:1n,p2:result});
+       for(let i=0;i<left.fields.length;i++) {
+         const l=left.fields[i]!,r=right.fields[i]!,a=emit(l),b=emit(r),field=allocate(),
+           affinity=comparisonAffinity(expressionAffinity(l),expressionAffinity(r)),collation=binaryCollation(l,r);
+         const compare=(op:string,target:number)=>ops.push({code:"Binary",op,p1:a,p2:b,p3:target,collation,...(affinity?{affinity}:{})});
+         if(equality) {
+           compare(nullEqual?"IS":"=",field);
+           ops.push({code:"Boolean",kind:"and",p1:result,p2:field,p3:result});
+           done.push(ops.length);ops.push({code:"ShortCircuit",kind:"and",p1:result,p2:result,jump:0});
+         } else {
+           compare(i===left.fields.length-1?expression.op:expression.op.startsWith("<")?"<":">",result);
+           if(i<left.fields.length-1) {
+             compare("=",field);
+             ops.push({code:"ElseEq",p1:field,jump:ops.length+2});
+             done.push(ops.length);ops.push({code:"Goto",p2:0});
+           }
+         }
+       }
+       for(const address of done){const op=ops[address]!;if(op.code==="Goto")(op as {p2:number}).p2=ops.length;else (op as {jump:number}).jump=ops.length;}
+       if(negated)ops.push({code:"Not",p1:result,p2:result});
+       return result;
+     }
+     const boolean=expression.op==='AND'||expression.op==='OR';
+     if(boolean&&!outerOn){
+       const simplified=simplifyBoolean(expression);
+       if(simplified!==expression){
+         const value=emit(simplified,predicateContext);
+         // Returning the selected operand raw would leak its storage class
+         // and value (e.g. 2 AND true). OP_And(r,r) converts it, including NULL.
+         const result=allocate();ops.push({code:'Boolean',kind:'and',p1:value,p2:value,p3:result});return result;
+       }
+     }
+     const skipNull=expression.op==='AND'?(predicateContext==='false-or-null'||predicateContext==='true-only'):(predicateContext==='true-or-null'||predicateContext==='false-only');
+     const leftContext=expression.op==='AND'?(skipNull?'false-or-null':'false-only'):(skipNull?'true-or-null':'true-only');
+     // resolve.c TK_TRUTH: COLLATE is transparent only when classifying the RHS.
+     let truthOperand=expression.right;
+     while(truthOperand.kind==='collate')truthOperand=truthOperand.value;
+     if((expression.op==='IS'||expression.op==='IS NOT')&&truthOperand.kind==='literal'&&truthOperand.booleanKeyword){
+       // ExprIfTrue/False branch through TK_TRUTH with its own NULL policy.
+       const context=truthOperand.value===1n?'true-only':'false-only';
+       const left=emit(expression.left,predicateContext?context:false);
+       const inverted=allocate(),booleanValue=allocate();
+       ops.push({code:'Not',p1:left,p2:inverted},{code:'Not',p1:inverted,p2:booleanValue});
+       const right=emit(truthOperand),r=allocate();
+       ops.push({code:'Binary',op:expression.op,p1:booleanValue,p2:right,p3:r,collation:'binary',affinity:'blob'});return r;
+     }
+     if(boolean){
+       // exprCodeTargetAndOr / ExprIfTrue/False: avoid the subquery-bearing operand
+       // when the first operand decides the result. Ordinary value operands
+       // remain eager; predicate branches have their own polarity/NULL policy.
+       const reverse=booleanRhsFirst(expression);
+       const first=reverse?expression.right:expression.left,second=reverse?expression.left:expression.right;
+       const p1=emit(first,predicateContext?leftContext:false);
+       if(predicateContext||hasBooleanSubquery(second)){
+         const r=allocate(),guard=ops.length,kind=expression.op==='AND'?'and':'or';
+         ops.push({code:'ShortCircuit',kind,p1,p2:r,jump:0,jumpIfNull:!!predicateContext&&skipNull});
+         const p2=emit(second,predicateContext);
+         ops.push({code:'Boolean',kind,p1,p2,p3:r});
+         (ops[guard] as {jump:number}).jump=ops.length;return r;
+       }
+       const p2=emit(second),r=allocate();
+       ops.push({code:'Boolean',kind:expression.op==='AND'?'and':'or',p1,p2,p3:r});return r;
+     }
+     const left=emit(expression.left);
+     const right=emit(expression.right),r=allocate(),affinity=comparisonAffinity(expressionAffinity(expression.left),expressionAffinity(expression.right));ops.push({code:"Binary",op:expression.op,p1:left,p2:right,p3:r,collation:["=","==","!=","<>","<",">","<=",">=","IS","IS NOT"].includes(expression.op)?binaryCollation(expression.left,expression.right):"binary",affinity});return r;
+   }
+   if(expression.kind==="call") {
+     if(expression.name==="coalesce"||expression.name==="ifnull") {
+       // expr.c4592 INLINEFUNC_coalesce: first expression into target, then
+       // test that target before each subsequent argument. No final test/null.
+       const r=allocate(),jumps:number[]=[];
+       expression.args.forEach((arg,index)=>{
+         if(index){const at=ops.length;ops.push({code:"NotNull",p1:r,p2:r,jump:0});jumps.push(at);}
+         const value=emit(arg);ops.push({code:"Copy",p1:value,p2:r});
+       });
+       for(const at of jumps)(ops[at] as {jump:number}).jump=ops.length;
+       return r;
+     }
+     if(expression.name==="iif"||expression.name==="if") {const r=allocate(),ends:number[]=[];let i=0;for(;i+1<expression.args.length;i+=2){const condition=emit(expression.args[i]!,'false-or-null'),skip=ops.length;ops.push({code:"IfNot",p1:condition,p2:0});const value=emit(expression.args[i+1]!);ops.push({code:"Copy",p1:value,p2:r});ends.push(ops.length);ops.push({code:"Goto",p2:0});(ops[skip] as {p2:number}).p2=ops.length}if(i<expression.args.length){const value=emit(expression.args[i]!);ops.push({code:"Copy",p1:value,p2:r})}else ops.push({code:"Null",p2:r});for(const end of ends)(ops[end] as {p2:number}).p2=ops.length;return r;}
+     // expr.c function coding: slow-changing calls with constant arguments
+     // execute inside OP_Once. The clock itself is only stable within one entry.
+     const isConstantArgument=(value:Expression):boolean=>{
+       if(value.kind==="literal"||value.kind==="variable")return true;
+       if(value.kind==="unary"||value.kind==="cast"||value.kind==="collate")return isConstantArgument(value.value);
+       if(value.kind==="binary")return isConstantArgument(value.left)&&isConstantArgument(value.right);
+       // expr.c:exprNodeIsConstant defaults to walking CASE/BETWEEN/IN/vector
+       // children. Column/register/subquery owners below remain nonconstant.
+       if(value.kind==="case")return (value.operand===null||isConstantArgument(value.operand))&&value.pairs.every(pair=>pair.every(isConstantArgument))&&(value.otherwise===null||isConstantArgument(value.otherwise));
+       if(value.kind==="between")return [value.value,value.lower,value.upper].every(isConstantArgument);
+       if(value.kind==="in-list")return isConstantArgument(value.left)&&value.values.every(isConstantArgument);
+       if(value.kind==="vector")return value.fields.every(isConstantArgument);
+       if(value.kind==="call"){const flags=builtinFunction(value.name)?.flags;return !!flags&&(flags.includes("constant")||flags.includes("slow-changing"))&&value.args.every(isConstantArgument);}
+       return false;
+     };
+     const flags=builtinFunction(expression.name)?.flags;
+     const once=flags&&(flags.includes("slow-changing")||flags.includes("constant"))&&expression.args.every(isConstantArgument)?allocate():undefined;
+     const onceAt=ops.length;if(once!==undefined)ops.push({code:"Once",p1:once,p2:0});
+     const args=expression.args.map(arg=>emit(arg)),r=allocate(),coll=functionArgumentCollation(expression.name,expression.args);if(coll!=="binary")ops.push({code:"CollSeq",collation:coll});ops.push({code:expression.pureContext?"PureFunc":"Function",...(expression.pureContext?{p5:expression.pureContext}:{}),name:expression.name,args,p2:r,collation:coll});
+     if(once!==undefined)(ops[onceAt] as {p2:number}).p2=ops.length;
+     return r;
+   }
+   // expr.c TK_AGG_FUNCTION: enrolled calls arrive as result registers.
+   // A resolved call without that binding (e.g. in WHERE) is a SQL error.
+   if(expression.kind==="aggregate")throw new JSQLiteError("sqlite",`misuse of aggregate: ${expression.name}()`,{code:1});
+   if(expression.kind==="mem")throw new JSQLiteError("internal","execution-only expression reached scalar lowering");
+   const result=allocate(),endJumps:number[]=[],base=expression.operand?emit(expression.operand):null;
+   for(const [when,then] of expression.pairs){const w=emit(when,base===null?'false-or-null':false),test=base===null?w:(()=>{const r=allocate();ops.push({code:"Binary",op:"=",p1:base,p2:w,p3:r,collation:collation(expression.operand!)});return r})(),skip=ops.length;ops.push({code:"IfNot",p1:test,p2:0});const value=emit(then);ops.push({code:"Copy",p1:value,p2:result});endJumps.push(ops.length);ops.push({code:"Goto",p2:0});(ops[skip] as {p2:number}).p2=ops.length;}
+   if(expression.otherwise){const value=emit(expression.otherwise);ops.push({code:"Copy",p1:value,p2:result})}else ops.push({code:"Null",p2:result});for(const at of endJumps)(ops[at] as {p2:number}).p2=ops.length;return result;
+ }
+
+ return {compileExpressionTree, expressionAffinity, inComparisonAffinity, subquerySemanticField};
+}

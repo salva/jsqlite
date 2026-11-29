@@ -1,4 +1,4 @@
-import {JSQLiteError} from '../index.ts';
+import {JSQLiteError} from './sqlite-error.ts';
 import {sqliteAsciiFold} from './sqlite-case.ts';
 import type {MemAffinity} from './mem.ts';
 

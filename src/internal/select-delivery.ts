@@ -1,6 +1,6 @@
 import type {LimitRegisters} from './select-bounds.ts';
 import type {SelectDest,SelectProgramBuilder} from './select-program.ts';
-import type {Op} from './vdbe.ts';
+import type {Op} from './program.ts';
 
 type DeliveryBuilder=Pick<SelectProgramBuilder<Op>,'ops'|'label'|'jump'|'mark'|'resolveLabel'>;
 

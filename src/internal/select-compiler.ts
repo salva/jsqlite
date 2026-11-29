@@ -6,7 +6,7 @@ import { JSQLiteError } from '../index.ts';
 import type { SelectNode } from "./parse.ts";
 import type { SchemaGraph } from "./schema.ts";
 import type { BtreeDatabase } from "./btree.ts";
-import type { Program } from "./vdbe.ts";
+import type { Program } from './program.ts';
 import { SelectProgramBuilder, emitSelectDestination, type SelectDest } from "./select-program.ts";
 import { compileRecursiveCompoundSelect, compileAggregateSelect, compileCteUnionAll, compileOrderedCteUnionAll, compileMultipleRecursiveCtes, compileRecursiveJoinedSelect, compileRecursiveAggregateSelect, compileRecursiveCteSelect, compileRecursiveWindowSelect, compileScalarSelect, compileTableSelect, selectHasAggregate, selectHasWindow } from "./vdbe.ts";
 

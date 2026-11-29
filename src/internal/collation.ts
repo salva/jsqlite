@@ -1,4 +1,4 @@
-import {JSQLiteError} from '../index.ts';
+import {JSQLiteError} from './sqlite-error.ts';
 import type {BuiltinCollation} from './comparison.ts';
 
 // callback.c sqlite3GetCollSeq: acquire at a comparator consumer, not when

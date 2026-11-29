@@ -1,10 +1,10 @@
 import {resolvedViewTable,NameResolutionError} from './resolve.ts';
 import {pragmaNames} from './pragma-names.ts';
-import {JSQLiteError} from '../index.ts';
+import {JSQLiteError} from './sqlite-error.ts';
 import type {PragmaNode} from './parse.ts';
 import {findSchemaTable,type IndexNode,type SchemaGraph} from './schema.ts';
 import {sqliteAsciiFold} from './sqlite-case.ts';
-import type {Program} from './vdbe.ts';
+import type {Program} from './program.ts';
 import type {PrivateStateLimits} from './private-state.ts';
 
 /** pragma.c sqlite3Pragma/TABLE_INFO: prepare-time schema traversal emits

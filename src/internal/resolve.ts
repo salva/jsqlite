@@ -1,6 +1,6 @@
 import {castTypeAffinity,castTypeToken} from './type-affinity.ts';
 import {builtinFunction,builtinFunctionAccepts,builtinFunctionIsPure} from './functions.ts';
-import {JSQLiteError} from '../index.ts';
+import {JSQLiteError} from './sqlite-error.ts';
 import {METADATA_MODULE_COLUMNS,metadataHiddenColumns,metadataColumnDeclaredType} from './pragma.ts';
 import {jsonTableDeclaration} from './json-table-plan.ts';
 import {SchemaGraph,integerPrimaryKeyColumn,freezeTransientTable,findSchemaTable} from './schema.ts';

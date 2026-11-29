@@ -1,8 +1,10 @@
+import {JSQLiteError, type ErrorKind} from './internal/sqlite-error.ts';
+export {JSQLiteError, type ErrorKind, type UnsupportedClassification} from './internal/sqlite-error.ts';
 import { ImmutableStorage, StorageLimitError, StorageClosedError, StorageCorruptError, StorageUnsupportedError, storageOwner, type StorageOwnerCarrier } from "./internal/storage.ts";
 import { parseSql, SqlParseError, SqlUnsupportedError } from "./internal/parse.ts";
 import { aggregateShapeSupported, selectHasAggregate, selectHasWindow, VdbeStatement } from "./internal/vdbe.ts";
 import { compilePragma, pragmaNeedsSchema, setMetadataDatabases } from "./internal/pragma.ts";
-import type {Program} from "./internal/vdbe.ts";
+import type {Program} from "./internal/program.ts";
 import { compileSelect } from "./internal/select-compiler.ts";
 import { SchemaFormatError, loadSchemaGraph, sourceFreeSchemaGraph } from "./internal/schema.ts";
 import {schemaParseLimits} from './internal/schema-limits.ts';
@@ -11,7 +13,6 @@ import { selectGraphContainsWith, selectGraphNeedsSchema } from "./internal/admi
 import { lowerOrdinaryCtes, recursiveCteOwner } from "./internal/cte.ts";
 import {dateTimeEnvironmentOption,type DateTimeEnvironment} from "./internal/date-time.ts";
 
-const SQLITE_CORRUPT = 11;
 const SQLITE_BUSY = 5;
 
 export type SqliteValue = null | bigint | number | string | Uint8Array;
@@ -51,27 +52,6 @@ export interface Statement {
   columnBlob(index: number): Uint8Array | null;
 }
 export interface Connection { prepare(sql: string, options?: OperationOptions): PrepareResult; close(): void; closeDeferred(): void; }
-export type ErrorKind = "sqlite" | "transport" | "cancelled" | "timeout" | "limit" | "misuse" | "unsupported" | "internal";
-export type UnsupportedClassification = "temporary" | "permanent";
-
-export class JSQLiteError extends Error {
-  readonly kind: ErrorKind;
-  readonly code: number | null;
-  readonly extendedCode: number | null;
-  readonly unsupportedClassification: UnsupportedClassification | null;
-  override readonly cause?: unknown;
-
-  constructor(kind: ErrorKind, message: string, options: { code?: number; extendedCode?: number; unsupportedClassification?: UnsupportedClassification; cause?: unknown } = {}) {
-    super(message, options.cause === undefined ? undefined : { cause: options.cause });
-    this.name = "JSQLiteError";
-    this.kind = kind;
-    this.code = kind === "sqlite" ? (options.code ?? SQLITE_CORRUPT) : null;
-    this.extendedCode = kind === "sqlite" ? (options.extendedCode ?? this.code) : null;
-    this.unsupportedClassification = kind === "unsupported" ? (options.unsupportedClassification ?? "temporary") : null;
-    if (options.cause !== undefined) this.cause = options.cause;
-  }
-}
-
 function failure(kind: ErrorKind, message: string, options?: ConstructorParameters<typeof JSQLiteError>[2]): never {
   throw new JSQLiteError(kind, message, options);
 }
