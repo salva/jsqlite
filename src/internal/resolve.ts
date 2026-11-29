@@ -729,6 +729,29 @@ export function resolvedViewTable(view:ViewNode,schema:ResolutionSchema):TableNo
   return table;
  }finally{resolvingViews.delete(view)}
 }
+/** Resolve ordinary unordered UNION ALL from pNext to pPrior, retaining
+ * textual order for the runtime scheduler. Each resolved arm owns its EList
+ * and adjacent width check before resolution advances further left. */
+export function resolveOrdinaryUnionAll(select:SelectNode,schema:ResolutionSchema):ResolvedSelect {
+ const plans:ResolvedSelect[]=new Array(select.arms.length);
+ let cursor=0;
+ for(let i=select.arms.length-1;i>=0;i--){
+  const arm=select.arms[i]!,right=plans[i+1];
+  const single:SelectNode={...select,result:arm.result,from:arm.from,where:arm.where,
+   hasDistinct:arm.hasDistinct,hasGroupBy:arm.hasGroupBy,groupBy:arm.groupBy??[],
+   hasHaving:arm.hasHaving,having:arm.having??null,arms:Object.freeze([arm]),
+   hasCompound:false,hasOrderBy:false,orderBy:[],
+   ...(right?{hasLimit:false,limit:null,offset:null}:{})};
+  const plan=expandAndResolveSelect(single,schema,null,cursor);
+  if(right&&plan.result.length!==right.result.length)
+   throw new NameResolutionError('SELECTs to the left and right of UNION ALL do not have the same number of result columns');
+  plans[i]=plan;
+  const after=(p:ResolvedSelect):number=>Math.max(cursor,...p.sources.map(source=>source.cursorId+1),...p.nested.map(after));
+  cursor=after(plan);
+ }
+ return Object.freeze({...plans.at(-1)!,source:select,compoundArms:Object.freeze(plans)});
+}
+
 export function resolveExpressionSelect(select:SelectNode,schema:ResolutionSchema,cursorBase:number):ResolvedSelect {
  // Enter through the same resolveSelectStep path as a linked expression.
  const shell:SelectNode={...select,result:[],from:Object.assign([],{items:[],tokens:[]}),where:null,limit:null,offset:null};
