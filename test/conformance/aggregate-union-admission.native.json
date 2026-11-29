@@ -1468,6 +1468,226 @@
      "reset": 0
     }
    ]
+  },
+  {
+   "label": "derived-source-before-right-column",
+   "sql": "SELECT d.n FROM (SELECT count(*) AS n FROM missing_l UNION ALL SELECT missing_col FROM t1 LIMIT 0) d",
+   "prepare": 1,
+   "error": [
+    1,
+    "no such table: missing_l"
+   ]
+  },
+  {
+   "label": "output-source-before-right-column",
+   "sql": "SELECT count(*) AS n FROM missing_l UNION ALL SELECT missing_col FROM t1 LIMIT 0",
+   "prepare": 1,
+   "error": [
+    1,
+    "no such table: missing_l"
+   ]
+  },
+  {
+   "label": "derived-right-source-before-limit",
+   "sql": "SELECT d.n FROM (SELECT count(*) AS n FROM t1 UNION ALL SELECT count(*) FROM missing_r LIMIT missing_limit) d",
+   "prepare": 1,
+   "error": [
+    1,
+    "no such table: missing_r"
+   ]
+  },
+  {
+   "label": "output-right-source-before-limit",
+   "sql": "SELECT count(*) AS n FROM t1 UNION ALL SELECT count(*) FROM missing_r LIMIT missing_limit",
+   "prepare": 1,
+   "error": [
+    1,
+    "no such table: missing_r"
+   ]
+  },
+  {
+   "label": "derived-right-source-first",
+   "sql": "SELECT d.n FROM (SELECT count(*) AS n FROM missing_l UNION ALL SELECT count(*) FROM missing_r LIMIT 0) d",
+   "prepare": 1,
+   "error": [
+    1,
+    "no such table: missing_r"
+   ]
+  },
+  {
+   "label": "output-right-source-first",
+   "sql": "SELECT count(*) AS n FROM missing_l UNION ALL SELECT count(*) FROM missing_r LIMIT 0",
+   "prepare": 1,
+   "error": [
+    1,
+    "no such table: missing_r"
+   ]
+  },
+  {
+   "label": "derived-index-before-right-column",
+   "sql": "SELECT d.n FROM (SELECT count(*) AS n FROM t1 INDEXED BY missing_idx UNION ALL SELECT missing_col FROM t1 LIMIT 0) d",
+   "prepare": 1,
+   "error": [
+    1,
+    "no such index: missing_idx"
+   ]
+  },
+  {
+   "label": "output-index-before-right-column",
+   "sql": "SELECT count(*) AS n FROM t1 INDEXED BY missing_idx UNION ALL SELECT missing_col FROM t1 LIMIT 0",
+   "prepare": 1,
+   "error": [
+    1,
+    "no such index: missing_idx"
+   ]
+  },
+  {
+   "label": "derived-all-sources-before-width",
+   "sql": "SELECT d.n FROM (SELECT count(*) AS n FROM missing_l UNION ALL SELECT count(*) FROM t1 UNION ALL SELECT count(*),a FROM t1 LIMIT 0) d",
+   "prepare": 1,
+   "error": [
+    1,
+    "no such table: missing_l"
+   ]
+  },
+  {
+   "label": "output-all-sources-before-width",
+   "sql": "SELECT count(*) AS n FROM missing_l UNION ALL SELECT count(*) FROM t1 UNION ALL SELECT count(*),a FROM t1 LIMIT 0",
+   "prepare": 1,
+   "error": [
+    1,
+    "no such table: missing_l"
+   ]
+  },
+  {
+   "label": "derived-expanded-star-width",
+   "sql": "SELECT d.n FROM (SELECT count(*) AS n FROM t1 UNION ALL SELECT t1.* FROM t1 LIMIT 0) d",
+   "prepare": 1,
+   "error": [
+    1,
+    "SELECTs to the left and right of UNION ALL do not have the same number of result columns"
+   ]
+  },
+  {
+   "label": "output-expanded-star-width",
+   "sql": "SELECT count(*) AS n FROM t1 UNION ALL SELECT t1.* FROM t1 LIMIT 0",
+   "prepare": 1,
+   "error": [
+    1,
+    "SELECTs to the left and right of UNION ALL do not have the same number of result columns"
+   ]
+  },
+  {
+   "label": "derived-star-before-resolution",
+   "sql": "SELECT d.n FROM (SELECT count(*) AS n FROM t1 UNION ALL SELECT missing.* FROM t1 UNION ALL SELECT missing_col FROM t1 LIMIT 0) d",
+   "prepare": 1,
+   "error": [
+    1,
+    "no such table: missing"
+   ]
+  },
+  {
+   "label": "output-star-before-resolution",
+   "sql": "SELECT count(*) AS n FROM t1 UNION ALL SELECT missing.* FROM t1 UNION ALL SELECT missing_col FROM t1 LIMIT 0",
+   "prepare": 1,
+   "error": [
+    1,
+    "no such table: missing"
+   ]
+  },
+  {
+   "label": "derived-expanded-star-mixed",
+   "sql": "SELECT d.n FROM (SELECT count(*) AS n,0,0 FROM t1 UNION ALL SELECT t1.* FROM t1 LIMIT ?1 OFFSET ?2) d",
+   "prepare": 0,
+   "metadata": [
+    "n",
+    "INTEGER",
+    "main",
+    "t1",
+    "a"
+   ],
+   "cycles": [
+    {
+     "binds": [
+      1,
+      0
+     ],
+     "early": false,
+     "rows": [
+      [
+       "integer",
+       4
+      ]
+     ],
+     "step": 101,
+     "reset": 0
+    },
+    {
+     "binds": [
+      1,
+      1
+     ],
+     "early": false,
+     "rows": [
+      [
+       "integer",
+       1
+      ]
+     ],
+     "step": 101,
+     "reset": 0
+    },
+    {
+     "binds": [
+      0,
+      0
+     ],
+     "early": false,
+     "rows": [],
+     "step": 101,
+     "reset": 0
+    },
+    {
+     "binds": [
+      1,
+      5
+     ],
+     "early": false,
+     "rows": [],
+     "step": 101,
+     "reset": 0
+    },
+    {
+     "binds": [
+      1,
+      0
+     ],
+     "early": true,
+     "rows": [
+      [
+       "integer",
+       4
+      ]
+     ],
+     "step": 100,
+     "reset": 0
+    },
+    {
+     "binds": [
+      1,
+      0
+     ],
+     "early": false,
+     "rows": [
+      [
+       "integer",
+       4
+      ]
+     ],
+     "step": 101,
+     "reset": 0
+    }
+   ]
   }
  ],
  "images": {

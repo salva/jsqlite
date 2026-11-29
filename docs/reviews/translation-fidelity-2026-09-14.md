@@ -99,7 +99,8 @@ original applicability; none is a fresh execution.
 
 - The bounded ordinary table aggregate ALL admission repair exercises the
   existing retained coroutine and top-level Output destinations. It covers
-  resolved width/diagnostic precedence and finalized HAVING before OFFSET and
+  FROM/index and wildcard expansion before expression resolution, expanded
+  adjacent width/diagnostic precedence and finalized HAVING before OFFSET and
   projection, not expression-linked SELECT/VALUES diagnostic reconciliation
   or ordered/set/positioned consumers. See the
   [public three-encoding controls](../../test/conformance/aggregate-union-admission.test.mjs).
@@ -295,9 +296,9 @@ original applicability; none is a fresh execution.
 - Brief46's private candidate on ledger tip `7617b8b1` moves the complete
   unordered ALL schedulers and shared stops into `select-union-all.ts`.
   Per-arm compilation, ordered and narrow compound routes, and statement
-  execution remain in the VM module. This is not behavioral repair or
-  wider admission: bounded top-level aggregate ALL and derived aggregate ALL
-  without GROUP BY still encounter their separate admission gaps.
+  execution remain in the VM module. The extraction itself did not repair
+  the bounded top-level or derived ungrouped aggregate ALL admission gaps;
+  see the separate bounded semantic repair above.
 - Author-green VALUES, substitution and Window/CF03/CF04 evidence alone is not
   combined independent acceptance. Historical reds, timeouts, unrun inputs,
   package/browser gaps, refusal/resource facts and pending release gates survive.

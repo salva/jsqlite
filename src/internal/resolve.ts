@@ -729,10 +729,51 @@ export function resolvedViewTable(view:ViewNode,schema:ResolutionSchema):TableNo
   return table;
  }finally{resolvingViews.delete(view)}
 }
+/** undefined for a non-star, null for an unqualified star. */
+export function resultStarQualifier(expression:ExprNode):string|null|undefined {
+ const tokens=expression.tokens;
+ const star=tokens.length===1&&tokens[0]!.text==='*',qualifiedStar=tokens.length===3&&tokens[1]!.text==='.'&&tokens[2]!.text==='*';
+ return qualifiedStar?identifier(tokens[0]!.text):star?null:undefined;
+}
+function expandStarSources<T extends Pick<ResolvedSource,'alias'|'table'>>(qualifier:string|null,sources:readonly T[]):readonly T[] {
+ const selected=qualifier===null?sources:sources.filter(s=>sqliteIdentifierEqual(s.alias??s.table.name,qualifier));
+ if(!selected.length)throw new NameResolutionError(`no such table: ${qualifier}`);
+ return selected;
+}
+
+// select.c:selectExpander locates each FROM table and its INDEXED BY index
+// before resolve.c starts resolving SELECT expressions.
+function expandSourceTable(item:SourceItem,schema:ResolutionSchema,transientTable?:TableNode):ResolvedSource['table'] {
+ if(item.databaseName&&!sqliteIdentifierEqual(item.databaseName,'main'))throw new NameResolutionError(`no such table: ${item.databaseName}.${item.tableName}`);
+ const view=schema.views?.get(sqliteAsciiFold(item.tableName));
+ const catalogTable=findSchemaTable(schema,item.tableName);
+ if(item.arguments!==null&&!transientTable&&(catalogTable&&!schemaSourceProvenance.has(catalogTable)||view))throw new NameResolutionError(`'${item.tableName}' is not a function`);
+ const table=transientTable??catalogTable??(view?resolvedViewTable(view,schema):moduleSourceSchema(item.tableName));
+ if(!table)throw new NameResolutionError(`no such table: ${item.databaseName?`${item.databaseName}.`:''}${item.tableName}`);
+ if(table.kind!=='table'&&(item.arguments?.length??0)>2)throw new NameResolutionError(`too many arguments on ${item.tableName}() - max 2`);
+ if(item.indexedBy!==null&&(table.kind!=='table'||!table.indexes.some(index=>sqliteIdentifierEqual(index.name,item.indexedBy!))))throw new NameResolutionError(`no such index: ${item.indexedBy}`);
+ return table;
+}
+
 /** Resolve ordinary unordered UNION ALL from pNext to pPrior, retaining
  * textual order for the runtime scheduler. Each resolved arm owns its EList
  * and adjacent width check before resolution advances further left. */
 export function resolveOrdinaryUnionAll(select:SelectNode,schema:ResolutionSchema):ResolvedSelect {
+ // For these ordinary single-table arms, expand the FROM items for the
+ // whole pPrior chain before resolving LIMIT, ELists or adjacent widths.
+ // Cache the table bindings, not cursor IDs: resolution owns those IDs.
+ const tables:ResolvedSource['table'][]=new Array(select.arms.length);
+ for(let i=select.arms.length-1;i>=0;i--){
+  schema.check?.();
+  const arm=select.arms[i]!,item=arm.from.items[0]!;
+  const table=expandSourceTable(item,schema);
+  // selectExpander also checks wildcard qualifiers before name resolution.
+  for(const expression of arm.result){
+   const qualifier=resultStarQualifier(expression);
+   if(qualifier!==undefined)expandStarSources(qualifier,[{alias:item.alias,table}]);
+  }
+  tables[i]=table;
+ }
  const plans:ResolvedSelect[]=new Array(select.arms.length);
  let cursor=0;
  for(let i=select.arms.length-1;i>=0;i--){
@@ -742,7 +783,7 @@ export function resolveOrdinaryUnionAll(select:SelectNode,schema:ResolutionSchem
    hasHaving:arm.hasHaving,having:arm.having??null,arms:Object.freeze([arm]),
    hasCompound:false,hasOrderBy:false,orderBy:[],
    ...(right?{hasLimit:false,limit:null,offset:null}:{})};
-  const plan=expandAndResolveSelect(single,schema,null,cursor);
+  const plan=resolveSelect(single,schema,null,cursor,new Map(),undefined,[{...arm.from.items[0]!,cursorId:cursor,table:tables[i]!}]);
   if(right&&plan.result.length!==right.result.length)
    throw new NameResolutionError('SELECTs to the left and right of UNION ALL do not have the same number of result columns');
   plans[i]=plan;
@@ -758,6 +799,9 @@ export function resolveExpressionSelect(select:SelectNode,schema:ResolutionSchem
  return expandAndResolveSelect(shell,schema,null,cursorBase,new Map(),select);
 }
 export function expandAndResolveSelect(select:SelectNode,schema:ResolutionSchema,outer:NameContext|null=null,cursorBase=0,transientTables:ReadonlyMap<number,TableNode>=new Map(),expressionSelect?:SelectNode):ResolvedSelect{
+ return resolveSelect(select,schema,outer,cursorBase,transientTables,expressionSelect);
+}
+function resolveSelect(select:SelectNode,schema:ResolutionSchema,outer:NameContext|null,cursorBase:number,transientTables:ReadonlyMap<number,TableNode>,expressionSelect?:SelectNode,preparedSources?:ResolvedSource[]):ResolvedSelect{
  schema.check?.();
  // selectExpander installs transient columns before each arm's NameContext.
  const derived=select.from.derived;
@@ -774,7 +818,9 @@ export function expandAndResolveSelect(select:SelectNode,schema:ResolutionSchema
  // resolve.c resolveSelectStep resolves LIMIT/OFFSET with an empty context:
  // neither this SELECT's sources nor an outer correlated frame is visible.
  for(const expression of [select.limit,select.offset])if(expression)resolveAgainstSources(expression,[],[],false,true,true,[],limitContext);
- const bound=select.from.items.map((item,cursorOffset)=>{const cursorId=cursorBase+cursorOffset;if(item.databaseName&&!sqliteIdentifierEqual(item.databaseName,'main'))throw new NameResolutionError(`no such table: ${item.databaseName}.${item.tableName}`);const view=schema.views?.get(sqliteAsciiFold(item.tableName));const catalogTable=findSchemaTable(schema,item.tableName);if(item.arguments!==null&&!transientTables.has(cursorOffset)&&(catalogTable&&!schemaSourceProvenance.has(catalogTable)||view))throw new NameResolutionError(`'${item.tableName}' is not a function`);const table=transientTables.get(cursorOffset)??catalogTable??(view?resolvedViewTable(view,schema):moduleSourceSchema(item.tableName));if(!table)throw new NameResolutionError(`no such table: ${item.databaseName?`${item.databaseName}.`:''}${item.tableName}`);if(table.kind!=='table'&&(item.arguments?.length??0)>2)throw new NameResolutionError(`too many arguments on ${item.tableName}() - max 2`);if(item.indexedBy!==null&&(table.kind!=='table'||!table.indexes.some(index=>sqliteIdentifierEqual(index.name,item.indexedBy!))))throw new NameResolutionError(`no such index: ${item.indexedBy}`);return {...item,cursorId,table} as ResolvedSource;});
+ const bound=preparedSources??select.from.items.map((item,ordinal)=>({
+  ...item,cursorId:cursorBase+ordinal,table:expandSourceTable(item,schema,transientTables.get(ordinal)),
+ }));
  for(let i=1;i<bound.length;i++){const source=bound[i]!,left=bound.slice(0,i);if(source.joinFromLeft.natural){if(source.on||source.using)throw new NameResolutionError('a NATURAL join may not have an ON or USING clause');(source as unknown as {using:readonly string[]}).using=Object.freeze(source.table.columns.filter(column=>!column.hidden&&left.some(candidate=>candidate.table.columns.some(c=>!c.hidden&&sqliteIdentifierEqual(c.name,column.name)))).map(column=>column.name));}if(source.using)for(const name of source.using){if(!source.table.columns.some(c=>sqliteIdentifierEqual(c.name,name))||!left.some(candidate=>candidate.table.columns.some(c=>sqliteIdentifierEqual(c.name,name))))throw new NameResolutionError(`cannot join using column ${name} - column not present in both tables`);try{direct({kind:'tokens',tokens:Object.freeze([{kind:'id',text:name,startByte:0,endByte:name.length}])},left);}catch(error){if(error instanceof NameResolutionError&&error.message.startsWith('ambiguous column name:'))throw new NameResolutionError(`ambiguous reference to ${name} in USING()`);throw error;}}}
  const sources=Object.freeze(bound.map(source=>Object.freeze(source)));
  const columnUses:ResolvedColumnUse[]=[];
@@ -854,7 +900,7 @@ export function expandAndResolveSelect(select:SelectNode,schema:ResolutionSchema
  if(expressionSelect){resolveNested(expressionSelect,null);return nested[0]!;}
  const output:ResolvedResult[]=[];
  const {windowDefinitions}=select;
- for(const expression of select.result){const tokens=expression.tokens,star=tokens.length===1&&tokens[0]!.text==='*',qualifiedStar=tokens.length===3&&tokens[1]!.text==='.'&&tokens[2]!.text==='*';if(star||qualifiedStar){const qualifier=qualifiedStar?identifier(tokens[0]!.text):null,selected=qualifier===null?sources:sources.filter(s=>sqliteIdentifierEqual(s.alias??s.table.name,qualifier));if(!selected.length)throw new NameResolutionError(`no such table: ${qualifier}`);for(const source of selected)source.table.columns.forEach((column,columnIndex)=>{if(column.hidden)return;if(qualifier===null&&source.using?.some(name=>sqliteIdentifierEqual(name,column.name)))return;const participates=sources.slice(1).some(rhs=>rhs.joinFromLeft.right&&rhs.using?.some(name=>sqliteIdentifierEqual(name,column.name)));if(participates){const match=direct({kind:'tokens',tokens:Object.freeze([{...tokens[0]!,text:column.name,kind:'id' as const}])},sources);if(match){output.push(result(expression,match.resolved,column.name,match.mergedSources));return;}}output.push(result(expression,{source,columnIndex:columnIndex===integerPrimaryKeyIndex(source.table)?-1:columnIndex,name:column.name},column.name));});continue;}const match=lookupName(expression,context,context,expression.reduction as ExprReduction|undefined);if(!match)resolveAgainstSources(expression,sources,[],false,false,false,windowDefinitions,context,resolveNested);const resolved=match?.resolved??null,name=expression.alias??(resolved&&resultMetadataIsColumn(expression)?resolvedResultColumnName(resolved):null)??expression.sourceText??tokens.map(t=>t.text).join(' ');output.push(result(expression,resolved,name,match?.mergedSources??null));}
+ for(const expression of select.result){const tokens=expression.tokens,qualifier=resultStarQualifier(expression);if(qualifier!==undefined){const selected=expandStarSources(qualifier,sources);for(const source of selected)source.table.columns.forEach((column,columnIndex)=>{if(column.hidden)return;if(qualifier===null&&source.using?.some(name=>sqliteIdentifierEqual(name,column.name)))return;const participates=sources.slice(1).some(rhs=>rhs.joinFromLeft.right&&rhs.using?.some(name=>sqliteIdentifierEqual(name,column.name)));if(participates){const match=direct({kind:'tokens',tokens:Object.freeze([{...tokens[0]!,text:column.name,kind:'id' as const}])},sources);if(match){output.push(result(expression,match.resolved,column.name,match.mergedSources));return;}}output.push(result(expression,{source,columnIndex:columnIndex===integerPrimaryKeyIndex(source.table)?-1:columnIndex,name:column.name},column.name));});continue;}const match=lookupName(expression,context,context,expression.reduction as ExprReduction|undefined);if(!match)resolveAgainstSources(expression,sources,[],false,false,false,windowDefinitions,context,resolveNested);const resolved=match?.resolved??null,name=expression.alias??(resolved&&resultMetadataIsColumn(expression)?resolvedResultColumnName(resolved):null)??expression.sourceText??tokens.map(t=>t.text).join(' ');output.push(result(expression,resolved,name,match?.mergedSources??null));}
  const aggregateSelect=select.groupBy.length>0||context.hasAggregate===true;
  if(select.having){if(!aggregateSelect)throw new NameResolutionError('HAVING clause on a non-aggregate query');resolveAgainstSources(select.having,sources,select.result,false,false,true,windowDefinitions,context,resolveNested);}
  // resolve.c retains NC_AllowAgg after aggregate result/GROUP classification.

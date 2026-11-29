@@ -42,7 +42,7 @@ import { decodeRecord, CursorRecord, RawRecordReader, RecordFormatError } from "
 import { BtreeFormatError, BtreeLimitError, type BtreeDatabase, type IndexCursor, type TableCursor, type TableScanCursor } from "./btree.ts";
 import type { PhysicalIndex, SchemaGraph, TableNode, ViewNode } from "./schema.ts";
 import type { DatabaseEncoding } from "./record.ts";
-import { type ResolvedAggregatePhaseCarrier, transientColumnNames as uniqueTransientColumnNames, expandAndResolveSelect, resolveExpressionSelect, resolveOrdinaryUnionAll, NameResolutionError, resolvedCompoundAffinity, resolvedDerivedField, bindTransientProducer, transientDeclaredType, resolvedExpressionDeclaredType, resolvedCompoundCollation, resolvedExpressionAffinity, resolvedExpressionCollation } from "./resolve.ts";
+import { type ResolvedAggregatePhaseCarrier, transientColumnNames as uniqueTransientColumnNames, expandAndResolveSelect, resolveExpressionSelect, resolveOrdinaryUnionAll, resultStarQualifier, NameResolutionError, resolvedCompoundAffinity, resolvedDerivedField, bindTransientProducer, transientDeclaredType, resolvedExpressionDeclaredType, resolvedCompoundCollation, resolvedExpressionAffinity, resolvedExpressionCollation } from "./resolve.ts";
 import { sqliteAsciiFold, sqliteIdentifierEqual } from "./sqlite-case.ts";
 import type { LemonValue } from "./lemon-runtime.ts";
 import type { SqlToken } from "./tokenize.ts";
@@ -6089,7 +6089,7 @@ export function supportsUngroupedTableAggregateAll(select:SelectNode):boolean {
  return select.hasCompound&&!select.hasOrderBy&&select.arms.every((arm,index)=>
   (index===0||arm.operatorFromPrior==='union-all')&&arm.origin==='select'&&arm.from.items.length===1&&
   !arm.from.derived&&!arm.from.cteDerived?.length&&!arm.from.flattenedDerived&&arm.from.items[0]!.arguments===null&&
-  !arm.hasGroupBy&&!arm.hasDistinct&&arm.result.every(expr=>!!expr.reduction)&&
+  !arm.hasGroupBy&&!arm.hasDistinct&&arm.result.every(expr=>!!expr.reduction||resultStarQualifier(expr)!==undefined)&&
   !selectHasWindow({...select,result:arm.result,where:arm.where,groupBy:[],having:arm.having??null}))&&select.arms.some(arm=>selectHasAggregate({
    ...select,result:arm.result,where:arm.where,groupBy:[],having:arm.having??null}));
 }

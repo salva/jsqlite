@@ -376,8 +376,9 @@ fallback). `program.ts` is the type-only instruction and Program contract.
 that builder: arm resolution and dispatch, local linked scan IDs, guarded
 retained fill with independent readers, and common destination and stop
 patching. For admitted unordered ordinary table aggregate ALL, `resolve.ts`
-resolves isolated arms from right to left and checks expanded adjacent widths
-before returning plans in publication order. The retained coroutine and bounded
+validates FROM/index bindings and wildcard qualifiers right to left, then
+resolves arms in a separate right-to-left pass with immediate expanded
+adjacent-width checks. It returns plans in publication order. The retained coroutine and bounded
 Output consume those plans with live scan IDs and one set of compound bounds.
 The accumulator finalizes and tests HAVING before OFFSET; a qualified offset
 skip does not evaluate the result expressions. Older derived routes retain

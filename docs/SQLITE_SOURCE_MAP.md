@@ -685,7 +685,8 @@ than omitting it. [Containment](research/cf01-containment.md),
 `expr.c` `sqlite3CodeSubselect` → `compileWideSubquery` (Mem/Exists and
 LIMIT); `select.c` unordered `multiSelect` / `TK_ALL` → `select-union-all.ts`
 `compileCteUnionAll` and `emitDerivedUnionAll` (common destination and stop,
-including coroutine Yield). For ordinary table aggregate ALL, `resolve.c`
+including coroutine Yield). For ordinary table aggregate ALL, `select.c`
+`selectExpander` (FROM/index lookup and wildcard qualification) and `resolve.c`
 `resolveSelectStep` (rightmost then `pPrior`, adjacent width) → `resolve.ts`
 `resolveOrdinaryUnionAll`; `select.c` aggregate finalization/HAVING and
 `selectInnerLoop` OFFSET-before-EList → `vdbe.ts` `compileAggregateSelect`.
