@@ -1,3 +1,4 @@
+import {createUnionAllCompiler} from './select-union-all.ts';
 import {createExpressionCompiler, simplifyBoolean, booleanRhsFirst, expressionVectorWidth, comparisonAffinity, expressionCollation, collation, explicitCollation, binaryCollation, functionArgumentCollation, derivedSemanticField, columnDefault, type Expression, type SubqueryExpression, type AggregateOrderTerm} from './expression-compiler.ts';
 import type {Op, ParameterBuilder, Program} from './program.ts';
 export type {Op, ParameterDescriptor, Program} from './program.ts';
@@ -5856,189 +5857,16 @@ export function compileOrderedCteUnionAll(select:SelectNode,schema:SchemaGraph,d
   return Object.freeze({ops:builder.finish(),registers:builder.registers,encoding:database.encoding,columns:columns!,parameters:Object.freeze(parameters.names.map(name=>Object.freeze({name}))),database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits});
 }
 
-type CompoundSelectOwner={builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest;linkedPlan?:ReturnType<typeof expandAndResolveSelect>;expressionBinding?:ResolvedExpressionBinding;sharedLimit?:LimitRegisters;scalarPrepared?:boolean};
-
-export function compileCteUnionAll(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits):Program|undefined;
-export function compileCteUnionAll(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner:CompoundSelectOwner): {columns:Program['columns']}|undefined;
-export function compileCteUnionAll(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner?:CompoundSelectOwner):Program|{columns:Program['columns']}|undefined {
-  if(!select.hasCompound||select.arms.slice(1).some(arm=>arm.operatorFromPrior!=="union-all"))return undefined;
-  // select.c:multiSelect uses the merge destination for ORDER BY. Keep that
-  // independently admitted route until its coroutine consumer is migrated.
-  if(select.orderBy.length)return owner?undefined:compileOrderedCteUnionAll(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits);
-  // DISTINCT is owned by each sqlite3Select/selectInnerLoop, not multiSelect.
-  // A zero-source SELECT is one candidate; multirow VALUES needs its own filter.
-  if(select.arms.some(arm=>arm.hasDistinct&&arm.origin==='values'))return undefined;
-  // multiSelect TK_ALL must reach the installed resolved full-row producer,
-  // not the narrower legacy derived adapter. Decide before emitting any arm.
-  // sqlite3SelectExpand/resolveSelectStep own width: a raw '*' is one item,
-  // not one result column. Let the resolved owner validate arity and bounds.
-  if(select.arms.some(arm=>arm.from.derived&&arm.from.items.length>1)&&
-     select.arms.every(arm=>arm.origin==='select'&&arm.from.items.length>0&&!arm.from.cteDerived?.length&&!arm.hasGroupBy&&!arm.hasHaving&&!selectHasAggregate({...select,...arm} as SelectNode)&&!selectHasWindow({...select,...arm} as SelectNode))&&
-     !owner?.linkedPlan&&!owner?.expressionBinding&&!owner?.sharedLimit&&!owner?.scalarPrepared){
-    return owner?compileSimpleTableCompound(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,owner):compileSimpleTableCompound(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits);
-  }
-  // Physical arms use expanded ELists before arity validation and emission.
-  if(select.arms.every(arm=>arm.origin==='select'&&arm.from.items.length>0&&!arm.from.derived&&!arm.from.cteDerived?.length&&!arm.hasGroupBy&&!arm.hasHaving&&!selectHasAggregate({...select,...arm} as SelectNode)&&!selectHasWindow({...select,...arm} as SelectNode))&&
-     !owner?.linkedPlan&&!owner?.expressionBinding&&!owner?.sharedLimit&&!owner?.scalarPrepared){
-    return owner?compileSimpleTableCompound(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,owner):compileSimpleTableCompound(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits);
-  }
-  const arms=select.arms.map(arm=>({...select,result:arm.result,from:arm.from,where:arm.where,
-    hasDistinct:arm.hasDistinct,hasGroupBy:arm.hasGroupBy,hasHaving:arm.hasHaving,
-    groupBy:arm.groupBy??Object.freeze([]),having:arm.having??null,orderBy:Object.freeze([]),limit:null,offset:null,
-    hasOrderBy:false,hasLimit:false,hasCompound:false,
-    arms:Object.freeze([{...arm,operatorFromPrior:null,prior:null,next:null}])} as SelectNode)).map(arm=>flattenOrdinaryDerived(arm,schema));
-  // Limited producers need the ordinary scan's shared iLimit/iOffset contract.
-  // Other specialized destinations must carry that contract before admission.
-  if((select.limit||select.offset)&&arms.some(arm=>selectHasWindow(arm)))return undefined;
-  const widths=owner?.linkedPlan?.compoundArms?.map(arm=>arm.result.length)??arms.map(arm=>arm.result.length);
-  const width=widths[0]!;
-  if(widths.some(terms=>terms!==width))throw new JSQLiteError('sqlite','SELECTs to the left and right of UNION ALL do not have the same number of result columns',{code:1});
-  const builder=owner?.builder??new SelectProgramBuilder<Op>(),ops=builder.ops;
-  const parameters:ParameterBuilder=owner?.parameters??{maximum:0,names:[],named:new Map()};retainSelectParameters(select,parameters);
-  const destination:SelectDest=owner?.destination??{kind:'output'};
-  const limit=owner?.sharedLimit??(owner?.scalarPrepared?undefined:computeLimitRegisters(select,ops,()=>builder.register(),parameters)),stops:number[]=[];
-  const emitRow=(first:number,count:number)=>{
-    let skip=-1;if(limit?.offset!==undefined){skip=ops.length;ops.push({code:'IfPos',p1:limit.offset,p2:0,p3:1});}
-    emitSelectDestination(ops,destination,first,count);
-    if(limit){stops.push(ops.length);ops.push({code:'DecrJumpZero',p1:limit.count,p2:0});}
-    if(skip>=0)(ops[skip] as {p2:number}).p2=ops.length;
-  };
-  let columns:Program['columns']|undefined;
-  // Resolve and emit each producer in order into the same VDBE. Errors from
-  // any arm abort prepare before a partially constructed Program is published.
-  // select.c:multiSelect shares its destination and CteUse across arm bodies.
-  // Lowered CTEs are not schema tables; materialize the represented producer
-  // in this builder, then scan an independent reader for each arm.
-  const cteCursors=new Map<object,number>();
-  for(const [armIndex,arm] of arms.entries()){
-    // resolveSelectStep keeps pOuterNC across pPrior; consume the linked arm
-    // instead of resolving its EList/WHERE in an empty outer NameContext.
-    const linkedArm=owner?.linkedPlan?.compoundArms?.[armIndex];
-    const resolveArm=()=>linkedArm??expandAndResolveSelect(arm,schema,null,builder.cursors);
-    // build.c:sqlite3SrcListAssignCursors shares Parse.nTab across SELECTs.
-    // Linked sources carry lexical identities, not allocations in this Vdbe.
-    // Claim live scan cursors by SrcItem identity, not outer references.
-    const scanBindings=(plan:ReturnType<typeof expandAndResolveSelect>)=>{
-      if(plan!==linkedArm)return {};
-      const cursors=new Map(plan.sources.map(source=>[source,builder.cursor()]));
-      return {cursorFor:(source:ResolvedSource)=>cursors.get(source)??source.cursorId};
-    };
-    const scalarOwner={builder,parameters,emitRow,destination,...(linkedArm?{linkedPlan:linkedArm}:{}),...(owner?.expressionBinding?{expressionBinding:owner.expressionBinding}:{}),scalarPrepared:true};
-    if(selectHasWindow(arm)){
-      let expanded:ReturnType<typeof expandAndResolveSelect>;
-      try{expanded=resolveArm()}catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}
-      const compiled=compileWindowSelectLowering(expanded,database.encoding,database,maxWorkUnits,maxResultBytes,privateStateLimits,schema,undefined,{builder,parameters,destination});
-      if(compiled.program.columns.length!==width)throw new JSQLiteError('unsupported','window compound arm is not fully represented',{unsupportedClassification:'temporary'});
-      columns??=compiled.program.columns;
-      continue;
-    }
-    const sources=arm.from.cteDerived;
-    if(sources?.length){
-      // select.c fromClauseTermCanBeCoroutine (2a)/(2b): NOT MATERIALIZED
-      // permits independent repeated producers. Preserve the arm destination
-      // in this builder instead of taking the shared CteUse spool branch.
-      if(sources.length===1&&arm.from.items.length===1&&sources[0]!.materialization==='not-materialized'){
-        const produced=compileDerivedProducer(arm,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,parameters,destination,emitRow});
-        if(!produced)throw new JSQLiteError('unsupported','non-materialized compound CTE producer is not represented',{unsupportedClassification:'temporary'});
-        columns??=produced.columns;continue;
-      }
-      const unsupported=()=>new JSQLiteError('unsupported','this compound CTE arm is not implemented',{unsupportedClassification:'temporary'});
-      const aggregate=selectHasAggregate(arm)||arm.hasGroupBy||arm.hasHaving;
-      if(sources.length!==1||arm.from.items.length!==1||arm.from.derived?.index!==0||(!aggregate&&(arm.where||arm.hasDistinct||arm.result.length!==1)))throw unsupported();
-      const source=sources[0]!,producer=source.select;
-      const physical=producer.from.items.length===1&&!producer.from.derived&&!producer.from.cteDerived?.length;
-      if(producer.hasCompound||producer.hasOrderBy||producer.hasDistinct||producer.hasGroupBy||producer.hasHaving||producer.from.derived||selectHasAggregate(producer)||selectHasWindow(producer)||producer.result.length!==1||producer.arms.length!==1||!(["select","values"] as string[]).includes(producer.arms[0]!.origin)||producer.arms[0]!.valuesRows?.some(row=>row.length!==1)||(!physical&&(producer.from.items.length||producer.hasLimit||producer.where)))throw unsupported();
-      // resolve.c owns the lexical binding before materialization. The result
-      // range is the complete producer payload, not a spelling-based projection.
-      const parentPlan=linkedArm??resolveTransientArm(arm,schema),result=parentPlan.result[0]!;
-      if(!aggregate&&(result.resolution!=='direct'||result.columnIndex!==0))throw unsupported();
-      const producerColumns=compoundArmColumns(producer,schema);
-      if(!aggregate)columns??=Object.freeze([{...producerColumns[0]!,name:result.name}]);
-      let cursor=cteCursors.get(source.use);
-      if(cursor===undefined){
-        cursor=builder.cursor();cteCursors.set(source.use,cursor);
-        // An uncorrelated CteUse lives for the execution, even when its
-        // enclosing scalar SELECT is re-entered for each positioned row.
-        // Keep the fill guard separate from expr.c's scalar result cache.
-        const fillOnce=ops.length;
-        ops.push({code:'Once',p1:builder.register(),p2:0});
-        ops.push({code:'OpenEphemeral',p1:cursor,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:1,keyFieldCount:1,terms:[{collation:'binary'}]}),insertionOrder:true});
-        const ret=builder.register(),call=ops.length;ops.push({code:'Gosub',p1:ret,p2:0},{code:'Goto',p2:0});
-        (ops[call] as {p2:number}).p2=ops.length;
-        let producerPlan:ReturnType<typeof expandAndResolveSelect>;
-        try{producerPlan=expandAndResolveSelect(producer,schema,null,builder.cursors)}catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}
-        // select.c tag-select-0488 delegates materialized row production
-        // to sqlite3Select with SRT_EphemTab, including all VALUES ELists.
-        if(physical)compileInnerTableSelect(producer,producerPlan,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{schema,builder,ops,parameters,destination:{kind:'ephemeral',cursor:cursor!}});
-        else compileScalarSelect(producer,database.encoding,maxWorkUnits,maxResultBytes,privateStateLimits,schema,database,maxRows,{builder,parameters,emitRow:(first,count)=>emitSelectDestination(ops,{kind:'ephemeral',cursor:cursor!},first,count)});
-        ops.push({code:'Return',p1:ret});(ops[call+1] as {p2:number}).p2=ops.length;ops.push({code:'EphemeralSort',p1:cursor});
-        (ops[fillOnce] as {p2:number}).p2=ops.length;
-      }
-      const reader=builder.cursor();ops.push({code:'OpenDup',p1:reader,p2:cursor});
-      const value=builder.register();
-      // select.c materializes the SrcItem before its consumer's AggInfo scan.
-      // Reuse the existing positioned-input seam; never open rootPage 0 or
-      // flatten away the MATERIALIZED fence. Aggregate output owns HAVING and
-      // the enclosing compound's shared LIMIT/OFFSET/stop transitions.
-      const scan=(consume:()=>void)=>{
-        const rewind=ops.length;ops.push({code:'EphemeralRewind',p1:reader,p2:0});
-        const loop=ops.length;ops.push({code:'EphemeralData',p1:reader,p2:value,count:1});
-        consume();ops.push({code:'EphemeralNext',p1:reader,p2:loop});
-        (ops[rewind] as {p2:number}).p2=ops.length;
-      };
-      if(aggregate){
-        const compiled=compileAggregateSelect(arm,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,ops,parameters,destination,linkedPlan:parentPlan,scalarPrepared:true,compoundLimit:{registers:limit,stops},...(owner?.expressionBinding?{expressionBinding:owner.expressionBinding}:{}),input:{first:value,emit:scan}});
-        columns??=compiled.columns;
-      }else scan(()=>emitRow(value,1));
-      continue;
-    }
-    if(selectHasAggregate(arm)||arm.hasGroupBy||arm.hasHaving){
-      const result=compileAggregateSelect(arm,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,ops,parameters,destination,...(linkedArm?{linkedPlan:linkedArm,...scanBindings(linkedArm)}:{}),...(owner?.expressionBinding?{expressionBinding:owner.expressionBinding}:{}),scalarPrepared:true,compoundLimit:{registers:limit,stops}});
-      columns??=result.columns;
-    }else if(arm.from.derived){
-      // select.c flattenSubquery restrictions (4),(13)-(15): this retained
-      // SrcItem needs a producer destination, never physical schema lookup.
-      const produced=compileDerivedProducer(arm,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,parameters,destination,emitRow});
-      if(!produced)throw new JSQLiteError('unsupported','retained derived arm is not represented',{unsupportedClassification:'temporary'});
-      columns??=produced.columns;
-    }else if(arm.from.items.length||arm.where){
-      let expanded:ReturnType<typeof expandAndResolveSelect>;
-      try{expanded=resolveArm()}
-      catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}
-      columns??=Object.freeze(expanded.result.map(result=>Object.freeze({name:result.name,declaredType:result.descriptor.declaredType,database:result.descriptor.database,table:result.descriptor.table,origin:result.descriptor.origin})));
-      if(expanded.sources.length)compileInnerTableSelect(arm,expanded,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{schema,builder,ops,parameters,destination,...scanBindings(expanded),...(owner?.expressionBinding?{expressionBinding:owner.expressionBinding}:{}),scalarPrepared:true,compoundLimit:{registers:limit,stops}});
-      else {
-        if(!arm.hasValues&&!arm.hasGroupBy&&!arm.hasHaving){
-          compileScalarSelect(arm,database.encoding,maxWorkUnits,maxResultBytes,privateStateLimits,schema,database,maxRows,scalarOwner);
-        }else{
-          const allocate=()=>builder.register();let skip=-1;
-          if(arm.where?.reduction){const predicate=compileExpressionTree(expressionFromReduction(arm.where.reduction),ops,allocate,parameters,undefined,'false-or-null');skip=ops.length;ops.push({code:'IfNot',p1:predicate,p2:0});}
-          const first=builder.range(width);
-          arm.result.forEach((item,index)=>{const value=compileExpression(item,ops,allocate,parameters).register;ops.push({code:'Copy',p1:value,p2:first+index});});
-          emitRow(first,width);
-          if(skip>=0)(ops[skip] as {p2:number}).p2=ops.length;
-        }
-      }
-    }else{
-      // resolve.c resolves even a zero-FROM arm before selectInnerLoop codes
-      // its single row. Otherwise a bare unknown column becomes a late VM
-      // expression instead of an atomic prepare error.
-      let expanded:ReturnType<typeof expandAndResolveSelect>;
-      try{expanded=resolveArm()}
-      catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}
-      // multiSelectValues/selectInnerLoop owns every VALUES EList. Keep
-      // scalar subquery hooks and lexical resolution in the shared row owner.
-      if(arm.hasGroupBy||arm.hasHaving)throw new JSQLiteError('unsupported','zero-source grouped compound arm is not represented',{unsupportedClassification:'temporary'});
-      const compiled=compileScalarSelect(arm,database.encoding,maxWorkUnits,maxResultBytes,privateStateLimits,schema,database,maxRows,scalarOwner);
-      columns??=compiled.columns;
-    }
-  }
-  const end=ops.length;
-  if(limit){(ops[limit.ifZero] as {p2:number}).p2=end;for(const stop of stops)(ops[stop] as {p2:number}).p2=end;}
-  if(owner)return {columns:columns!};
-  ops.push({code:'Halt'});
-  return Object.freeze({ops:builder.finish(),registers:builder.registers,encoding:database.encoding,columns:columns!,parameters:Object.freeze(parameters.names.map(name=>Object.freeze({name}))),database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits});
-}
+// These are compile-time adapters, not VM callbacks. The scheduler and its
+// derived coroutine variant emit directly into the caller's builder.
+export const {compileCteUnionAll, emitDerivedUnionAll} = createUnionAllCompiler({
+  selectHasAggregate,selectHasWindow,flattenOrdinaryDerived,compileOrderedCteUnionAll,
+  compileSimpleTableCompound,retainSelectParameters,computeLimitRegisters,
+  compileWindowSelectLowering,compileDerivedProducer,resolveTransientArm,
+  compoundArmColumns,compileInnerTableSelect,compileScalarSelect,compileAggregateSelect,
+  emitPredicate:(expr,ops,allocate,parameters)=>compileExpressionTree(expressionFromReduction(expr),ops,allocate,parameters,undefined,'false-or-null'),
+  compileExpression,
+});
 
 function retainSelectParameters(select:SelectNode,parameters:ParameterBuilder,additional:readonly SelectNode[]=[]):void {
   // parse.y VARIABLE assigns identity before any SELECT rewrite or codegen.
@@ -7053,53 +6881,8 @@ function compileDerivedProducer(select:SelectNode,schema:SchemaGraph,database:Bt
     emitScalarCompoundMerge(derived.select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,builder,parameters,{kind:'coroutine',register:returnRegister,first:producerOutput});
     endJumps.push(ops.length);ops.push({code:'EndCoroutine',p1:returnRegister,p2:0});
   }else if(unionProducer||groupedAllProducer){
-    // resolve.c validates all arms before any coroutine op can be stepped.
-    for(const arm of derived.select.arms){try{expandAndResolveSelect({...derived.select,result:arm.result,from:arm.from,where:arm.where,groupBy:arm.groupBy??Object.freeze([]),hasGroupBy:arm.hasGroupBy,having:arm.having??null,hasHaving:arm.hasHaving,arms:Object.freeze([arm]),hasCompound:false,hasValues:arm.origin==='values',hasOrderBy:false,orderBy:Object.freeze([])} as SelectNode,schema)}catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}}
-    // multiSelect TK_ALL: the shared LIMIT is initialized before the first
-    // arm; OFFSET counts candidate rows before the common destination.
-    const child=derived.select,dest:SelectDest={kind:'coroutine',register:returnRegister,first:producerOutput};
-    const limit=computeLimitRegisters(child,ops,()=>builder.register(),parameters);
-    const stops:number[]=[];
-    for(const arm of child.arms){
-      const armSelect={...child,result:arm.result,from:arm.from,where:arm.where,hasDistinct:arm.hasDistinct,hasGroupBy:arm.hasGroupBy,groupBy:arm.groupBy??Object.freeze([]),hasHaving:arm.hasHaving,having:arm.having??null,arms:Object.freeze([arm]),hasCompound:false,hasValues:arm.origin==='values',hasOrderBy:false,orderBy:Object.freeze([]),hasLimit:false,limit:null,offset:null} as SelectNode;
-      if(armSelect.hasGroupBy||selectHasAggregate(armSelect)){
-        // multiSelect TK_ALL: each accumulator owns WHERE (including the
-        // empty-input count row), then forwards its output to shared limits.
-        compileAggregateSelect(armSelect,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,ops,parameters,destination:dest,compoundLimit:{registers:limit,stops}});
-        continue;
-      }
-      if(groupedAllProducer){
-        let plan:ReturnType<typeof expandAndResolveSelect>;
-        try{plan=expandAndResolveSelect(armSelect,schema)}catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}
-        compileInnerTableSelect(armSelect,plan,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,ops,parameters,destination:dest,compoundLimit:{registers:limit,stops}});
-        continue;
-      }
-      if(arm.origin==='select'&&!arm.valuesRows){
-        compileScalarSelect(armSelect,database.encoding,maxWorkUnits,maxResultBytes,privateStateLimits,schema,database,maxRows,{builder,parameters,emitRow:(first,count)=>{
-          let skip=-1;
-          if(limit?.offset!==undefined){skip=ops.length;ops.push({code:'IfPos',p1:limit.offset,p2:0,p3:1});}
-          emitSelectDestination(ops,dest,first,count);
-          if(limit){stops.push(ops.length);ops.push({code:'DecrJumpZero',p1:limit.count,p2:0});}
-          if(skip>=0)(ops[skip] as {p2:number}).p2=ops.length;
-        }});
-        continue;
-      }
-      // multiSelectValues visits each VALUES EList in source order and
-      // invokes selectInnerLoop on each one-row node. The shared scalar
-      // owner supplies that expression/destination body, not a separate evaluator.
-      for(const expressions of arm.valuesRows??[arm.result]){
-        const rowSelect={...armSelect,result:expressions,hasValues:false,arms:Object.freeze([{...arm,result:expressions,origin:'select' as const,valuesRows:null}])};
-        compileScalarSelect(rowSelect,database.encoding,maxWorkUnits,maxResultBytes,privateStateLimits,schema,database,maxRows,{builder,parameters,emitRow:(first,count)=>{
-          let skip=-1;
-          if(limit?.offset!==undefined){skip=ops.length;ops.push({code:'IfPos',p1:limit.offset,p2:0,p3:1});}
-          emitSelectDestination(ops,dest,first,count);
-          if(limit){stops.push(ops.length);ops.push({code:'DecrJumpZero',p1:limit.count,p2:0});}
-          if(skip>=0)(ops[skip] as {p2:number}).p2=ops.length;
-        }});
-      }
-    }
-    const end=ops.length;endJumps.push(end);ops.push({code:'EndCoroutine',p1:returnRegister,p2:0});
-    if(limit){(ops[limit.ifZero] as {p2:number}).p2=end;for(const stop of stops)(ops[stop] as {p2:number}).p2=end;}
+    emitDerivedUnionAll(derived.select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,
+      {builder,parameters,destination:{kind:'coroutine',register:returnRegister,first:producerOutput}},groupedAllProducer,endJumps);
   }else if(scalarProducer){
     // select.c tag-select-0482 composes child sqlite3Select with SRT_Coroutine;
     // expr.c owns nested result/predicate subqueries on that same builder.

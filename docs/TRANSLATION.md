@@ -372,12 +372,16 @@ retain linked SELECT destinations via a callback. Reduction lowering and
 binding still belong to the enclosing compiler; the syntax adapter is consulted
 only where the emitter already needs a reduction (including the finite scalar
 fallback). `program.ts` is the type-only instruction and Program contract.
-`vdbe.ts` still hosts scalar, table/join, aggregate, CTE/compound and window
-scheduling as well as execution; `select-compiler.ts` still imports those
-retained generators. Expression bytecode generation itself does not load the VM.
-In particular the complete linked ALL callback keeps the enclosing builder,
-live scan cursor allocation, retained fill and saved outer aggregate bindings
-with the SELECT producer, not with the expression emitter.
+`select-union-all.ts` owns complete unordered `multiSelect` scheduling on
+that builder: arm resolution and dispatch, local linked scan IDs, guarded
+retained fill with independent readers, and common destination and stop
+patching. The separately admitted derived ALL coroutine performs its existing
+resolution preflight there and uses the same publication/stop emitter before
+returning to the parent consumer. `vdbe.ts` supplies compile-time per-arm
+adapters and caller bindings (including positioned sources and saved AggInfo).
+It still hosts scalar, table/join, aggregate and window code generation,
+ordered/set and narrow scan-only compound routes, and statement execution.
+Neither compiler emitter imports the VM.
 
 Tuple widths survive resolution and lowering; scalar consumers remain width one.
 BETWEEN saves its left once and retains field affinity/collation through GE/LE and

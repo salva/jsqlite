@@ -15,7 +15,8 @@ import {dateTimeEnvironmentOption,type DateTimeEnvironment} from "./internal/dat
 
 const SQLITE_BUSY = 5;
 
-export type SqliteValue = null | bigint | number | string | Uint8Array;
+import type {ColumnMetadata, SqliteValue} from './internal/result-types.ts';
+export type {ColumnMetadata, SqliteValue} from './internal/result-types.ts';
 export type SqliteStorageClass = "null" | "integer" | "real" | "text" | "blob";
 export type StepResult = "row" | "done";
 
@@ -39,7 +40,6 @@ export interface WorkLimits {
 }
 export interface OperationOptions { readonly signal?: AbortSignal; readonly timeoutMs?: number; readonly maxWorkUnits?: number; }
 export interface OpenOptions extends OperationOptions { readonly fetchOptions?: Omit<RequestInit, "signal">; readonly limits?: WorkLimits; }
-export interface ColumnMetadata { readonly name: string; readonly declaredType: string | null; readonly database: string | null; readonly table: string | null; readonly origin: string | null; }
 export interface PrepareResult { readonly statement: Statement | null; readonly tailOffset: number; readonly tail: string; }
 export interface Statement {
   readonly columnCount: number; readonly parameterCount: number;

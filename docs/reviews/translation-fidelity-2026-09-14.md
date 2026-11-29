@@ -285,6 +285,12 @@ original applicability; none is a fresh execution.
   chain: the complete ALL owner allocates live scan cursors in the caller's
   builder while preserving enclosing expression bindings. Its value and Program
   controls are author evidence, not independent qualification.
+- Brief46's private candidate on ledger tip `7617b8b1` moves the complete
+  unordered ALL schedulers and shared stops into `select-union-all.ts`.
+  Per-arm compilation, ordered and narrow compound routes, and statement
+  execution remain in the VM module. This is not behavioral repair or
+  wider admission: bounded top-level aggregate ALL and derived aggregate ALL
+  without GROUP BY still encounter their separate admission gaps.
 - Author-green VALUES, substitution and Window/CF03/CF04 evidence alone is not
   combined independent acceptance. Historical reds, timeouts, unrun inputs,
   package/browser gaps, refusal/resource facts and pending release gates survive.

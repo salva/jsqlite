@@ -1,4 +1,4 @@
-import type {ColumnMetadata} from '../index.ts';
+import type {ColumnMetadata} from './result-types.ts';
 import type {BtreeDatabase} from './btree.ts';
 import type {BuiltinCollation, KeyInfo} from './comparison.ts';
 import type {DateTimeEnvironment} from './date-time.ts';

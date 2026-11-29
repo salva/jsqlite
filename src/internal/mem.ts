@@ -2,7 +2,7 @@ import type { RowSet } from "./rowset.ts";
 // Internal SQLite Mem translation, pinned to SQLite 3.53.4 vdbeInt.h Mem and
 // vdbemem.c set/copy/move/release paths. C allocation flags are represented as
 // semantic ownership and checked lifetimes rather than exposed bit masks.
-import type { SqliteValue } from "../index.ts";
+import type { SqliteValue } from "./result-types.ts";
 import type { DatabaseEncoding, RawRecordValue } from "./record.ts";
 import { decodeSqliteText, sqliteUtf16ToUtf8 } from "./utf.ts";
 

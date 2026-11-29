@@ -2,7 +2,7 @@
 // The host Date object is confined to the clock/local-zone adapter; parsing and
 // UTC calendar arithmetic use SQLite's integer-Julian representation.
 import {Mem} from "./mem.ts";
-import {JSQLiteError} from '../index.ts';
+import {JSQLiteError} from './sqlite-error.ts';
 import type {DatabaseEncoding} from "./record.ts";
 
 const DAY=86400000n, UNIX_EPOCH=210866760000000n, MAX=464269060799999n;

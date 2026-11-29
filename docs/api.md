@@ -54,6 +54,11 @@ INTEGER presence independently of projection values. Producer GROUP/HAVING/order
 and LIMIT/OFFSET retain ownership. GROUP private entry admission precedes output
 LIMIT; reducing LIMIT does not promise less grouping storage. Composed consumers
 share limits, saved errors, reset/rebind, cancellation and reservation refunds.
+The admitted unordered ALL destination schedules include top-level rows,
+scalar values, presence, and derived coroutine rows. LIMIT zero and exhaustion
+of the shared bound can skip later arm execution, not later arm validation.
+This does not extend bounded aggregate compound admission at top level or
+in arbitrary derived SELECTs.
 In a physical enclosing SELECT, a single retained limited FROM producer can
 feed an implicit aggregate for IN or EXISTS. The producer LIMIT is independent
 of consumer LIMIT/OFFSET. IN uses the finalized value and ordinary membership

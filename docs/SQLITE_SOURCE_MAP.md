@@ -683,11 +683,14 @@ OpenDup readers; window/set fallback rejects outer WHERE after resolution rather
 than omitting it. [Containment](research/cf01-containment.md),
 [retained composition](research/retained-constant-composition.md).
 `expr.c` `sqlite3CodeSubselect` → `compileWideSubquery` (Mem/Exists and
-LIMIT); `select.c` unordered `multiSelect` / `TK_ALL` → `compileCteUnionAll`
-(shared destination and stop), ungrouped aggregate/HAVING →
-`compileAggregateSelect`, and CteUse materialization → Once/Gosub and OpenDup
-in the linked arm producer. See `cte-expression-compound.test.mjs` and
-`cte-scalar-union-all-owner.test.mjs`.
+LIMIT); `select.c` unordered `multiSelect` / `TK_ALL` → `select-union-all.ts`
+`compileCteUnionAll` and `emitDerivedUnionAll` (common destination and stop,
+including coroutine Yield). `build.c` `sqlite3SrcListAssignCursors` → live
+linked scan allocation on the caller's builder, not on metadata carriers.
+`select.c` retained fill → Once/Gosub/Return and independent OpenDup readers
+in the scheduler; `compileAggregateSelect` and other VM-hosted per-arm
+adapters emit directly on that builder. See `union-all-scheduling.test.mjs`,
+`cte-linked-all-cursors.test.mjs`, and `cte-expression-compound.test.mjs`.
 
 Recursive `generateWithRecursiveQuery` → `compileRecursiveCteSelect` resolves
 single-reference step arms against shared Current schema; `wherecode.c` Case 6 →

@@ -1,4 +1,4 @@
-import {JSQLiteError} from '../index.ts';
+import {JSQLiteError} from './sqlite-error.ts';
 import type {ReprepareContext} from './reprepare.ts';
 import type {MemAffinity} from "./mem.ts";
 import type { BuiltinCollation } from "./comparison.ts";
