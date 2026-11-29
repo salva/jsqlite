@@ -342,9 +342,15 @@ bounds and access, or elides sorter on a complete order proof. `where.c`
 prerequisite-free guard → empty tail without child access;
 `select.c:1216–1287` → eager Mem payload (not Output key-only admission);
 `generateSortTail:1748ff` → OFFSET before `SorterData`, then Mem delivery.
-`vdbeaux.c:closeAllCursors` maps to statement fallback; inline local scan/sorter
-close additionally releases child slots before the caller resumes. Controls:
-`ordinary-physical-scalar-owner.test.mjs`, `sqlf0004`, and
+`wherecode.c:sqlite3WhereCodeOneLoopStart` (case 5) → rowid OR identity
+register; `vdbe.c:OP_RowSetTest` attaches its RowSet to that `Mem`.
+`where.c:sqlite3WhereEnd` → `wherecode.c:sqlite3WhereRightJoinLoop` enters a
+fresh RHS scan and calls the shared continuation. The TS scalar completion
+clears its OR identity registers and closes its scan slots, including distinct
+RIGHT drain acquisitions but not a second close of the borrowed RHS alias.
+`vdbeaux.c:closeAllCursors` maps to statement fallback, not the TS local
+release timing. Controls: `ordinary-physical-scalar-owner.test.mjs`,
+`ordinary-physical-scalar-lifetime.test.mjs`, `sqlf0004`, and
 [scope and residuals](research/ordinary-ordered-mem-owner.md).
 
 ### Aggregate lexical scalar Mem

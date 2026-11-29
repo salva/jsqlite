@@ -580,10 +580,13 @@ needs no sorter. Mem retains eager insertion payload, not Output's key-only
 admission, and skips OFFSET records before reloading payload. Ordinary physical
 Exists resolves ORDER and result expressions, but drops runtime ORDER, DISTINCT
 and projection demand, applying OFFSET to eligible scan rows. Inline scalar
-completion releases its own scan and sort slots before the caller continues;
-statement halt/reset/error cleanup still handles interrupted execution. This
-local lifetime does not close enclosing, positioned, retained or Once-cached
-access state.
+completion releases its own scan and sort slots and clears rowid OR RowSet
+registers before the caller continues. The unmatched RIGHT drain contributes
+its distinct acquisitions to that same exit: the shared continuation can stop
+without returning to the drain loop. Its RHS table slot is borrowed, not a
+second acquisition. Statement halt/reset/error cleanup still handles
+interrupted execution. Local completion does not close enclosing, positioned,
+retained or Once-cached access state.
 
 Unlike SQLite's bounded ephemeral B-tree versus unbounded sorter, the ordinary
 physical path shares a typed, in-memory sorter for both. Its bounded mode

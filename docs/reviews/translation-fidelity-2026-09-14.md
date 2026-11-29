@@ -36,8 +36,12 @@ unpublished result registers and count too few rows, or be refused by the
 saved aggregate caller. The linked and width paths now share ordinary SELECT
 staging after scalar initialization. Exists drops DISTINCT with ORDER and
 projection demand after resolution. Mem keeps eager insertion, gates tail
-payload on OFFSET, and closes its owned scan/sorter before caller continuation
-instead of relying on terminal fallback. See the
+payload on OFFSET, and uses the common scalar completion. Exact-input review
+found two omissions despite typed parity and balanced Halt: rowid OR RowSets
+were refunded on re-entry or Halt, and the unmatched RIGHT drain's distinct
+secondary slot survived to Halt. Both now join producer completion before
+caller continuation, without re-owning the RHS alias. Error fallback remains
+statement-scoped. See the
 [scalar source map](../SQLITE_SOURCE_MAP.md#ordinary-ordered-physical-scalar-mem).
 
 The separate enclosing physical aggregate Exists slice replaces first-input

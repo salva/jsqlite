@@ -631,7 +631,10 @@ compatibility credit.
   nonzero value and zero otherwise (NULL still fails the integer gate). Mem
   retains eager candidate payload. Ordinary physical Exists validates names
   in ORDER and projection at prepare, but does not evaluate those expressions
-  or apply DISTINCT at step; OFFSET counts eligible input rows.
+  or apply DISTINCT at step; OFFSET counts eligible input rows. On normal
+  scalar completion, producer-owned scan slots and rowid OR reservations are
+  released before the enclosing row can be published. An execution error
+  still uses statement cleanup.
 - Scalar/VALUES UNION ALL, UNION, INTERSECT and EXCEPT, represented multi-output ordinary table arms with retained WHERE/projections
   and direct-table arms and selected aggregate/CTE compounds execute with compound-wide ORDER/
   LIMIT/OFFSET. Width and compound ORDER errors are prepare errors. Result COLLATE
