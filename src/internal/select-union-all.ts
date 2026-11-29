@@ -247,12 +247,13 @@ export function createUnionAllCompiler({
   // The existing derived route preflights all arms before bounds/emission;
   // unlike the linked route it has no enclosing linked plan or retained fill.
   function emitDerivedUnionAll(child:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,
-    owner:DestinationOwner&{destination:Extract<SelectDest,{kind:'coroutine'}>},groupedAllProducer:boolean,endJumps:number[]):void {
+    owner:DestinationOwner&{destination:Extract<SelectDest,{kind:'coroutine'}>},tableAggregateAllProducer:boolean,endJumps:number[]):void {
     // resolve.c validates all arms before any coroutine op can be stepped.
     for(const arm of child.arms){try{expandAndResolveSelect({...child,result:arm.result,from:arm.from,where:arm.where,groupBy:arm.groupBy??Object.freeze([]),hasGroupBy:arm.hasGroupBy,having:arm.having??null,hasHaving:arm.hasHaving,arms:Object.freeze([arm]),hasCompound:false,hasValues:arm.origin==='values',hasOrderBy:false,orderBy:Object.freeze([])} as SelectNode,schema)}catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}}
     // multiSelect TK_ALL: the shared LIMIT is initialized before the first
     // arm; OFFSET counts candidate rows before the common destination.
     const {builder,parameters,destination:dest}=owner,ops=builder.ops;
+    retainSelectParameters(child,parameters);
     const limit=computeLimitRegisters(child,ops,()=>builder.register(),parameters);
     const stops:number[]=[];
     const {emitRow,patchStops}=sharedPublication(ops,dest,limit,stops);
@@ -264,10 +265,10 @@ export function createUnionAllCompiler({
         compileAggregateSelect(armSelect,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,ops,parameters,destination:dest,compoundLimit:{registers:limit,stops}});
         continue;
       }
-      if(groupedAllProducer){
+      if(tableAggregateAllProducer){
         let plan:ReturnType<typeof expandAndResolveSelect>;
-        try{plan=expandAndResolveSelect(armSelect,schema)}catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}
-        compileInnerTableSelect(armSelect,plan,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,ops,parameters,destination:dest,compoundLimit:{registers:limit,stops}});
+        try{plan=expandAndResolveSelect(armSelect,schema,null,builder.cursors)}catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}
+        compileInnerTableSelect(armSelect,plan,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{schema,builder,ops,parameters,destination:dest,compoundLimit:{registers:limit,stops}});
         continue;
       }
       if(arm.origin==='select'&&!arm.valuesRows){

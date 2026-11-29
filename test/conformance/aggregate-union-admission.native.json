@@ -1,0 +1,926 @@
+{
+ "sourceId": "2026-07-24 19:02:57 bf7c7f30031888f4e796e429ab3978879485813aaca6f641c7b33e4e09459bcc",
+ "librarySha256": "c85d496f246b91a05cde6a53156753da550010b2797f540e3265dcc94a50766b",
+ "generation": "g-fee22cf861600cad6529c65e4a6561aeedca2a0405e64643575b7752aa9d2fd0",
+ "cases": [
+  {
+   "label": "derived-original",
+   "sql": "SELECT d.n FROM (SELECT count(*) AS n FROM t1 HAVING 0 UNION ALL SELECT count(*) FROM t1 LIMIT ?1 OFFSET ?2) d",
+   "prepare": 0,
+   "metadata": [
+    "n",
+    null,
+    null,
+    null,
+    null
+   ],
+   "cycles": [
+    {
+     "binds": [
+      1,
+      0
+     ],
+     "early": false,
+     "rows": [
+      [
+       "integer",
+       4
+      ]
+     ],
+     "step": 101,
+     "reset": 0
+    },
+    {
+     "binds": [
+      0,
+      0
+     ],
+     "early": false,
+     "rows": [],
+     "step": 101,
+     "reset": 0
+    },
+    {
+     "binds": [
+      1,
+      1
+     ],
+     "early": false,
+     "rows": [],
+     "step": 101,
+     "reset": 0
+    },
+    {
+     "binds": [
+      1,
+      0
+     ],
+     "early": false,
+     "rows": [
+      [
+       "integer",
+       4
+      ]
+     ],
+     "step": 101,
+     "reset": 0
+    },
+    {
+     "binds": [
+      1,
+      0
+     ],
+     "early": true,
+     "rows": [
+      [
+       "integer",
+       4
+      ]
+     ],
+     "step": 100,
+     "reset": 0
+    },
+    {
+     "binds": [
+      1,
+      0
+     ],
+     "early": false,
+     "rows": [
+      [
+       "integer",
+       4
+      ]
+     ],
+     "step": 101,
+     "reset": 0
+    }
+   ]
+  },
+  {
+   "label": "derived-having-offset",
+   "sql": "SELECT d.n FROM (SELECT json_extract('bad','$')||count(*) AS n FROM t1 HAVING ?3 UNION ALL SELECT count(*) FROM t1 LIMIT ?1 OFFSET ?2) d",
+   "prepare": 0,
+   "metadata": [
+    "n",
+    null,
+    null,
+    null,
+    null
+   ],
+   "cycles": [
+    {
+     "binds": [
+      1,
+      0,
+      0
+     ],
+     "early": false,
+     "rows": [
+      [
+       "integer",
+       4
+      ]
+     ],
+     "step": 101,
+     "reset": 0
+    },
+    {
+     "binds": [
+      1,
+      1,
+      0
+     ],
+     "early": false,
+     "rows": [],
+     "step": 101,
+     "reset": 0
+    },
+    {
+     "binds": [
+      1,
+      1,
+      1
+     ],
+     "early": false,
+     "rows": [
+      [
+       "integer",
+       4
+      ]
+     ],
+     "step": 101,
+     "reset": 0
+    },
+    {
+     "binds": [
+      1,
+      0,
+      1
+     ],
+     "early": false,
+     "rows": [],
+     "step": 1,
+     "error": [
+      1,
+      "malformed JSON"
+     ],
+     "reset": 1
+    },
+    {
+     "binds": [
+      0,
+      0,
+      1
+     ],
+     "early": false,
+     "rows": [],
+     "step": 101,
+     "reset": 0
+    },
+    {
+     "binds": [
+      1,
+      1,
+      1
+     ],
+     "early": false,
+     "rows": [
+      [
+       "integer",
+       4
+      ]
+     ],
+     "step": 101,
+     "reset": 0
+    },
+    {
+     "binds": [
+      1,
+      0,
+      0
+     ],
+     "early": true,
+     "rows": [
+      [
+       "integer",
+       4
+      ]
+     ],
+     "step": 100,
+     "reset": 0
+    },
+    {
+     "binds": [
+      1,
+      0,
+      0
+     ],
+     "early": false,
+     "rows": [
+      [
+       "integer",
+       4
+      ]
+     ],
+     "step": 101,
+     "reset": 0
+    }
+   ]
+  },
+  {
+   "label": "derived-exhaustion",
+   "sql": "SELECT d.n FROM (SELECT count(*) AS n FROM t1 UNION ALL SELECT json_extract('bad','$')||count(*) FROM t1 LIMIT ?1 OFFSET ?2) d",
+   "prepare": 0,
+   "metadata": [
+    "n",
+    null,
+    null,
+    null,
+    null
+   ],
+   "cycles": [
+    {
+     "binds": [
+      1,
+      0
+     ],
+     "early": false,
+     "rows": [
+      [
+       "integer",
+       4
+      ]
+     ],
+     "step": 101,
+     "reset": 0
+    },
+    {
+     "binds": [
+      0,
+      0
+     ],
+     "early": false,
+     "rows": [],
+     "step": 101,
+     "reset": 0
+    },
+    {
+     "binds": [
+      1,
+      1
+     ],
+     "early": false,
+     "rows": [],
+     "step": 1,
+     "error": [
+      1,
+      "malformed JSON"
+     ],
+     "reset": 1
+    },
+    {
+     "binds": [
+      1,
+      0
+     ],
+     "early": false,
+     "rows": [
+      [
+       "integer",
+       4
+      ]
+     ],
+     "step": 101,
+     "reset": 0
+    },
+    {
+     "binds": [
+      1,
+      0
+     ],
+     "early": true,
+     "rows": [
+      [
+       "integer",
+       4
+      ]
+     ],
+     "step": 100,
+     "reset": 0
+    },
+    {
+     "binds": [
+      1,
+      0
+     ],
+     "early": false,
+     "rows": [
+      [
+       "integer",
+       4
+      ]
+     ],
+     "step": 101,
+     "reset": 0
+    }
+   ]
+  },
+  {
+   "label": "derived-validation",
+   "sql": "SELECT d.n FROM (SELECT count(*) AS n FROM t1 HAVING 0 UNION ALL SELECT count(missing) FROM t1 LIMIT 0) d",
+   "prepare": 1,
+   "error": [
+    1,
+    "no such column: missing"
+   ]
+  },
+  {
+   "label": "derived-grouped-control",
+   "sql": "SELECT d.n FROM (SELECT a AS n FROM t1 GROUP BY a HAVING a=3 UNION ALL SELECT count(*) FROM t1 LIMIT ?1 OFFSET ?2) d",
+   "prepare": 0,
+   "metadata": [
+    "n",
+    null,
+    null,
+    null,
+    null
+   ],
+   "cycles": [
+    {
+     "binds": [
+      1,
+      0
+     ],
+     "early": false,
+     "rows": [
+      [
+       "integer",
+       3
+      ]
+     ],
+     "step": 101,
+     "reset": 0
+    },
+    {
+     "binds": [
+      1,
+      1
+     ],
+     "early": false,
+     "rows": [
+      [
+       "integer",
+       4
+      ]
+     ],
+     "step": 101,
+     "reset": 0
+    },
+    {
+     "binds": [
+      0,
+      0
+     ],
+     "early": false,
+     "rows": [],
+     "step": 101,
+     "reset": 0
+    },
+    {
+     "binds": [
+      1,
+      0
+     ],
+     "early": false,
+     "rows": [
+      [
+       "integer",
+       3
+      ]
+     ],
+     "step": 101,
+     "reset": 0
+    },
+    {
+     "binds": [
+      1,
+      0
+     ],
+     "early": true,
+     "rows": [
+      [
+       "integer",
+       3
+      ]
+     ],
+     "step": 100,
+     "reset": 0
+    },
+    {
+     "binds": [
+      1,
+      0
+     ],
+     "early": false,
+     "rows": [
+      [
+       "integer",
+       3
+      ]
+     ],
+     "step": 101,
+     "reset": 0
+    }
+   ]
+  },
+  {
+   "label": "derived-linked-physical-control",
+   "sql": "SELECT d.n FROM (SELECT a AS n FROM t1 UNION ALL SELECT a FROM t1 LIMIT ?1 OFFSET ?2) d",
+   "prepare": 0,
+   "metadata": [
+    "n",
+    "INTEGER",
+    "main",
+    "t1",
+    "a"
+   ],
+   "cycles": [
+    {
+     "binds": [
+      1,
+      0
+     ],
+     "early": false,
+     "rows": [
+      [
+       "integer",
+       1
+      ]
+     ],
+     "step": 101,
+     "reset": 0
+    },
+    {
+     "binds": [
+      1,
+      4
+     ],
+     "early": false,
+     "rows": [
+      [
+       "integer",
+       1
+      ]
+     ],
+     "step": 101,
+     "reset": 0
+    },
+    {
+     "binds": [
+      0,
+      0
+     ],
+     "early": false,
+     "rows": [],
+     "step": 101,
+     "reset": 0
+    },
+    {
+     "binds": [
+      1,
+      0
+     ],
+     "early": false,
+     "rows": [
+      [
+       "integer",
+       1
+      ]
+     ],
+     "step": 101,
+     "reset": 0
+    },
+    {
+     "binds": [
+      1,
+      0
+     ],
+     "early": true,
+     "rows": [
+      [
+       "integer",
+       1
+      ]
+     ],
+     "step": 100,
+     "reset": 0
+    },
+    {
+     "binds": [
+      1,
+      0
+     ],
+     "early": false,
+     "rows": [
+      [
+       "integer",
+       1
+      ]
+     ],
+     "step": 101,
+     "reset": 0
+    }
+   ]
+  },
+  {
+   "label": "output-original",
+   "sql": "SELECT count(*) AS n FROM t1 UNION ALL SELECT count(*) FROM t1 LIMIT 1 OFFSET 1",
+   "prepare": 0,
+   "metadata": [
+    "n",
+    null,
+    null,
+    null,
+    null
+   ],
+   "cycles": [
+    {
+     "binds": [],
+     "early": false,
+     "rows": [
+      [
+       "integer",
+       4
+      ]
+     ],
+     "step": 101,
+     "reset": 0
+    },
+    {
+     "binds": [],
+     "early": false,
+     "rows": [
+      [
+       "integer",
+       4
+      ]
+     ],
+     "step": 101,
+     "reset": 0
+    },
+    {
+     "binds": [],
+     "early": true,
+     "rows": [
+      [
+       "integer",
+       4
+      ]
+     ],
+     "step": 100,
+     "reset": 0
+    },
+    {
+     "binds": [],
+     "early": false,
+     "rows": [
+      [
+       "integer",
+       4
+      ]
+     ],
+     "step": 101,
+     "reset": 0
+    }
+   ]
+  },
+  {
+   "label": "output-bounds",
+   "sql": "SELECT count(*) AS n FROM t1 UNION ALL SELECT json_extract('bad','$')||count(*) FROM t1 LIMIT ?1 OFFSET ?2",
+   "prepare": 0,
+   "metadata": [
+    "n",
+    null,
+    null,
+    null,
+    null
+   ],
+   "cycles": [
+    {
+     "binds": [
+      1,
+      0
+     ],
+     "early": false,
+     "rows": [
+      [
+       "integer",
+       4
+      ]
+     ],
+     "step": 101,
+     "reset": 0
+    },
+    {
+     "binds": [
+      0,
+      0
+     ],
+     "early": false,
+     "rows": [],
+     "step": 101,
+     "reset": 0
+    },
+    {
+     "binds": [
+      1,
+      2
+     ],
+     "early": false,
+     "rows": [],
+     "step": 101,
+     "reset": 0
+    },
+    {
+     "binds": [
+      1,
+      1
+     ],
+     "early": false,
+     "rows": [],
+     "step": 1,
+     "error": [
+      1,
+      "malformed JSON"
+     ],
+     "reset": 1
+    },
+    {
+     "binds": [
+      1,
+      0
+     ],
+     "early": false,
+     "rows": [
+      [
+       "integer",
+       4
+      ]
+     ],
+     "step": 101,
+     "reset": 0
+    },
+    {
+     "binds": [
+      1,
+      0
+     ],
+     "early": true,
+     "rows": [
+      [
+       "integer",
+       4
+      ]
+     ],
+     "step": 100,
+     "reset": 0
+    },
+    {
+     "binds": [
+      1,
+      0
+     ],
+     "early": false,
+     "rows": [
+      [
+       "integer",
+       4
+      ]
+     ],
+     "step": 101,
+     "reset": 0
+    }
+   ]
+  },
+  {
+   "label": "output-having-offset",
+   "sql": "SELECT json_extract('bad','$')||count(*) AS n FROM t1 HAVING ?3 UNION ALL SELECT count(*) FROM t1 LIMIT ?1 OFFSET ?2",
+   "prepare": 0,
+   "metadata": [
+    "n",
+    null,
+    null,
+    null,
+    null
+   ],
+   "cycles": [
+    {
+     "binds": [
+      1,
+      0,
+      0
+     ],
+     "early": false,
+     "rows": [
+      [
+       "integer",
+       4
+      ]
+     ],
+     "step": 101,
+     "reset": 0
+    },
+    {
+     "binds": [
+      1,
+      1,
+      0
+     ],
+     "early": false,
+     "rows": [],
+     "step": 101,
+     "reset": 0
+    },
+    {
+     "binds": [
+      1,
+      1,
+      1
+     ],
+     "early": false,
+     "rows": [
+      [
+       "integer",
+       4
+      ]
+     ],
+     "step": 101,
+     "reset": 0
+    },
+    {
+     "binds": [
+      1,
+      0,
+      1
+     ],
+     "early": false,
+     "rows": [],
+     "step": 1,
+     "error": [
+      1,
+      "malformed JSON"
+     ],
+     "reset": 1
+    },
+    {
+     "binds": [
+      0,
+      0,
+      1
+     ],
+     "early": false,
+     "rows": [],
+     "step": 101,
+     "reset": 0
+    },
+    {
+     "binds": [
+      1,
+      1,
+      1
+     ],
+     "early": false,
+     "rows": [
+      [
+       "integer",
+       4
+      ]
+     ],
+     "step": 101,
+     "reset": 0
+    },
+    {
+     "binds": [
+      1,
+      0,
+      0
+     ],
+     "early": true,
+     "rows": [
+      [
+       "integer",
+       4
+      ]
+     ],
+     "step": 100,
+     "reset": 0
+    },
+    {
+     "binds": [
+      1,
+      0,
+      0
+     ],
+     "early": false,
+     "rows": [
+      [
+       "integer",
+       4
+      ]
+     ],
+     "step": 101,
+     "reset": 0
+    }
+   ]
+  },
+  {
+   "label": "output-validation",
+   "sql": "SELECT count(*) AS n FROM t1 UNION ALL SELECT count(missing) FROM t1 LIMIT 0",
+   "prepare": 1,
+   "error": [
+    1,
+    "no such column: missing"
+   ]
+  },
+  {
+   "label": "output-unbounded-control",
+   "sql": "SELECT count(*) AS n FROM t1 UNION ALL SELECT count(*) FROM t1",
+   "prepare": 0,
+   "metadata": [
+    "n",
+    null,
+    null,
+    null,
+    null
+   ],
+   "cycles": [
+    {
+     "binds": [],
+     "early": false,
+     "rows": [
+      [
+       "integer",
+       4
+      ],
+      [
+       "integer",
+       4
+      ]
+     ],
+     "step": 101,
+     "reset": 0
+    },
+    {
+     "binds": [],
+     "early": false,
+     "rows": [
+      [
+       "integer",
+       4
+      ],
+      [
+       "integer",
+       4
+      ]
+     ],
+     "step": 101,
+     "reset": 0
+    },
+    {
+     "binds": [],
+     "early": true,
+     "rows": [
+      [
+       "integer",
+       4
+      ]
+     ],
+     "step": 100,
+     "reset": 0
+    },
+    {
+     "binds": [],
+     "early": false,
+     "rows": [
+      [
+       "integer",
+       4
+      ],
+      [
+       "integer",
+       4
+      ]
+     ],
+     "step": 101,
+     "reset": 0
+    }
+   ]
+  }
+ ],
+ "images": {
+  "utf8": "8bd51f684d531f99f7869ea5d9dd3d1f99488c24887055137f2dfe8f399a873c",
+  "utf16le": "0306bf9b00c44a780b34334ed9cf800f252df989fdc95a87b89ff6ad416aed45",
+  "utf16be": "c505412f30f61df28a9a7f3a52d53a107b9b11497216c6d6c3ab6c490836dad2"
+ }
+}
