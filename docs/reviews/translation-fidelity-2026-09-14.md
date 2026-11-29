@@ -281,6 +281,10 @@ original applicability; none is a fresh execution.
   producers for Mem/Exists and preserves the separate retained v930 commit.
   The original CF03 and new Program controls cover this bounded shape, not
   linked VALUES diagnostics, general compound composition or landing.
+- Brief45 corrects the inherited retained/physical collision in the private
+  chain: the complete ALL owner allocates live scan cursors in the caller's
+  builder while preserving enclosing expression bindings. Its value and Program
+  controls are author evidence, not independent qualification.
 - Author-green VALUES, substitution and Window/CF03/CF04 evidence alone is not
   combined independent acceptance. Historical reds, timeouts, unrun inputs,
   package/browser gaps, refusal/resource facts and pending release gates survive.

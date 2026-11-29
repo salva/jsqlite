@@ -541,7 +541,13 @@ Exists stays projection-free. Sorter and DISTINCT delivery retain their later OF
 For single-source physical aggregate arms in unordered ALL, `expr.c:3889–3959`
 prepares Mem/Exists and the normalized bound in `compileWideSubquery`;
 `select.c:3004–3040` maps to `compileCteUnionAll` emitting complete linked arms in
-the caller builder. `select.c:8729–8751,8904–8911` maps to the grouped and
+the caller builder. `build.c:4924–4938` assigns SrcItem cursors from shared
+`Parse.nTab`; the linked ALL owner assigns local scan identities through
+`SelectProgramBuilder`, not the lexical numbering from `resolve.ts`.
+`select.c:8075–8086,8100–8139` corresponds to retained readers and guarded fill
+into the backing cursor in the same allocation space. See
+`test/conformance/cte-linked-all-cursors.test.mjs` for value and Program controls.
+`select.c:8729–8751,8904–8911` maps to the grouped and
 implicit branches of `compileAggregateSelect`; HAVING and pre-EList OFFSET
 (`select.c:1168–1173`) precede publication and the shared stop
 (`select.c:1412–1437`). See `test/conformance/physical-aggregate-all-owner.test.mjs`

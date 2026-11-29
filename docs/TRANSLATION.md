@@ -900,6 +900,11 @@ budget to `compileCteUnionAll`. Each linked arm retains its own producer:
 aggregate finalization and HAVING precede delivery, and only a delivered row
 consumes the shared stop. The CteUse fill has its own Once guard, separate from
 the scalar result cache when the consumer is correlated.
+Linked arm source IDs belong to resolution, not the VM. Complete ALL assigns
+local scans by source identity in the caller's builder, alongside retained
+backing, fill and reader allocation. The rightmost metadata carrier does not
+claim a scan cursor. Correlated reads keep their enclosing cursor or AggInfo
+binding; they are not remapped as arm-local sources.
 
 An ORDER/LIMIT child retained by flatten restriction9 feeds the installed
 transient AggInfo identity without a second flatten. Shared builder cursor

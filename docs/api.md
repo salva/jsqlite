@@ -234,6 +234,10 @@ Scalar and EXISTS also support unordered UNION ALL over single-source ordinary
 physical SELECT arms with represented aggregation or GROUP BY/HAVING, without
 DISTINCT or windows. All arms are prepared; execution can skip a later arm once
 the destination is satisfied. EXISTS does not evaluate unused result expressions.
+The represented single-source MATERIALIZED scalar/EXISTS ALL route also mixes
+retained and physical arms: HAVING filters candidates before shared OFFSET and
+LIMIT are applied. A correlated arm can read the enclosing row independently
+of its own scan.
 Specialized linked scalar/IN/EXISTS retain their arity and shape gates; ordered/set table subqueries are not blanket-admitted.
 [Linked contracts and accounting](research/join-retained-compound-contracts-evidence.md)
 records finite native/error/invocation, live-key, rollback and cleanup controls.

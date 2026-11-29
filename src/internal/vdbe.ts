@@ -4840,7 +4840,9 @@ function compileWideSubquery(expression:SubqueryExpression,plan:ReturnType<typeo
  else if(!selectedDestination&&isExists)ops.push({code:'Integer',p1:0n,p2:result});
  else if(!selectedDestination&&!isIn)for(let i=0;i<width;i++)ops.push({code:'Null',p2:result+i});
  const dest:SelectDest=selectedDestination??(isIn?{kind:'set',cursor,width,affinities,packedRegister:builder.register()}:isExists?{kind:'exists',register:result}:{kind:'mem',register:result,width});
- const local=new Map(plan?.sources.map(ref=>[ref,builder.cursor()])??[]),cursorFor=(ref:ResolvedSource)=>local.get(ref)??ref.cursorId;
+ // Complete ALL emits the linked arms, not the rightmost metadata carrier.
+ const local=new Map(completeAll?[]:plan?.sources.map(ref=>[ref,builder.cursor()])??[]);
+ const cursorFor=(ref:ResolvedSource)=>local.get(ref)??ref.cursorId;
  const childBinding:ResolvedExpressionBinding|undefined=binding?{policy:binding.policy,...(binding.aggregateOutput?{aggregateOutput:binding.aggregateOutput}:{}),positionedSources:binding.positionedSources??new Set(),location:ref=>local.has(ref.source)?{kind:'cursor',cursor:cursorFor(ref.source)}:binding.location(ref,0)}:undefined;
  const owner={builder,ops,parameters,destination:dest,cursorFor,...(childBinding?{expressionBinding:childBinding}:{})};
  // Scalar SELECTs install LIMIT 1, vector IN retains its own child LIMIT.
@@ -6388,6 +6390,14 @@ export function compileCteUnionAll(select:SelectNode,schema:SchemaGraph,database
     // instead of resolving its EList/WHERE in an empty outer NameContext.
     const linkedArm=owner?.linkedPlan?.compoundArms?.[armIndex];
     const resolveArm=()=>linkedArm??expandAndResolveSelect(arm,schema,null,builder.cursors);
+    // build.c:sqlite3SrcListAssignCursors shares Parse.nTab across SELECTs.
+    // Linked sources carry lexical identities, not allocations in this Vdbe.
+    // Claim live scan cursors by SrcItem identity, not outer references.
+    const scanBindings=(plan:ReturnType<typeof expandAndResolveSelect>)=>{
+      if(plan!==linkedArm)return {};
+      const cursors=new Map(plan.sources.map(source=>[source,builder.cursor()]));
+      return {cursorFor:(source:ResolvedSource)=>cursors.get(source)??source.cursorId};
+    };
     const scalarOwner={builder,parameters,emitRow,destination,...(linkedArm?{linkedPlan:linkedArm}:{}),...(owner?.expressionBinding?{expressionBinding:owner.expressionBinding}:{}),scalarPrepared:true};
     if(selectHasWindow(arm)){
       let expanded:ReturnType<typeof expandAndResolveSelect>;
@@ -6458,7 +6468,7 @@ export function compileCteUnionAll(select:SelectNode,schema:SchemaGraph,database
       continue;
     }
     if(selectHasAggregate(arm)||arm.hasGroupBy||arm.hasHaving){
-      const result=compileAggregateSelect(arm,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,ops,parameters,destination,...(linkedArm?{linkedPlan:linkedArm}:{}),...(owner?.expressionBinding?{expressionBinding:owner.expressionBinding}:{}),scalarPrepared:true,compoundLimit:{registers:limit,stops}});
+      const result=compileAggregateSelect(arm,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,ops,parameters,destination,...(linkedArm?{linkedPlan:linkedArm,...scanBindings(linkedArm)}:{}),...(owner?.expressionBinding?{expressionBinding:owner.expressionBinding}:{}),scalarPrepared:true,compoundLimit:{registers:limit,stops}});
       columns??=result.columns;
     }else if(arm.from.derived){
       // select.c flattenSubquery restrictions (4),(13)-(15): this retained
@@ -6471,7 +6481,7 @@ export function compileCteUnionAll(select:SelectNode,schema:SchemaGraph,database
       try{expanded=resolveArm()}
       catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}
       columns??=Object.freeze(expanded.result.map(result=>Object.freeze({name:result.name,declaredType:result.descriptor.declaredType,database:result.descriptor.database,table:result.descriptor.table,origin:result.descriptor.origin})));
-      if(expanded.sources.length)compileInnerTableSelect(arm,expanded,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{schema,builder,ops,parameters,destination,...(owner?.expressionBinding?{expressionBinding:owner.expressionBinding}:{}),scalarPrepared:true,compoundLimit:{registers:limit,stops}});
+      if(expanded.sources.length)compileInnerTableSelect(arm,expanded,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{schema,builder,ops,parameters,destination,...scanBindings(expanded),...(owner?.expressionBinding?{expressionBinding:owner.expressionBinding}:{}),scalarPrepared:true,compoundLimit:{registers:limit,stops}});
       else {
         if(!arm.hasValues&&!arm.hasGroupBy&&!arm.hasHaving){
           compileScalarSelect(arm,database.encoding,maxWorkUnits,maxResultBytes,privateStateLimits,schema,database,maxRows,scalarOwner);
@@ -9941,7 +9951,7 @@ const outputStart=selectProgramBuilder.range(select.result.length);
  const compileAggregateSubquery=(expression:SubqueryExpression):number=>{
   const delegatedScalar=resolvedScalarSubqueryEmitter(aggregatePlan,selectProgramBuilder,parameters,{database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits},{...resultLocation,aggregateOutput:reduction=>lexicalAggregateRegisters.get(reduction)},schema);
   const compileGrouped=expression.select;
-  if(physicalAggregateScalarUnionAll(expression))return delegatedScalar(expression);
+  if(completeScalarUnionAll(expression))return delegatedScalar(expression);
   if(expression.kind==='scalar-subquery'&&!expression.exists&&sharedCompoundArms(compileGrouped))return delegatedScalar(expression);
   if(!compileGrouped.from.items.length&&compileGrouped.hasGroupBy&&!compileGrouped.hasCompound)return compileWideSubquery(expression,expression.resolved??aggregatePlan.nested.find(plan=>plan.source===compileGrouped),selectProgramBuilder,ops,parameters,{database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,...(schema?{schema}:{})},resultLocation,compileAggregateSubquery);
   if(expression.kind==='scalar-subquery'&&!compileGrouped.from.items.length&&compileGrouped.hasDistinct&&!compileGrouped.hasCompound&&!compileGrouped.hasValues&&!compileGrouped.hasGroupBy&&!compileGrouped.hasHaving&&!selectHasAggregate(compileGrouped)&&!selectHasWindow(compileGrouped))return delegatedScalar(expression);
