@@ -686,9 +686,10 @@ than omitting it. [Containment](research/cf01-containment.md),
 LIMIT); `select.c` unordered `multiSelect` / `TK_ALL` → `select-union-all.ts`
 `compileCteUnionAll` and `emitDerivedUnionAll` (common destination and stop,
 including coroutine Yield). For ordinary table aggregate ALL, `select.c`
-`selectExpander` (FROM/index lookup and wildcard qualification) and `resolve.c`
-`resolveSelectStep` (rightmost then `pPrior`, adjacent width) → `resolve.ts`
-`resolveOrdinaryUnionAll`; `select.c` aggregate finalization/HAVING and
+`selectExpander` (FROM/index lookup and wildcard qualification) and `walker.c`
+`sqlite3WalkSelect` (arm expressions before `pPrior`) → `resolve.ts`
+`expandOrdinaryUnionSources`; `resolve.c` `resolveSelectStep` (LIMIT, then arm
+expressions and adjacent expanded width) → `resolveOrdinaryUnionAll`; `select.c` aggregate finalization/HAVING and
 `selectInnerLoop` OFFSET-before-EList → `vdbe.ts` `compileAggregateSelect`.
 [Public admission and lifecycle controls](../test/conformance/aggregate-union-admission.test.mjs).
 `build.c` `sqlite3SrcListAssignCursors` → live

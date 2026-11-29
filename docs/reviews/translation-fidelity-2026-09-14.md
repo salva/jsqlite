@@ -99,7 +99,8 @@ original applicability; none is a fresh execution.
 
 - The bounded ordinary table aggregate ALL admission repair exercises the
   existing retained coroutine and top-level Output destinations. It covers
-  FROM/index and wildcard expansion before expression resolution, expanded
+  FROM/index and wildcard expansion, including nested scalar SELECT expansion
+  before `pPrior` and ahead of (not as part of) column resolution, expanded
   adjacent width/diagnostic precedence and finalized HAVING before OFFSET and
   projection, not expression-linked SELECT/VALUES diagnostic reconciliation
   or ordered/set/positioned consumers. See the

@@ -755,25 +755,72 @@ function expandSourceTable(item:SourceItem,schema:ResolutionSchema,transientTabl
  return table;
 }
 
+/** selectExpander and sqlite3WalkSelect on the ordinary ALL preparation path.
+ * Use the retained semantic child, not its grammar leaves in the parent frame.
+ * The root bindings feed resolution; no cursor IDs or name contexts are made here. */
+function expandOrdinaryUnionSources(select:SelectNode,schema:ResolutionSchema):readonly ResolvedSource['table'][] {
+ const tables:ResolvedSource['table'][]=[];
+ let wildcardError:NameResolutionError|undefined;
+ const expression=(node:LemonValue<SqlToken>):void=>{
+  if(node.kind==='terminal')return;
+  if(node.signature.startsWith('select ::=')){
+   const child=node.semantic as SelectNode|undefined;
+   if(child?.kind==='select')expand(child);
+   return;
+  }
+  for(const child of node.children)expression(child);
+ };
+ const walk=(expr:ExprNode|null|undefined)=>{if(expr?.reduction)expression(expr.reduction);};
+ const expand=(node:SelectNode):void=>{
+  for(let i=node.arms.length-1;i>=0;i--){
+   schema.check?.();
+   const arm=node.arms[i]!,from=arm.from;
+   // A derived SrcItem expands its child during source binding. Its transient
+   // columns and all expression name resolution remain with the resolver.
+   const derived=from.derivedSources??(from.derived?[from.derived]:[]);
+   if(from.flattenedDerived)expand(from.flattenedDerived.select);
+   const sources=from.items.map((item,index)=>{
+    const child=from.cteDerived?.find(source=>source.index===index)??derived.find(source=>source.index===index);
+    if(child){expand(child.select);return item.alias??item.tableName;}
+    const table=expandSourceTable(item,schema);
+    if(node===select)tables[i]=table;
+    return item.alias??table.name;
+   });
+   // selectExpander checks nErr after source binding. A missing wildcard
+   // source reports an error but does not itself abort the current callback.
+   if(wildcardError)throw wildcardError;
+   for(const expr of arm.result){
+    const qualifier=resultStarQualifier(expr);
+    if(qualifier===undefined)continue;
+    if(qualifier===null?!sources.length:!sources.some(name=>sqliteIdentifierEqual(name,qualifier)))
+     wildcardError=new NameResolutionError(qualifier===null?'no tables specified':`no such table: ${qualifier}`);
+   }
+   for(const row of arm.valuesRows??[arm.result])for(const expr of row)walk(expr);
+   walk(arm.where);
+   for(const item of from.items)walk(item.on); // sqlite3ProcessJoin appends ON to WHERE.
+   for(const expr of arm.groupBy??[])walk(expr);
+   walk(arm.having);
+   if(i===node.arms.length-1){
+    for(const term of node.orderBy)walk(term.expr);
+    walk(node.limit);walk(node.offset);
+    for(const window of node.windowDefinitions){
+     for(const expr of window.partitionBy)walk(expr);
+     for(const expr of window.orderBy)walk(expr);
+    }
+   }
+   for(const item of from.items)for(const argument of item.arguments??[])walk(argument);
+  }
+ };
+ expand(select);
+ if(wildcardError)throw wildcardError;
+ return tables;
+}
+
 /** Resolve ordinary unordered UNION ALL from pNext to pPrior, retaining
  * textual order for the runtime scheduler. Each resolved arm owns its EList
  * and adjacent width check before resolution advances further left. */
 export function resolveOrdinaryUnionAll(select:SelectNode,schema:ResolutionSchema):ResolvedSelect {
- // For these ordinary single-table arms, expand the FROM items for the
- // whole pPrior chain before resolving LIMIT, ELists or adjacent widths.
- // Cache the table bindings, not cursor IDs: resolution owns those IDs.
- const tables:ResolvedSource['table'][]=new Array(select.arms.length);
- for(let i=select.arms.length-1;i>=0;i--){
-  schema.check?.();
-  const arm=select.arms[i]!,item=arm.from.items[0]!;
-  const table=expandSourceTable(item,schema);
-  // selectExpander also checks wildcard qualifiers before name resolution.
-  for(const expression of arm.result){
-   const qualifier=resultStarQualifier(expression);
-   if(qualifier!==undefined)expandStarSources(qualifier,[{alias:item.alias,table}]);
-  }
-  tables[i]=table;
- }
+ const tables=expandOrdinaryUnionSources(select,schema);
  const plans:ResolvedSelect[]=new Array(select.arms.length);
  let cursor=0;
  for(let i=select.arms.length-1;i>=0;i--){

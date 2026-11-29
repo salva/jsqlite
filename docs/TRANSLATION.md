@@ -376,8 +376,10 @@ fallback). `program.ts` is the type-only instruction and Program contract.
 that builder: arm resolution and dispatch, local linked scan IDs, guarded
 retained fill with independent readers, and common destination and stop
 patching. For admitted unordered ordinary table aggregate ALL, `resolve.ts`
-validates FROM/index bindings and wildcard qualifiers right to left, then
-resolves arms in a separate right-to-left pass with immediate expanded
+expands each arm right to left: bind FROM/index sources and process wildcards,
+then walk the arm’s SELECT-bearing expressions before advancing to `pPrior`.
+Expansion does not bind child column references. A separate right-to-left
+resolution pass resolves LIMIT and arm expressions with immediate expanded
 adjacent-width checks. It returns plans in publication order. The retained coroutine and bounded
 Output consume those plans with live scan IDs and one set of compound bounds.
 The accumulator finalizes and tests HAVING before OFFSET; a qualified offset

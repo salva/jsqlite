@@ -57,8 +57,12 @@ share limits, saved errors, reset/rebind, cancellation and reservation refunds.
 The admitted unordered ALL destination schedules include top-level rows,
 scalar values, presence, and derived coroutine rows. LIMIT zero and exhaustion
 of the shared bound can skip later arm execution, not later arm validation.
-This does not extend bounded aggregate compound admission at top level or
-in arbitrary derived SELECTs.
+Bounded unordered ordinary single-table UNION ALL arms with a local ungrouped
+aggregate are represented for top-level Output and a single retained derived
+source. Within that path, FROM/index and wildcard expansion visits nested SELECT
+expressions before advancing to the preceding arm; child column resolution still
+follows the owning name-resolution context. This does not admit arbitrary
+grouped, DISTINCT, ordered or derived-source compound arms.
 In a physical enclosing SELECT, a single retained limited FROM producer can
 feed an implicit aggregate for IN or EXISTS. The producer LIMIT is independent
 of consumer LIMIT/OFFSET. IN uses the finalized value and ordinary membership
