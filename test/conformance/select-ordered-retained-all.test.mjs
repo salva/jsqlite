@@ -7,11 +7,22 @@ import {openFixture} from './public-api-adapter.mjs';
 const bounded='SELECT a FROM (SELECT a FROM t1 LIMIT 2)';
 const tail=' UNION ALL SELECT 20 ORDER BY 1';
 const witness=bounded+' WHERE a>?1'+tail;
+const joined='FROM t1 x JOIN t1 y ON y.a=x.a WHERE x.a<?1';
+const retainedJoin=`(SELECT x.a AS a ${joined}${tail}) d`;
 const origin=['a','INTEGER','main','t1','a'];
 const transient=['a',null,null,null,null];
 const metadataFields=['name','declaredType','database','table','origin'];
 const replay=[[[0],[1],true],[[0],[1,3,20]],[[1],[3,20]],[[100],[20]]];
+const joinedReplay=[[[5],[1],true],[[0],[20]],[[100],[1,3,5,7,20]],[[5],[1,3,20]]];
 const cases=[
+  ['joined Output',`SELECT x.a AS a ${joined}${tail}`,origin,joinedReplay],
+  ['joined coroutine, direct',`SELECT d.a FROM ${retainedJoin}`,transient,joinedReplay],
+  ['joined coroutine, renamed',`SELECT d.a AS v FROM ${retainedJoin}`,['v',null,null,null,null],joinedReplay],
+  ['outer expression',`SELECT d.a+0 AS a FROM ${retainedJoin}`,transient,joinedReplay],
+  ['computed inner arm',`SELECT d.a FROM (SELECT x.a+0 AS a ${joined}${tail}) d`,transient,joinedReplay],
+  ['direct physical',`SELECT x.a AS a ${joined}`,origin,[[[5],[1,3]]]],
+  ['retained physical',`SELECT d.a FROM (${bounded}) d`,origin,[[[],[1,3]]]],
+  ['different terminal origin',`SELECT d.a AS v FROM (SELECT x.a AS a ${joined} UNION ALL SELECT x FROM t2 ORDER BY 1) d`,['v','INTEGER','main','t2','x'],[[[0],[1,1,3,9]]]],
   ['Output',witness,origin,replay],
   ['enclosing reader',`SELECT d.a FROM (${witness}) d`,transient,replay],
   ['right retained arm','SELECT 20 AS a UNION ALL '+bounded+' WHERE a>?1 ORDER BY 1',transient,replay],
@@ -32,6 +43,8 @@ for(const enc of ['utf8','utf16le','utf16be'])test(`retained ordered ALL destina
   let db;
   try{
     db=await openFixture(new Request(`http://127.0.0.1:${bridge.port}/fixture/${bridge.token}/subquery-${enc}`));
+    assert.throws(()=>db.prepare(`SELECT d.missing+0 FROM ${retainedJoin}`),
+      {code:1,extendedCode:1,message:'no such column: d.missing'});
     for(const [name,sql,metadata,cycles] of cases){
       const s=db.prepare(sql).statement;
       try{

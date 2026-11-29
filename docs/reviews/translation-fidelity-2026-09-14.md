@@ -111,6 +111,14 @@ original applicability; none is a fresh execution.
   caller repair ([source/behavior evidence](../research/physical-distinct-in-owner.md)). See
   [bounded author evidence](../research/scalar-ordered-distinct-merge.md).
 
+- The bounded retained joined-first ordered ALL caller now uses positioned
+  SELECT for both direct and computed outer projections. Public provenance
+  follows the terminal EList, not the first joined arm's physical descriptor.
+  The three-encoding retained ordered ALL tests distinguish this from the
+  already admitted computed inner arm and from attributed physical columns.
+  The eager global typed-sorter fallback still differs from native arm-local
+  sorting and coroutine merge; this repair does not change that schedule.
+
 - The bounded ordinary table aggregate ALL admission repair exercises the
   existing retained coroutine and top-level Output destinations. It covers
   FROM/index and wildcard expansion, including nested scalar SELECT expansion

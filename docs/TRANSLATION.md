@@ -795,6 +795,17 @@ source to the child coroutine's result registers or the materialized reader
 (`select.c` tags 0482/0488, `where.c` coroutine column rewrite). The parent
 filters yielded rows before publishing them to the arm destination.
 
+For the bounded retained joined-first, scalar-tail ordered ALL, the same
+positioned producer reads the child with the ordinary parent EList and
+SelectDest. This avoids a column-index-only projection: resolved expressions
+use the live coroutine row, with normal resolution errors before emission.
+`sqlite3GenerateColumnNames` and `columnTypeImpl` answer different questions:
+leftmost arm names label the retained source, but a column reference into the
+linked subquery gets public declaration/origin from its current (terminal)
+EList. A literal terminal expression provides none; an attributed physical
+terminal column need not have the same origin as the first arm. The transient
+column still carries execution affinity/collation independently.
+
 The existing ordered ALL fallback still collects the arms in one typed sorter;
 SQLite sorts as needed per arm and runs `multiSelectByMerge`. The fallback
 applies compound OFFSET before publication and debits LIMIT afterward via the
