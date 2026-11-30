@@ -33,7 +33,17 @@ const callerCases=[
  ['SELECT g,min(txt COLLATE BINARY) AS m FROM t1 GROUP BY g ORDER BY min(txt)',[[1n,'B'],[2n,'D']],[[a],[a]],2],
  ['SELECT g,min(txt COLLATE BINARY) AS m FROM t1 GROUP BY g ORDER BY min(t1.txt COLLATE binary)',[[1n,'B'],[2n,'D']],[[a],[a]],1],
 ];
+const retainedComparator='SELECT label,count(*) FROM (SELECT txt AS label FROM t1 ORDER BY 1 COLLATE NOCASE LIMIT 4) d GROUP BY label ORDER BY label';
+const retainedPrefixCases=[
+ [retainedComparator,nestedRows,[[n]]],
+ [`${retainedComparator} COLLATE BINARY LIMIT 2 OFFSET 1`,txt('D','a'),[[n],[a]]],
+ ['SELECT DISTINCT count(*) AS n FROM (SELECT txt AS label FROM t1 ORDER BY 1 COLLATE NOCASE LIMIT 4) d GROUP BY label ORDER BY label',[[1n]],[[n]]],
+ ['SELECT a,count(*) FROM (SELECT txt AS a,t1.txt AS b FROM t1 ORDER BY t1.txt LIMIT 4) d GROUP BY a ORDER BY a',txt('B','D','a','c'),[[a],[a]]],
+ ['SELECT b,count(*) FROM (SELECT txt AS a,t1.txt AS b FROM t1 ORDER BY t1.txt LIMIT 4) d GROUP BY b ORDER BY b',txt('B','D','a','c'),[[a]]],
+ ['SELECT label,count(*) FROM (SELECT txt COLLATE BINARY AS label FROM t1 ORDER BY t1.txt COLLATE binary LIMIT 4) d GROUP BY label COLLATE BINARY ORDER BY label COLLATE BINARY',txt('B','D','a','c'),[[a],[a]]],
+];
 const cases=[
+ ...retainedPrefixCases,
  ...callerCases,
  ...wrapperCases.map(([sql,finalSort])=>[sql,nestedRows,finalSort?[[n],[n]]:[[n]]]),
  ['SELECT g,txt,count(*) FROM t1 GROUP BY g,txt ORDER BY txt,g',[[1n,'B',1n],[2n,'D',1n],[1n,'a',1n],[2n,'c',1n]],[[a,a],[a,a]]],
@@ -76,6 +86,13 @@ test('grouped ORDER values, KeyInfo and actual producer selection',async()=>{
    for(const o of sorts){
     assert.ok(ops.some(x=>x.code==='SorterInsert'&&x.p1===o.p1),sql);
     assert.ok(ops.some(x=>x.code==='SorterSort'&&x.p1===o.p1),sql);
+   }
+   if(sql===retainedComparator){
+    const pcs=code=>ops.flatMap((o,i)=>o.code===code?[i]:[]);
+    const [compare]=pcs('CompareGroup'),finalized=pcs('AggFinal'),published=pcs('ResultRow');
+    assert.deepEqual(ops[compare].keyInfo.terms.map(t=>t.collation),['binary'],sql);
+    assert.equal(finalized.length,2,sql);assert.equal(published.length,2,sql);
+    assert.ok(pcs('SorterSort')[0]<compare&&compare<finalized[0]&&finalized[0]<published[0]&&published[0]<finalized[1]&&finalized[1]<published[1],sql);
    }
    const caller=callerCases.find(([text])=>text===sql);
    if(caller){

@@ -1003,9 +1003,13 @@ and the positional proof consume the same resolved key. Linked identity compares
 COLLATE operators by token and operand before comparing column bindings; equal
 comparators alone do not make differently wrapped expressions equal. Final
 sort elision requires positional GROUP/ORDER equivalence and either the actual
-GROUP sorter or a certified retained-child ordered prefix. The GROUP sorter
-copies DESC on equal arity, not BIGNULL; the retained child keeps its emitted
-direction. GROUP sorters precede LIMIT, so lowering LIMIT does not lower their
+GROUP sorter or a certified retained-child ordered prefix. The retained
+physical coroutine reports result slots from its emitted ORDER, not arbitrary
+row adjacency. As in `wherePathMatchSubqueryOB` in GROUP mode, the parent
+matches column nodes of that source against the leading slots without comparing
+collation, DESC or BIGNULL. The child keeps its own comparator and direction;
+GROUP equality still uses the parent key. GROUP copies DESC on equal arity,
+not BIGNULL. GROUP sorters precede LIMIT, so lowering LIMIT does not lower their
 entry admission.
 Final parameter inventory publishes after deferred producer emission.
 [Derived aggregate evidence](research/retained-aggregate-delivery.md),

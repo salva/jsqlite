@@ -12,7 +12,11 @@ and the actual GROUP producer. The v39 handback exposed that shared column
 binding could hide a nested COLLATE operator; linked comparison now checks
 wrapper token and operand before binding equality. The focused controls
 assert transition/EOF insertion and final drain for unequal wrapper trees,
-and direct delivery for exact nested alias/ordinal keys. See the
+and direct delivery for exact nested alias/ordinal keys. The retained producer
+handback exposed a separate admission error: a matching child result slot was
+rejected solely because its emitted comparator differed from parent GROUP
+equality. The retained matcher now uses column/source and slot identity, while
+the child sort, parent comparison and final ORDER proof remain independent. See the
 [source map](../SQLITE_SOURCE_MAP.md) and `grouped-output-order.test.mjs`.
 Neither slice settles simple count or native allocation equivalence.
 

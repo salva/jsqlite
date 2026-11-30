@@ -118,8 +118,11 @@ This is bounded author evidence, not whole-window/R4 acceptance.
   Equal-arity GROUP copies DESC before positional comparison, never BIGNULL. The actual
   GROUP sorter or the retained child’s emitted result-column prefix (cf.
   `where.c:wherePathMatchSubqueryOB/WHERE_SORTBYGROUP`) supplies the second
-  gate for final sort elision. See `grouped-output-order.test.mjs` for direct
-  GROUP, retained coroutine, and separate final sorter paths.
+  gate for final sort elision. The retained matcher requires parent column
+  nodes of that source and matching emitted result slots, not matching child
+  and parent collations or sort flags in GROUP mode. See
+  `grouped-output-order.test.mjs` for direct GROUP, retained coroutine, and
+  separate final sorter paths.
 - `where.c:6941`, `whereexpr.c:1599ff` → `where-plan.ts` `whereConjuncts`
   shared by physical WHERE analysis and local aggregate producers. See
   `resolver-prepare.test.mjs` for direct vs alias calls, diagnostic precedence,
