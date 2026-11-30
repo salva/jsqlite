@@ -985,10 +985,14 @@ function resolveSelect(select:SelectNode,schema:ResolutionSchema,outer:NameConte
    if(ordinal<1||ordinal>output.length){const n=i+1,suffix=n%100>=11&&n%100<=13?'th':n%10===1?'st':n%10===2?'nd':n%10===3?'rd':'th';throw new NameResolutionError(`${n}${suffix} GROUP BY term out of range - should be between 1 and ${output.length}`);}
    if(firstWindowName(select.result[ordinal-1]!))throw new NameResolutionError(`misuse of window function ${firstWindowName(select.result[ordinal-1]!)}()`);
    if(hasAggregate(select.result[ordinal-1]!))throw new NameResolutionError('aggregate functions are not allowed in the GROUP BY clause');
-   // resolve.c:sqlite3ResolveOrderGroupBy substitutes the selected expression,
-   // retaining its already-resolved lexical identity for all lowering callers.
+   // resolveAlias replaces the ordinal but reapplies the original root COLLATE.
+   // Link the expression underneath it so all consumers keep that wrapper.
    const selected=select.result[ordinal-1]!.reduction;
-   if(expression.reduction?.kind==='reduction'&&selected?.kind==='reduction')context.aliasUses!.set(expression.reduction,selected);
+   const root=orderCore(expression,false);
+   const target=root?.signature.startsWith('expr ::= expr COLLATE ')
+    ?root.children.find(child=>child.kind==='reduction'&&child.signature.startsWith('expr ::='))
+    :root;
+   if(target?.kind==='reduction'&&selected?.kind==='reduction')context.aliasUses!.set(target,selected);
    continue;
   }
   resolveAgainstSources(expression,sources,select.result,bareName(expression)===null&&collatedBareName(expression)===null,false,true,windowDefinitions,context,resolveNested);

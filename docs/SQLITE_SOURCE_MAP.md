@@ -111,8 +111,9 @@ This is bounded author evidence, not whole-window/R4 acceptance.
 - `resolve.c:resolveAlias/resolveOrderGroupBy`, `expr.c:sqlite3ExprListCompare`,
   `select.c:sqlite3KeyInfoFromExprList/sqlite3CopySortOrder/orderByGrp` →
   `resolve.ts:effectiveOrderTerm` and `vdbe.ts:compileAggregateSelect`:
-  resolved ORDER comparator is independent of key register reuse; equal-arity
-  GROUP copies DESC before positional comparison, never BIGNULL. The actual
+  resolved ORDER comparator is independent of key register reuse; GROUP ordinal
+  substitution retains any root COLLATE for equality and positional comparison.
+  Equal-arity GROUP copies DESC before positional comparison, never BIGNULL. The actual
   GROUP sorter or the retained child’s emitted result-column prefix (cf.
   `where.c:wherePathMatchSubqueryOB/WHERE_SORTBYGROUP`) supplies the second
   gate for final sort elision. See `grouped-output-order.test.mjs` for direct
