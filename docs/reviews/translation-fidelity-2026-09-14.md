@@ -8,9 +8,13 @@ retained-source consumer that owns its gate outside `compileAggregateSelect`.
 Local LIMIT follows Mem/Exists versus Set, independent of ORDER; controls
 exercise OFFSET precedence and caller-owned gates. The separate U38 grouped
 ORDER correction ties KeyInfo and positional equivalence to linked expressions
-and the actual GROUP producer; see the [source map](../SQLITE_SOURCE_MAP.md)
-and `grouped-output-order.test.mjs`. Neither slice settles simple count or
-native allocation equivalence.
+and the actual GROUP producer. The v39 handback exposed that shared column
+binding could hide a nested COLLATE operator; linked comparison now checks
+wrapper token and operand before binding equality. The focused controls
+assert transition/EOF insertion and final drain for unequal wrapper trees,
+and direct delivery for exact nested alias/ordinal keys. See the
+[source map](../SQLITE_SOURCE_MAP.md) and `grouped-output-order.test.mjs`.
+Neither slice settles simple count or native allocation equivalence.
 
 The retained scalar UNION ALL slice is distinct from implicit ORDER. The
 expression owner initializes Mem/Exists and LIMIT, then hands the linked

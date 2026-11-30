@@ -1482,6 +1482,16 @@ export function sameLinkedAggregateExpr(a:ResolvedExpressionCarrier,b:ResolvedEx
   const ll=links.get(l),rr=links.get(r);
   if((l.signature.startsWith('in_op ::=')&&r.signature.startsWith('in_op ::='))||
      (l.signature.startsWith('between_op ::=')&&r.signature.startsWith('between_op ::=')))return true;
+  // expr.c: TK_COLLATE is an operator even when resolution annotates
+  // it with the operand's column binding. Compare its token and operand
+  // before the TK_COLUMN-style binding shortcut.
+  const lCollate=l.signature.startsWith('expr ::= expr COLLATE '),rCollate=r.signature.startsWith('expr ::= expr COLLATE ');
+  if(lCollate||rCollate){
+   const lt=l.children[2],rt=r.children[2];
+   return lCollate&&rCollate&&lt?.kind==='terminal'&&rt?.kind==='terminal'&&
+    sqliteIdentifierEqual(identifier(lt.value.text),identifier(rt.value.text))&&
+    compare(l.children[0] as ExprReduction,r.children[0] as ExprReduction);
+  }
   const lc=ll?.column,rc=rr?.column;
   // Cursor identity spans relative depths; the caller enrolls into one owner.
   if(lc||rc)return !!lc&&!!rc&&lc.source===rc.source&&lc.columnIndex===rc.columnIndex&&
@@ -1572,7 +1582,7 @@ export function sameLinkedAggregateExpr(a:ResolvedExpressionCarrier,b:ResolvedEx
    const y=r.children[i]!;
    if(x.kind==='reduction'||y.kind==='reduction')return x.kind==='reduction'&&y.kind==='reduction'&&compare(x,y);
    const xt=x.value.text,yt=y.value.text;
-   if(l.signature.startsWith('expr ::= ID|INDEXED|JOIN_KW LP')&&i===0||l.signature.startsWith('expr ::= expr COLLATE')&&i===2)return sqliteIdentifierEqual(identifier(xt),identifier(yt));
+   if(l.signature.startsWith('expr ::= ID|INDEXED|JOIN_KW LP')&&i===0)return sqliteIdentifierEqual(identifier(xt),identifier(yt));
    if(l.signature==='expr ::= expr EQ|NE expr')return (xt==='=='?'=':xt==='<>'?'!=':xt)===(yt==='=='?'=':yt==='<>'?'!=':yt);
    return x.tokenId===y.tokenId&&(x.value.kind==='keyword'?sqliteIdentifierEqual(xt,yt):xt===yt);
   });

@@ -999,7 +999,9 @@ compound output resumes the enclosing destination, never child ResultRow.
 GROUP adjacency alone does not prove ORDER. Grouped aggregate ORDER uses the
 linked, substituted ORDER comparator independently of its key register. GROUP
 ordinal substitution also keeps the clause's root COLLATE, so GROUP equality
-and the positional proof consume the same resolved key. Final
+and the positional proof consume the same resolved key. Linked identity compares
+COLLATE operators by token and operand before comparing column bindings; equal
+comparators alone do not make differently wrapped expressions equal. Final
 sort elision requires positional GROUP/ORDER equivalence and either the actual
 GROUP sorter or a certified retained-child ordered prefix. The GROUP sorter
 copies DESC on equal arity, not BIGNULL; the retained child keeps its emitted

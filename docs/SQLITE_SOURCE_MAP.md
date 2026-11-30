@@ -108,9 +108,11 @@ This is bounded author evidence, not whole-window/R4 acceptance.
   `select.c:8430ff` and `expr.c:5333–5343` → AggInfo
   result-register binding in `vdbe.ts`; an unbound aggregate diagnosed by
   scalar codegen is distinct from resolver permission failure.
-- `resolve.c:resolveAlias/resolveOrderGroupBy`, `expr.c:sqlite3ExprListCompare`,
+- `resolve.c:resolveAlias/resolveOrderGroupBy`, `expr.c:sqlite3ExprCompare/sqlite3ExprListCompare`,
   `select.c:sqlite3KeyInfoFromExprList/sqlite3CopySortOrder/orderByGrp` →
-  `resolve.ts:effectiveOrderTerm` and `vdbe.ts:compileAggregateSelect`:
+  `resolve.ts:effectiveOrderTerm/sameLinkedAggregateExpr` and `vdbe.ts:compileAggregateSelect`:
+  COLLATE compares its token and linked operand before column-binding equality,
+  including in ORDER-result matching and AggInfo deduplication.
   resolved ORDER comparator is independent of key register reuse; GROUP ordinal
   substitution retains any root COLLATE for equality and positional comparison.
   Equal-arity GROUP copies DESC before positional comparison, never BIGNULL. The actual
