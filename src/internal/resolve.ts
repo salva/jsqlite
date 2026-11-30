@@ -195,12 +195,13 @@ export function orderIntegerOrdinal(expression:ExprNode):bigint|null{
 }
 /** Immutable resolveAlias: use the resolved result tree without cloning away
  * its bindings; the original ORDER's outer COLLATE overrides that tree. */
-export function effectiveOrderTerm(plan:ResolvedSelect,index:number){
- const term=plan.source.orderBy[index]!,resultIndex=plan.orderResultColumns[index]??null;
+export function effectiveOrderTerm(plan:ResolvedSelect,index:number,resultIndex=plan.orderResultColumns[index]??null){
+ const term=plan.source.orderBy[index]!;
  const expression=resultIndex===null?term.expr:plan.result[resultIndex]!.expression;
  const outer=orderCore(term.expr,false);
- const override=resultIndex!==null&&outer?.signature.startsWith('expr ::= expr COLLATE ')?resolvedExpressionCollation(outer,plan):undefined;
- return Object.freeze({term,resultIndex,expression,override,collation:override??(expression.reduction?resolvedExpressionCollation(expression.reduction,plan):undefined)});
+ const wrapper=resultIndex!==null&&outer?.signature.startsWith('expr ::= expr COLLATE ')?outer:undefined;
+ const override=wrapper?resolvedExpressionCollation(wrapper,plan):undefined;
+ return Object.freeze({term,resultIndex,expression,wrapper,override,collation:override??(expression.reduction?resolvedExpressionCollation(expression.reduction,plan):undefined)});
 }
 function collatedBareName(expression:ExprNode):string|null{
  let collated=false;

@@ -6,8 +6,11 @@ collation/cursor setup from actual key demand. The author controls in
 failure, and genuine insertion/drain separately, including the scalar
 retained-source consumer that owns its gate outside `compileAggregateSelect`.
 Local LIMIT follows Mem/Exists versus Set, independent of ORDER; controls
-exercise OFFSET precedence and caller-owned gates. This does not settle
-grouped ORDER proof/KeyInfo, simple count, or native allocation equivalence.
+exercise OFFSET precedence and caller-owned gates. The separate U38 grouped
+ORDER correction ties KeyInfo and positional equivalence to linked expressions
+and the actual GROUP producer; see the [source map](../SQLITE_SOURCE_MAP.md)
+and `grouped-output-order.test.mjs`. Neither slice settles simple count or
+native allocation equivalence.
 
 The retained scalar UNION ALL slice is distinct from implicit ORDER. The
 expression owner initializes Mem/Exists and LIMIT, then hands the linked

@@ -996,8 +996,13 @@ An ORDER/LIMIT child retained by flatten restriction9 feeds the installed
 transient AggInfo identity without a second flatten. Shared builder cursor
 allocation separates child, DISTINCT/order and suspended outer cursors; Mem/Exists
 compound output resumes the enclosing destination, never child ResultRow.
-GROUP adjacency proof ignores direction and is not ascending output. GROUP
-sorters precede LIMIT, so lowering LIMIT does not lower their entry admission.
+GROUP adjacency alone does not prove ORDER. Grouped aggregate ORDER uses the
+linked, substituted ORDER comparator independently of its key register. Final
+sort elision requires positional GROUP/ORDER equivalence and either the actual
+GROUP sorter or a certified retained-child ordered prefix. The GROUP sorter
+copies DESC on equal arity, not BIGNULL; the retained child keeps its emitted
+direction. GROUP sorters precede LIMIT, so lowering LIMIT does not lower their
+entry admission.
 Final parameter inventory publishes after deferred producer emission.
 [Derived aggregate evidence](research/retained-aggregate-delivery.md),
 [GROUP evidence](research/retained-group-delivery.md).

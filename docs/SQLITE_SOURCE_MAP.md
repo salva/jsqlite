@@ -108,6 +108,15 @@ This is bounded author evidence, not whole-window/R4 acceptance.
   `select.c:8430ff` and `expr.c:5333–5343` → AggInfo
   result-register binding in `vdbe.ts`; an unbound aggregate diagnosed by
   scalar codegen is distinct from resolver permission failure.
+- `resolve.c:resolveAlias/resolveOrderGroupBy`, `expr.c:sqlite3ExprListCompare`,
+  `select.c:sqlite3KeyInfoFromExprList/sqlite3CopySortOrder/orderByGrp` →
+  `resolve.ts:effectiveOrderTerm` and `vdbe.ts:compileAggregateSelect`:
+  resolved ORDER comparator is independent of key register reuse; equal-arity
+  GROUP copies DESC before positional comparison, never BIGNULL. The actual
+  GROUP sorter or the retained child’s emitted result-column prefix (cf.
+  `where.c:wherePathMatchSubqueryOB/WHERE_SORTBYGROUP`) supplies the second
+  gate for final sort elision. See `grouped-output-order.test.mjs` for direct
+  GROUP, retained coroutine, and separate final sorter paths.
 - `where.c:6941`, `whereexpr.c:1599ff` → `where-plan.ts` `whereConjuncts`
   shared by physical WHERE analysis and local aggregate producers. See
   `resolver-prepare.test.mjs` for direct vs alias calls, diagnostic precedence,
