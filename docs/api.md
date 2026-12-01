@@ -76,6 +76,13 @@ of consumer LIMIT/OFFSET. IN uses the finalized value and ordinary membership
 rules; EXISTS tests admitted output even when the aggregate input is empty.
 Resolved output ORDER is not sorted for this implicit group; EXISTS still
 validates ORDER names before dropping it.
+In the ordinary scalar derived SELECT path, qualified-star results expose the
+prepared column names and metadata. Producer ORDER ordinals count the expanded
+columns, and the retained LIMIT applies before a saved outer filter, including
+qualified references to retained fields inside a nested predicate. Each scope
+checks for a matching column, not just a matching qualifier: a local match wins,
+ambiguity is an error, and zero matches allow lookup in the enclosing scope. This
+does not widen linked flatten or arbitrary derived expression admission.
 Arbitrary derived expression projections and unrepresented compound/window/
 recursive compositions remain typed temporary errors, not partially delivered
 results. [CF03 evidence](research/card-t-c-cf03.md) and

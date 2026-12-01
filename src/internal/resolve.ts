@@ -199,7 +199,7 @@ export function effectiveOrderTerm(plan:ResolvedSelect,index:number,resultIndex=
  const term=plan.source.orderBy[index]!;
  const expression=resultIndex===null?term.expr:plan.result[resultIndex]!.expression;
  const outer=orderCore(term.expr,false);
- const wrapper=resultIndex!==null&&outer?.signature.startsWith('expr ::= expr COLLATE ')?outer:undefined;
+ const wrapper=(resultIndex!==null||transferredOrderTerms.get(term))&&outer?.signature.startsWith('expr ::= expr COLLATE ')?outer:undefined;
  const override=wrapper?resolvedExpressionCollation(wrapper,plan):undefined;
  return Object.freeze({term,resultIndex,expression,wrapper,override,collation:override??(expression.reduction?resolvedExpressionCollation(expression.reduction,plan):undefined)});
 }
@@ -279,7 +279,47 @@ function hasAggregate(expression:ExprNode):boolean{
 function identifier(text:string):string{if(text[0]==='['&&text.at(-1)===']')return text.slice(1,-1);if((text[0]==='"'||text[0]==='`')&&text.at(-1)===text[0])return text.slice(1,-1).replaceAll(text[0]+text[0],text[0]);return text;}
 function integerPrimaryKeyIndex(table:TableNode|JsonModuleSourceSchema):number{if(table.kind!=='table')return -1;const column=integerPrimaryKeyColumn(table);return column===null?-1:table.columns.indexOf(column);}
 
+// select.c substExpr: a copied TK_COLUMN already has its producer binding.
+// These annotations belong to the SELECT rewrite, not to the Lemon grammar.
+type TransferredColumn = Readonly<{sourceOrdinal:number; ref:ResolvedColumnRef}>;
+const transferredColumns = new WeakMap<LemonValue<SqlToken>,TransferredColumn>();
+const parsedSources = new WeakMap<ResolvedSource,SourceItem>();
+const transferredOrderTerms = new WeakMap<OrderTermNode, TransferredColumn | null>();
+export function transferredColumnName(node:LemonValue<SqlToken>):string|undefined {
+ return transferredColumns.get(node)?.ref.name;
+}
+export function bindTransferredColumn(node:ExprReduction,plan:ResolvedSelect,ref:ResolvedColumnRef):ExprReduction {
+ const copy=Object.freeze({...node});
+ transferredColumns.set(copy,{sourceOrdinal:plan.sources.indexOf(ref.source),ref});
+ return copy;
+}
+export function transferOrderTerm(term:OrderTermNode,plan:ResolvedSelect,slot:ResolvedResult|undefined):OrderTermNode {
+ const copy=Object.freeze({...term});
+ transferredOrderTerms.set(copy,slot?.source&&slot.columnIndex!==null&&!slot.mergedSources?{
+  sourceOrdinal:plan.sources.indexOf(slot.source),ref:{source:slot.source,columnIndex:slot.columnIndex,name:slot.name}
+ }:null);
+ return copy;
+}
+export function transferredOrderColumn(term:OrderTermNode,plan:ResolvedSelect):ResolvedColumnRef|null {
+ return rebaseTransfer(transferredOrderTerms.get(term),plan.sources);
+}
+export function transferredColumnForSources(node:ExprReduction,sources:readonly ResolvedSource[]):ResolvedColumnRef|null {
+ return rebaseTransferredColumn(node,sources);
+}
+function rebaseTransferredColumn(node:LemonValue<SqlToken>|undefined,sources:readonly ResolvedSource[]):ResolvedColumnRef|null {
+ return rebaseTransfer(node&&transferredColumns.get(node),sources);
+}
+function rebaseTransfer(bound:TransferredColumn|undefined|null,sources:readonly ResolvedSource[]):ResolvedColumnRef|null {
+  if(!bound)return null;
+ const source=sources[bound.sourceOrdinal];
+ if(!source||source.table!==bound.ref.source.table||source.alias!==bound.ref.source.alias)throw new Error('transferred column lost its producer source');
+ return {...bound.ref,source};
+}
+
 function direct(expression:ExprNode,sources:readonly ResolvedSource[]):{resolved:ResolvedColumnRef;mergedSources:readonly ResolvedColumnRef[]|null}|null{
+ const bound=transferredColumns.get(orderCore(expression,true)??expression.reduction!);
+ const source=bound&&sources.find(candidate=>candidate===bound.ref.source||parsedSources.get(candidate)===parsedSources.get(bound.ref.source)&&parsedSources.has(candidate));
+ if(bound)return source?{resolved:{...bound.ref,source},mergedSources:null}:null;
  let expressionTokens=[...expression.tokens];
  let reduction=expression.reduction;
  while(reduction?.kind==='reduction'&&(reduction.signature.startsWith('expr ::= LP expr RP')||reduction.signature.startsWith('expr ::= expr COLLATE '))){const nested=reduction.children.find(child=>child.kind==='reduction'&&child.signature.startsWith('expr ::='));if(!nested||nested.kind!=='reduction')break;reduction=nested;expressionTokens=[];const collect=(node:import('./lemon-runtime.ts').LemonValue<import('./tokenize.ts').SqlToken>):void=>{if(node.kind==='terminal'){if(node.value)expressionTokens.push(node.value);return;}node.children.forEach(collect);};collect(nested);}
@@ -455,6 +495,7 @@ function resolveAgainstSources(expression:ExprNode,sources:readonly ResolvedSour
  };
  const walk=(node:import('./lemon-runtime.ts').LemonValue<import('./tokenize.ts').SqlToken>,consumerWidth:number|null=1,boundLeaf?:ExprReduction):void=>{
   if(node.kind==='terminal'||node===boundLeaf)return;
+  if(transferredColumns.has(node)){lookupName({kind:'tokens',tokens:[],reduction:node},context,context,node);return;}
   // A generated scalar SELECT owns a new NameContext. Never resolve its leaves
   // in the parent frame (resolveSelectStep descends with pNext instead).
   if(node.signature==='expr ::= LP select RP'||node.signature==='expr ::= EXISTS LP select RP'||node.signature==='expr ::= expr in_op LP select RP'){
@@ -849,12 +890,26 @@ export function resolveExpressionSelect(select:SelectNode,schema:ResolutionSchem
 export function expandAndResolveSelect(select:SelectNode,schema:ResolutionSchema,outer:NameContext|null=null,cursorBase=0,transientTables:ReadonlyMap<number,TableNode>=new Map(),expressionSelect?:SelectNode):ResolvedSelect{
  return resolveSelect(select,schema,outer,cursorBase,transientTables,expressionSelect);
 }
-function resolveSelect(select:SelectNode,schema:ResolutionSchema,outer:NameContext|null,cursorBase:number,transientTables:ReadonlyMap<number,TableNode>,expressionSelect?:SelectNode,preparedSources?:ResolvedSource[]):ResolvedSelect{
+// Resolve a saved post-producer predicate in the producer's lexical scope,
+// without installing it as the producer's scan filter. Keep SrcItem identity
+// shared with the positioned row and subsequent sorter payload binding.
+export function resolvePostProducerPredicate(plan:ResolvedSelect,predicate:ExprNode,schema:ResolutionSchema):ResolvedSelect{
+ const select=plan.source;
+ const result=Object.freeze([]);
+ const shell={...select,result,where:predicate,limit:null,offset:null,hasLimit:false,orderBy:Object.freeze([]),hasOrderBy:false};
+ return resolveSelect(shell,schema,null,0,new Map(),undefined,[...plan.sources]);
+}
+// Resolve the consumer while the outgoing transient occurrence still exists.
+// select.c:substExpr uses that resolved cursor and column, not the name text.
+export function resolveSubstitutionConsumer(select:SelectNode,schema:ResolutionSchema,producer:ResolvedSelect):ResolvedSelect{
+ return resolveSelect(select,schema,null,0,new Map(),undefined,undefined,producer);
+}
+function resolveSelect(select:SelectNode,schema:ResolutionSchema,outer:NameContext|null,cursorBase:number,transientTables:ReadonlyMap<number,TableNode>,expressionSelect?:SelectNode,preparedSources?:ResolvedSource[],preparedProducer?:ResolvedSelect):ResolvedSelect{
  schema.check?.();
  // selectExpander installs transient columns before each arm's NameContext.
  const derived=select.from.derived;
  if(derived&&!transientTables.has(derived.index)){
-  const producer=expandAndResolveSelect(derived.select,schema,null,cursorBase);
+  const producer=preparedProducer??expandAndResolveSelect(derived.select,schema,null,cursorBase);
   const names=transientColumnNames(producer.result.map(item=>item.name));
   const columns=producer.result.map((item,index)=>({szEst:0,name:names[index]!,declaredType:transientDeclaredType(item.descriptor.declaredType,item.descriptor.affinity??'blob'),affinity:item.descriptor.affinity??'blob',collation:item.descriptor.collation,primaryKeyPosition:null} as ColumnNode));
   const name=select.from.items[derived.index]!.tableName;
@@ -866,9 +921,11 @@ function resolveSelect(select:SelectNode,schema:ResolutionSchema,outer:NameConte
  // resolve.c resolveSelectStep resolves LIMIT/OFFSET with an empty context:
  // neither this SELECT's sources nor an outer correlated frame is visible.
  for(const expression of [select.limit,select.offset])if(expression)resolveAgainstSources(expression,[],[],false,true,true,[],limitContext);
- const bound=preparedSources??select.from.items.map((item,ordinal)=>({
-  ...item,cursorId:cursorBase+ordinal,table:expandSourceTable(item,schema,transientTables.get(ordinal)),
- }));
+ const bound=preparedSources??select.from.items.map((item,ordinal)=>{
+  const source={...item,cursorId:cursorBase+ordinal,table:expandSourceTable(item,schema,transientTables.get(ordinal))};
+  parsedSources.set(source,item);
+  return source;
+ });
  for(let i=1;i<bound.length;i++){const source=bound[i]!,left=bound.slice(0,i);if(source.joinFromLeft.natural){if(source.on||source.using)throw new NameResolutionError('a NATURAL join may not have an ON or USING clause');(source as unknown as {using:readonly string[]}).using=Object.freeze(source.table.columns.filter(column=>!column.hidden&&left.some(candidate=>candidate.table.columns.some(c=>!c.hidden&&sqliteIdentifierEqual(c.name,column.name)))).map(column=>column.name));}if(source.using)for(const name of source.using){if(!source.table.columns.some(c=>sqliteIdentifierEqual(c.name,name))||!left.some(candidate=>candidate.table.columns.some(c=>sqliteIdentifierEqual(c.name,name))))throw new NameResolutionError(`cannot join using column ${name} - column not present in both tables`);try{direct({kind:'tokens',tokens:Object.freeze([{kind:'id',text:name,startByte:0,endByte:name.length}])},left);}catch(error){if(error instanceof NameResolutionError&&error.message.startsWith('ambiguous column name:'))throw new NameResolutionError(`ambiguous reference to ${name} in USING()`);throw error;}}}
  const sources=Object.freeze(bound.map(source=>Object.freeze(source)));
  const columnUses:ResolvedColumnUse[]=[];
@@ -899,8 +956,12 @@ function resolveSelect(select:SelectNode,schema:ResolutionSchema,outer:NameConte
    // VALUES nexprlist carries no SELECT result-span name (parse.y).
    const names=transientColumnNames(firstResolved.result.map((item,index)=>!child.from.cteDerived?.some(source=>source.index===derived.index)&&derived.select.arms[0]?.origin==='values'&&!item.expression.alias?`column${index+1}`:item.name));
    const columns=names.map((name,index)=>{
+    const slot=firstResolved.result[index]!,node=slot.expression.reduction;
     const affinity=resolvedCompoundAffinity(affinityPlans,index);
-    return {szEst:0,name,declaredType:transientDeclaredType(resolvedExpressionDeclaredType(firstResolved.result[index]!.expression.reduction!,firstResolved),affinity),affinity,collation:resolvedExpressionCollation(firstResolved.result[index]!.expression.reduction!,firstResolved)??'binary',primaryKeyPosition:null} as ColumnNode;
+    // Expanded star slots already own their column metadata; they have no scalar reduction.
+    const declaredType=node?resolvedExpressionDeclaredType(node,firstResolved):slot.descriptor.declaredType;
+    const collation=node?resolvedExpressionCollation(node,firstResolved)??'binary':resolvedDerivedField([firstResolved],index).collation;
+    return {szEst:0,name,declaredType:transientDeclaredType(declaredType,affinity),affinity,collation,primaryKeyPosition:null} as ColumnNode;
    });
    const name=child.from.items[0]!.tableName;
    const table={integerPrimaryKey:null,szTabRow:1,nRowLogEst:200,hasStat1:false,kind:'table',name,tableName:name,rootPage:0,columns,indexes:[],withoutRowid:false,noVisibleRowid:true,primaryKey:[],primaryKeyTerms:[],storageKey:[],checks:[],foreignKeys:[],referencedBy:[],sql:''} as TableNode;
@@ -1018,6 +1079,12 @@ function resolveSelect(select:SelectNode,schema:ResolutionSchema,outer:NameConte
  const orderResultColumns:(number|null)[]=[];
  for(let i=0;i<select.orderBy.length;i++){
   const expression=select.orderBy[i]!.expr,core=orderCore(expression,true);
+  if(transferredOrderTerms.has(select.orderBy[i]!)){
+   orderResultColumns.push(null);
+   const ref=rebaseTransfer(transferredOrderTerms.get(select.orderBy[i]!),sources);
+   if(!ref)resolveAgainstSources(expression,sources,[],false,false,false,windowDefinitions,context,resolveNested);
+   continue;
+  }
   const parsed=orderIntegerOrdinal(expression);
   // resolve.c:resolveOrderGroupBy marks AS-name matches before ordinals and
   // source lookup. Keep the result ownership for immutable window rewrite.

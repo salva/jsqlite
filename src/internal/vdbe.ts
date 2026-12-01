@@ -18,7 +18,7 @@ import {StorageLimitError} from './storage.ts';
 import { VdbeHostAdmission } from "./vdbe-host-admission.ts";
 import {beginPrefixLoop,emitPrefixSeek,finishPrefixLoop,type PrefixLoop} from './where-prefix.ts';
 import { RowSet } from "./rowset.ts";
-import {orderIntegerOrdinal,effectiveOrderTerm,expressionStructurallyEqual,bindRecursiveCurrent,bindSchemaSourceProvenance,resolvedResultColumn,resolvedProducerProjection} from "./resolve.ts";
+import {resolveSubstitutionConsumer,resolvePostProducerPredicate,transferredColumnName,bindTransferredColumn,transferredColumnForSources,transferOrderTerm,transferredOrderColumn,orderIntegerOrdinal,effectiveOrderTerm,expressionStructurallyEqual,bindRecursiveCurrent,bindSchemaSourceProvenance,resolvedResultColumn,resolvedProducerProjection} from "./resolve.ts";
 import {findSchemaTable,integerPrimaryKeyColumn,freezeTransientTable,tableColumnToStorage} from "./schema.ts";
 import {sameLinkedAggregateExpr,resolvedColumnCarrier,resolvedGeneratedExpressionCarrier,resolvedExpressionCarrier,type ResolvedExpressionCarrier,type ResolvedSource,type ResolvedExpressionBinding} from './resolve.ts';
 // First compiled no-FROM scalar SELECT slice. The instruction/register split
@@ -2451,7 +2451,9 @@ function expressionFromReduction(n:LemonValue<SqlToken>):Expression{return expre
 function expressionWithTerminals(n:LemonValue<SqlToken>,terminals?:ReadonlyMap<LemonValue<SqlToken>,number>,valuesPlans?:ReadonlyMap<SelectNode,ReturnType<typeof expandAndResolveSelect>>):Expression{
  const lower=(n:LemonValue<SqlToken>):Expression=>{
  const terminal=terminals?.get(n);if(terminal!==undefined)return {kind:'register',index:terminal};
- const expression=expressionFromReductionImpl(n);
+  const transferred=transferredColumnName(n);
+  if(transferred!==undefined)return {kind:'column',name:transferred,index:-1};
+  const expression=expressionFromReductionImpl(n);
  if(expression.kind==='scalar-subquery'||expression.kind==='in-subquery'){
   const plan=valuesPlans?.get(expression.select);
   if(plan)return {...expression,resolved:plan};
@@ -2666,6 +2668,63 @@ function legacyOrderPosition(expression:ExprNode,peelCollate:boolean):bigint|nul
   let identity=expressionFromReduction(expression.reduction);
   if(peelCollate)while(identity.kind==='collate')identity=identity.value;
   return legacyLiteralOrderOrdinal(expression,identity);
+}
+
+function preparedExpressionSubstitution(select:SelectNode,plan:ReturnType<typeof expandAndResolveSelect>,schema:SchemaGraph):(expression:ExprNode)=>ExprNode {
+  let consumer:ReturnType<typeof resolveSubstitutionConsumer>;
+  try{consumer=resolveSubstitutionConsumer(select,schema,plan);}
+  catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}
+  const outgoing=consumer.sources[select.from.derived!.index]!;
+  const slots=new Map<ExprReduction,number>();
+  // lookupName also records the parenthesis/COLLATE wrapper for metadata.
+  // Substitute the resolved name leaf so those operators stay in the consumer.
+  const collect=(scope:typeof consumer):void=>{
+    for(const use of scope.columnUses)if(use.source===outgoing&&!use.mergedSources&&use.expression.signature!=='expr ::= LP expr RP'&&!use.expression.signature.startsWith('expr ::= expr COLLATE '))slots.set(use.expression,use.columnIndex);
+    for(const child of scope.nested)collect(child);
+    for(const arm of scope.compoundArms??[])collect(arm);
+    for(const row of scope.valuesRowPlans??[])collect(row);
+  };
+  collect(consumer);
+  // Copy the producer's resolved column leaves as well as direct slots.
+  // Inserting an unbound expression would let a child NameContext capture
+  // its columns again (e.g. a computed projection over a same-named table).
+  const producerUses=new Map(plan.columnUses.filter(use=>use.selectDepth===0&&!use.mergedSources).map(use=>[use.expression,use]));
+  const copyProducer=(node:LemonValue<SqlToken>):LemonValue<SqlToken>=>{
+    if(node.kind==='terminal'||node.signature.startsWith('select ::='))return node;
+    if(node.signature!=='expr ::= LP expr RP'&&!node.signature.startsWith('expr ::= expr COLLATE ')){
+      const use=producerUses.get(node);
+      if(use)return bindTransferredColumn(node,plan,{source:use.source,columnIndex:use.columnIndex,name:use.columnIndex<0?'rowid':use.source.table.columns[use.columnIndex]!.name});
+    }
+    const children=node.children.map(copyProducer);
+    return children.every((child,i)=>child===node.children[i])?node:Object.freeze({...node,children:Object.freeze(children)});
+  };
+  return expression=>substituteViewExpression(expression,new Map(),undefined,false,undefined,node=>{
+    const index=slots.get(node);
+    const slot=index===undefined?undefined:plan.result[index];
+    if(!slot)return undefined;
+    const reduction=slot.expression.reduction;
+    const direct=slot.source&&slot.columnIndex!==null&&!slot.mergedSources&&(!reduction||reduction.kind==='reduction'&&['expr ::= ID|INDEXED|JOIN_KW','expr ::= nm DOT nm','expr ::= nm DOT nm DOT nm'].includes(reduction.signature));
+    return direct&&slot.source&&slot.columnIndex!==null
+      ?bindTransferredColumn(node,plan,{source:slot.source,columnIndex:slot.columnIndex,name:outgoing.table.columns[index!]!.name})
+      :reduction&&copyProducer(reduction);
+  });
+}
+
+// resolve.c resolveAlias: transfer a prepared producer expression into the
+// flattened SELECT, retaining the clause's explicit COLLATE. Physical star
+// slots are not parser expressions and are handled by the bound-slot consumer.
+function transferredOrderExpression(plan:ReturnType<typeof expandAndResolveSelect>,index:number):SelectNode['orderBy'][number] {
+  const {term,resultIndex,expression,wrapper}=effectiveOrderTerm(plan,index);
+  if(resultIndex===null)return transferOrderTerm(term,plan,undefined);
+  if(expression.reduction?.kind!=='reduction')return transferOrderTerm(term,plan,plan.result[resultIndex]);
+  const selected=expression.reduction;
+  const replace=(node:Reduction):Reduction=>{
+    const child=node.children.findIndex(value=>value.kind==='reduction'&&value.signature.startsWith('expr ::='));
+    if(child<0)throw new JSQLiteError('internal','ORDER COLLATE lost its operand');
+    return Object.freeze({...node,children:Object.freeze(node.children.map((value,i)=>i===child?selected:value))});
+  };
+  const reduction=wrapper?replace(wrapper):selected;
+  return transferOrderTerm(Object.freeze({...term,expr:Object.freeze({...expression,reduction,tokens:Object.freeze(exprLeaves(reduction))})}),plan,undefined);
 }
 
 function rejectUnsupportedSelectClauses(select: SelectNode, relational = false): void {
@@ -3243,7 +3302,8 @@ export function compileScalarSelect(select: SelectNode, encoding: DatabaseEncodi
        !expression.select.hasGroupBy&&!expression.select.hasHaving&&!selectHasAggregate(expression.select)&&
        !selectHasWindow(expression.select)&&expression.select.from.derived.select.hasLimit&&
        expression.select.from.derived.select.from.items.length===1&&
-       !expression.select.from.derived.select.hasCompound&&!expression.select.from.derived.select.hasOrderBy)
+       !expression.select.from.derived.select.hasCompound&&
+       (!expression.select.from.derived.select.hasOrderBy||!!expression.select.from.derived.select.offset&&!expression.select.where))
       return compileWideSubquery(expression,expression.resolved,selectProgramBuilder,resultOps,parameters,{database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,schema},enclosingBinding,compileSubquery);
     // expr.c owns scalar FIRST/LIMIT before select.c groups/sorts. Reuse the
     // shared destination owner instead of invoking AggInfo with an unbounded Mem.
@@ -3678,45 +3738,16 @@ export function compileScalarSelect(select: SelectNode, encoding: DatabaseEncodi
       // select.c:flattenSubquery substitutes transient result columns and
       // splices the source list before selectInnerLoop. The scalar caller
       // allocates its scan and destination in the enclosing builder.
-      const names=uniqueTransientColumnNames(derived.select.result.map(item=>item.alias??expressionName(item)));
-      const columns=new Map(derived.select.result.map((item,index)=>[sqliteAsciiFold(names[index]!),item]));
-      const qualifier=nested.from.items[0]!.alias??nested.from.items[0]!.tableName;
-      const result=Object.freeze(nested.result.map(item=>substituteViewExpression(item,columns,qualifier)));
-      const where=andViewPredicates(derived.select.where,nested.where?substituteViewExpression(nested.where,columns,qualifier):null);
+      const prepared=resolveTransientArm(derived.select,schema);
+      const substitute=preparedExpressionSubstitution(nested,prepared,schema);
+      const result=Object.freeze(nested.result.map(substitute));
+      const where=andViewPredicates(derived.select.where,nested.where?substitute(nested.where):null);
       // resolve.c:resolveOrderGroupBy binds the producer ORDER against its
       // own EList before flattenSubquery transfers the list to the parent.
       // Substituting the parent EList first loses an AS-name (e.g. x+1 AS y).
-      const orderBy=Object.freeze((derived.select.hasOrderBy?derived.select.orderBy:nested.orderBy).map(term=>{
-        if(derived.select.hasOrderBy&&term.expr.reduction){
-          let key=expressionFromReduction(term.expr.reduction);
-          const collations:BuiltinCollation[]=[];
-          while(key.kind==='collate'){collations.push(key.collation);key=key.value;}
-          let bound:SelectNode['result'][number]|undefined;
-          const ordinal=legacyLiteralOrderOrdinal(term.expr,key);
-          if(ordinal!==null){
-            const width=derived.select.result.length;
-            if(ordinal<1n||ordinal>BigInt(width))throw new JSQLiteError('sqlite',`1st ORDER BY term out of range - should be between 1 and ${width}`,{code:1});
-            bound=derived.select.result[Number(ordinal)-1]!;
-          }
-          if(key.kind==='column'&&!key.name.includes('.')){
-            bound=derived.select.result.find(item=>item.alias&&sqliteIdentifierEqual(item.alias,sqlName(key.name)));
-          }
-          if(bound){
-            // resolve.c:sqlite3ExprSkipCollateAndLikely resolves the inner
-            // alias/ordinal; sqlite3ResolveOrderGroupBy retains outer COLLATE.
-            const wrap=(node:Reduction,depth:number):Reduction=>{
-              if(depth===0){if(!bound!.reduction||bound!.reduction.kind!=='reduction')throw new JSQLiteError('internal','ORDER result lost expression');return bound!.reduction;}
-              const index=node.children.findIndex(child=>child.kind==='reduction');
-              if(index<0)throw new JSQLiteError('internal','ORDER collate lost expression');
-              return Object.freeze({...node,children:Object.freeze(node.children.map((child,i)=>i===index?wrap(child as Reduction,depth-1):child))});
-            };
-            if(term.expr.reduction.kind!=='reduction')throw new JSQLiteError('internal','ORDER term lost expression');
-            const reduction=wrap(term.expr.reduction,collations.length);
-            return Object.freeze({...term,expr:Object.freeze({...bound,reduction,tokens:Object.freeze(exprLeaves(reduction))})});
-          }
-        }
-        return Object.freeze({...term,expr:derived.select.hasOrderBy?term.expr:substituteViewExpression(term.expr,columns,qualifier)});
-      }));
+      const orderBy=Object.freeze(derived.select.hasOrderBy
+        ?derived.select.orderBy.map((_,index)=>transferredOrderExpression(prepared,index))
+        :nested.orderBy.map(term=>Object.freeze({...term,expr:substitute(term.expr)})));
       const flattened=Object.freeze({...nested,result,where,orderBy,from:derived.select.from,limit:derived.select.limit??nested.limit,offset:derived.select.offset??nested.offset,hasLimit:derived.select.hasLimit||nested.hasLimit,hasOrderBy:orderBy.length>0,hasSubquery:nested.hasSubquery||derived.select.hasSubquery});
       return compileSubquery({...expression,select:flattened,resolved:undefined});
     }
@@ -3730,43 +3761,23 @@ export function compileScalarSelect(select: SelectNode, encoding: DatabaseEncodi
       // flattenSubquery restriction (19): a LIMIT producer with an outer
       // WHERE cannot transfer that WHERE before its LIMIT. Preserve the
       // producer's scan and limit in this Parse, then filter its output row.
-      const names=uniqueTransientColumnNames(derived.select.result.map(item=>item.alias??expressionName(item)));
-      const columns=new Map(derived.select.result.map((item,index)=>[sqliteAsciiFold(names[index]!),item]));
-      const qualifier=nested.from.items[0]!.alias??nested.from.items[0]!.tableName;
-      const result=Object.freeze(nested.result.map(item=>substituteViewExpression(item,columns,qualifier)));
-      const predicate=substituteViewExpression(nested.where,columns,qualifier);
+      const prepared=resolveTransientArm(derived.select,schema);
+      const substitute=preparedExpressionSubstitution(nested,prepared,schema);
+      const result=Object.freeze(nested.result.map(substitute));
+      const predicate=substitute(nested.where);
       // The enclosing destination needs only one projected producer column.
       // For a wider producer, the resolved ORDER term may refer to that same
       // column (including an ordinal into the producer EList). Do not flatten
       // an unrelated outer expression: it would require a full transient row.
+      const payloadReduction=result[0]?.reduction;
+      const payloadRef=payloadReduction?.kind==='reduction'?transferredColumnForSources(expressionIdentityReduction(payloadReduction),prepared.sources):null;
       if(derived.select.hasOrderBy&&(
-        result[0]?.reduction?.kind!=='reduction'||
-        !derived.select.result.some(column=>column.reduction?.kind==='reduction'&&
-          compoundOrderExpressionEqual(expressionFromReduction(result[0]!.reduction as Reduction),expressionFromReduction(column.reduction)))
+        payloadReduction?.kind!=='reduction'||
+        !prepared.result.some(slot=>payloadRef
+          ?slot.source===payloadRef.source&&slot.columnIndex===payloadRef.columnIndex
+          :slot.expression.reduction?.kind==='reduction'&&compoundOrderExpressionEqual(expressionFromReduction(payloadReduction),expressionFromReduction(slot.expression.reduction)))
       ))throw new JSQLiteError('unsupported','derived ORDER producer needs materialized consumer result',{unsupportedClassification:'temporary'});
-      const orderBy=Object.freeze(derived.select.orderBy.map(term=>{
-        if(!term.expr.reduction)return term;
-        let key=expressionFromReduction(term.expr.reduction);
-        let depth=0;
-        while(key.kind==='collate'){depth++;key=key.value;}
-        let bound:SelectNode['result'][number]|undefined;
-        const ordinal=legacyLiteralOrderOrdinal(term.expr,key);
-        if(ordinal!==null){
-          const width=derived.select.result.length;
-          if(ordinal<1n||ordinal>BigInt(width))throw new JSQLiteError('sqlite',`1st ORDER BY term out of range - should be between 1 and ${width}`,{code:1});
-          bound=derived.select.result[Number(ordinal)-1]!;
-        }else if(key.kind==='column'&&!key.name.includes('.'))bound=derived.select.result.find(item=>item.alias&&sqliteIdentifierEqual(item.alias,sqlName(key.name)));
-        if(!bound)return term;
-        if(!bound.reduction||bound.reduction.kind!=='reduction'||term.expr.reduction?.kind!=='reduction')throw new JSQLiteError('internal','producer ORDER lost expression');
-        const replace=(node:Reduction,n:number):Reduction=>{
-          if(!n)return bound!.reduction as Reduction;
-          const index=node.children.findIndex(child=>child.kind==='reduction');
-          if(index<0)throw new JSQLiteError('internal','producer ORDER COLLATE lost expression');
-          return Object.freeze({...node,children:Object.freeze(node.children.map((child,i)=>i===index?replace(child as Reduction,n-1):child))});
-        };
-        const reduction=replace(term.expr.reduction,depth);
-        return Object.freeze({...term,expr:Object.freeze({...bound,reduction,tokens:Object.freeze(exprLeaves(reduction))})});
-      }));
+      const orderBy=Object.freeze(derived.select.orderBy.map((_,index)=>transferredOrderExpression(prepared,index)));
       const lowered=Object.freeze({...nested,result,where:derived.select.where,from:derived.select.from,orderBy,hasOrderBy:orderBy.length>0,limit:derived.select.limit,offset:derived.select.offset,hasLimit:true});
       postProducerPredicates.set(lowered,predicate);
       return compileSubquery({...expression,select:lowered,resolved:undefined});
@@ -3800,24 +3811,23 @@ export function compileScalarSelect(select: SelectNode, encoding: DatabaseEncodi
         // resolve.c:resolveOrderGroupBy binds this admitted single key either
         // to the result alias/ordinal or a direct column in this NameContext.
         const order=nested.orderBy[0];
-        let orderColumn:number|undefined,orderResult=false,orderExpression:Expression|null=null;
-        if(order&&nested.orderBy.length===1&&order.expr.reduction){
+        const physicalOrder=order?transferredOrderColumn(order,plan):null;
+        let orderColumn=physicalOrder?.columnIndex,orderResult=false,orderExpression:Expression|null=null;
+        if(order&&!physicalOrder&&nested.orderBy.length===1&&order.expr.reduction){
           const key=expressionFromReduction(order.expr.reduction);
           if(plan.orderResultColumns[0]===0)orderResult=true;
           else if(key.kind==="column"){
-            if(!key.name.includes(".")&&nested.result[0]?.alias&&sqliteIdentifierEqual(sqlName(key.name),nested.result[0].alias))orderResult=true;
-            else {
-              const parts=key.name.split('.').map(sqlName),name=parts.at(-1)!;
-              if(parts.length===1||sqliteIdentifierEqual(parts.at(-2)!,source.alias??source.table.name)){
-                const index=source.table.columns.findIndex(column=>sqliteIdentifierEqual(column.name,name));
-                if(index>=0)orderColumn=isIntegerPrimaryKeyAlias(source.table,index)?-1:index;
-              }
-            }
+            // Only the resolver can select an output alias. In particular a
+            // transferred producer key is already resolved in source scope;
+            // a same-spelled consumer alias must not become the sorter key.
+            const node=order.expr.reduction;
+            const use=plan.columnUses.find(candidate=>candidate.expression===node&&candidate.source===source);
+            if(use)orderColumn=use.columnIndex;
           }
           if(!orderResult&&orderColumn===undefined&&item.expression.reduction&&compoundOrderExpressionEqual(key,expressionFromReduction(item.expression.reduction)))orderResult=true;
         }
         if(order&&!orderResult&&orderColumn===undefined&&nested.orderBy.length===1&&order.expr.reduction?.kind==="reduction")orderExpression=expressionFromReduction(order.expr.reduction);
-        if(!order||orderResult||orderColumn!==undefined||orderExpression){
+        if(!order||nested.orderBy.length===1&&(orderResult||orderColumn!==undefined||orderExpression)){
         const cursor=selectProgramBuilder.cursor(),destination=allocate(),isIn=expression.kind==="in-subquery",setCursor=isIn?selectProgramBuilder.cursor():-1;
         const distinctCursor=nested.hasDistinct?selectProgramBuilder.cursor():-1;
         const sorter=order?selectProgramBuilder.cursor():-1;
@@ -3826,7 +3836,7 @@ export function compileScalarSelect(select: SelectNode, encoding: DatabaseEncodi
             node=expressionIdentityReduction(node);
             const children=descendantExprs(node);
             if(tree.kind==="column"){
-              const use=plan.columnUses.find(candidate=>candidate.expression===node)??collatedUse;
+              const use=plan.columnUses.find(candidate=>candidate.expression===node)??collatedUse??transferredColumnForSources(node,plan.sources);
               // Substituted outer WHERE reductions are not visited by the
               // producer NameContext; resolve remaining direct columns against
               // this single producer source, not an unrelated source cursor.
@@ -3847,7 +3857,7 @@ export function compileScalarSelect(select: SelectNode, encoding: DatabaseEncodi
             const child=(index:number):Reduction=>{const value=children[index];if(!value||value.kind!=="reduction")throw new JSQLiteError("internal","resolved source predicate lost its expression");return value;};
             if(tree.kind==="collate")bind(tree.value,child(0),plan.columnUses.find(candidate=>candidate.expression===node));
             else if(tree.kind==="unary"||tree.kind==="cast")bind(tree.value,child(0),undefined);
-            else if(tree.kind==="binary"){bind(tree.left,child(0),undefined);bind(tree.right,child(1),undefined);}
+            else if(tree.kind==="binary"){bind(tree.left,child(0),undefined);if(!isPostfixNullTest(node.signature))bind(tree.right,child(1),undefined);}
             else if(tree.kind==="between"){bind(tree.value,child(0),undefined);bind(tree.lower,child(1),undefined);bind(tree.upper,child(2),undefined);}
             else if(tree.kind==="in-list"){bind(tree.left,child(0),undefined);tree.values.forEach((value,index)=>bind(value,child(index+1)));}
             else if(tree.kind==="call")tree.args.forEach((value,index)=>bind(value,child(index)));
@@ -3875,27 +3885,35 @@ export function compileScalarSelect(select: SelectNode, encoding: DatabaseEncodi
           };
         const resultTree=item.expression.reduction?.kind==="reduction"?bind(expressionFromReduction(item.expression.reduction),item.expression.reduction):null;
         if(!resultTree)throw new JSQLiteError("unsupported","nested source projection is not implemented",{unsupportedClassification:"temporary"});
-        const postTree=postPredicate?.reduction?.kind==='reduction'?bind(expressionFromReduction(postPredicate.reduction),postPredicate.reduction):null;
-        if(postPredicate&&!postTree)throw new JSQLiteError('unsupported','derived WHERE expression is not implemented',{unsupportedClassification:'temporary'});
+        const postReduction=postPredicate?.reduction;
+        let postTree:typeof plan|undefined;
+        if(postPredicate){
+          if(postReduction?.kind!=='reduction')throw new JSQLiteError('unsupported','derived WHERE expression is not implemented',{unsupportedClassification:'temporary'});
+          try{postTree=resolvePostProducerPredicate(plan,postPredicate,schema);}
+          catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}
+        }
         if(orderExpression&&order?.expr.reduction?.kind==="reduction")orderExpression=bind(orderExpression,order.expr.reduction);
         // select.c:generateSortTail retains the producer row until drain.
         // flattenSubquery restriction (19) keeps the outer WHERE after LIMIT;
         // columns used by that WHERE must travel in the sorter payload, not
         // be reread from the scan cursor after the scan has finished.
-        const postColumns:Expression[]=[];
-        const collectPostColumns=(tree:Expression):void=>{
-          if(compoundOrderExpressionEqual(tree,resultTree))return;
-          if(tree.kind==='column'){
-            if(!postColumns.some(column=>compoundOrderExpressionEqual(column,tree)))postColumns.push(tree);
-          }else if(tree.kind==='binary'){collectPostColumns(tree.left);collectPostColumns(tree.right);}
-          else if(tree.kind==='unary'||tree.kind==='collate'||tree.kind==='cast')collectPostColumns(tree.value);
-          else if(tree.kind==='between'){collectPostColumns(tree.value);collectPostColumns(tree.lower);collectPostColumns(tree.upper);}
-          else if(tree.kind==='in-list'){collectPostColumns(tree.left);tree.values.forEach(collectPostColumns);}
-          else if(tree.kind==='call')tree.args.forEach(collectPostColumns);
-          else if(tree.kind==='case'){if(tree.operand)collectPostColumns(tree.operand);tree.pairs.forEach(([when,then])=>{collectPostColumns(when);collectPostColumns(then)});if(tree.otherwise)collectPostColumns(tree.otherwise);}
+        const slots=new Map<number,number>();
+        const projectedSlot=resultTree.kind==='column'&&item.source===source?item.columnIndex:null;
+        let payloadWidth=1;
+        const seen=new Set<typeof plan>();
+        const collectSlots=(linked:typeof plan):void=>{
+          if(seen.has(linked))return;
+          seen.add(linked);
+          for(const use of linked.columnUses)for(const ref of use.mergedSources??[use]){
+            if(ref.source===source&&!slots.has(ref.columnIndex))slots.set(ref.columnIndex,ref.columnIndex===projectedSlot?0:payloadWidth++);
+          }
+          linked.nested.forEach(collectSlots);
+          linked.compoundArms?.forEach(collectSlots);
         };
-        if(order&&postTree)collectPostColumns(postTree);
-        if(order)resultOps.push({code:"SorterOpen",p1:sorter,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:1+postColumns.length,keyFieldCount:1,terms:[{collation:orderResult?requireCollation(effectiveOrderTerm(plan,0).override??collation(resultTree)):orderExpression?collation(orderExpression):orderColumn!<0?"binary":sqliteAsciiFold(source.table.columns[orderColumn!]!.collation??"binary") as BuiltinCollation,desc:order.descending,nullsLarge:order.nulls==="last"?!order.descending:order.nulls==="first"?order.descending:false}]})});
+        if(order&&postTree)collectSlots(postTree);
+        const postColumns=[...slots].filter(([,slot])=>slot!==0).map(([column])=>column);
+        const orderOverride=physicalOrder?effectiveOrderTerm(plan,0).override:undefined;
+        if(order)resultOps.push({code:"SorterOpen",p1:sorter,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:1+postColumns.length,keyFieldCount:1,terms:[{collation:orderOverride?requireCollation(sqliteAsciiFold(orderOverride)):orderResult?requireCollation(effectiveOrderTerm(plan,0).override??collation(resultTree)):orderExpression?collation(orderExpression):orderColumn!<0?"binary":sqliteAsciiFold(source.table.columns[orderColumn!]!.collation??"binary") as BuiltinCollation,desc:order.descending,nullsLarge:order.nulls==="last"?!order.descending:order.nulls==="first"?order.descending:false}]})});
         const resultCollation=collation(resultTree);
         if(distinctCursor>=0)resultOps.push({code:"OpenEphemeral",p1:distinctCursor,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:1,keyFieldCount:1,terms:[{collation:resultCollation}]})});
         if(isIn)resultOps.push({code:"OpenEphemeral",p1:setCursor,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:1,keyFieldCount:1,terms:[{collation:collation(expression.left)}]})});
@@ -3928,8 +3946,14 @@ export function compileScalarSelect(select: SelectNode, encoding: DatabaseEncodi
         // production; with ORDER BY, generateSortTail applies it on drain.
         let offsetSkip=-1;
         if(!order&&childLimit?.offset!==undefined){offsetSkip=resultOps.length;resultOps.push({code:"IfPos",p1:childLimit.offset,p2:0,p3:1});}
+        const emitPostPredicate=(binding:ResolvedExpressionBinding):number=>{
+          const reduction=postReduction as Reduction;
+          const tree=bindResolvedExpression(expressionFromReduction(reduction),resolvedExpressionCarrier(postTree!,reduction),ref=>ref.cursorId,true,binding);
+          const subquery=resolvedScalarSubqueryEmitter(postTree!,selectProgramBuilder,parameters,{database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits},binding,schema);
+          return compileExpressionTree(tree,resultOps,allocate,parameters,subquery,'false-or-null');
+        };
         let postSkip=-1;
-        if(postTree&&!order){const test=compileExpressionTree(postTree,resultOps,allocate,parameters,rowSubquery,'false-or-null');postSkip=resultOps.length;resultOps.push({code:'IfNot',p1:test,p2:0});}
+        if(postTree&&!order){const test=emitPostPredicate(rowBinding);postSkip=resultOps.length;resultOps.push({code:'IfNot',p1:test,p2:0});}
         if(order){
           const key=allocate(),payload=selectProgramBuilder.range(1+postColumns.length);
           const projected=distinctValue>=0?distinctValue:compileExpressionTree(resultTree,resultOps,allocate,parameters,rowSubquery);
@@ -3937,7 +3961,11 @@ export function compileScalarSelect(select: SelectNode, encoding: DatabaseEncodi
           else if(orderExpression){const orderValue=compileExpressionTree(orderExpression,resultOps,allocate,parameters,rowSubquery);resultOps.push({code:"Copy",p1:orderValue,p2:key});}
           else if(orderColumn!<0)resultOps.push({code:"Rowid",p1:cursor,p2:key});else resultOps.push({code:"Column",...columnDefault(source.table.columns[orderColumn!]),p1:tableColumnToStorage(source.table,orderColumn!),p2:key,p3:cursor});
           resultOps.push({code:"Copy",p1:projected,p2:payload});
-          postColumns.forEach((column,index)=>{const register=compileExpressionTree(column,resultOps,allocate,parameters,rowSubquery);resultOps.push({code:"Copy",p1:register,p2:payload+index+1});});
+          postColumns.forEach((column,index)=>{
+            const target=payload+index+1;
+            if(column<0||isIntegerPrimaryKeyAlias(source.table,column))resultOps.push({code:'Rowid',p1:cursor,p2:target});
+            else resultOps.push({code:'Column',...columnDefault(source.table.columns[column]),p1:tableColumnToStorage(source.table,column),p2:target,p3:cursor});
+          });
           // select.c:pushOntoSorter keeps at most LIMIT(+OFFSET) entries
           // regardless of whether the outer SELECT has a post-drain WHERE.
           // This is the producer's bound, not the consumer's filter bound.
@@ -3958,9 +3986,9 @@ export function compileScalarSelect(select: SelectNode, encoding: DatabaseEncodi
         else if(!order&&childLimit&&!postTree)resultOps.push({code:"DecrJumpZero",p1:childLimit.count,p2:0});
         const advance=resultOps.length;
         if(postTree&&!order&&childLimit)resultOps.push({code:'DecrJumpZero',p1:childLimit.count,p2:0});
-        if(whereSkip>=0)(resultOps[whereSkip] as {p2:number}).p2=advance;
+        if(whereSkip>=0)(resultOps[whereSkip] as {p2:number}).p2=postTree&&!order&&childLimit?advance+1:advance;
         if(postSkip>=0)(resultOps[postSkip] as {p2:number}).p2=advance;
-        if(offsetSkip>=0)(resultOps[offsetSkip] as {p2:number}).p2=advance;
+        if(offsetSkip>=0)(resultOps[offsetSkip] as {p2:number}).p2=postTree&&!order&&childLimit?advance+1:advance;
         if(duplicateSkip>=0)(resultOps[duplicateSkip] as {jump:number}).jump=advance;
         resultOps.push({code:"Next",p1:cursor,p2:rewind+1});
         const scanEnd=resultOps.length;
@@ -3973,26 +4001,14 @@ export function compileScalarSelect(select: SelectNode, encoding: DatabaseEncodi
           if(childLimit?.offset!==undefined){sortedOffsetSkip=resultOps.length;resultOps.push({code:"IfPos",p1:childLimit.offset,p2:0,p3:1});}
           let sortedPostSkip=-1;
           if(postTree){
-            // The producer sorter retains its projected value, not an open
-            // source cursor. Bind outer references to that payload register;
-            // never evaluate the outer WHERE while feeding the sorter.
-            const fromPayload=(tree:Expression):Expression=>{
-              if(compoundOrderExpressionEqual(tree,resultTree))return {kind:'register',index:value};
-              const columnIndex=postColumns.findIndex(column=>compoundOrderExpressionEqual(column,tree));
-              if(columnIndex>=0)return {kind:'register',index:value+columnIndex+1};
-              if(tree.kind==='binary')return {...tree,left:fromPayload(tree.left),right:fromPayload(tree.right)};
-              if(tree.kind==='unary'||tree.kind==='collate'||tree.kind==='cast')return {...tree,value:fromPayload(tree.value)};
-              if(tree.kind==='between')return {...tree,value:fromPayload(tree.value),lower:fromPayload(tree.lower),upper:fromPayload(tree.upper)};
-              if(tree.kind==='in-list')return {...tree,left:fromPayload(tree.left),values:tree.values.map(fromPayload)};
-              if(tree.kind==='call')return {...tree,args:tree.args.map(fromPayload)};
-              if(tree.kind==='case')return {...tree,
-                ...(tree.operand?{operand:fromPayload(tree.operand)}:{}),
-                pairs:tree.pairs.map(([when,then])=>[fromPayload(when),fromPayload(then)] as [Expression,Expression]),
-                ...(tree.otherwise?{otherwise:fromPayload(tree.otherwise)}:{})};
-              if(tree.kind==='column')throw new JSQLiteError('unsupported','derived ORDER producer requires materialized predicate column',{unsupportedClassification:'temporary'});
-              return tree;
-            };
-            const test=compileExpressionTree(fromPayload(postTree),resultOps,allocate,parameters,compileSubquery,'false-or-null');
+            // Drain publishes the retained producer fields. Child-local
+            // cursors are layered over this binding by the SELECT emitter.
+            const test=emitPostPredicate({policy:'scalar',positionedSources:enclosingBinding?.positionedSources??new Set(),location:(ref,depth)=>{
+              if(ref.source!==source)return enclosingBinding?.location(ref,depth)??{kind:'cursor',cursor:ref.source.cursorId};
+              const slot=slots.get(ref.columnIndex);
+              if(slot===undefined)throw new JSQLiteError('internal','retained predicate slot missing from sorter payload');
+              return {kind:'register',register:value+slot,phase:'producer-row'};
+            }});
             sortedPostSkip=resultOps.length;resultOps.push({code:'IfNot',p1:test,p2:0});
           }
           if(isIn)emitSelectDestination(resultOps,{kind:"set",cursor:setCursor,packedRegister:allocate()},value,1);
@@ -4828,26 +4844,43 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
   // Keep resolution/source identity, but never evaluate order keys or sort
   // unpublished EList registers or build DISTINCT for this presence-only destination.
   const orderTerms=(exists||multiOrderConsumed?[]:select.orderBy).map((term,index)=>{
+    const physical=transferredOrderColumn(term,expanded);
+    if(physical){
+      const carrier=resolvedColumnCarrier(physical.source,physical.columnIndex);
+      const tree=bindResolvedExpression({kind:'column',name:physical.name,index:physical.columnIndex},carrier,cursorFor);
+      const override=effectiveOrderTerm(expanded,index).override;
+      return {tree,collation:override?requireCollation(sqliteAsciiFold(override)):collation(tree),resultIndex:-1,descending:term.descending,nullsLarge:term.nulls==='last'?!term.descending:term.nulls==='first'?term.descending:false};
+    }
     let resultIndex=expanded.orderResultColumns[index]??-1;
     if(resultIndex<0&&owner?.orderedResultSlots){
       const expr=resolvedExpressionCarrier(expanded,term.expr.reduction! as Reduction);
       for(let i=expanded.result.length-1;i>=0;i--){
-        const result=resolvedExpressionCarrier(expanded,expanded.result[i]!.expression.reduction! as Reduction);
+        const reduction=expanded.result[i]!.expression.reduction;
+        if(!reduction)continue;
+        const result=resolvedExpressionCarrier(expanded,reduction as Reduction);
         if(sameLinkedAggregateExpr(expr,result,parameters.positions)){resultIndex=i;break;}
       }
     }
     const clauseTree=expressionFromReduction(term.expr.reduction!);
     // resolve.c resolveAlias reapplies clause COLLATE to the result expression.
     // Result slots own value reuse only; select.c KeyInfo reads the ORDER Expr.
-    const resultExpression=resultIndex<0?null:expanded.result[resultIndex]!.expression;
+    const slot=resultIndex<0?undefined:expanded.result[resultIndex]!;
+    // Expanded star fields have no scalar parser reduction. Their value is
+    // already projected into the result registers; only comparator semantics
+    // are needed here. Keep the explicit ORDER COLLATE above the slot's own.
+    if(slot&&!slot.expression.reduction){
+      const {collation:named}=effectiveOrderTerm(expanded,index,resultIndex);
+      return {tree:null,collation:requireCollation(sqliteAsciiFold(named??slot.descriptor.collation)),resultIndex,descending:term.descending,nullsLarge:term.nulls==='last'?!term.descending:term.nulls==='first'?term.descending:false};
+    }
+    const resultExpression=slot?.expression;
     const resultTree=resultExpression?resolveTree(expressionFromReduction(resultExpression.reduction!),resultExpression.reduction as Reduction):null;
     const substitute=(tree:Expression):Expression=>tree.kind==='collate'?{...tree,value:substitute(tree.value)}:resultTree!;
     const tree=resultTree?substitute(clauseTree):resolveTree(clauseTree,term.expr.reduction as Reduction);
-    return {tree,resultIndex,descending:term.descending,nullsLarge:term.nulls==='last'?!term.descending:term.nulls==='first'?term.descending:false};
+    return {tree,collation:collation(tree),resultIndex,descending:term.descending,nullsLarge:term.nulls==='last'?!term.descending:term.nulls==='first'?term.descending:false};
   });
   if(owner)owner.builder.reserveCursorsThrough(Math.max(-1,...expanded.sources.map(source=>cursorFor(source))));
 
-  if(orderTerms.length)ops.push({code:'SorterOpen',p1:sorterCursor,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:orderTerms.length,keyFieldCount:orderTerms.length,terms:orderTerms.map(term=>({collation:collation(term.tree),desc:term.descending,nullsLarge:term.nullsLarge}))})});
+  if(orderTerms.length)ops.push({code:'SorterOpen',p1:sorterCursor,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:orderTerms.length,keyFieldCount:orderTerms.length,terms:orderTerms.map(term=>({collation:term.collation,desc:term.descending,nullsLarge:term.nullsLarge}))})});
   if(owner?.emitPhysicalScalarLimit)limit=owner.emitPhysicalScalarLimit();
   if(distinct)ops.push({code:'OpenEphemeral',p1:distinctCursor,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:expanded.result.length,keyFieldCount:expanded.result.length,terms:resolvedResultKeyTerms(expanded)})});
   // Parent-program construction labels, not a finished child PC map. The
@@ -5455,7 +5488,7 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
     compoundStops:owner?.compoundLimit?.stops,distinctCursor:distinct?distinctCursor:undefined,
     sort:orderTerms.length?{cursor:sorterCursor,keyCount:orderTerms.length,emitKeys:()=>{
       const keyStart=range(orderTerms.length);
-      orderTerms.forEach((term,index)=>{if(term.resultIndex>=0)ops.push({code:'Copy',p1:resultStart+term.resultIndex,p2:keyStart+index});else{const value=compileExpressionTree(term.tree,ops,allocate,parameters,compileJoinSubquery);ops.push({code:'Copy',p1:value,p2:keyStart+index});}});
+      orderTerms.forEach((term,index)=>{if(term.tree===null||term.resultIndex>=0)ops.push({code:'Copy',p1:resultStart+term.resultIndex,p2:keyStart+index});else{const value=compileExpressionTree(term.tree,ops,allocate,parameters,compileJoinSubquery);ops.push({code:'Copy',p1:value,p2:keyStart+index});}});
       return keyStart;
     }}:undefined,
     emitProjection:!owner?.consumeRow&&owner?.destination?.kind!=='exists'?emitProjection:undefined,
@@ -7082,7 +7115,7 @@ function qualifiedViewColumn(node:ExprReduction,columns:ReadonlyMap<string,ExprN
   return names.length===3&&names[1]==='.'&&sqliteIdentifierEqual(names[0]!,qualifier)?columns.get(sqliteAsciiFold(names[2]!)):undefined;
 }
 /** Bounded select.c:flattenSubquery substitution over generated reductions. */
-function substituteViewExpression(expression:SelectNode["result"][number],columns:ReadonlyMap<string,SelectNode["result"][number]>,qualifier?:string,qualifiedOnly=false,producerQualifier?:string):SelectNode["result"][number]{
+function substituteViewExpression(expression:SelectNode["result"][number],columns:ReadonlyMap<string,SelectNode["result"][number]>,qualifier?:string,qualifiedOnly=false,producerQualifier?:string,resolvedReplacement?:(node:ExprReduction)=>LemonValue<SqlToken>|undefined):SelectNode["result"][number]{
   const directName=expression.tokens.length===1?sqlName(expression.tokens[0]!.text):null;
   const direct=qualifiedOnly||directName===null?undefined:columns.get(sqliteAsciiFold(directName));
   if(direct)return Object.freeze({...direct,...(expression.alias===undefined?{}:{alias:expression.alias})});
@@ -7090,20 +7123,18 @@ function substituteViewExpression(expression:SelectNode["result"][number],column
     if(node.kind==='terminal')return node;
     if(node.signature.startsWith('select ::=')&&node.semantic&&typeof node.semantic==='object'&&'kind' in node.semantic&&node.semantic.kind==='select'){
       const nested=node.semantic as SelectNode;
-      // select.c substSelect visits nested EList as well as WHERE. Only
-      // qualified references can cross this lexical boundary; local bare
-      // names must not be substituted by the enclosing transient EList.
-      if(!qualifier)return node;
-      const qualified=new Map(columns);
-      const local=nested.from.items.some(item=>sqliteIdentifierEqual(item.alias??item.tableName,qualifier));
-      if(local)return node;
-      const substitute=(value:SelectNode['result'][number])=>substituteViewExpression(value,qualified,qualifier,true,producerQualifier);
+      // Prepared substitution already knows the owning source at each use.
+      // Leave the separate legacy, spelling-based view callers unchanged.
+      if(!resolvedReplacement&&(!qualifier||nested.from.items.some(item=>sqliteIdentifierEqual(item.alias??item.tableName,qualifier))))return node;
+      const substitute=(value:SelectNode['result'][number])=>substituteViewExpression(value,columns,qualifier,true,producerQualifier,resolvedReplacement);
       const result=Object.freeze(nested.result.map(substitute)),where=nested.where?substitute(nested.where):null;
       const groupBy=Object.freeze(nested.groupBy.map(substitute)),having=nested.having?substitute(nested.having):null;
       const orderBy=Object.freeze(nested.orderBy.map(term=>Object.freeze({...term,expr:substitute(term.expr)})));
       const arms=Object.freeze(nested.arms.map((arm,index)=>Object.freeze({...arm,result:index===0?result:Object.freeze(arm.result.map(substitute)),where:index===0?where:arm.where?substitute(arm.where):null})));
       return Object.freeze({...node,semantic:Object.freeze({...nested,result,where,groupBy,having,orderBy,arms})});
     }
+    const bound=resolvedReplacement?.(node);
+    if(bound)return bound;
     if(qualifier&&node.signature==='expr ::= nm DOT nm'){
       const replacement=qualifiedViewColumn(node,columns,qualifier);
       if(replacement?.reduction){

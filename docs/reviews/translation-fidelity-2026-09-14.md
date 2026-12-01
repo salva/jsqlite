@@ -20,6 +20,26 @@ the child sort, parent comparison and final ORDER proof remain independent. See 
 [source map](../SQLITE_SOURCE_MAP.md) and `grouped-output-order.test.mjs`.
 Neither slice settles simple count or native allocation equivalence.
 
+The Review146 ordinary scalar derived producer slice concerns expanded slot
+identity, not the grouped or membership comparator. The focused native/public
+control and finalized Programs distinguish legacy flatten, retained LIMIT and
+linked retained coroutine. The alias-shadow controls also verify that a bare
+producer key remains a source-column read, not a copy of the identically named
+consumer result. A passing linked retained query is not evidence that the
+separate linked flatten path is admitted. Brief87 checks the resolved source
+occurrence before substituting: a same-qualifier local source without the named
+column falls through; a local column or reached ambiguity does not. The native
+and public controls test both expanded and explicit projections. The Program
+control distinguishes the child read of the outer producer cursor from a read
+of the locally bound cursor. Copying an admitted computed slot also preserves
+its resolved producer column leaves: otherwise the same child can capture the
+column again when the copied expression is resolved. Brief86's post-LIMIT register-edge check remains
+separate: the forced sorter drains a
+predicate-only field into a register read by the linked child, without an
+exhausted source-cursor read or a Once guard on the correlated predicate.
+The OFFSET-retained producer and legacy positioned scan remain separate
+continuations; this is not general flattening or sorter parity.
+
 The retained scalar UNION ALL slice is distinct from implicit ORDER. The
 expression owner initializes Mem/Exists and LIMIT, then hands the linked
 arms to the unordered retained compound producer. An independent CteUse

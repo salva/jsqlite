@@ -697,7 +697,26 @@ same regression; see [causal evidence](research/cf05-retained-parent-expression.
 
 `build.c:sqlite3ViewGetColumnNames` supplies explicit or inferred names through
 `select.c:sqlite3ColumnsFromExprList` → `transientColumnNames` (ordinal fallback
-before collision suffixes);
+before collision suffixes). Ordinary scalar derived preparation is separate:
+`select.c:selectExpander` / transient typing and `resolve.c:resolveOrderGroupBy`
+map ordinary scalar derived preparation to expanded result descriptors in
+`resolve.ts`. `select.c:substExpr` / `flattenSubquery` map to producer-relative
+column bindings and prepared ORDER transfer in `vdbe.ts`; the retained scalar
+path consumes the same key before its saved outer predicate. The legacy scalar
+sorter consumes the resolved result index or column use, not the consumer's
+alias spelling. `resolve.c:395–522,697–705` counts actual column matches and
+continues outward only on zero. `resolveSubstitutionConsumer` keeps the prepared
+transient descriptor visible while resolving nested uses. The two legacy scalar
+callers then apply `select.c:3797–3824,3889,3914–3934` substitution to uses of that
+source occurrence and EList slot, not to all uses of a qualifier. Copied
+computed slots keep their resolved producer column leaves. Restriction 19
+keeps LIMIT plus consumer WHERE out of flattening. `select.c`
+coroutine result registers and `where.c:translateColumnToCopy` map to
+register-backed outer reads. In the separate legacy sorter continuation,
+`resolvePostProducerPredicate` links the saved predicate and `SorterData`
+publishes the fields used by its linked children. See
+`nested-select-order.test.mjs` for public and finalized-program controls.
+
 `select.c:sqlite3GenerateColumnNames` runs before `flattenSubquery`. For direct
 qualified projections in the bounded single-source immutable-view path,
 `flattenImmutableView` preserves that exposed name in `resultDisplayName` before

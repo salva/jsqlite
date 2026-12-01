@@ -491,26 +491,25 @@ test('no-FROM ORDER ordinal range errors match pinned preparation without publis
   try{assert.equal(await stmt.step(),'row');assert.equal(stmt.columnType(0),'integer');assert.equal(stmt.column(0),8n);stmt.reset();assert.equal(await stmt.step(),'row');assert.equal(stmt.column(0),8n)}finally{stmt.finalize()}
  }finally{db?.closeDeferred();await new Promise((resolve,reject)=>server.close(e=>e?reject(e):resolve()))}
 });
-test('producer ORDER ordinal binds producer width and result before flatten transfer',()=>{
- const text=fs.readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');
- const caller=text.slice(text.indexOf('export function compileScalarSelect('),text.indexOf('function compileInnerTableSelect('));
- assert.match(caller,/const width=derived\.select\.result\.length;[^]*?ORDER BY term out of range[^]*?bound=derived\.select\.result\[Number\(key\.value\)-1\]/);
-});
-test('producer ORDER alias binds producer EList before flatten transfer',()=>{
- const text=fs.readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');
- const caller=text.slice(text.indexOf('export function compileScalarSelect('),text.indexOf('function compileInnerTableSelect('));
- assert.match(caller,/resolveOrderGroupBy binds the producer ORDER against its[^]*?bound=derived\.select\.result\.find\(item=>item\.alias[^]*?bound!\.reduction/);
+test('producer ORDER binds aliases and ordinals before flattened scalar delivery',async()=>{
+ const server=http.createServer((_,response)=>response.end(bytes));
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ let db;
+ try{
+  db=await openFixture(`http://127.0.0.1:${server.address().port}/db`);
+  for(const order of ['2 DESC','sortkey DESC']){
+   const sql=`SELECT (SELECT d.value FROM (SELECT x+100 AS value,x AS sortkey FROM t2 WHERE x BETWEEN 1 AND 3 ORDER BY ${order}) d),99`;
+   const s=db.prepare(sql).statement;
+   try{assert.equal(await s.step(),'row');assert.equal(s.column(0),103n);assert.equal(s.column(1),99n);assert.equal(await s.step(),'done');}finally{s.finalize()}
+  }
+  assert.throws(()=>db.prepare('SELECT (SELECT d.value FROM (SELECT x AS value, x+1 AS sortkey FROM t2 ORDER BY 3) d)'),/1st ORDER BY term out of range - should be between 1 and 2/);
+ }finally{db?.closeDeferred();await new Promise((resolve,reject)=>server.close(e=>e?reject(e):resolve()))}
 });
 test('source-permitted derived LIMIT and ORDER move into parent scan with SRT destination',()=>{
  const text=fs.readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');
  const caller=text.slice(text.indexOf('export function compileScalarSelect('),text.indexOf('function compileInnerTableSelect('));
  assert.match(caller,/!nested\.where&&!nested\.hasLimit&&!derived\.select\.offset/);
  assert.match(caller,/limit:derived\.select\.limit\?\?nested\.limit,offset:derived\.select\.offset\?\?nested\.offset,hasLimit:derived\.select\.hasLimit\|\|nested\.hasLimit/);
-});
-test('nonzero-source derived ORDER transfers into parent without child program relocation',()=>{
- const text=fs.readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');
- const caller=text.slice(text.indexOf('export function compileScalarSelect('),text.indexOf('function compileInnerTableSelect('));
- assert.match(caller,/flattenSubquery substitutes transient result columns[^]*?derived\.select\.hasOrderBy\?derived\.select\.orderBy:nested\.orderBy[^]*?return compileSubquery\(\{\.\.\.expression,select:flattened,resolved:undefined\}\)/);
 });
 test('nonaggregate joined child consumes enclosing builder at scan and sorter drain',()=>{
  const text=fs.readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');

@@ -563,6 +563,24 @@ Sorter/ephemeral keys retain full typed comparison and payload; DISTINCT is
 NULL/numeric-equal set membership. ORDER resolves aliases/ordinals and structural
 or admitted source expressions with complete collation/direction/NULL flags.
 Equal complete ORDER keys have no public deterministic tie-order promise.
+For ordinary scalar derived SELECTs, expansion supplies transient names and
+column descriptors before resolving producer ORDER. The legacy flatten and
+retained LIMIT callers transfer the prepared key without interpreting the
+ordinal or rechecking aliases in the consumer. The single-source scalar sorter
+uses the resolver's result slot or bound source column; a same-named consumer
+alias cannot capture a transferred key. Before either legacy caller removes
+the transient source, the resolver binds consumer uses with that source still
+in its NameContext. Substitution transfers the selected slot by occurrence,
+including expanded and explicit direct columns across child SELECTs. When a
+producer slot is a computed expression, its resolved column leaves retain their
+producer occurrence when copied; the child scope does not resolve them anew. A matching
+qualifier alone does not stop lookup; only a matching column or an ambiguity
+stops the outward walk. A bounded source with OFFSET is retained, not opened
+as a persistent table. The legacy retained
+sorter carries the saved predicate's resolved producer fields alongside the
+projection. After OFFSET, nested correlation reads those drain registers;
+the filter does not feed the sorter or change its bound. The positioned scan
+uses the same resolved references but keeps its own cursor and LIMIT edges.
 For ordinary physical SELECT, prepare the prospective ORDER comparator even
 on complete rowid/index order proofs. Those proofs cancel cursor demand; a
 demanded cursor opens before LIMIT and access positioning. When the ordinary
