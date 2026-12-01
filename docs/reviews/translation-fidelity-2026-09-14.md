@@ -38,7 +38,17 @@ separate: the forced sorter drains a
 predicate-only field into a register read by the linked child, without an
 exhausted source-cursor read or a Once guard on the correlated predicate.
 The OFFSET-retained producer and legacy positioned scan remain separate
-continuations; this is not general flattening or sorter parity.
+continuations; this is not general flattening or sorter parity. Brief89's
+retained-slot control distinguishes the expanded result descriptor, the sort
+key, and the payload ordinal. Rebuilding syntax after slot selection repeated
+the star expansion even though the transient descriptor was already fixed.
+The prepared payload now retains each ordinal through pruning and sort-tail
+delivery. The retained view controls also distinguish the exposed projection
+from the stored view arm: the descriptor and payload use the current projection,
+while origin metadata follows the bound column. These controls compare prepare
+metadata, not the separately unresolved view execution path. The computed-slot
+scalar predicate control exercises a live positioned
+reader when the legacy substitution adapter cannot represent the retained row.
 
 The retained scalar UNION ALL slice is distinct from implicit ORDER. The
 expression owner initializes Mem/Exists and LIMIT, then hands the linked

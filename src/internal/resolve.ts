@@ -1444,6 +1444,7 @@ const recursiveCurrentTables=new WeakSet<TableNode|JsonModuleSourceSchema>();
 export function bindRecursiveCurrent(table:TableNode):void{freezeTransientTable(table);recursiveCurrentTables.add(table);}
 const transientProducerPlans=new WeakMap<TableNode|JsonModuleSourceSchema,ResolvedSelect>();
 export function bindTransientProducer(table:TableNode,producer:ResolvedSelect):void{freezeTransientTable(table);transientProducerPlans.set(table,producer);}
+export function transientProducerPlan(table:TableNode):ResolvedSelect|undefined{return transientProducerPlans.get(table);}
 
 /** resolve.c linked lookup results retained through expression code generation.
  * Reduction identity, not SQL spelling, owns the lexical source and depth.

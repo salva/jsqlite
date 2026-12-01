@@ -27,11 +27,13 @@ d.sqlite3_errmsg.argtypes = [C.c_void_p]
 d.sqlite3_errmsg.restype = C.c_char_p
 d.sqlite3_extended_errcode.argtypes = [C.c_void_p]
 d.sqlite3_db_readonly.argtypes = [C.c_void_p, C.c_char_p]
-query_env = {name: value for name, value in os.environ.items() if name not in ('NESTED_ORDER_NATIVE', 'NESTED_BINDING_NATIVE')}
-binding = '--binding' in sys.argv[3:]
-export = 'bindingQueries' if binding else 'queries'
+query_env = {name: value for name, value in os.environ.items() if name not in ('NESTED_ORDER_NATIVE', 'NESTED_BINDING_NATIVE', 'NESTED_SLOT_NATIVE', 'NESTED_VIEW_NATIVE')}
+views = '--views' in sys.argv[3:]
+slots = '--slots' in sys.argv[3:]
+binding = views or slots or '--binding' in sys.argv[3:]
+export = 'retainedViewQueries' if views else 'retainedSlotQueries' if slots else 'bindingQueries' if binding else 'queries'
 queries = json.loads(subprocess.check_output(['node', '--input-type=module', '-e', f"import {{{export}}} from './test/conformance/nested-select-order.test.mjs'; console.log(JSON.stringify({export}))"], text=True, env=query_env))
-root = Path('test/fixtures')
+root = Path(os.environ.get('NESTED_FIXTURE_ROOT', 'test/fixtures'))
 selector = json.loads((root/'CURRENT.json').read_text())
 assert selector == {'generationId':'g-fee22cf861600cad6529c65e4a6561aeedca2a0405e64643575b7752aa9d2fd0','semanticCatalogSha256':'f7cc9e0def442228322fd5ed2b2efc8dcf965c2e7920cb638bb57810d2ae369c'}
 images = []

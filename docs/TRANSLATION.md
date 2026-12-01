@@ -817,7 +817,18 @@ producer as ordinary retained SELECT. A transient descriptor carries source
 identity and provenance, not a b-tree root. The positioned producer maps that
 source to the child coroutine's result registers or the materialized reader
 (`select.c` tags 0482/0488, `where.c` coroutine column rewrite). The parent
-filters yielded rows before publishing them to the arm destination.
+filters yielded rows before publishing them to the arm destination. For an
+ordinary retained child, the expanded resolved EList supplies both the transient
+descriptor and the producer payload. Resolve the current SELECT projection,
+including exposed names supplied by immutable view substitution, rather than
+rebuilding it from the stored arm. The expression's resolved column still
+supplies physical lineage. Unused-slot suppression clears evaluation
+in place (as in `disableUnusedSubqueryResultColumns`), without re-expanding a
+shared star syntax node or renumbering ORDER dependencies. Sort keys use their
+own registers; the sort tail delivers the payload by ordinal to the coroutine
+window. A narrow scalar saved-predicate adapter remains separate: when it
+cannot substitute an admitted uncorrelated retained row, the positioned parent
+reads the yielded slots before writing its scalar destination.
 For the singular physical LIMIT child with a parent filter, the ordered ALL
 adapter now feeds those rows to the shared `multiSelectByMerge` graph: a
 retained arm orders locally, and a singleton source-free SELECT needs no

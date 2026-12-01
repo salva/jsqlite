@@ -79,7 +79,12 @@ validates ORDER names before dropping it.
 In the ordinary scalar derived SELECT path, qualified-star results expose the
 prepared column names and metadata. Producer ORDER ordinals count the expanded
 columns, and the retained LIMIT applies before a saved outer filter, including
-qualified references to retained fields inside a nested predicate. Each scope
+qualified references to retained fields inside a nested predicate. In admitted
+ordinary retained queries, a computed field beside an expanded star keeps its
+prepared position through sorting and yields the computed value, not a key or
+neighboring field. For the retained immutable-view projection, derived column
+names come from the exposed projection, while origin metadata can still name
+the underlying table columns. Each scope
 checks for a matching column, not just a matching qualifier: a local match wins,
 ambiguity is an error, and zero matches allow lookup in the enclosing scope. This
 does not widen linked flatten or arbitrary derived expression admission.

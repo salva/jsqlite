@@ -7,6 +7,7 @@ import {btreeFromStorage} from '../../src/internal/btree.ts';
 import {parseSql} from '../../src/internal/parse.ts';
 import {loadSchemaGraph} from '../../src/internal/schema.ts';
 import {compileSelect} from '../../src/internal/select-compiler.ts';
+import {compileTableSelect} from '../../src/internal/vdbe.ts';
 import {ImmutableStorage,storageOwner} from '../../src/internal/storage.ts';
 import {privateAccounting} from './public-api-adapter.mjs';
 
@@ -31,6 +32,66 @@ queries.push(scalar(`${star} ORDER BY 2 COLLATE NOCASE DESC NULLS LAST`),scalar(
 const bare=`SELECT id,k ${from}`;
 queries.push(`SELECT (SELECT d.id AS k FROM (${bare} ORDER BY 2) d) AS picked, 99 AS tail`,
  `SELECT (SELECT d.id AS k FROM (${bare} ORDER BY 2 LIMIT 1) d WHERE d.id IS NOT NULL) AS picked, 99 AS tail`);
+
+export const retainedSlotQueries=[
+ 'SELECT * FROM (SELECT *, -a AS k FROM t1 NOT INDEXED ORDER BY k LIMIT 2 OFFSET 1) x',
+ 'SELECT * FROM (SELECT a,b,c,-a AS k FROM t1 NOT INDEXED ORDER BY k LIMIT 2 OFFSET 1) x',
+ 'SELECT x.k,x.a,x.c FROM (SELECT *, -a AS k FROM t1 NOT INDEXED ORDER BY k LIMIT 2 OFFSET 1) x',
+ 'SELECT x.k,x.a,x.c FROM (SELECT *, -a AS k FROM t1 NOT INDEXED ORDER BY k LIMIT 2 OFFSET 1) x ORDER BY x.a',
+ 'SELECT x.k,x.a,x.j,x.b FROM (SELECT -a AS k,t1.*,b+1 AS j FROM t1 NOT INDEXED ORDER BY k LIMIT 2 OFFSET 1) x',
+ 'SELECT x.k,x.a,x.j,x.b FROM (SELECT -a AS k,a,b,c,b+1 AS j FROM t1 NOT INDEXED ORDER BY k LIMIT 2 OFFSET 1) x',
+ 'SELECT x.k,x.b,x.a FROM (SELECT *, -a AS k FROM t1 NOT INDEXED ORDER BY k LIMIT 2 OFFSET 1) x WHERE x.b=6',
+ 'SELECT (SELECT x.k FROM (SELECT *, -a AS k FROM t1 NOT INDEXED ORDER BY k LIMIT 2 OFFSET 1) x WHERE x.b=6),99',
+ 'SELECT (SELECT x.k FROM (SELECT *, -a AS k FROM t1 NOT INDEXED ORDER BY k LIMIT 2 OFFSET 1) x WHERE x.b=4),99',
+ 'SELECT (SELECT x.k FROM (SELECT *, -a AS k FROM t1 NOT INDEXED ORDER BY k LIMIT 2 OFFSET 1) x WHERE x.b=8),99',
+ 'SELECT * FROM (SELECT *, -a AS k FROM t1 NOT INDEXED ORDER BY 1 DESC LIMIT 2 OFFSET 1) x',
+ 'SELECT x.k,x.a,x.c FROM (SELECT *, -a AS k FROM t1 NOT INDEXED ORDER BY k) x ORDER BY x.a',
+ 'SELECT x.k,x.a,y.b FROM (SELECT *, -a AS k FROM t1 NOT INDEXED ORDER BY k LIMIT 2 OFFSET 1) x JOIN t1 y ON y.a=x.a ORDER BY x.k',
+];
+
+const retainedViewFrom='FROM (SELECT * FROM v1 ORDER BY vb LIMIT 3) x ORDER BY 1';
+export const retainedViewQueries=['x.vb,x.vc','*','x.b,x.c'].map(fields=>`SELECT ${fields} ${retainedViewFrom}`);
+
+const viewInput=process.env.NESTED_VIEW_NATIVE;
+if(viewInput){
+ const native=JSON.parse(readFileSync(viewInput));
+ assert.deepEqual(native.map(image=>image.encoding),['UTF-8','UTF-16le','UTF-16be']);
+ for(const image of native){
+  assert.deepEqual(image.cases.map(c=>c.sql),retainedViewQueries);
+  test(`retained view descriptor: ${image.encoding}`,async t=>{
+   const bytes=readFileSync(image.file);
+   const storage=ImmutableStorage.open(bytes);
+   try{
+    const database=btreeFromStorage(storage),schema=loadSchemaGraph({[storageOwner]:storage});
+    const errorMatches=(e,c)=>e.code===c.prepare&&e.extendedCode===c.extended&&e.message===c.error;
+    for(const [entry,compile] of [
+     ['compileTableSelect',select=>compileTableSelect(select,schema,database,100)],
+     ['compileSelect',select=>compileSelect(select,schema,database,database.encoding,100,1e7,1e9,{maxEntries:100,maxBytes:1e6,maxKeyBytes:1e6},false)],
+    ])for(const [i,c] of image.cases.entries())await t.test(`${entry}: ${c.sql}`,()=>{
+     assert.equal(c.prepare,i===2?1:0);
+     const run=()=>compile(parseSql(c.sql).statement);
+     if(c.prepare)assert.throws(run,e=>errorMatches(e,c));
+     else assert.deepEqual(run().columns,c.metadata);
+    });
+    // Compare prepare and metadata only: row delivery for this view is a
+    // separate known runtime gap. Finalize without stepping this statement.
+    const fetch=globalThis.fetch;globalThis.fetch=async()=>new Response(bytes);let db;
+    try{
+     db=await open('https://fixture.invalid/nested-view');
+     for(const c of image.cases)await t.test(`public prepare: ${c.sql}`,()=>{
+      if(c.prepare){assert.throws(()=>db.prepare(c.sql),e=>errorMatches(e,c));return;}
+      const st=db.prepare(c.sql).statement;
+      try{assert.deepEqual(Array.from({length:st.columnCount},(_,i)=>st.columnMetadata(i)),c.metadata);}
+      finally{st.finalize();}
+     });
+     const reuse=db.prepare('SELECT 99').statement;
+     try{assert.equal(await reuse.step(),'row');assert.equal(reuse.column(0),99n);assert.equal(await reuse.step(),'done');}
+     finally{reuse.finalize();}
+    }finally{db?.closeDeferred();globalThis.fetch=fetch;}
+   }finally{storage.close();}
+  });
+ }
+}
 
 export const bindingQueries=[
  'SELECT (SELECT (SELECT d.a) FROM (SELECT * FROM t1 ORDER BY 1 DESC LIMIT 1) d) AS picked,99 AS tail',
@@ -128,7 +189,8 @@ if(process.env.NESTED_BINDING_NATIVE){
  });
 }
 
-const nativeInputs=[process.env.NESTED_ORDER_NATIVE,process.env.NESTED_BINDING_NATIVE].filter(Boolean);
+const slotInput=process.env.NESTED_SLOT_NATIVE;
+const nativeInputs=[process.env.NESTED_ORDER_NATIVE,process.env.NESTED_BINDING_NATIVE,slotInput].filter(Boolean);
 if(process.env.NESTED_ORDER_NATIVE){
  const native=JSON.parse(readFileSync(process.env.NESTED_ORDER_NATIVE));
  for(const image of native)test(`finalized producer ORDER: ${image.encoding}`,()=>{
@@ -198,9 +260,44 @@ if(process.env.NESTED_ORDER_NATIVE){
   assert.ok(reject.p2<accept.p2&&accept.p2<=sibling&&sibling<output);
  });
 }
+if(slotInput){
+ for(const image of JSON.parse(readFileSync(slotInput)))test(`finalized retained payload slots: ${image.encoding}`,()=>{
+  const {ops,columns}=finalizedProgram(image.file,retainedSlotQueries[0]);
+  assert.deepEqual(columns.map(c=>c.name),['a','b','c','k']);
+  const insertAt=ops.findIndex(op=>op.code==='SorterInsert'),insert=ops[insertAt];
+  assert.equal(insert.payloadCount,columns.length);
+  assert.equal(insert.keyCount,1);
+  assert.ok(insert.topN!==undefined&&insert.keyStart>=insert.payload+insert.payloadCount);
+  const keyCopy=ops[insertAt-1],payloadCopy=ops[insertAt-2],compute=ops[insertAt-3];
+  assert.equal(compute.code,'Subtract');
+  assert.deepEqual(payloadCopy,{code:'Copy',p1:compute.p3,p2:insert.payload+3});
+  assert.deepEqual(keyCopy,{code:'Copy',p1:payloadCopy.p2,p2:insert.keyStart});
+  const dataAt=ops.findIndex(op=>op.code==='SorterData'&&op.p1===insert.p1),data=ops[dataAt];
+  assert.equal(data.count,columns.length);
+  const offset=ops[dataAt-1];
+  assert.equal(offset.code,'IfPos');
+  assert.equal(ops[offset.p2].code,'SorterNext');
+  assert.equal(ops[offset.p2].p2,dataAt-1);
+  const firstYield=ops.findIndex((op,i)=>i>dataAt&&op.code==='Yield');
+  const copies=ops.slice(dataAt+1,firstYield);
+  assert.equal(copies.length,columns.length);
+  const first=copies[0].p2;
+  copies.forEach((op,i)=>assert.deepEqual(op,{code:'Copy',p1:data.p2+i,p2:first+i}));
+  const parentAt=ops.findIndex((op,i)=>i>firstYield&&op.code==='Yield'&&op.p1===ops[firstYield].p1);
+  const outputAt=ops.findIndex((op,i)=>i>parentAt&&op.code==='ResultRow');
+  const output=ops[outputAt];
+  assert.equal(output.p2,columns.length);
+  const parentCopies=ops.slice(parentAt+1,outputAt);
+  for(let i=0;i<columns.length;i++){
+   const last=parentCopies.findLast(op=>op.code==='Copy'&&op.p2===output.p1+i);
+   const read=parentCopies.findLast(op=>op.code==='Copy'&&op.p2===last.p1);
+   assert.equal(read.p1,first+i);
+  }
+ });
+}
 for(const input of nativeInputs){
  const native=JSON.parse(readFileSync(input));
- const expected=input===process.env.NESTED_BINDING_NATIVE?bindingQueries:queries;
+ const expected=input===slotInput?retainedSlotQueries:input===process.env.NESTED_BINDING_NATIVE?bindingQueries:queries;
  for(const image of native)test(`prepared nested SELECT slots: ${image.encoding} (${expected.length} cases)`,async()=>{
   const fetch=globalThis.fetch;globalThis.fetch=async()=>new Response(readFileSync(image.file));let db;
   try{
@@ -234,6 +331,8 @@ for(const input of nativeInputs){
       statement.reset();
      }
     }finally{statement.finalize()}
+    const reuse=db.prepare('SELECT 99').statement;
+    try{assert.equal(await reuse.step(),'row');assert.equal(reuse.column(0),99n);assert.equal(await reuse.step(),'done');}finally{reuse.finalize()}
    }catch(error){failures.push(`${c.sql}: ${error.stack}`)}}
    assert.deepEqual(failures,[]);
   }finally{db?.closeDeferred();globalThis.fetch=fetch}
