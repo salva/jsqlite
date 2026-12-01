@@ -799,14 +799,32 @@ adapter now feeds those rows to the shared `multiSelectByMerge` graph: a
 retained arm orders locally, and a singleton source-free SELECT needs no
 sorter. As in `select.c:multiSelectByMerge` and `pushOntoSorter`, a bounded
 merge gives each sorted arm its own copy of LIMIT (or LIMIT+OFFSET). Retained
-and ordinary peers deliver EList rows to the same sorter destination, which
+and ordinary peers (including direct VALUES and SELECT over VALUES) deliver
+EList rows to their own sorter destinations. Each destination
 carries merge keys and arm-local capacity into the existing bounded insert.
 This bounds fill independently of publication. The caller demands A then B,
 advances the smaller key (A on equality),
 and drains the survivor. The shared output routine skips OFFSET before
 publication and debits LIMIT after publication. Ordinary scan completion and
 the merge exit release their respective cursors, including when the enclosing
-producer continues. Mixed specialized arms (such as GROUP or VALUES companions),
+producer continues. Direct multi-VALUES keeps its own EList/yield schedule
+and never uses the source-free singleton shortcut. `nexprlist` contributes
+ordinal `columnN` names, not SELECT result-span names. A SELECT wrapper can
+be the right peer; bare right-hand VALUES cannot carry compound ORDER BY.
+Public names and retained declaration/origin are resolved separately from
+merge affinity and collation. The positioned VALUES merge resolves ORDER terms
+in each arm's context: a prepared VALUES coroutine exposes generated column
+names to ORDER lookup, but a raw singleton VALUES EList does not. When the
+compound is itself retained, the resolver and live lowering also use the
+prepared ELists for exposed column affinity (`insert.c` `sqlite3MultiValues`,
+`select.c` `sqlite3SubqueryColumnTypes`). A generated column keeps its seed
+expression's resolved affinity, defaulting to BLOB only when affinity is absent.
+Later coroutine payload rows do not set that affinity. Raw singleton and linked
+fallback expressions keep their own affinity (NONE for a bare literal) and
+datatype contributions. This changes neither merge KeyInfo nor
+terminal declaration/origin. The positioned parent evaluates its EList over
+the child coroutine, including computed projections.
+Mixed specialized arms (such as GROUP companions),
 retained view/CTE carriers and ineligible retained shapes still have their
 existing dispatch and do not establish general ordered-ALL merge coverage.
 

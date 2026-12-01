@@ -65,7 +65,11 @@ follows the owning name-resolution context. This does not admit arbitrary
 grouped, DISTINCT, ordered or derived-source compound arms.
 The separate finite ordered ALL producer shares a live builder for standalone
 rows and admitted retained coroutine rows. This ownership does not widen ORDER
-resolution, retained projection admission, or metadata guarantees.
+resolution or general retained projection admission. For the filtered
+retained LIMIT case, a direct VALUES peer has ordinal `columnN` names if
+leftmost. A SELECT over VALUES can be the right peer; bare RHS VALUES
+followed by ORDER BY is a syntax error. Public declaration and origin still
+follow the resolved result expressions, not the sorter keys.
 In a physical enclosing SELECT, a single retained limited FROM producer can
 feed an implicit aggregate for IN or EXISTS. The producer LIMIT is independent
 of consumer LIMIT/OFFSET. IN uses the finalized value and ordinary membership
@@ -366,6 +370,11 @@ that arm's origin: declaration and origin follow the linked terminal expression
 by position. A direct physical column or a retained physical passthrough can
 still report physical origin. An explicit compound CTE column list names the
 columns visible to consumers, not aliases used in the body predicates.
+For the represented retained ordered UNION ALL, the exposed execution affinity
+follows the prepared arm ELists: a generated VALUES column can have BLOB
+affinity even when the declaration is `INTEGER`. For example, it need not
+coerce a text `'3'` to match an integer `3`; a raw singleton VALUES literal
+can leave affinity selection to the later INTEGER arm.
 An available declared type may legitimately be the empty string, including hidden
 JSON table columns; do not normalize it to null. Origin fields require the translated equivalent of SQLite column
 metadata support.

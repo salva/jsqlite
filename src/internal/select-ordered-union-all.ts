@@ -28,7 +28,7 @@ interface OrderedArmCompilers {
   retainSelectParameters(select:SelectNode,parameters:ParameterBuilder):void;
   computeLimitRegisters(select:SelectNode,ops:Op[],allocate:()=>number,parameters:ParameterBuilder):LimitRegisters|undefined;
   compoundArmColumns(select:SelectNode,schema:SchemaGraph):Program['columns'];
-  positionedRetainedLimitArm(select:SelectNode,schema:SchemaGraph):boolean;
+  positionedRetainedLimitArm(select:SelectNode,schema:SchemaGraph,allowDistinct?:boolean):boolean;
   compileResolvedTableProducer(...args:[...CompileArgs,DestinationOwner&{closeScan:true}]):Program;
   positionedArmColumns(select:SelectNode,schema:SchemaGraph):Program['columns'];
   emitScalarCompoundMerge(...args:[...CompileArgs,SelectProgramBuilder<Op>,ParameterBuilder,SelectDest,(arm:SelectNode,emitRow:RowEmitter,destination:SelectDest)=>void,undefined?,boolean?]):void;
@@ -77,11 +77,33 @@ export function createOrderedUnionAllCompiler({
     if(arms.some(arm=>arm.hasGroupBy&&!arm.groupBy.length||arm.hasHaving&&!arm.having))throw new JSQLiteError('unsupported','unrepresented compound GROUP/HAVING carrier',{unsupportedClassification:'temporary'});
     const width=arms[0]!.result.length;
     if(arms.some(arm=>arm.result.length!==width))throw new JSQLiteError('sqlite','SELECTs to the left and right of UNION ALL do not have the same number of result columns',{code:1});
-    // This prefix probe is not resolve.c:resolveCompoundOrderBy. Preserve the
-    // lowered-shape split, but retain genuine structural TRUEFALSE matches
-    // hidden by empty-list lowering. A rejected ordinal cannot match a result
-    // INTEGER by payload; expr.c:sqlite3ExprCompare compares expression identity.
-    const orderIndexes=select.orderBy.map((term,index)=>{
+    // Preserve the legacy merge when no filtered arm needs positioned reads.
+    // For a newly migrated compound every leaf must have an owned cleanup
+    // path. Keep the residual collector for mixed specialized producers.
+    const wrappedValues=(arm:SelectNode)=>{
+      const source=arm.from.derived;
+      return !!(source&&source.index===0&&arm.from.items.length===1&&!arm.from.cteDerived?.length&&
+        source.select.hasValues&&!source.select.hasCompound&&!source.select.from.items.length&&
+        !arm.hasGroupBy&&!arm.hasHaving&&!selectHasAggregate(arm)&&!selectHasWindow(arm));
+    };
+    const valuesPeer=arms.some(arm=>arm.hasValues||wrappedValues(arm));
+    const retained=(arm:SelectNode)=>positionedRetainedLimitArm(arm,schema,valuesPeer);
+    const positioned=arms.some(arm=>arm.where&&retained(arm));
+    const canMerge=(arm:SelectNode)=>positioned
+      ? !arm.from.cteDerived?.length && (arm.from.derived
+        ? retained(arm)||wrappedValues(arm)
+        : !arm.from.derivedSources?.length&&!arm.hasGroupBy&&!arm.hasHaving&&!selectHasAggregate(arm)&&!selectHasWindow(arm))
+      : (!arm.hasDistinct||arm.from.items.length>0||!arm.hasValues)&&
+        (!arm.from.derived||!arm.where&&!arm.hasDistinct&&!arm.hasGroupBy&&!arm.hasHaving&&!arm.from.derived.select.from.derived)&&!arm.from.cteDerived?.length;
+    // Positioned VALUES peers use the merge owner's per-arm NameContexts,
+    // including the generated VALUES EList names. Preserve the old probe
+    // for legacy dispatch (it only recognizes identity permutations).
+    const mergeable=arms.every(canMerge),useMergeOrder=positioned&&valuesPeer&&mergeable;
+    const orderIndexes=useMergeOrder?[]:select.orderBy.map((term,index)=>{
+      // This prefix probe is not resolve.c:resolveCompoundOrderBy. Preserve the
+      // lowered-shape split, but retain genuine structural TRUEFALSE matches
+      // hidden by empty-list lowering. A rejected ordinal cannot match a result
+      // INTEGER by payload; expr.c:sqlite3ExprCompare compares expression identity.
       let tree=expressionFromReduction(term.expr.reduction!);
       while(tree.kind==='collate')tree=tree.value;
       if(tree.kind!=='literal'||typeof tree.value!=='bigint'){
@@ -103,23 +125,20 @@ export function createOrderedUnionAllCompiler({
       }
       return Number(ordinal)-1;
     });
-    if(orderIndexes.length!==width||orderIndexes.some((value,index)=>value!==index))return undefined;
-    // Preserve the legacy merge when no filtered arm needs positioned reads.
-    // For a newly migrated compound every leaf must have an owned cleanup
-    // path. Keep the residual collector for mixed specialized producers.
-    const positioned=arms.some(arm=>arm.where&&positionedRetainedLimitArm(arm,schema));
-    const canMerge=(arm:SelectNode)=>positioned
-      ? !arm.from.cteDerived?.length && (arm.from.derived
-        ? positionedRetainedLimitArm(arm,schema)
-        : !arm.from.derivedSources?.length&&!arm.hasValues&&!arm.hasGroupBy&&!arm.hasHaving&&!selectHasAggregate(arm)&&!selectHasWindow(arm))
-      : (!arm.hasDistinct||arm.from.items.length>0||!arm.hasValues)&&
-        (!arm.from.derived||!arm.where&&!arm.hasDistinct&&!arm.hasGroupBy&&!arm.hasHaving&&!arm.from.derived.select.from.derived)&&!arm.from.cteDerived?.length;
-    if(arms.every(canMerge)){
+    if(!useMergeOrder&&(orderIndexes.length!==width||orderIndexes.some((value,index)=>value!==index)))return undefined;
+    if(mergeable){
       const builder=owner?.builder??new SelectProgramBuilder<Op>(),parameters=owner?.parameters??{maximum:0,names:[],named:new Map()};retainSelectParameters(select,parameters);
-      const columns=positioned&&positionedRetainedLimitArm(arms[0]!,schema)?positionedArmColumns(arms[0]!,schema):compoundArmColumns(arms[0]!,schema);
+      const columns=positioned&&(retained(arms[0]!)||wrappedValues(arms[0]!))?positionedArmColumns(arms[0]!,schema):compoundArmColumns(arms[0]!,schema);
       emitScalarCompoundMerge({...select,arms:Object.freeze(arms.map((arm,index)=>({...arm.arms[0]!,result:arm.result,from:arm.from,where:arm.where,operatorFromPrior:select.arms[index]!.operatorFromPrior})))},schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,builder,parameters,owner?.destination??{kind:'output'},(arm,emitRow,destination)=>{
-        if(positioned&&positionedRetainedLimitArm(arm,schema)){
+        if(positioned&&(retained(arm)||wrappedValues(arm))){
           compileResolvedTableProducer(arm,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,parameters,destination,closeScan:true});
+          return;
+        }
+        if(positioned&&arm.hasValues){
+          // insert.c:sqlite3MultiValues owns the source row yields. Their
+          // reader is this arm's sorted SelectDest, not the merge output.
+          compileScalarSelect(arm,database.encoding,maxWorkUnits,maxResultBytes,privateStateLimits,schema,database,maxRows,
+            {builder,parameters,emitRow:(first,count)=>emitSelectDestination(builder.ops,destination,first,count)});
           return;
         }
         if(arm.from.derived){
@@ -176,7 +195,7 @@ export function createOrderedUnionAllCompiler({
       }else{
         if(arm.hasHaving)throw new JSQLiteError('sqlite','HAVING clause on a non-aggregate query',{code:1});
         const expanded=collationPlan;
-        columns??=Object.freeze(expanded.result.map(result=>Object.freeze({name:result.name,declaredType:result.descriptor.declaredType,database:result.descriptor.database,table:result.descriptor.table,origin:result.descriptor.origin})));
+        columns??=arm.hasValues?compoundArmColumns(arm,schema):Object.freeze(expanded.result.map(result=>Object.freeze({name:result.name,declaredType:result.descriptor.declaredType,database:result.descriptor.database,table:result.descriptor.table,origin:result.descriptor.origin})));
         if(arm.from.derived||arm.from.derivedSources?.length){
           // select.c tags 0482/0488: install the retained producer before WHERE
           // positions its reader. A transient table descriptor is not an OpenRead root.

@@ -133,7 +133,15 @@ original applicability; none is a fresh execution.
   comparison before publication. Public samples of the original witness had
   agreed already. Bounded positioned merges now pass each arm's independent
   capacity through ordinary EList delivery, so physical and module peers no
-  longer fill unbounded before publication. Residual collectors, including specialized mixed
+  longer fill unbounded before publication. The positioned adapter also admits
+  direct VALUES and a SELECT over VALUES into separate bounded arms. The
+  direct VALUES public name is ordinal, not the result span; legal reverse
+  preserves the left SELECT’s provenance. For a retained compound, the shared
+  resolver now exposes prepared VALUES terms to `sqlite3SubqueryColumnTypes`
+  affinity selection, independently of public provenance and merge KeyInfo.
+  The generated BLOB column, raw singleton and linked fallback controls
+  distinguish that boundary in all three encodings. A literal RHS VALUES with ORDER BY
+  is a prepare refusal, not a reverse merge. Residual collectors, including specialized mixed
   arms and other retained shapes, are not evidence of merge fidelity.
 
 - The bounded ordinary table aggregate ALL admission repair exercises the

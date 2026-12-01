@@ -892,8 +892,16 @@ function resolveSelect(select:SelectNode,schema:ResolutionSchema,outer:NameConte
    // a transient Table. Qualified token text is not its column name.
    const armPlans=arms.map(arm=>expandAndResolveSelect({...derived.select,result:arm.result,from:arm.from,where:arm.where,arms:Object.freeze([arm]),hasCompound:false,hasOrderBy:false,orderBy:Object.freeze([])} as SelectNode,schema,null,nextCursor));
    const firstResolved=armPlans[0]!;
-   const names=transientColumnNames(firstResolved.result.map(item=>item.name));
-   const columns=names.map((name,index)=>({szEst:0,name,declaredType:transientDeclaredType(resolvedExpressionDeclaredType(firstResolved.result[index]!.expression.reduction!,firstResolved),resolvedCompoundAffinity(armPlans,index)),affinity:resolvedCompoundAffinity(armPlans,index),collation:resolvedExpressionCollation(firstResolved.result[index]!.expression.reduction!,firstResolved)??'binary',primaryKeyPosition:null} as ColumnNode));
+   const affinityPlans=armPlans.flatMap((plan,i)=>{
+    const arm=derived.select.arms[i];
+    return arm?preparedValuesAffinityTerms(derived.select,arm,plan,row=>expandAndResolveSelect(row,schema,null,nextCursor)):plan;
+   });
+   // VALUES nexprlist carries no SELECT result-span name (parse.y).
+   const names=transientColumnNames(firstResolved.result.map((item,index)=>!child.from.cteDerived?.some(source=>source.index===derived.index)&&derived.select.arms[0]?.origin==='values'&&!item.expression.alias?`column${index+1}`:item.name));
+   const columns=names.map((name,index)=>{
+    const affinity=resolvedCompoundAffinity(affinityPlans,index);
+    return {szEst:0,name,declaredType:transientDeclaredType(resolvedExpressionDeclaredType(firstResolved.result[index]!.expression.reduction!,firstResolved),affinity),affinity,collation:resolvedExpressionCollation(firstResolved.result[index]!.expression.reduction!,firstResolved)??'binary',primaryKeyPosition:null} as ColumnNode;
+   });
    const name=child.from.items[0]!.tableName;
    const table={integerPrimaryKey:null,szTabRow:1,nRowLogEst:200,hasStat1:false,kind:'table',name,tableName:name,rootPage:0,columns,indexes:[],withoutRowid:false,noVisibleRowid:true,primaryKey:[],primaryKeyTerms:[],storageKey:[],checks:[],foreignKeys:[],referencedBy:[],sql:''} as TableNode;
    bindTransientProducer(table,armPlans.at(-1)!);
@@ -914,8 +922,7 @@ function resolveSelect(select:SelectNode,schema:ResolutionSchema,outer:NameConte
  // carrier even when EXISTS or scalar LIMIT1 will not evaluate that row.
  const valuesRowPlans:ResolvedSelect[]=[];
  for(const arm of child.arms)for(const row of arm.valuesRows??[]){
-  const single:SelectNode={...child,result:row,from:arm.from,where:arm.where,hasValues:false,hasCompound:false,hasOrderBy:false,orderBy:Object.freeze([]),limit:null,offset:null,hasLimit:false,arms:Object.freeze([{...arm,result:row,origin:'select',valuesRows:null}])};
-  const rowPlan=expandAndResolveSelect(single,schema,outerContext,nextCursor);
+  const rowPlan=expandAndResolveSelect(valuesRowSelect(child,arm,row),schema,outerContext,nextCursor);
   valuesRowPlans.push(rowPlan);
   nextCursor=Math.max(nextCursor,lastCursor(rowPlan)+1);
   resolved=Object.freeze({...resolved,columnUses:Object.freeze([...resolved.columnUses,...rowPlan.columnUses]),nested:Object.freeze([...resolved.nested,...rowPlan.nested]),correlated:resolved.correlated||rowPlan.correlated});
@@ -1186,21 +1193,43 @@ function resultDataType(result:ResolvedResult,plan:ResolvedSelect):number {
  if(result.expression.reduction)return resolvedExpressionDataType(result.expression.reduction,plan);
  const aff=resultAffinity(result,plan);return aff==='text'?6:aff&&aff!=='blob'?5:7;
 }
+function valuesRowSelect(select:SelectNode,arm:SelectNode['arms'][number],row:SelectNode['result']):SelectNode {
+ return {...select,result:row,from:arm.from,where:arm.where,hasValues:false,hasCompound:false,hasOrderBy:false,orderBy:Object.freeze([]),limit:null,offset:null,hasLimit:false,arms:Object.freeze([{...arm,result:row,origin:'select',valuesRows:null}])};
+}
+
 type DerivedField=Readonly<{affinity:ColumnNode['affinity']|undefined;collation:string}>;
-// Keep generated columns distinct from their linked row ELists. The outer
-// parse.y wrapper sees one prepared term per span, not one term per raw row.
+
+function preparedValuesTerms(arm:SelectNode['arms'][number],seedAt:(start:number)=>ResolvedSelect):ResolvedSelect[] {
+ return preparedValuesSpans(arm).map(({start,end})=>{
+  const plan=seedAt(start);
+  if(end-start===1)return plan;
+  // insert.c sqlite3MultiValues exposes a TK_COLUMN over the seed EList.
+  // Unlike a bare literal, this generated column contributes BLOB, not NONE.
+  return {...plan,valuesResultColumns:Object.freeze(plan.result.map((_,i)=>{
+   const field=resolvedDerivedField([plan],i);
+   return Object.freeze({...field,affinity:field.affinity??'blob'});
+  }))};
+ });
+}
+
+// select.c sqlite3SubqueryColumnTypes walks the linked prepared ELists,
+// not just the raw first row of each syntactic arm. The RHS wrapper is
+// one term; an unwrapped fallback contributes its linked spans separately.
+export function preparedValuesAffinityTerms(select:SelectNode,arm:SelectNode['arms'][number],first:ResolvedSelect,resolveRow:(row:SelectNode)=>ResolvedSelect):readonly ResolvedSelect[] {
+ const rows=arm.valuesRows;
+ if(!rows)return [first];
+ const terms=preparedValuesTerms(arm,start=>start===0?first:resolveRow(valuesRowSelect(select,arm,rows[start]!)));
+ return arm.valuesRhsDerived?[{...first,valuesResultColumns:Object.freeze(first.result.map((_,i)=>resolvedDerivedField(terms,i)))}]:terms;
+}
+
+// Keep terminal expression metadata separate from transient column affinity.
 function preparedValuesResult(arm:SelectNode['arms'][number],rows:readonly ResolvedSelect[]) {
  const spans=preparedValuesSpans(arm),terminal=spans.at(-1)!;
  const seed=rows[terminal.start]!;
- const fields=(plans:readonly ResolvedSelect[])=>Object.freeze(seed.result.map((_,i)=>resolvedDerivedField(plans,i)));
- if(arm.valuesRhsDerived){
-  const inner=spans.map(({start,end})=>{
-   const plan=rows[start]!;
-   return end-start>1?{...plan,valuesResultColumns:fields([plan])}:plan;
-  });
-  return {valuesResultPlan:seed,valuesResultColumns:fields(inner)};
- }
- return {valuesResultPlan:seed,...(terminal.end-terminal.start>1?{valuesResultColumns:fields([seed])}:{})};
+ const terms=preparedValuesTerms(arm,start=>rows[start]!);
+ if(arm.valuesRhsDerived)return {valuesResultPlan:seed,valuesResultColumns:Object.freeze(seed.result.map((_,i)=>resolvedDerivedField(terms,i)))};
+ const fields=terms.at(-1)!.valuesResultColumns;
+ return {valuesResultPlan:seed,...(fields?{valuesResultColumns:fields}:{})};
 }
 
 export function resolvedDerivedField(plans:readonly ResolvedSelect[],index:number):DerivedField {

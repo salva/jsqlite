@@ -5,6 +5,7 @@ import {btreeFromStorage} from '../../src/internal/btree.ts';
 import {lowerOrdinaryCtes} from '../../src/internal/cte.ts';
 import {parseSql} from '../../src/internal/parse.ts';
 import {loadSchemaGraph} from '../../src/internal/schema.ts';
+import {resolveExpressionSelect} from '../../src/internal/resolve.ts';
 import {compileSelect} from '../../src/internal/select-compiler.ts';
 import {ImmutableStorage,storageOwner} from '../../src/internal/storage.ts';
 import {startFixtureServer} from './fixture-server.mjs';
@@ -250,6 +251,119 @@ for(const enc of ['utf8','utf16le','utf16be'])test(`retained ordered ALL arm cap
     }finally{s.finalize();}
   }finally{
     for(const db of connections)db.closeDeferred();
+    await new Promise((resolve,reject)=>bridge.server.close(e=>e?reject(e):resolve()));
+  }
+});
+
+// SQLite 3.53.4: bare RHS VALUES cannot carry the compound ORDER BY.
+// A SELECT over VALUES is the executable reverse, with different provenance.
+for(const enc of ['utf8','utf16le','utf16be'])test(`positioned ordered ALL with VALUES (${enc})`,async()=>{
+  const bridge=await startFixtureServer(fixtureRoot.pathname);
+  let db,unbounded;
+  const valueName=['column1',null,null,null,null];
+  const wrapped=(values,predicate='')=>`SELECT column1 FROM (${values})${predicate}`;
+  const three='VALUES(30),(20),(10)', two='VALUES(10),(20)';
+  const bad='VALUES(10),(abs(-9223372036854775808))';
+  const ints=(...xs)=>xs.map(x=>['integer',BigInt(x)]);
+  try{
+    db=await openFixture(new Request(`http://127.0.0.1:${bridge.port}/fixture/${bridge.token}/subquery-${enc}`),{limits:{maxPrivateEntries:2}});
+    const unboundedRequest=new Request(`http://127.0.0.1:${bridge.port}/fixture/${bridge.token}/subquery-${enc}`);
+    unbounded=await openFixture(unboundedRequest);
+    const verify=async(sql,metadata,cycles,check=()=>{},connection=db)=>{
+      const s=connection.prepare(sql).statement;
+      try{
+        assert.deepEqual(metadataFields.map(k=>s.columnMetadata(0)[k]),metadata,sql);
+        for(const [binding,expected] of cycles){
+          s.bind(1,BigInt(binding));
+          const rows=[];
+          while(await s.step()==='row'){
+            rows.push([s.columnType(0),s.column(0)]);
+            check(privateAccounting(s),binding,rows.length);
+          }
+          assert.deepEqual(rows,expected,sql);
+          assert.equal(await s.reset(),undefined);
+        }
+      }finally{s.finalize();}
+    };
+    assert.throws(()=>db.prepare(ordered(filtered,two,'')),{kind:'sqlite',code:1,extendedCode:1,message:'near "ORDER": syntax error'});
+    for(const [sql,m] of [[ordered(three,filtered),valueName],[ordered(filtered,wrapped(three)),origin]]){
+      await verify(sql,m,[[0,ints(3)],[100,ints(20)],[0,ints(3)]],(a,binding)=>{
+        assert.equal(a.highwaterEntries,2); // per-store max, not number of attempts
+        assert.equal(a.sorterRows,binding===0?5:3);
+        for(const op of ['OpenRead','Yield','SorterInsert','SorterSort','SorterData'])assert.ok(a.executedOps.includes(op),op);
+        assert.equal(a.executedOps.includes('CompareJump'),binding===0);
+      });
+    }
+    for(const name of ['column1','a']){
+      await verify(ordered(two,filtered,'').replace('ORDER BY 1',`ORDER BY ${name}`),valueName,[[0,ints(1,3,10,20)]]);
+    }
+    assert.throws(()=>db.prepare(ordered('VALUES(10)',filtered,'').replace('ORDER BY 1','ORDER BY column1')),
+      {kind:'sqlite',code:1,extendedCode:1,message:'1st ORDER BY term does not match any column in the result set'});
+    const tie='VALUES(3.0),(20)';
+    await verify(ordered(tie,filtered,''),valueName,[[0,[...ints(1),['real',3],...ints(3,20)]]]);
+    await verify(ordered(filtered,wrapped(tie),''),origin,[[0,[...ints(1,3),['real',3],...ints(20)]]]);
+    const empty=wrapped(two,' WHERE column1<0');
+    await verify(ordered(empty,filtered,''),valueName,[[0,ints(1,3)],[100,[]],[0,ints(1,3)]]);
+    await verify(ordered(filtered,empty,''),origin,[[0,ints(1,3)],[100,[]],[0,ints(1,3)]]);
+    await verify(ordered(two,filtered.replace('SELECT a','SELECT DISTINCT a'),''),valueName,[[0,ints(1,3,10,20)]]);
+    const exposed=['column1','INTEGER','main','t1','a'];
+    const retained=values=>`SELECT d.column1 FROM (${ordered(values,filtered,'').trimEnd()}) d`;
+    const bytes=readFileSync(new URL(`generations/${generation}/generated/subquery-${enc}.db`,fixtureRoot));
+    const schema=loadSchemaGraph({[storageOwner]:ImmutableStorage.open(bytes)});
+    const verifyExposure=async(values,literal,affinity,rows)=>{
+      const sql=`${retained(values)} WHERE d.column1=${literal}`;
+      const resolved=resolveExpressionSelect(lowerOrdinaryCtes(parseSql(sql).statement),schema,0);
+      assert.equal(resolved.sources[0].table.columns[0].affinity,affinity,sql);
+      assert.deepEqual(metadataFields.map(k=>resolved.result[0].descriptor[k]),exposed,sql);
+      await verify(sql,exposed,[[0,rows],[100,[]],[0,rows]],undefined,unbounded);
+    };
+    // Pinned native: generated column BLOB does not coerce '3'; raw single
+    // VALUES has NONE, so the later INTEGER arm can supply affinity.
+    await verifyExposure(two,"'3'",'blob',[]);
+    await verifyExposure(two,'3','blob',ints(3));
+    await verifyExposure('VALUES(10)',"'3'",'integer',ints(3));
+    // The linked fallback EList participates in the datatype decision, even
+    // when it has no affinity. A coroutine span uses its seed, not its payload.
+    await verifyExposure('VALUES(10),((SELECT 20))',"'3'",'blob',[]);
+    await verifyExposure('VALUES(10),(20),((SELECT 30))',"'3'",'blob',[]);
+    const reverseRetained=`SELECT d.a FROM (${ordered(filtered,wrapped(two),'')}) d WHERE d.a=`;
+    await verify(`${reverseRetained}'3'`,['a',null,null,null,null],[[0,[]],[100,[]],[0,[]]],undefined,unbounded);
+    await verify(`${reverseRetained}3`,['a',null,null,null,null],[[0,ints(3)],[100,[]],[0,ints(3)]],undefined,unbounded);
+    const continuation=`SELECT d.column1 FROM (${ordered(two,filtered)}) d UNION ALL SELECT 99`;
+    await verify(continuation,['column1','INTEGER','main','t1','a'],[[0,ints(3,99)],[100,ints(20,99)],[0,ints(3,99)]],(a,_b,n)=>{
+      if(n===2){assert.equal(a.openCursors,0);assert.equal(a.ownedBytes,0);}
+    });
+    for(const [expression,child] of [['d.column1+0',ordered(two,filtered)],['d.a+0',ordered(filtered,wrapped(two))]]){
+      await verify(`SELECT ${expression} FROM (${child}) d UNION ALL SELECT 99`,[expression,null,null,null,null],[[0,ints(3,99)],[100,ints(20,99)],[0,ints(3,99)]],(a,b,n)=>{
+        assert.equal(a.executedOps.includes('CompareJump'),b===0);
+        if(n===2){assert.equal(a.openCursors,0);assert.equal(a.ownedBytes,0);}
+      });
+    }
+    const deferred=db.prepare(`SELECT 99 UNION ALL SELECT d.column1+0 FROM (${ordered(bad,filtered,'')}) d`).statement;
+    try{
+      for(const b of [0,100,0]){
+        deferred.bind(1,BigInt(b));
+        assert.equal(await deferred.step(),'row');
+        assert.equal(deferred.column(0),99n);
+        assert.ok(!privateAccounting(deferred).executedOps.includes('SorterInsert'));
+        await assert.rejects(deferred.step(),{kind:'sqlite',code:1,extendedCode:1,message:'integer overflow'});
+        assert.throws(()=>deferred.reset(),{kind:'sqlite',code:1,extendedCode:1});
+      }
+    }finally{deferred.finalize();}
+    const s=db.prepare(ordered(bad,filtered,'LIMIT 1')).statement;
+    try{
+      for(const b of [0,100,0]){
+        s.bind(1,BigInt(b));
+        await assert.rejects(s.step(),{kind:'sqlite',code:1,extendedCode:1,message:'integer overflow'});
+        assert.ok(!privateAccounting(s).executedOps.includes('OpenRead'));
+        assert.throws(()=>s.reset(),{kind:'sqlite',code:1,extendedCode:1});
+      }
+    }finally{s.finalize();}
+    await verify(ordered(bad,filtered,'LIMIT 0'),valueName,[[0,[]],[100,[]]]);
+    await verify(`SELECT d.column1 FROM (${ordered(bad,filtered,'')}) d LIMIT 0`,['column1','INTEGER','main','t1','a'],[[0,[]]]);
+  }finally{
+    unbounded?.closeDeferred();
+    db?.closeDeferred();
     await new Promise((resolve,reject)=>bridge.server.close(e=>e?reject(e):resolve()));
   }
 });
