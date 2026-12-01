@@ -6208,6 +6208,16 @@ function flattenOrdinaryDerived(select:SelectNode,schema:SchemaGraph):SelectNode
 }
 
 function compoundArmColumns(arm:SelectNode,schema:SchemaGraph):Program['columns'] {
+  // A compound's select-level carrier is not a single NameContext: the
+  // exposed EList comes from the left, while WHERE can belong to the tail.
+  // Logical table description uses the left arm, with any explicit CTE names
+  // already installed on the exposed EList. Public lineage is resolved via
+  // the attached producer plan, not through this left-arm description.
+  if(arm.hasCompound){
+    const left=arm.arms[0]!;
+    arm={...arm,...left,result:arm.result,hasCompound:false,hasValues:left.origin==='values',orderBy:[],hasOrderBy:false,limit:null,offset:null,hasLimit:false,
+      groupBy:left.groupBy??[],having:left.having??null,arms:[{...left,operatorFromPrior:null,prior:null,next:null}]};
+  }
   arm=flattenOrdinaryDerived(arm,schema);
   if(arm.from.derived&&!arm.from.cteDerived?.length){
     const plan=resolveTransientArm(arm,schema);
@@ -7373,7 +7383,12 @@ function compileCteDerivedSourcesFallback(select:SelectNode,schema:SchemaGraph,d
  }
  const bases=sources.map(source=>{return builder.range(descriptors.get(source.use)!.length);}),rewinds:number[]=[],starts:number[]=[];for(const source of sources){rewinds[source.index]=ops.length;ops.push({code:'EphemeralRewind',p1:cursors[source.index]!,p2:0});starts[source.index]=ops.length;ops.push({code:'EphemeralData',p1:cursors[source.index]!,p2:bases[source.index]!,count:descriptors.get(source.use)!.length});}
  let skip:number|undefined;if(predicate){const test=builder.register(),at=(ref:{source:number;column:number})=>bases[ref.source]!+ref.column;ops.push({code:'Binary',op:'=',p1:at(predicate.left),p2:at(predicate.right),p3:test,collation:'binary'});skip=ops.length;ops.push({code:'IfNot',p1:test,p2:0});}const output=builder.range(projected.length);projected.forEach((v,i)=>ops.push({code:'Copy',p1:bases[v!.source]!+v!.column,p2:output+i}));emitSelectDestination(ops,parent?.destination??{kind:'output'},output,projected.length);const next:number[]=[];for(let i=sources.length-1;i>=0;i--){next[i]=ops.length;ops.push({code:'EphemeralNext',p1:cursors[i]!,p2:starts[i]!});}const halt=ops.length;if(!parent)ops.push({code:'Halt'});for(let i=0;i<sources.length;i++)(ops[rewinds[i]!] as {p2:number}).p2=i?next[i-1]!:halt;if(skip!==undefined)(ops[skip] as {p2:number}).p2=next.at(-1)!;
- const columns=projected.map((v,i)=>Object.freeze({...descriptors.get(sources[v!.source]!.use)![v!.column]!,name:select.result[i]!.alias??names[v!.source]![v!.column]!}));if(parent)return {columns:Object.freeze(columns)};
+ const columns=projected.map((v,i)=>{
+  // select.c columnTypeImpl follows the resolved SrcItem's attached SELECT
+  // by position. Keep the exposed name independent of that arm's lineage.
+  const {declaredType,database,table,origin}=plan.result[i]!.descriptor;
+  return Object.freeze({name:select.result[i]!.alias??names[v!.source]![v!.column]!,declaredType,database,table,origin});
+ });if(parent)return {columns:Object.freeze(columns)};
  return Object.freeze({ops:Object.freeze(ops),registers:builder.registers,encoding:database.encoding,columns:Object.freeze(columns),parameters:Object.freeze(parameters.names.map(name=>Object.freeze({name}))),database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits});
 }
 

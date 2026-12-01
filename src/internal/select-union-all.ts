@@ -148,16 +148,21 @@ export function createUnionAllCompiler({
         }
         const unsupported=()=>new JSQLiteError('unsupported','this compound CTE arm is not implemented',{unsupportedClassification:'temporary'});
         const aggregate=selectHasAggregate(arm)||arm.hasGroupBy||arm.hasHaving;
-        if(sources.length!==1||arm.from.items.length!==1||arm.from.derived?.index!==0||(!aggregate&&(arm.where||arm.hasDistinct||arm.result.length!==1)))throw unsupported();
+        if(sources.length!==1||arm.from.items.length!==1||arm.from.derived?.index!==0||(!aggregate&&(arm.where||arm.hasDistinct)))throw unsupported();
         const source=sources[0]!,producer=source.select;
         const physical=producer.from.items.length===1&&!producer.from.derived&&!producer.from.cteDerived?.length;
-        if(producer.hasCompound||producer.hasOrderBy||producer.hasDistinct||producer.hasGroupBy||producer.hasHaving||producer.from.derived||selectHasAggregate(producer)||selectHasWindow(producer)||producer.result.length!==1||producer.arms.length!==1||!(["select","values"] as string[]).includes(producer.arms[0]!.origin)||producer.arms[0]!.valuesRows?.some(row=>row.length!==1)||(!physical&&(producer.from.items.length||producer.hasLimit||producer.where)))throw unsupported();
-        // resolve.c owns the lexical binding before materialization. The result
-        // range is the complete producer payload, not a spelling-based projection.
-        const parentPlan=linkedArm??resolveTransientArm(arm,schema),result=parentPlan.result[0]!;
-        if(!aggregate&&(result.resolution!=='direct'||result.columnIndex!==0))throw unsupported();
-        const producerColumns=compoundArmColumns(producer,schema);
-        if(!aggregate)columns??=Object.freeze([{...producerColumns[0]!,name:result.name}]);
+        if(producer.hasCompound||producer.hasOrderBy||producer.hasDistinct||producer.hasGroupBy||producer.hasHaving||producer.from.derived||selectHasAggregate(producer)||selectHasWindow(producer)||producer.arms.length!==1||!(["select","values"] as string[]).includes(producer.arms[0]!.origin)||producer.arms[0]!.valuesRows?.some(row=>row.length!==1)||(!physical&&(producer.from.items.length||producer.hasLimit||producer.where)))throw unsupported();
+        // resolve.c binds the reader before emission. Use expanded producer
+        // width for the backing row and bound EList positions for delivery.
+        if((aggregate||!physical)&&producer.result.length!==1)throw unsupported();
+        const parentPlan=linkedArm??resolveTransientArm(arm,schema);
+        const producerColumns=compoundArmColumns(producer,schema),payloadWidth=producerColumns.length;
+        const positions=parentPlan.result.map(result=>result.resolution==='direct'?result.columnIndex:null);
+        if(payloadWidth!==1&&(aggregate||!physical||payloadWidth!==2))throw unsupported();
+        if(!aggregate){
+          if(parentPlan.result.length!==width||positions.some(index=>index===null||index<0||index>=payloadWidth))throw unsupported();
+          columns??=Object.freeze(parentPlan.result.map((result,index)=>Object.freeze({...producerColumns[positions[index]!]!,name:result.name})));
+        }
         let cursor=cteCursors.get(source.use);
         if(cursor===undefined){
           cursor=builder.cursor();cteCursors.set(source.use,cursor);
@@ -166,7 +171,7 @@ export function createUnionAllCompiler({
           // Keep the fill guard separate from expr.c's scalar result cache.
           const fillOnce=ops.length;
           ops.push({code:'Once',p1:builder.register(),p2:0});
-          ops.push({code:'OpenEphemeral',p1:cursor,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:1,keyFieldCount:1,terms:[{collation:'binary'}]}),insertionOrder:true});
+          ops.push({code:'OpenEphemeral',p1:cursor,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:payloadWidth,keyFieldCount:payloadWidth,terms:producerColumns.map(()=>({collation:'binary' as const}))}),insertionOrder:true});
           const ret=builder.register(),call=ops.length;ops.push({code:'Gosub',p1:ret,p2:0},{code:'Goto',p2:0});
           (ops[call] as {p2:number}).p2=ops.length;
           let producerPlan:ReturnType<typeof expandAndResolveSelect>;
@@ -179,21 +184,28 @@ export function createUnionAllCompiler({
           (ops[fillOnce] as {p2:number}).p2=ops.length;
         }
         const reader=builder.cursor();ops.push({code:'OpenDup',p1:reader,p2:cursor});
-        const value=builder.register();
+        const value=builder.range(payloadWidth);
         // select.c materializes the SrcItem before its consumer's AggInfo scan.
         // Reuse the existing positioned-input seam; never open rootPage 0 or
         // flatten away the MATERIALIZED fence. Aggregate output owns HAVING and
         // the enclosing compound's shared LIMIT/OFFSET/stop transitions.
         const scan=(consume:()=>void)=>{
           const rewind=ops.length;ops.push({code:'EphemeralRewind',p1:reader,p2:0});
-          const loop=ops.length;ops.push({code:'EphemeralData',p1:reader,p2:value,count:1});
+          const loop=ops.length;ops.push({code:'EphemeralData',p1:reader,p2:value,count:payloadWidth});
           consume();ops.push({code:'EphemeralNext',p1:reader,p2:loop});
           (ops[rewind] as {p2:number}).p2=ops.length;
         };
         if(aggregate){
           const compiled=compileAggregateSelect(arm,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,ops,parameters,destination,linkedPlan:parentPlan,scalarPrepared:true,compoundLimit:{registers:limit,stops},...(owner?.expressionBinding?{expressionBinding:owner.expressionBinding}:{}),input:{first:value,emit:scan}});
           columns??=compiled.columns;
-        }else scan(()=>emitRow(value,1));
+        }else{
+          const passthrough=positions.length===payloadWidth&&positions.every((index,slot)=>index===slot);
+          const output=passthrough?value:builder.range(positions.length);
+          scan(()=>{
+            if(!passthrough)positions.forEach((index,slot)=>ops.push({code:'Copy',p1:value+index!,p2:output+slot}));
+            emitRow(output,positions.length);
+          });
+        }
         continue;
       }
       if(selectHasAggregate(arm)||arm.hasGroupBy||arm.hasHaving){

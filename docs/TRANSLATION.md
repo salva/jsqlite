@@ -977,7 +977,15 @@ Explicit MATERIALIZED noncompound source-free SELECT/VALUES and single physical/
 aggregate producers use linked WHERE/expressions, LEFT completion and final
 ORDER/OFFSET/LIMIT; repeated CteUse aliases share Once fill with independent OpenDup
 readers. Window/set fallback still rejects outer WHERE after resolution rather
-than dropping it. [Containment](research/cf01-containment.md),
+than dropping it. For the unordered MATERIALIZED compound fallback, resolve
+logical columns from the left arm with its own FROM and WHERE, retaining left
+or explicit names and independent transient affinity/collation. Public lineage
+instead follows the attached terminal EList by ordinal in its own bound source
+context (`columnTypeImpl`), not the fill descriptor. A retained physical
+one- or two-column producer uses one backing row range per CteUse fill,
+independent duplicate readers and a bound positional projection into the shared
+compound destination. Neither arm predicates nor aggregate reader ownership
+move. [Containment](research/cf01-containment.md),
 [retained composition](research/retained-constant-composition.md).
 
 For unordered scalar/EXISTS UNION ALL with an explicit MATERIALIZED source,

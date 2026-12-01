@@ -360,10 +360,11 @@ access without a current row is misuse. `columnMetadata(i)` preserves position a
 returns a fresh immutable record, so duplicate display names are not collapsed.
 `name` is always present. `declaredType`, `database`, `table`, and `origin` are null
 where SQLite metadata is unavailable (including expressions as applicable).
-For the represented retained ordered UNION ALL source, referencing a column
-by the first arm's name does not imply that arm's origin: declaration and origin
-follow the linked terminal expression. A direct physical column or a retained
-physical passthrough can still report physical origin.
+For represented retained ordered UNION ALL and explicitly MATERIALIZED unordered
+UNION ALL sources, the exposed left-arm or explicit column name does not imply
+that arm's origin: declaration and origin follow the linked terminal expression
+by position. A direct physical column or a retained physical passthrough can
+still report physical origin.
 An available declared type may legitimately be the empty string, including hidden
 JSON table columns; do not normalize it to null. Origin fields require the translated equivalent of SQLite column
 metadata support.

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
+import {assertMaterializedCompound,encodings} from './materialized-compound-control.mjs';
 const source=fs.readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');
 const derived=source.slice(source.indexOf('function compileDerivedProducer('),source.indexOf('function compileRepeatedImmutableView('));
 test('migrated live joined ordered and mixed physical ALL producers consume parent destinations',()=>{
@@ -94,19 +95,8 @@ test('residual physical compound consumes the production multiSelect dispatch wi
  assert.match(derived,/const inner=nestedProducer\?\{columns:compoundArmColumns[\s\S]*:residualCompoundColumns\?\{columns:residualCompoundColumns/);
 });
 
-test('residual compound transient descriptor production does not compile a CTE metadata Program',()=>{
- const metadata=source.slice(source.indexOf('function compoundArmColumns('),source.indexOf('function compileTableCompoundProducer('));
- assert.match(metadata,/arm.from.cteDerived/);
- assert.match(metadata,/resolveTransientArm/);assert.match(metadata,/producerColumns=compoundArmColumns/);
- assert.doesNotMatch(metadata,/compileTableSelect|compileScalarSelect|\.ops|pcMap/);
- const transient=source.slice(source.indexOf('function transientSourceTable('),source.indexOf('function transientResultCollations('));
- assert.match(transient,/uniqueTransientColumnNames/);assert.match(transient,/compoundArmColumns/);
- assert.match(transient,/bindings.set[\s\S]*transientSourceTable/);
- assert.doesNotMatch(transient,/compileTableSelect|compileScalarSelect|\.ops|pcMap/);
- const cte=source.slice(source.indexOf('    const sources=arm.from.cteDerived;',source.indexOf('function compileCteUnionAll(')),source.indexOf('function compileSimpleTableCompound('));
- assert.match(cte,/if\(physical\)compileInnerTableSelect[\s\S]*destination:\{kind:'ephemeral'/);
- assert.doesNotMatch(cte,/pcMap|child.ops/);
- assert.match(derived,/names=compoundArmColumns\(armNode\(derived.select.arms\[0\]/);assert.match(derived,/current=compoundArmColumns\(armNode\(derived.select.arms.at\(-1\)/);
+test('materialized compound: positional metadata and live shared fill/reader ranges',async()=>{
+ for(const encoding of encodings)await assertMaterializedCompound(encoding);
 });
 
 test('residual aggregate compound forwards the production arm accumulator owner',()=>{
