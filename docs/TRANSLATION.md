@@ -874,11 +874,28 @@ EList. A literal terminal expression provides none; an attributed physical
 terminal column need not have the same origin as the first arm. The transient
 column still carries execution affinity/collation independently.
 
-The existing ordered ALL fallback still collects the arms in one typed sorter;
-SQLite sorts as needed per arm and runs `multiSelectByMerge`. The fallback
-applies compound OFFSET before publication and debits LIMIT afterward via the
-shared bounds carrier. This repairs the retained source and drain contracts,
-not the eager schedule, resource profile or general sorter parity.
+That retained collector applies compound OFFSET before publication and debits
+LIMIT afterward via the shared bounds carrier. It is not the joined-first
+fallback reached after the ordered and ALL composers decline.
+
+`select-joined-union-all.ts` owns that narrower fallback: one joined left
+result, source-free scalar tails, a legacy ordinal `1`, and no compound
+LIMIT/OFFSET. It resolves the left against the caller's cursor base, emits one
+typed sorter and drains into the caller's `SelectDest` (or publishes its own
+Program with one Halt). The caller's builder and parameter identities pass
+through unchanged. The compile-time adapters still bind reduction decoding,
+expression lowering and the physical joined scan in `vdbe.ts`; the shared
+legacy ordinal gate is in `select-order.ts`. Standalone public compilation
+normally passes a builder and appends its own Halt. The no-owner dispatch
+through positioned VALUES cannot admit this fallback: its required filtered
+single-source retained LIMIT arm fits neither the joined first arm nor the
+source-free tails.
+
+Pinned `select.c:2989–2992` instead dispatches ordered compounds to
+`multiSelectByMerge`; `selectInnerLoop` and `generateSortTail` own per-arm row
+and sorter delivery. As with `vdbeaux.c` construction versus `vdbe.c` dispatch,
+the extracted code constructs instructions; it does not change execution or
+claim SQLite scheduling, resource or general sorter parity.
 
 ## Aggregate expression EXISTS ownership
 

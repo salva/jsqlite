@@ -1,3 +1,5 @@
+import {createJoinedUnionAllCompiler} from './select-joined-union-all.ts';
+import {legacyLiteralOrderOrdinal, legacyOrderPosition as legacyOrderPositionForReduction} from './select-order.ts';
 import {createOrderedUnionAllCompiler} from './select-ordered-union-all.ts';
 import {createUnionAllCompiler} from './select-union-all.ts';
 import {createExpressionCompiler, simplifyBoolean, booleanRhsFirst, expressionVectorWidth, comparisonAffinity, expressionCollation, collation, explicitCollation, binaryCollation, functionArgumentCollation, derivedSemanticField, columnDefault, type Expression, type SubqueryExpression, type AggregateOrderTerm} from './expression-compiler.ts';
@@ -2656,19 +2658,7 @@ function jsonResultMetadata(expression:SelectNode["result"][number],tree:Express
 }
 
 
-// A legacy literal gate is a route capability boundary, not a resolver.
-// Intersect the old lowered shape with reduction identity: TRUEFALSE has a
-// bigint payload but no EP_IntValue. COLLATE peeling is caller-specific.
-function legacyLiteralOrderOrdinal(expression:ExprNode,identity:Expression):bigint|null {
-  return identity.kind==='literal'&&typeof identity.value==='bigint'?orderIntegerOrdinal(expression):null;
-}
-
-function legacyOrderPosition(expression:ExprNode,peelCollate:boolean):bigint|null {
-  if(!expression.reduction)return null;
-  let identity=expressionFromReduction(expression.reduction);
-  if(peelCollate)while(identity.kind==='collate')identity=identity.value;
-  return legacyLiteralOrderOrdinal(expression,identity);
-}
+const legacyOrderPosition=(expression:ExprNode,peelCollate:boolean)=>legacyOrderPositionForReduction(expression,peelCollate,expressionFromReduction);
 
 function preparedExpressionSubstitution(select:SelectNode,plan:ReturnType<typeof expandAndResolveSelect>,schema:SchemaGraph):(expression:ExprNode)=>ExprNode {
   let consumer:ReturnType<typeof resolveSubstitutionConsumer>;
@@ -5816,20 +5806,8 @@ function sqlite3WhereEnd(ops: Op[], plan: FullScanPlan, continueAt: number): voi
   for(const op of ops)if((op.code==="RowidLowerBound"||op.code==="RowidUpperBound"||op.code==="IndexPrefixEnd"||op.code==="IndexRangeEnd")&&op.p2===0)(op as {p2:number}).p2=exit;
 }
 
-function compileJoinedUnionAll(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,parent?:{builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest}):Program|{columns:Program['columns']}|undefined {
-  const first=select.arms[0];if(!first||first.from.items.length<2||first.result.length!==1||select.arms.slice(1).some(arm=>arm.operatorFromPrior!=="union-all"||arm.from.items.length!==0||arm.where!==null||arm.result.length!==1)||select.orderBy.length!==1||select.limit||select.offset)return undefined;
-  if(legacyOrderPosition(select.orderBy[0]!.expr,true)!==1n)return undefined;
-  const leftSelect:SelectNode={...select,result:first.result,from:first.from,where:first.where,hasDistinct:first.hasDistinct,hasGroupBy:first.hasGroupBy,hasHaving:first.hasHaving,orderBy:Object.freeze([]),limit:null,offset:null,hasOrderBy:false,hasLimit:false,hasCompound:false,arms:Object.freeze([first])};
-  let expanded:ReturnType<typeof expandAndResolveSelect>;try{expanded=expandAndResolveSelect(leftSelect,schema,null,parent?.builder.cursors??0)}catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError("sqlite",error.message,{code:1,extendedCode:error.extendedCode});throw error;}
-  const builder=parent?.builder??new SelectProgramBuilder<Op>(),ops=builder.ops,allocate=()=>builder.register(),parameters:ParameterBuilder=parent?.parameters??{maximum:0,names:[],named:new Map()},sorterCursor=Math.max(builder.cursors,...expanded.sources.map(source=>source.cursorId))+3,descriptor=expanded.result[0]!.descriptor,coll=sqliteAsciiFold(descriptor.collation) as BuiltinCollation,term=select.orderBy[0]!;
-  builder.reserveCursorsThrough(sorterCursor);
-  ops.push({code:"SorterOpen",p1:sorterCursor,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:1,keyFieldCount:1,terms:[{collation:coll,desc:term.descending,nullsLarge:term.nulls==="last"?!term.descending:term.nulls==="first"?term.descending:false}]})});
-  compileInnerTableSelect(leftSelect,expanded,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,ops,parameters,destination:{kind:'sorter',cursor:sorterCursor}});
-  for(const arm of select.arms.slice(1)){const value=compileExpressionTree(expressionFromReduction(arm.result[0]!.reduction!),ops,allocate,parameters);ops.push({code:"SorterInsert",p1:sorterCursor,keyStart:value,keyCount:1,payload:value,payloadCount:1});}
-  const output=allocate(),sortAt=ops.length;ops.push({code:"SorterSort",p1:sorterCursor,emptyJump:0},{code:"SorterData",p1:sorterCursor,p2:output,count:1} );emitSelectDestination(ops,parent?.destination??{kind:'output'},output,1);ops.push({code:"SorterNext",p1:sorterCursor,p2:sortAt+1});const halt=ops.length;if(!parent)ops.push({code:"Halt"});(ops[sortAt] as {emptyJump:number}).emptyJump=halt;
-  if(parent)return {columns:Object.freeze(expanded.result.map(result=>Object.freeze({name:result.name,declaredType:result.descriptor.declaredType,database:result.descriptor.database,table:result.descriptor.table,origin:result.descriptor.origin})))};
- return Object.freeze({ops:Object.freeze(ops),registers:builder.registers,encoding:database.encoding,columns:Object.freeze(expanded.result.map(result=>Object.freeze({name:result.name,declaredType:result.descriptor.declaredType,database:result.descriptor.database,table:result.descriptor.table,origin:result.descriptor.origin}))),parameters:Object.freeze(parameters.names.map(name=>Object.freeze({name}))),database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits});
-}
+// Compile-time binding only: the SELECT owner emits the eager sorter schedule.
+const compileJoinedUnionAll = createJoinedUnionAllCompiler(expressionFromReduction,compileExpressionTree,compileInnerTableSelect);
 
 // Wire compile-time arm adapters without a SELECT compiler → VM import.
 export const compileOrderedCteUnionAll = createOrderedUnionAllCompiler({

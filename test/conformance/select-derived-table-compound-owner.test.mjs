@@ -283,10 +283,12 @@ test('physical compound derived names and origins have separate semantic owners'
 });
 
 test('specialized joined ordered ALL emits first scan into parent sorter destination',()=>{
- const source=fs.readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');
- const start=source.indexOf('function compileJoinedUnionAll('),branch=source.slice(start,source.indexOf('export const compileOrderedCteUnionAll',start));
+ const binding=fs.readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');
+ const branch=fs.readFileSync(new URL('../../src/internal/select-joined-union-all.ts',import.meta.url),'utf8');
+ assert.match(binding,/createJoinedUnionAllCompiler\(expressionFromReduction,compileExpressionTree,compileInnerTableSelect\)/);
+ assert.doesNotMatch(binding,/function compileJoinedUnionAll\(/);
  assert.match(branch,/new SelectProgramBuilder<Op>/);
- assert.match(branch,/compileInnerTableSelect\(leftSelect.*destination:\{kind:'sorter',cursor:sorterCursor\}/);
+ assert.match(branch,/emitJoinedRows\(leftSelect[\s\S]*?\{builder,ops,parameters,destination:\{kind:'sorter',cursor:sorterCursor\}\}/);
  assert.doesNotMatch(branch,/producer\.ops|producer\.registers|producerEnd|relocateControlTargets|p2:op.p2\+1/);
 });
 

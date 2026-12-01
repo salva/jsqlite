@@ -172,7 +172,13 @@ original applicability; none is a fresh execution.
   The generated BLOB column, raw singleton and linked fallback controls
   distinguish that boundary in all three encodings. A literal RHS VALUES with ORDER BY
   is a prepare refusal, not a reverse merge. Residual collectors, including specialized mixed
-  arms and other retained shapes, are not evidence of merge fidelity.
+  arms and other retained shapes, are not evidence of merge fidelity. In the
+  separate joined-first/scalar-tail fallback, admission, resolution and the
+  eager drain are now in `select-joined-union-all.ts`, not VDBE dispatch.
+  This is a construction-owner repair, not merge fidelity: physical joined
+  row lowering and expression binding still enter through compile-time
+  adapters from `vdbe.ts`. The reached MATERIALIZED fixture still fails at
+  TS step/finalize (SQLite code 11), separately from the ownership finding.
 
 - The bounded ordinary table aggregate ALL admission repair exercises the
   existing retained coroutine and top-level Output destinations. It covers
