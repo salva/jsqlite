@@ -364,7 +364,8 @@ For represented retained ordered UNION ALL and explicitly MATERIALIZED unordered
 UNION ALL sources, the exposed left-arm or explicit column name does not imply
 that arm's origin: declaration and origin follow the linked terminal expression
 by position. A direct physical column or a retained physical passthrough can
-still report physical origin.
+still report physical origin. An explicit compound CTE column list names the
+columns visible to consumers, not aliases used in the body predicates.
 An available declared type may legitimately be the empty string, including hidden
 JSON table columns; do not normalize it to null. Origin fields require the translated equivalent of SQLite column
 metadata support.

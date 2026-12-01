@@ -6207,17 +6207,24 @@ function flattenOrdinaryDerived(select:SelectNode,schema:SchemaGraph):SelectNode
     return flattened;
 }
 
-function compoundArmColumns(arm:SelectNode,schema:SchemaGraph):Program['columns'] {
-  // A compound's select-level carrier is not a single NameContext: the
-  // exposed EList comes from the left, while WHERE can belong to the tail.
-  // Logical table description uses the left arm, with any explicit CTE names
-  // already installed on the exposed EList. Public lineage is resolved via
-  // the attached producer plan, not through this left-arm description.
-  if(arm.hasCompound){
-    const left=arm.arms[0]!;
-    arm={...arm,...left,result:arm.result,hasCompound:false,hasValues:left.origin==='values',orderBy:[],hasOrderBy:false,limit:null,offset:null,hasLimit:false,
-      groupBy:left.groupBy??[],having:left.having??null,arms:[{...left,operatorFromPrior:null,prior:null,next:null}]};
-  }
+function compoundArmColumns(producer:SelectNode,schema:SchemaGraph):Program['columns'] {
+  if(!producer.hasCompound)return describeArmColumns(producer,schema);
+  // resolve.c:resolveSelectStep binds WHERE against this arm's own SrcList
+  // and EList. Explicit CTE names belong to the transient table, not the
+  // body NameContext; apply them only after the arm has been described.
+  const left=producer.arms[0]!;
+  const columns=describeArmColumns({
+    ...producer,...left,hasCompound:false,hasValues:left.origin==='values',orderBy:[],hasOrderBy:false,limit:null,offset:null,hasLimit:false,
+    groupBy:left.groupBy??[],having:left.having??null,arms:[{...left,operatorFromPrior:null,prior:null,next:null}],
+  },schema);
+  if(columns.length!==producer.result.length)return columns;
+  return columns.map((column,index)=>{
+    const alias=producer.result[index]!.alias;
+    return alias==null||alias===column.name?column:Object.freeze({...column,name:alias});
+  });
+}
+
+function describeArmColumns(arm:SelectNode,schema:SchemaGraph):Program['columns'] {
   arm=flattenOrdinaryDerived(arm,schema);
   if(arm.from.derived&&!arm.from.cteDerived?.length){
     const plan=resolveTransientArm(arm,schema);

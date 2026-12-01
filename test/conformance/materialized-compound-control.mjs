@@ -13,7 +13,10 @@ const pair=[metadata('display_a'),metadata('display_b','k')];
 const tail='SELECT id+5 AS tail_a, k AS tail_b FROM storage_values WHERE id=3';
 const last=[8n,'key-000003'];
 const nested=(a,first,where='id BETWEEN 1 AND 2')=>`WITH c AS MATERIALIZED (SELECT ${a}, id AS b FROM storage_values WHERE ${where}), m AS MATERIALIZED (SELECT ${first} FROM c UNION ALL ${tail}) SELECT display_a, display_b FROM m`;
+const aliasQuery='WITH m(renamed) AS MATERIALIZED (SELECT id AS original FROM storage_values WHERE original=1 UNION ALL SELECT id FROM storage_values WHERE id=3) SELECT renamed FROM m';
+const aliasScopeError={id:'exposed-name-not-body-alias',sql:aliasQuery.replace('WHERE original=1','WHERE renamed=1'),error:'no such column: renamed'};
 const cases=[
+ ['arm-alias',aliasQuery,[{...metadata('renamed','id'),declaredType:'INTEGER'}],[[1n],[3n]]],
  ['literal','WITH c AS MATERIALIZED (SELECT id AS x FROM storage_values WHERE id BETWEEN 1 AND 2), m AS MATERIALIZED (SELECT x FROM c UNION ALL SELECT id FROM storage_values WHERE id=3 UNION ALL SELECT 8) SELECT x FROM m',[metadata('x')],[[1n],[2n],[3n],[8n]]],
  ['mixed',`WITH m AS MATERIALIZED (SELECT id AS display_a, id AS display_b FROM storage_values WHERE id BETWEEN 1 AND 2 UNION ALL SELECT 7, 9 UNION ALL ${tail}) SELECT display_a, display_b FROM m`,pair,[[1n,1n],[2n,2n],[7n,9n],last]],
  ['single','WITH m AS MATERIALIZED (SELECT id+5 AS display_a, k AS display_b FROM storage_values WHERE id=3) SELECT display_a, display_b FROM m',pair,[last]],
@@ -27,7 +30,7 @@ export const encodings=['UTF-8','UTF-16le','UTF-16be'];
 const filename=encoding=>`storage-p4096${({'UTF-8':'','UTF-16le':'-utf16le','UTF-16be':'-utf16be'})[encoding]}.db`;
 const ordered=rows=>rows.map(row=>JSON.stringify(row,(_,v)=>typeof v==='bigint'?['integer',String(v)]:v)).sort();
 const tuple=m=>[m.name,m.declaredType,m.database,m.table,m.origin];
-export const nativeCases=cases.map(([id,sql,meta,rows])=>({id,sql,meta:meta.map(tuple),rows:rows.map(row=>row.map(v=>[typeof v==='bigint'?'integer':'text',String(v)]))}));
+export const nativeCases=[...cases.map(([id,sql,meta,rows])=>({id,sql,meta:meta.map(tuple),rows:rows.map(row=>row.map(v=>[typeof v==='bigint'?'integer':'text',String(v)]))})),aliasScopeError];
 
 export async function assertMaterializedCompound(encoding){
  const bytes=fs.readFileSync(new URL(`../fixtures/generations/${generation}/generated/${filename(encoding)}`,import.meta.url));
@@ -40,6 +43,7 @@ export async function assertMaterializedCompound(encoding){
   for(const [sql,value] of [["SELECT count(*) FROM sqlite_schema WHERE type='view'",0n]]){
    const s=db.prepare(sql).statement;try{assert.equal(await s.step(),'row');assert.equal(s.column(0),value);assert.equal(await s.step(),'done');}finally{s.finalize();}
   }
+  assert.throws(()=>db.prepare(aliasScopeError.sql),error=>error.kind==='sqlite'&&error.code===1&&error.extendedCode===1&&error.message===aliasScopeError.error,aliasScopeError.id);
   for(const [id,sql,meta,expected] of cases){
    const s=db.prepare(sql).statement;
    try{
