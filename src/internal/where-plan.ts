@@ -8,7 +8,7 @@ import type {ReprepareContext} from './reprepare.ts';
 // publishes no opcodes: lowering consumes the retained admissions unchanged.
 import {whereOrCollect,whereOrInsert,whereOrAccumulate,type WhereOrSet} from "./where-or-cost.ts";
 import {SqlParseError,constructedTruthSignature,type ExprNode,type SelectNode} from "./parse.ts";
-import {resolvedExpressionAffinity,resolvedExpressionCollation,type ResolvedSelect,type ResolvedSource} from "./resolve.ts";
+import {effectiveOrderTerm,resolvedExpressionAffinity,resolvedExpressionCollation,type ResolvedSelect,type ResolvedSource} from "./resolve.ts";
 import type {LemonValue} from "./lemon-runtime.ts";
 import type {SqlToken} from "./tokenize.ts";
 import {sqliteAsciiFold} from "./sqlite-case.ts";
@@ -1943,18 +1943,26 @@ function planWhereInvocation(resolved:ResolvedSelect,request:WherePlanRequest):W
 export function resolvedWhereOrder(resolved:ResolvedSelect):readonly OrderRequirement[] {
  const requirements:OrderRequirement[]=[];
  for(const [index,term] of resolved.source.orderBy.entries()){
-  const resultIndex=resolved.orderResultColumns[index],expression=resultIndex!=null?resolved.result[resultIndex]?.expression:term.expr;
-  if(!expression?.reduction||expression.reduction.kind!=="reduction")return Object.freeze([]);
-  const node=expression.reduction as ExprReduction,use=columnUse(resolved,node);
-  // Result columns expanded from star still carry exact resolver ownership.
-  const result=resultIndex!=null?resolved.result[resultIndex]:null;
-  const source=use?.source??(result?.resolution==="direct"?result.source:null),columnIndex=use?.columnIndex??result?.columnIndex;
+  const resultIndex=resolved.orderResultColumns[index],result=resultIndex!=null?resolved.result[resultIndex]:null;
+  const expression=resultIndex!=null?result?.expression:term.expr;
+  if(!expression||expression.reduction&&expression.reduction.kind!=="reduction")return Object.freeze([]);
+  const node=expression.reduction as ExprReduction|undefined,use=node?columnUse(resolved,node):undefined;
+  // Expanded stars have no syntax tree. Their exact direct slot is already
+  // the resolved cursor/column identity; a merged slot is not a column proof.
+  // FULL USING can attach a representative use to a coalesced expression,
+  // but SQLite's ORDER proof requires TK_COLUMN, not one COALESCE input.
+  if(result?.resolution==="coalesce"||use?.mergedSources)return Object.freeze([]);
+  const direct=!node&&result?.resolution==="direct"?result:null;
+  const source=use?.source??direct?.source,columnIndex=use?.columnIndex??direct?.columnIndex;
   if(!source||columnIndex==null)return Object.freeze([]);
-  const column=columnIndex<0?null:source.table.columns[columnIndex];if(column===undefined||column===null&&source.table.kind==='table'&&source.table.withoutRowid)return Object.freeze([]);
-  const override=term.expr.reduction?.kind==="reduction"?explicitExprCollation(term.expr.reduction as ExprReduction,resolved):null;
-  const collation=override??explicitExprCollation(node,resolved)??sqliteAsciiFold(column?.collation??"binary");
+  const sourceOrdinal=resolved.sources.indexOf(source);
+  if(sourceOrdinal<0)return Object.freeze([]);
+  const column=columnIndex===-1?null:source.table.columns[columnIndex];if(column===undefined||column===null&&source.table.kind==='table'&&source.table.withoutRowid)return Object.freeze([]);
+  // Resolve the effective ORDER comparator before narrowing to built-ins.
+  // In particular, an unavailable explicit name must not become BINARY.
+  const collation=sqliteAsciiFold(effectiveOrderTerm(resolved,index).collation??column?.collation??"binary");
   if(collation!=="binary"&&collation!=="nocase"&&collation!=="rtrim")return Object.freeze([]);
-  requirements.push(freeze({sourceOrdinal:resolved.sources.indexOf(source),column,descending:term.descending,collation,nulls:term.nulls}));
+  requirements.push(freeze({sourceOrdinal,column,descending:term.descending,collation,nulls:term.nulls}));
  }
  return Object.freeze(requirements);
 }

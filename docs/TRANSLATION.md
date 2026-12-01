@@ -420,8 +420,14 @@ retains OK/DONE separately: ignored child DONE may leave OK with empty costs;
 zero-arm failure may continue later parents, actual arm DONE stops discovery,
 and publication DONE clears the caller set. Nested evidence must count outer
 clause proposals, not visible SQL arms. Full recursive restoration is unproved.
-Alias/ordinal ORDER resolution precedes immutable handoff. Bounded consumed
-order proofs include a final ordered producer after exact rowid-singleton
+Alias/ordinal ORDER resolution precedes immutable handoff. Expanded stars can
+supply an exact live source/column identity from a direct result slot without
+an expression reduction. A merged or computed slot is not that proof; even an
+explicit FULL USING reference with a representative column use remains coalesced.
+The resolver supplies the effective ORDER collation separately from slot identity;
+an unavailable collation cannot become a BINARY proof. Only a complete selected-path
+proof can remove sorting. Bounded consumed order proofs include a final ordered
+producer after exact rowid-singleton
 predecessors, and complete outer IPK order followed by an inner rowid singleton
 or LEFT NullRow. Statistical nOut0 is not uniqueness. Partial proofs, arbitrary
 fanout and the broader solver domain remain uncertified; no claim that every

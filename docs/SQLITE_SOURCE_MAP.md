@@ -327,7 +327,18 @@ WhereEnd restart/exit patching.
 
 `select.c:8215–8323` prospective KeyInfo/open, LIMIT and `WhereBegin` proof
 cancellation → `compileTableSelectProducer` comparator/open, `select-bounds.ts:emitLimitRegisters`
-via the local binding, and existing physical access proofs. The mixed-module aggregate caller passes
+via the local binding, and existing physical access proofs. `where.c:5147ff,
+5244ff,5386ff` resolved cursor/column requirements → `resolvedWhereOrder`,
+including reductionless direct result slots, not merged or computed slots.
+`resolve.c:459,775` FULL USING coalesce is not a direct column even when a
+representative use exists. `resolve.c:68–105` clause COLLATE substitution →
+`effectiveOrderTerm` before WHERE narrows to available comparators.
+`wherecode.c:1496,1781–1806` reverse positioning/advance → selected capabilities
+consumed by `compileTableSelectProducer` and `compileInnerTableSelect`; local
+LIMIT/OFFSET ownership stays with each producer. Unproved comparison/order
+keeps the existing sorter route. `test/conformance/resolved-star-order.test.mjs`
+checks both consumers, bounded delivery and representative sorter controls.
+The mixed-module aggregate caller passes
 the real `SRT_EphemTab` result-table open to the ordinary producer for emission
 between ORDER setup and LIMIT (`select.c:8232–8236`). `flattenOrdinaryDerived`
 and `flattenImmutableView` re-enter that producer with the same pending open;
