@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
-import {btreeFromStorage} from '../../src/internal/btree.ts';
+import {BtreeDatabase,btreeFromStorage} from '../../src/internal/btree.ts';
+import {EphemeralIndexCursor} from '../../src/internal/private-state.ts';
 import {lowerOrdinaryCtes} from '../../src/internal/cte.ts';
 import {parseSql} from '../../src/internal/parse.ts';
 import {loadSchemaGraph} from '../../src/internal/schema.ts';
@@ -18,13 +19,94 @@ const sql='WITH c(a) AS MATERIALIZED (SELECT 2) SELECT x.a AS a FROM t1 x JOIN c
 const adjacent='SELECT x.a AS a FROM t1 x JOIN t1 y ON y.a=x.a WHERE x.a<?1 UNION ALL SELECT ?2 ORDER BY 1';
 const root=new URL('../fixtures/',import.meta.url);
 const generation=JSON.parse(readFileSync(new URL('CURRENT.json',root))).generationId;
-const image=readFileSync(new URL(`generations/${generation}/generated/subquery-utf8.db`,root));
+const catalog=JSON.parse(readFileSync(new URL(`generations/${generation}/catalog.json`,root)));
+const fixtureImage=id=>{
+ const entry=catalog.semantic.fixtures.find(item=>item.id===id);
+ const bytes=readFileSync(new URL(`generations/${generation}/${entry.path}`,root));
+ assert.equal(bytes.length,entry.bytes);
+ assert.equal(createHash('sha256').update(bytes).digest('hex'),entry.sha256);
+ return bytes;
+};
+const image=fixtureImage('subquery-utf8');
 const storage=ImmutableStorage.open(image),database=btreeFromStorage(storage);
 const schema=loadSchemaGraph({[storageOwner]:storage});
 const limits=[100,10_000_000,1_000_000_000,{maxEntries:100,maxBytes:1_000_000,maxKeyBytes:1_000_000}];
 const node=query=>lowerOrdinaryCtes(parseSql(query).statement);
 const digest=value=>createHash('sha256').update(JSON.stringify(value,(_key,v)=>typeof v==='bigint'?`${v}n`:v)).digest('hex');
 const metadata={name:'a',declaredType:'INTEGER',database:'main',table:'t1',origin:'a'};
+const nonempty=sql.replace('SELECT 2','VALUES(1),(3),(7)');
+const bounded=nonempty.split(' UNION ALL ')[0]+' ORDER BY 1 LIMIT ?2 OFFSET ?3';
+
+for(const encoding of ['utf8','utf16le','utf16be'])test(`public joined materialization (${encoding})`,async()=>{
+ fixtureImage(`subquery-${encoding}`);
+ const bridge=await startFixtureServer(root.pathname);
+ const request=()=>new Request(`http://127.0.0.1:${bridge.port}/fixture/${bridge.token}/subquery-${encoding}`);
+ let db,demand;
+ try{
+  db=await openFixture(request());
+  for(const [query,cases] of [
+   [sql,[[[10n,9n],[9n]],[[0n,null],[null]],[[10n,9n],[9n]]]],
+   [nonempty,[[[10n,2n],[1n,2n,3n,7n]],[[4n,3n],[1n,3n,3n]],[[1n,null],[null]]]],
+   [bounded,[[[10n,1n,1n],[3n]],[[10n,0n,0n],[]],[[4n,-1n,0n],[1n,3n]]]],
+  ]){
+   const s=db.prepare(query).statement;
+   try{
+    for(const [key,value] of Object.entries(metadata))assert.equal(s.columnMetadata(0)[key],value);
+    for(const [bindings,expected] of cases){
+     bindings.forEach((value,i)=>s.bind(i+1,value));
+     const rows=[];let state;
+     while((state=await s.step())==='row')rows.push([s.columnType(0),s.column(0)]);
+     assert.equal(state,'done');
+     assert.deepEqual(rows,expected.map(value=>[value===null?'null':'integer',value]));
+     s.reset();
+    }
+   }finally{s.finalize();}
+  }
+  const reuse=db.prepare('SELECT 99').statement;
+  try{assert.equal(await reuse.step(),'row');assert.equal(reuse.column(0),99n);assert.equal(await reuse.step(),'done');}
+  finally{reuse.finalize();}
+  demand=await openFixture(request(),{limits:{maxRows:1}});
+  const stmt=demand.prepare(nonempty).statement;
+  try{
+   stmt.bind(1,10n);stmt.bind(2,2n);
+   assert.equal(await stmt.step(),'row');assert.equal(stmt.column(0),1n);
+   await assert.rejects(stmt.step(),e=>e.kind==='limit');
+  }finally{assert.throws(()=>stmt.finalize(),e=>e.kind==='limit');}
+ }finally{try{demand?.close();db?.close();}finally{await new Promise((resolve,reject)=>bridge.server.close(e=>e?reject(e):resolve()));}}
+});
+
+test('public joined fill and reader use one ephemeral runtime cursor',async()=>{
+ const bridge=await startFixtureServer(root.pathname);
+ const trace=[],restore=[];
+ const observe=(prototype,key,record)=>{
+  const original=prototype[key];
+  restore.push(()=>{prototype[key]=original;});
+  prototype[key]=function(...args){record(this,...args);return original.apply(this,args);};
+ };
+ let db;
+ try{
+  db=await openFixture(new Request(`http://127.0.0.1:${bridge.port}/fixture/${bridge.token}/subquery-utf8`));
+  const s=db.prepare(nonempty).statement;
+  try{
+   observe(BtreeDatabase.prototype,'pageBytes',(_self,page)=>trace.push(['page',page]));
+   for(const action of ['insert','first','data','next','close']){
+    observe(EphemeralIndexCursor.prototype,action,cursor=>trace.push([action,cursor]));
+   }
+   s.bind(1,10n);s.bind(2,2n);
+   const rows=[];while(await s.step()==='row')rows.push(s.column(0));
+   assert.deepEqual(rows,[1n,2n,3n,7n]);
+  }finally{s.finalize();}
+  const [fill]=trace.filter(([action])=>action==='insert');
+  assert.ok(fill);
+  assert.deepEqual(trace.filter(([,cursor])=>cursor===fill[1]).map(([action])=>action),
+   ['insert','insert','insert','first','data','data','next','data','data','next','data','data','next','close']);
+  assert.ok(trace.some(([action,page])=>action==='page'&&page===2));
+  assert.ok(!trace.some(([action,page])=>action==='page'&&page===0));
+ }finally{
+  restore.reverse().forEach(fn=>fn());
+  try{db?.close();}finally{await new Promise((resolve,reject)=>bridge.server.close(e=>e?reject(e):resolve()));}
+ }
+});
 
 function compile(query,entry){
  const select=node(query),builder=new SelectProgramBuilder();
@@ -43,13 +125,9 @@ function compile(query,entry){
  }
 }
 
-// Full operand/target tapes from C1064 (including relative locations and shared variable assignment).
+// Physical-only arms preserve the full pre-repair operand/target tapes.
 test('joined ALL sorter preserves enclosing and standalone programs',()=>{
  const cases=[
-  [sql,['acefc7d4a601cf79c6070d86d9e2ab8dda85be478529dcff8a6e02e6f9c50b23','1e8c29176235170d9cdefcecf506e540589cedbcc9e891cddf25282393bc41fc']],
-  [sql+' DESC NULLS FIRST',['b4f9697a5e22e9e93295ea04e328e386f1c70574767ce05ab631ce7eb2b6abbe','f70102bc91df3d4f5a78d7c503381ff5e51087eec2be6da6bf6e2dbbc070101f']],
-  [sql.replace('SELECT ?2','SELECT NULL UNION ALL SELECT ?2 UNION ALL SELECT ?2')+' NULLS LAST',['08d9016dca39eab2660393b709a6a78efb6247fdbd9d2b098678c52a2d25713c','89924f0ed9c5dcfead9aad672e8d5363a5d64b9c36be906927583ef80cab401f']],
-  [sql.replace('ORDER BY 1','ORDER BY 1 COLLATE nocase'),['acefc7d4a601cf79c6070d86d9e2ab8dda85be478529dcff8a6e02e6f9c50b23','1e8c29176235170d9cdefcecf506e540589cedbcc9e891cddf25282393bc41fc']],
   [adjacent,['336beed2ca42e627d792e4295ca8113248c26ca2a4582f3108eb8951646acfbe','1111ade59ee34bf8e4a7e20a182bde22c972de369f31744ac97d9e5f010b488d','9952e140240ed4dc3c6ec78e340dde56dd922cfba7974b23cb9f78010a538bce']],
  ];
  for(const [query,[table,shared,select=table]] of cases){
@@ -58,13 +136,35 @@ test('joined ALL sorter preserves enclosing and standalone programs',()=>{
    const {ops,registers,encoding,columns,parameters,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits}=p;
    const signature=digest({ops,registers,encoding,columns,parameters,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits});
    assert.equal(signature,{table,shared,select}[entry],`${entry}: ${query}`);
-   if(query===sql){
-    assert.deepEqual(columns,[metadata]);
-    assert.equal(ops.filter(op=>op.code==='Halt').length,entry==='shared'?0:1);
-    assert.equal(ops.find(op=>op.code==='SorterSort').emptyJump,entry==='shared'?ops.length:ops.length-1);
-    if(entry==='shared')assert.equal(ops,builder.ops);else assert.ok(Object.isFrozen(ops));
-   }
   }
+ }
+});
+
+test('joined ALL installs the retained fill before the selected reader',()=>{
+ const cases=[sql,sql+' DESC NULLS FIRST',sql.replace('SELECT ?2','SELECT NULL UNION ALL SELECT ?2 UNION ALL SELECT ?2')+' NULLS LAST',sql.replace('ORDER BY 1','ORDER BY 1 COLLATE nocase')];
+ for(const query of cases)for(const entry of ['table','shared','select']){
+  const {program:p,builder}=compile(query,entry),{ops}=p;
+  assert.deepEqual(p.columns,[metadata]);
+  const fills=ops.flatMap((op,i)=>op.code==='OpenEphemeral'?[i]:[]);
+  assert.equal(fills.length,1);
+  const [fill]=fills,cursor=ops[fill].p1;
+  const ret=ops.findIndex((op,i)=>i>fill&&op.code==='Return');
+  assert.equal(ops[fill-2].code,'Goto');assert.equal(ops[fill-2].p2,ret+1);
+  assert.equal(ops[fill-1].code,'Once');assert.equal(ops[fill-1].p2,ret);
+  assert.ok(ops.slice(fill,ret).some(op=>op.code==='IdxInsert'&&op.p1===cursor));
+  const call=ops.findIndex(op=>op.code==='Gosub'&&op.p1===ops[ret].p1&&op.p2===fill-1);
+  assert.ok(call>ret);
+  assert.ok(ops.slice(call+1).some(op=>op.code==='Rewind'&&op.p1===cursor));
+  assert.ok(ops.slice(call+1).some(op=>op.code==='Column'&&op.p3===cursor&&op.p1===0));
+  assert.ok(ops.slice(call+1).some(op=>op.code==='Next'&&op.p1===cursor));
+  assert.ok(ops.some(op=>op.code==='OpenRead'&&op.p1===2));
+  assert.ok(!ops.some(op=>op.code==='OpenRead'&&(op.p1===0||op.p2===cursor)));
+  assert.equal(ops.filter(op=>op.code==='Halt').length,entry==='shared'?0:1);
+  assert.equal(ops.find(op=>op.code==='SorterSort').emptyJump,entry==='shared'?ops.length:ops.length-1);
+  if(entry==='shared'){
+   assert.equal(ops,builder.ops);
+   assert.ok(ops.some(op=>op.code==='Yield'&&op.p1===2));
+  }else assert.ok(Object.isFrozen(ops));
  }
 });
 
@@ -92,7 +192,8 @@ test('joined ALL owner can publish a standalone program',()=>{
    assert.deepEqual(parameters.names,[':left']);
    const output=allocate();ops.push({code:'Integer',p1:expression.value,p2:output});return output;
   },
-  (left,plan,db,...args)=>{
+  (left,plan,sourceSchema,db,...args)=>{
+   assert.equal(sourceSchema,schema);
    const {builder,ops,parameters,destination}=args.at(-1);
    assert.equal(db,database);
    assert.equal(left.hasCompound,false);
@@ -118,7 +219,7 @@ test('joined ALL owner can publish a standalone program',()=>{
  assert.ok([p,p.ops,p.columns,p.columns[0],p.parameters,p.parameters[0]].every(Object.isFrozen));
 });
 
-test('public normal adjacent lifecycle and inherited joined fallback error',async()=>{
+test('public adjacent physical join lifecycle',async()=>{
  const bridge=await startFixtureServer(root.pathname);
  let db;
  try{
@@ -132,13 +233,6 @@ test('public normal adjacent lifecycle and inherited joined fallback error',asyn
     good.reset();
    }
   }finally{good.finalize();}
-  const bad=db.prepare(sql).statement;
-  for(const [key,value] of Object.entries(metadata))assert.equal(bad.columnMetadata(0)[key],value);
-  bad.bind(1,10n);bad.bind(2,9n);
-  // Inherited C1064 fixture failure, NOT native parity or successful target execution.
-  const inherited=e=>e.code===11&&e.extendedCode===11&&e.message==='page number outside database';
-  await assert.rejects(bad.step(),inherited);
-  assert.throws(()=>bad.finalize(),inherited);
   const reuse=db.prepare('SELECT 99').statement;
   try{assert.equal(await reuse.step(),'row');assert.equal(reuse.column(0),99n);assert.equal(await reuse.step(),'done');}
   finally{reuse.finalize();}

@@ -16,14 +16,14 @@ type CompileArgs = [select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,
 type DecodeExpression = (reduction:NonNullable<ExprNode['reduction']>)=>Expression;
 type EmitExpression = (expression:Expression,ops:Op[],allocate:()=>number,parameters:ParameterBuilder)=>number;
 type EmitJoinedRows = (
-  select:SelectNode, plan:ResolvedSelect, database:BtreeDatabase, maxRows:number,
+  select:SelectNode, plan:ResolvedSelect, schema:SchemaGraph, database:BtreeDatabase, maxRows:number,
   maxWorkUnits:number, maxResultBytes:number, privateStateLimits:PrivateStateLimits,
   owner:DestinationOwner & {ops:Op[]},
 )=>void;
 
 // select.c multiSelectByMerge orders the arms independently. This legacy
 // fallback instead feeds one eager sorter; move construction, not scheduling.
-// The only adapters are the current reduction binding and physical row scan.
+// The row producer adapter installs FROM inputs before lowering the scan.
 export function createJoinedUnionAllCompiler(decode:DecodeExpression, emitExpression:EmitExpression, emitJoinedRows:EmitJoinedRows) {
   function compileJoinedUnionAll(...args:CompileArgs):Program|undefined;
   function compileJoinedUnionAll(...args:[...CompileArgs,parent:DestinationOwner]):{columns:Program['columns']}|undefined;
@@ -59,7 +59,7 @@ export function createJoinedUnionAllCompiler(decode:DecodeExpression, emitExpres
       encoding:database.encoding,totalFieldCount:1,keyFieldCount:1,
       terms:[{collation,desc:term.descending,nullsLarge:term.nulls==='last'?!term.descending:term.nulls==='first'?term.descending:false}],
     })});
-    emitJoinedRows(leftSelect,expanded,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,
+    emitJoinedRows(leftSelect,expanded,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,
       {builder,ops,parameters,destination:{kind:'sorter',cursor:sorterCursor}});
     for(const arm of select.arms.slice(1)){
       const value=emitExpression(decode(arm.result[0]!.reduction!),ops,allocate,parameters);

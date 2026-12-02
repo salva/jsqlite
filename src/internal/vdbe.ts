@@ -5804,7 +5804,16 @@ function sqlite3WhereEnd(ops: Op[], plan: FullScanPlan, continueAt: number): voi
 }
 
 // Compile-time binding only: the SELECT owner emits the eager sorter schedule.
-const compileJoinedUnionAll = createJoinedUnionAllCompiler(expressionFromReduction,compileExpressionTree,compileInnerTableSelect);
+const compileJoinedUnionAll = createJoinedUnionAllCompiler(expressionFromReduction,compileExpressionTree,
+  (select,plan,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,owner)=>{
+    // Resolution gives derived FROM terms logical columns, not a physical
+    // root page. Install their producers on the same plan the scan consumes.
+    if(select.from.cteDerived?.length||select.from.derivedSources?.length||select.from.derived){
+      compileResolvedTableProducer(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{...owner,plan});
+    }else{
+      compileInnerTableSelect(select,plan,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,owner);
+    }
+  });
 
 // Wire compile-time arm adapters without a SELECT compiler → VM import.
 export const compileOrderedCteUnionAll = createOrderedUnionAllCompiler({
@@ -7268,9 +7277,11 @@ function compileCteDerivedSources(select:SelectNode,schema:SchemaGraph,database:
  // noncompound MATERIALIZED producers feed the linked source/WHERE/delivery
  // owner, including source-free SELECT/VALUES and repeated CteUse readers.
  const retained=select.from.cteDerived;
- if(retained?.length&&retained.length===select.from.items.length&&retained.every(source=>source.materialization==='materialized')&&
+ const ordinaryMaterialized=retained?.length&&retained.every(source=>source.materialization==='materialized')&&
     !select.hasCompound&&!select.hasDistinct&&!select.hasGroupBy&&!select.hasHaving&&!selectHasAggregate(select)&&!selectHasWindow(select)&&
-    retained.every(source=>!source.select.hasCompound&&!selectHasWindow(source.select)&&source.select.from.items.length<=1&&!source.select.from.derived&&!source.select.from.cteDerived?.length))
+    retained.every(source=>!source.select.hasCompound&&!selectHasWindow(source.select)&&source.select.from.items.length<=1&&!source.select.from.derived&&!source.select.from.cteDerived?.length);
+ if(ordinaryMaterialized&&(retained.length===select.from.items.length||
+    select.from.items.every((item,index)=>retained.some(source=>source.index===index)||schema.tables.has(sqliteAsciiFold(item.tableName)))))
   return compileResolvedTableProducer(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,parent);
  const derived=select.from.derivedSources?.length===2&&select.from.derivedSources.length===select.from.items.length?select.from.derivedSources:undefined;
  const sources=derived?derived.map(source=>({...source,alias:source.alias??'(subquery)',use:source,materialization:'materialized' as const})):select.from.cteDerived;

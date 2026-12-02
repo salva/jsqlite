@@ -175,18 +175,21 @@ original applicability; none is a fresh execution.
   arms and other retained shapes, are not evidence of merge fidelity. In the
   separate joined-first/scalar-tail fallback, admission, resolution and the
   eager drain are now in `select-joined-union-all.ts`, not VDBE dispatch.
-  This is a construction-owner repair, not merge fidelity: physical joined
-  row lowering and expression binding still enter through compile-time
-  adapters from `vdbe.ts`. The reached MATERIALIZED fixture still fails at
-  TS step/finalize (SQLite code 11), separately from the ownership finding.
+  The eager schedule is still not native merge. The row adapter now hands
+  the resolved left plan to the shared retained-source producer instead of
+  physically opening a transient descriptor. This repairs the code-11 joined
+  witness; the producer's ephemeral cursor is filled before the WHERE reader
+  positions it. The standalone mixed table/MATERIALIZED arm uses the same
+  producer, including SQL bounds.
 
 - The separate bounded MATERIALIZED fallback now constructs the first fill,
   CteUse duplicate readers and outer delivery in `select-materialized-cte.ts`.
   Shared resolver and child producer adapters preserve diagnostic order and
   the enclosing destination (including the mixed JSON aggregate’s ephemeral
   input). It retains TS’s eager sorted-index fill and no reuse Gosub, not
-  SQLite’s lazy `SRT_EphemTab` schedule. This does not resolve the joined
-  witness above or broaden the outer-WHERE support.
+  SQLite’s lazy `SRT_EphemTab` schedule. The joined witness is repaired in
+  the shared resolved-source producer, not here; this separate fallback’s
+  outer-WHERE support is unchanged.
 
 - The bounded ordinary table aggregate ALL admission repair exercises the
   existing retained coroutine and top-level Output destinations. It covers

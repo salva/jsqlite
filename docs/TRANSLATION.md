@@ -884,8 +884,16 @@ LIMIT/OFFSET. It resolves the left against the caller's cursor base, emits one
 typed sorter and drains into the caller's `SelectDest` (or publishes its own
 Program with one Halt). The caller's builder and parameter identities pass
 through unchanged. The compile-time adapters still bind reduction decoding,
-expression lowering and the physical joined scan in `vdbe.ts`; the shared
-legacy ordinal gate is in `select-order.ts`. Standalone public compilation
+expression lowering and joined row production in `vdbe.ts`; the shared
+legacy ordinal gate is in `select-order.ts`. The joined producer passes the
+resolved left-arm plan and sorter destination to the retained FROM owner
+when needed. Like `select.c` tag-select-0488 and `where.c`'s fill call,
+materialization installs a callable fill and a reader for the same source:
+`OpenEphemeral`/`IdxInsert`, then `Gosub` before the reader's `Rewind`,
+`Column`, and `Next`. A transient descriptor is not a physical page to open.
+The ordinary mixed table/MATERIALIZED SELECT also uses this producer for
+its own destination and SQL bounds. Physical-only joined arms still use
+the ordinary physical scan adapter. Standalone public compilation
 normally passes a builder and appends its own Halt. The no-owner dispatch
 through positioned VALUES cannot admit this fallback: its required filtered
 single-source retained LIMIT arm fits neither the joined first arm nor the
