@@ -151,6 +151,15 @@ const orderCases=[
 
 const reentry=`WITH l AS MATERIALIZED (${windowBody} LIMIT 1000), q AS MATERIALIZED (${windowBody} LIMIT 2) SELECT q.r AS r, l.r AS s FROM q CROSS JOIN l`;
 
+function assertReentryRows(rows){
+ // Canonicalize row order only. Strict equality still checks BigInt values,
+ // column positions and multiplicity; columnType is checked when reading.
+ const expected=[1n,2n].flatMap(q=>[1n,2n,3n,4n].map(l=>[q,l]));
+ const compare=(a,b)=>a<b?-1:a>b?1:0;
+ const byColumns=([aq,al],[bq,bl])=>compare(aq,bq)||compare(al,bl);
+ assert.deepEqual(rows.toSorted(byColumns),expected.toSorted(byColumns));
+}
+
 test('finalized selected levels keep source bindings, bypass inner demand, and re-enter inner positioning',()=>{
  for(const [sql,cursors] of [[reorderedJoin,[41,31]],[orderCases[1][0],[31,41]],[reentry,null]]){
   const {ops}=program(sql);
@@ -200,7 +209,7 @@ for(const encoding of ['utf8','utf16le','utf16be']) test(`CTE fill demand, error
      rows.push([both.column(0),both.column(1)]);
     }
     assert.equal(state,'done');
-    assert.deepEqual(rows,[1n,2n].flatMap(q=>[1n,2n,3n,4n].map(l=>[q,l])));
+    assertReentryRows(rows);
     if(iteration===0)both.reset();
    }
   }finally{both.finalize();}

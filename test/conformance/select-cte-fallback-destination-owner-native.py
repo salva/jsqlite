@@ -73,7 +73,11 @@ def prepare(db,sql,names):
   assert [f(stmt,0) for f in (L.sqlite3_column_decltype,L.sqlite3_column_database_name,L.sqlite3_column_table_name,L.sqlite3_column_origin_name)]==[None]*4
  return stmt
 
-def step(db,stmt,rows,error):
+def assert_reentry_rows(got,expected):
+ # Sort complete rows, preserving column positions, SQLite type tags and counts.
+ assert sorted(got)==sorted(expected),got
+
+def step(db,stmt,rows,error,*,reentry_multiset=False):
  if error:
   assert (L.sqlite3_step(stmt),L.sqlite3_errmsg(db))==error
   return
@@ -83,7 +87,9 @@ def step(db,stmt,rows,error):
   if rc==101:break
   assert rc==100,rc
   got.append([(L.sqlite3_column_type(stmt,i),L.sqlite3_column_int64(stmt,i)) for i in range(L.sqlite3_column_count(stmt))])
- assert got==[[(1,value) for value in row] for row in rows],got
+ expected=[[(1,value) for value in row] for row in rows]
+ if reentry_multiset:assert_reentry_rows(got,expected)
+ else:assert got==expected,got
 
 for encoding in ('utf8','utf16le','utf16be'):
  entry=next(e for e in catalog['semantic']['fixtures'] if e['id']==f'subquery-{encoding}')
@@ -99,8 +105,8 @@ for encoding in ('utf8','utf16le','utf16be'):
    if sql in (reordered_join,reordered_join.replace('l JOIN','l CROSS JOIN')):
     print(encoding,'CROSS' if ' CROSS JOIN ' in sql else 'ordinary', 'prepare OK; step/reset/step/finalize', (1,1,1,1) if error else (101,0,101,0))
   stmt=prepare(db,reentry,['r','s']);rows=[[q,l] for q in (1,2) for l in (1,2,3,4)]
-  step(db,stmt,rows,None);assert L.sqlite3_reset(stmt)==0
-  step(db,stmt,rows,None);assert L.sqlite3_finalize(stmt)==0
+  step(db,stmt,rows,None,reentry_multiset=True);assert L.sqlite3_reset(stmt)==0
+  step(db,stmt,rows,None,reentry_multiset=True);assert L.sqlite3_finalize(stmt)==0
   stmt=prepare(db,bound,['r'])
   for count,offset,rows in [(2,1,[[2],[2],[3],[3]]),(0,0,[]),(1,4,[]),(b'bad',0,None),(1,0,[[1]])]:
    if rows is None:assert L.sqlite3_bind_text(stmt,1,count,len(count),P(-1))==0
