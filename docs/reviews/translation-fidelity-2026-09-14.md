@@ -180,7 +180,11 @@ original applicability; none is a fresh execution.
   physically opening a transient descriptor. This repairs the code-11 joined
   witness; the producer's ephemeral cursor is filled before the WHERE reader
   positions it. The standalone mixed table/MATERIALIZED arm uses the same
-  producer, including SQL bounds.
+  producer, including SQL bounds. The original derived physical-join witness
+  is admitted by the earlier ordered A/B merge, not this collector. Finalized
+  Programs and paired public cases in `select-derived-joined-fallback-owner.test.mjs`
+  distinguish both live paths. Pinned EXPLAIN still shows an A/B merge for
+  the enclosing MATERIALIZED case; its scheduling divergence remains open.
 
 - The separate bounded MATERIALIZED fallback now constructs the first fill,
   CteUse duplicate readers and outer delivery in `select-materialized-cte.ts`.

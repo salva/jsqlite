@@ -2,6 +2,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
 import test from 'node:test';
+import {createHash} from 'node:crypto';
+import {btreeFromStorage} from '../../src/internal/btree.ts';
+import {lowerOrdinaryCtes} from '../../src/internal/cte.ts';
+import {parseSql} from '../../src/internal/parse.ts';
+import {loadSchemaGraph} from '../../src/internal/schema.ts';
+import {compileSelect} from '../../src/internal/select-compiler.ts';
+import {ImmutableStorage,storageOwner} from '../../src/internal/storage.ts';
 import {openFixture} from './public-api-adapter.mjs';
 
 const sql='SELECT d.x FROM (SELECT t2.x AS x FROM t1 JOIN t2 ON t1.a=t2.x UNION ALL SELECT 9 ORDER BY 1) d LIMIT 2 OFFSET 1';
@@ -39,16 +46,152 @@ test('admitted joined ordered ALL derived producer preserves public boundary',as
   }
  }finally{db?.closeDeferred();await new Promise(resolve=>server.close(resolve));}
 });
-test('joined ordered ALL derived branch emits parent destination rather than completed child splice',()=>{
- const source=fs.readFileSync('src/internal/vdbe.ts','utf8');
- const branch=source.slice(source.indexOf('function compileDerivedProducer('),source.indexOf('function compileRepeatedImmutableView('));
- // This actual admitted fixture misses tableProducer (compound), tableCompoundProducer
- // (join first arm and scalar second), ordered (FROM), and groupedAll (ORDER).
- // Require a source-specialized parent owner before the finished-child fallback.
- const parentBranch=branch.match(/else if\(joinedOrderedAllProducer\)\{([\s\S]*?)\n  \}else/);
- assert.ok(parentBranch,'joined ordered ALL derived branch still enters finished child fallback');
- assert.match(parentBranch[1],/destination:/,'producer must consume enclosing destination');
- assert.doesNotMatch(parentBranch[1],/child.ops|pcMap|relocateControlTargets/,'no finished-child splice in replacement');
+const boundSql=sql.replace('t1.a=t2.x','t1.a=t2.x AND 0').replace('SELECT 9','SELECT ?1').replace('LIMIT 2 OFFSET 1','LIMIT ?2 OFFSET ?3');
+const retainedSql='SELECT a FROM (WITH c(a) AS MATERIALIZED (VALUES(1),(3),(7)) SELECT x.a AS a FROM t1 x JOIN c ON c.a=x.a WHERE x.a<?1 UNION ALL SELECT ?2 ORDER BY 1) AS d LIMIT 2';
+const current=JSON.parse(fs.readFileSync('test/fixtures/CURRENT.json','utf8'));
+const generation=`test/fixtures/generations/${current.generationId}`;
+const catalog=JSON.parse(fs.readFileSync(`${generation}/catalog.json`,'utf8'));
+function fixture(encoding){
+ const entry=catalog.semantic.fixtures.find(e=>e.id===`subquery-${encoding}`);
+ const body=fs.readFileSync(`${generation}/${entry.path}`);
+ assert.equal(body.length,entry.bytes);
+ assert.equal(createHash('sha256').update(body).digest('hex'),entry.sha256);
+ return body;
+}
+function program(query){
+ const storage=ImmutableStorage.open(fixture('utf8')),db=btreeFromStorage(storage);
+ return compileSelect(lowerOrdinaryCtes(parseSql(query).statement),loadSchemaGraph({[storageOwner]:storage}),db,db.encoding,100,10_000_000,1_000_000_000,{maxEntries:100,maxBytes:1_000_000,maxKeyBytes:1_000_000},false);
+}
+for(const encoding of ['utf8','utf16le','utf16be'])test(`ordered joined derived consumers: ${encoding}`,async()=>{
+ const body=fixture(encoding);
+ const server=http.createServer((_req,res)=>{res.writeHead(200,{'Content-Length':body.length,'Connection':'close'});res.end(body)});
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));let db;
+ try{
+  db=await openFixture(new Request(`http://127.0.0.1:${server.address().port}/db`));
+  for(const [query,name,runs] of [
+   [sql,'x',[[[],[1n,3n]],[[],[1n,3n]]]],
+   [boundSql,'x',[[[12n,2n,0n],[12n]],[[12n,2n,1n],[]],[[null,2n,0n],[null]],[[12n,0n,0n],[]],[[12n,2n,0n],[12n]]]],
+   [retainedSql,'a',[[[10n,2n],[1n,2n]],[[1n,2n],[2n]],[[10n,2n],[1n,2n]]]],
+   ['SELECT 99','99',[[[],[99n]]]],
+  ]){
+   const stmt=db.prepare(query).statement;
+   try{
+    assert.deepEqual(stmt.columnMetadata(0),{name,declaredType:null,database:null,table:null,origin:null});
+    for(const [bindings,expected] of runs){
+     bindings.forEach((value,i)=>stmt.bind(`?${i+1}`,value));
+     const rows=[];let rc;
+     while((rc=await stmt.step())==='row')rows.push([stmt.columnType(0),stmt.column(0)]);
+     assert.equal(rc,'done');
+     assert.deepEqual(rows,expected.map(value=>[value===null?'null':'integer',value]));
+     stmt.reset();
+    }
+   }finally{stmt.finalize();}
+   if(query===sql)assert.throws(()=>db.prepare(sql.replace('SELECT 9','SELECT missing')),error=>error.code===1&&error.message.includes('no such column: missing'));
+  }
+ }finally{db?.closeDeferred();await new Promise(resolve=>server.close(resolve));}
+});
+
+// Check the enclosing consumer, not exact opcode addresses or a named source branch.
+function consumer(ops){
+ const outer=ops[0],halt=ops.length-1;
+ assert.equal(outer.code,'InitCoroutine');
+ assert.ok(outer.p3>0&&outer.p3<outer.p2);
+ const end=outer.p2-1;
+ assert.equal(ops[end].code,'EndCoroutine');
+ assert.equal(ops[end].p1,outer.p1);
+ assert.deepEqual(ops.flatMap((op,pc)=>op.code==='Halt'?[pc]:[]),[halt]);
+ const outputs=ops.filter(op=>op.code==='ResultRow');
+ assert.equal(outputs.length,1);
+ const output=outputs[0], outputPc=ops.indexOf(output);
+ const read=ops.findIndex((op,pc)=>pc>=outer.p2&&op.code==='Yield'&&op.p1===outer.p1);
+ assert.ok(read>=outer.p2&&read<outputPc);
+ assert.equal(ops[end].p2||ops[read].p2,halt);
+ const bounds=ops.slice(outer.p2).filter(op=>['IfNot','DecrJumpZero'].includes(op.code));
+ assert.deepEqual(bounds.map(op=>[op.code,op.p2]),[['IfNot',halt],['DecrJumpZero',halt]]);
+ let result=output.p1;
+ for(let pc=outputPc-1;pc>read;pc--)if(ops[pc].code==='Copy'&&ops[pc].p2===result)result=ops[pc].p1;
+ assert.notEqual(result,outer.p1);
+ return {outer,end,result};
+}
+
+test('physical joined ordered ALL merges arm rows into the enclosing coroutine',()=>{
+ for(const query of [sql,boundSql]){
+  const {ops,parameters,registers}=program(query),{outer,end,result}=consumer(ops);
+  const arms=ops.slice(outer.p3,end).filter(op=>op.code==='InitCoroutine');
+  assert.equal(arms.length,2);
+  assert.equal(new Set([outer.p1,result,...arms.map(op=>op.p1)]).size,4);
+  const rows=arms.map(arm=>{
+   const drain=ops.slice(arm.p3,arm.p2).find(op=>op.code==='SorterData');
+   assert.ok(drain);
+   const drainPc=ops.indexOf(drain);
+   assert.equal(ops[drainPc+1].code,'Yield');
+   assert.equal(ops[drainPc+1].p1,arm.p1);
+   assert.equal(ops[drainPc+2].p2,drainPc);
+   const sort=ops[drainPc-1];
+   assert.equal(sort.code,'SorterSort');
+   assert.equal(sort.p1,drain.p1);
+   assert.equal(sort.emptyJump,arm.p2-1);
+   assert.equal(ops[sort.emptyJump].code,'EndCoroutine');
+   assert.equal(ops[sort.emptyJump].p1,arm.p1);
+   return drain;
+  });
+  assert.equal(new Set([...rows.map(op=>op.p1),...ops.filter(op=>op.code==='OpenRead').map(op=>op.p2)]).size,4);
+  assert.deepEqual(ops.filter(op=>op.code==='OpenRead').map(op=>op.p1).sort(),[2,3]);
+  const compare=ops.find(op=>op.code==='CompareJump');
+  assert.deepEqual([compare.left,compare.right],rows.map(op=>op.p2));
+  const [left,right]=rows.map(op=>op.p2);
+  assert.equal(new Set([left,right,result,outer.p1,...arms.map(op=>op.p1)]).size,6);
+  assert.ok([left,right,result,...arms.map(op=>op.p1)].every(r=>r>0&&r<=registers));
+  function publishes(pc,source){
+   assert.deepEqual(ops[pc],{code:'Copy',p1:source,p2:result});
+   assert.equal(ops[pc+1].code,'Yield');
+   assert.equal(ops[pc+1].p1,outer.p1);
+  }
+  publishes(compare.less,left);publishes(compare.equal,left);publishes(compare.greater,right);
+  // Initial empty-left goes to the right peer, not the parent EOF. A
+  // depleted peer transfers to the survivor's output, then the outer EOF.
+  const first=ops[arms[1].p2], emptyLeft=ops[first.p2];
+  assert.equal(first.code,'Yield');assert.equal(first.p1,arms[0].p1);
+  assert.equal(emptyLeft.code,'Yield');assert.equal(emptyLeft.p1,arms[1].p1);assert.equal(emptyLeft.p2,end);
+  const rightDrain=ops[first.p2+1].p2;
+  publishes(rightDrain,right);
+  assert.equal(ops[rightDrain+2].p2,end);
+  if(query===boundSql){
+   assert.deepEqual(parameters.map(p=>p.name),['?1','?2','?3']);
+   assert.deepEqual(ops.filter(op=>op.code==='Variable').map(op=>[op.p1,ops.indexOf(op)<end]),[[1,true],[2,false],[3,false]]);
+  }
+ }
+});
+
+test('retained joined ordered ALL fallback fills its reader and drains to the parent',()=>{
+ const {ops,parameters}=program(retainedSql),{outer,end,result}=consumer(ops);
+ const fill=ops.find(op=>op.code==='OpenEphemeral'),call=ops.find(op=>op.code==='Gosub');
+ const fillPc=ops.indexOf(fill), callPc=ops.indexOf(call);
+ assert.ok(fillPc<callPc&&callPc<end);
+ assert.equal(ops[call.p2].code,'Once');
+ assert.equal(call.p2+1,fillPc);
+ assert.deepEqual(ops[ops[call.p2].p2],{code:'Return',p1:call.p1});
+ assert.equal(ops[outer.p3+1].code,'Goto');
+ assert.ok(ops[outer.p3+1].p2>ops[call.p2].p2&&ops[outer.p3+1].p2<=callPc);
+ assert.ok(ops.slice(fillPc,ops[call.p2].p2).some(op=>op.code==='IdxInsert'&&op.p1===fill.p1));
+ const scan=ops[callPc+1];
+ assert.equal(scan.code,'Rewind');assert.equal(scan.p1,fill.p1);
+ assert.deepEqual(ops.filter(op=>op.code==='OpenRead').map(op=>op.p1),[2]);
+ const seek=ops.find(op=>op.code==='SeekRowid');
+ assert.ok(ops.slice(callPc+2,ops.indexOf(seek)).some(op=>op.code==='Column'&&op.p3===fill.p1&&op.p2===seek.key));
+ assert.equal(ops[scan.p2].code,'Variable');assert.equal(ops[scan.p2].p1,2);
+ assert.deepEqual(parameters.map(p=>p.name),['?1','?2']);
+ const sorts=ops.filter(op=>op.code==='SorterOpen');
+ assert.equal(sorts.length,1); // live eager collector, not native A/B arm scheduling
+ const sort=sorts[0],inserts=ops.filter(op=>op.code==='SorterInsert'&&op.p1===sort.p1);
+ assert.equal(inserts.length,2);
+ assert.ok(ops.indexOf(inserts[0])<scan.p2&&ops.indexOf(inserts[1])>scan.p2);
+ const [position,data,copy,yieldRow,next]=ops.slice(end-5,end);
+ assert.deepEqual([position.code,position.p1,position.emptyJump],['SorterSort',sort.p1,end]);
+ assert.deepEqual([data.code,data.p1],['SorterData',sort.p1]);
+ assert.deepEqual(copy,{code:'Copy',p1:data.p2,p2:result});
+ assert.deepEqual([yieldRow.code,yieldRow.p1],['Yield',outer.p1]);
+ assert.deepEqual([next.code,next.p1,next.p2],['SorterNext',sort.p1,end-4]);
 });
 
 test('unordered mixed physical/scalar ALL derived owner consumes enclosing destination',()=>{

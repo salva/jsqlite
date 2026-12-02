@@ -878,6 +878,15 @@ That retained collector applies compound OFFSET before publication and debits
 LIMIT afterward via the shared bounds carrier. It is not the joined-first
 fallback reached after the ordered and ALL composers decline.
 
+The physical-join derived witness in `select-derived-joined-fallback-owner.test.mjs`
+uses the earlier ordered ALL merge, not this fallback. The enclosing FROM
+coroutine reads the merged row through its own EList and applies its own
+bounds. The same test distinguishes a MATERIALIZED joined arm that instead
+reaches the live one-sorter fallback: it verifies fill and reader identity,
+empty-sorter and exhausted continuations, and publication to the enclosing
+coroutine. The latter is still an eager schedule where native uses A/B arm
+coroutines; shared destinations do not close that scheduling difference.
+
 `select-joined-union-all.ts` owns that narrower fallback: one joined left
 result, source-free scalar tails, a legacy ordinal `1`, and no compound
 LIMIT/OFFSET. It resolves the left against the caller's cursor base, emits one
