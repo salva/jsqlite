@@ -1,8 +1,28 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import path from 'node:path';
+import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {btreeFromStorage} from '../../src/internal/btree.ts';
+import {lowerOrdinaryCtes} from '../../src/internal/cte.ts';
+import {parseSql} from '../../src/internal/parse.ts';
+import {loadSchemaGraph} from '../../src/internal/schema.ts';
+import {compileSelect} from '../../src/internal/select-compiler.ts';
+import {VdbeStatement} from '../../src/internal/vdbe.ts';
+import {ImmutableStorage,storageOwner} from '../../src/internal/storage.ts';
 import {startFixtureServer} from './fixture-server.mjs';
 import {openFixture} from './public-api-adapter.mjs';
+
+const fixtureRoot=new URL('../fixtures/',import.meta.url);
+const generation=new URL(`generations/${JSON.parse(readFileSync(new URL('CURRENT.json',fixtureRoot))).generationId}/`,fixtureRoot);
+const catalog=JSON.parse(readFileSync(new URL('catalog.json',generation)));
+function fixture(encoding){
+ const entry=catalog.semantic.fixtures.find(e=>e.id===`subquery-${encoding}`);
+ const body=readFileSync(new URL(entry.path,generation));
+ assert.equal(body.length,entry.bytes);
+ assert.equal(createHash('sha256').update(body).digest('hex'),entry.sha256);
+ return body;
+}
 
 // Each case owns a new server and makes one fixture fetch. Advertise response
 // connection closure before streaming starts: server.close() can otherwise race
@@ -14,12 +34,12 @@ async function startCaseFixtureServer(){
  return bridge;
 }
 
-// select.c sqlite3Select() tag-select-0482/0484 materializes derived arms in
-// the enclosing Parse/Vdbe; multiSelect and selectInnerLoop share destinations.
-// Paired with select-cte-fallback-destination-owner-native.py on pinned 3.53.4.
-// Forced window producers bypass the direct CTE fast path: fallback emits their
-// materialization into the enclosing builder. LIMIT 0 and repeated readers
-// discriminate empty setup/exit and independent cursor positioning respectively.
+// Paired with pinned select-cte-fallback-destination-owner-native.py.
+const windowBody='SELECT row_number() OVER (ORDER BY a) AS r FROM t1';
+const distinct=(left,right,body=windowBody)=>`WITH l AS MATERIALIZED (${windowBody} LIMIT ${left}), q AS MATERIALIZED (${body} LIMIT ${right}) SELECT l.r FROM l CROSS JOIN q`;
+const overflowBody=windowBody.replace(' FROM',', abs(-9223372036854775808) AS x FROM');
+const repeatedBound=`WITH c AS MATERIALIZED (${windowBody} LIMIT ?1 OFFSET ?2) SELECT l.r FROM c l CROSS JOIN c r ORDER BY 1`;
+const metadata=name=>({name,declaredType:null,database:null,table:null,origin:null});
 const cases=[
  {sql:'WITH c AS MATERIALIZED (SELECT row_number() OVER (ORDER BY a) AS r FROM t1 LIMIT 2) SELECT l.r FROM c l JOIN c r ON (l.r)=(r.r) ORDER BY 1',names:['r'],rows:[[1n],[2n]]},
  {sql:'WITH c AS MATERIALIZED (SELECT row_number() OVER (ORDER BY a) AS r FROM t1) SELECT r FROM c ORDER BY 1',names:['r'],rows:[[1n],[2n],[3n],[4n]]},
@@ -33,6 +53,7 @@ const cases=[
 for(const encoding of ['utf8','utf16le','utf16be'])for(const {sql,names,rows} of cases)test(`derived compound destination ${encoding}: ${sql}`,async()=>{
  const bridge=await startCaseFixtureServer();let db;
  try{
+  fixture(encoding);
   db=await openFixture(new Request(`http://127.0.0.1:${bridge.port}/fixture/${bridge.token}/subquery-${encoding}`));
   const statement=db.prepare(sql).statement;
   try{
@@ -47,22 +68,160 @@ for(const encoding of ['utf8','utf16le','utf16be'])for(const {sql,names,rows} of
  }finally{db?.closeDeferred();await new Promise((resolve,reject)=>bridge.server.close(error=>error?reject(error):resolve()))}
 });
 
-test('forced/repeated CTE fallback owns destination rather than completed child ops',async()=>{
- const {readFileSync}=await import('node:fs');
- const source=readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');
- const start=source.indexOf('function compileCteDerivedSourcesFallback('),end=source.indexOf('\nfunction ',start+1);
- assert.ok(start>=0&&end>start);
- const owner=source.slice(start,end);
- assert.match(owner,/const plan=resolveTransientArm\(select,schema\)/);
- assert.match(owner,/resolvedExpressionCarrier\(plan,reduction\)\.column/);
- assert.match(owner,/plan.sources.indexOf\(use.source\)/);
- assert.doesNotMatch(owner,/tree\.name\.split|names\[source.index\]!\.findIndex/,'fallback must consume linked identity, not re-resolve spelling');
- assert.match(owner,/columns=compoundArmColumns\(source.select,schema\)/);
- assert.match(owner,/destination:SelectDest=\{kind:'ephemeral',cursor:owner\}/);
- assert.match(owner,/code:'OpenDup'/);
- assert.match(owner,/code:'Once'/);
- assert.doesNotMatch(owner,/inner\.ops|compileTableSelect\(source.select|compileScalarSelect\(source.select/,'live fallback still independently compiles/copies child');
+function program(sql){
+ const storage=ImmutableStorage.open(fixture('utf8')),db=btreeFromStorage(storage);
+ return compileSelect(lowerOrdinaryCtes(parseSql(sql).statement),loadSchemaGraph({[storageOwner]:storage}),db,db.encoding,100,10_000_000,1_000_000_000,{maxEntries:100,maxBytes:1_000_000,maxKeyBytes:1_000_000},false);
+}
+
+function reader(ops,rewind){
+ const [once,call]=ops.slice(rewind-2,rewind);
+ assert.equal(once.code,'Once');assert.equal(once.p2,rewind);
+ assert.equal(call.code,'Gosub');
+ const entry=call.p2,guard=ops[entry],cursor=ops[rewind].p1;
+ assert.equal(guard.code,'Once');assert.notEqual(guard.p1,once.p1);
+ assert.deepEqual(ops[entry-1],{code:'Goto',p2:guard.p2+1});
+ assert.equal(ops[entry+1].code,'OpenEphemeral');assert.equal(ops[entry+1].p1,cursor);
+ assert.deepEqual(ops[guard.p2-1],{code:'EphemeralSort',p1:cursor});
+ assert.deepEqual(ops[guard.p2],{code:'Return',p1:call.p1});
+ assert.ok(ops.slice(entry,guard.p2).some(op=>op.code==='IdxInsert'&&op.p1===cursor));
+ assert.ok(ops.some(op=>op.code==='EphemeralNext'&&op.p1===cursor&&op.p2===rewind+1));
+ return {call,cursor,end:guard.p2};
+}
+
+test('finalized repeated window: fill, setup reuse, separate reader call and output',()=>{
+ const {ops}=program(cases[0].sql);
+ const rewinds=ops.flatMap((op,i)=>op.code==='EphemeralRewind'?[i]:[]);
+ const [left,right]=rewinds.slice(-2);
+ const {call,cursor,end}=reader(ops,left),duplicate=ops[right].p1;
+ assert.notEqual(duplicate,cursor);
+ assert.deepEqual(ops.slice(end+1,left-2),[call,{code:'OpenDup',p1:duplicate,p2:cursor}]);
+ assert.deepEqual(ops[right-1].code,'EphemeralData');
+ assert.equal(ops[right].p2,ops.findIndex(op=>op.code==='EphemeralNext'&&op.p1===cursor));
+ assert.ok(ops.some(op=>op.code==='EphemeralNext'&&op.p1===duplicate&&op.p2===right+1));
+ const terminal=ops.flatMap((op,i)=>['ResultRow','Halt'].includes(op.code)?[i]:[]);
+ assert.equal(terminal.length,2);assert.ok(terminal[0]>right);
+ assert.equal(terminal[1],ops.length-1);assert.equal(ops[left].p2,terminal[1]);
 });
+
+test('finalized distinct windows bypass both fills and enter the inner call only below the outer rewind',()=>{
+ const {ops}=program(distinct(0,"'bad'"));
+ const [left,right]=ops.flatMap((op,i)=>op.code==='EphemeralRewind'?[i]:[]).slice(-2);
+ const a=reader(ops,left),b=reader(ops,right);
+ assert.notEqual(a.cursor,b.cursor);assert.notEqual(a.call.p1,b.call.p1);
+ assert.equal(a.end+1,b.call.p2-1);assert.equal(b.end+1,left-2);
+ assert.equal(right,left+4);assert.equal(ops[left].p2,ops.length-1);
+ assert.equal(ops[right].p2,ops.findIndex(op=>op.code==='EphemeralNext'&&op.p1===a.cursor));
+});
+
+// Synthetic caller gate, not a public outer LIMIT: stop immediately before
+// first reader demand. Setup still executes the live duplicate-fill call.
+test('setup reuse can fail before the first reader is demanded',async()=>{
+ for(const sql of [cases[0].sql.replace('LIMIT 2',"LIMIT 'bad'"),distinct(1,"'bad'")]){
+  const compiled=program(sql),ops=[...compiled.ops];
+  const firstReader=ops.flatMap((op,i)=>op.code==='EphemeralRewind'?[i]:[]).at(-2);
+  assert.ok(firstReader>=2);assert.equal(ops[firstReader-2].code,'Once');
+  ops[firstReader-2]={code:'Halt'};
+  const stmt=new VdbeStatement({...compiled,ops},()=>{},()=>()=>{},()=>{});
+  if(sql.startsWith('WITH c ')){
+   const match=sqliteError(20,'datatype mismatch');
+   await assert.rejects(stmt.step(),match);assert.throws(()=>stmt.finalize(),match);
+  }else{
+   try{assert.equal(await stmt.step(),'done');}finally{stmt.finalize();}
+  }
+ }
+});
+
+const reorderedJoin=`WITH l AS MATERIALIZED (
+  SELECT row_number() OVER (ORDER BY a) AS r,
+         abs(-9223372036854775808) AS x FROM t1 LIMIT 1000
+), q AS MATERIALIZED (
+  SELECT row_number() OVER (ORDER BY a) AS r FROM t1 LIMIT 1 OFFSET 100
+)
+SELECT l.r FROM l JOIN q ON l.r=q.r;`;
+const overflow=[1,'integer overflow'];
+const orderCases=[
+ [reorderedJoin,[],undefined],
+ [reorderedJoin.replace('l JOIN','l CROSS JOIN'),[],overflow],
+ [reorderedJoin.replace('LIMIT 1000','LIMIT 1').replace('LIMIT 1 OFFSET','LIMIT 1000 OFFSET'),[],overflow],
+ [reorderedJoin.replace('LIMIT 1000','LIMIT 1'),[],overflow],
+ [reorderedJoin.replace('LIMIT 1000','LIMIT 1').replace('FROM l JOIN q','FROM q JOIN l'),[],undefined],
+ [reorderedJoin.replace(' OFFSET 100',''),[],overflow],
+ [reorderedJoin.replace('FROM t1 LIMIT 1000','FROM t1 WHERE a=1 LIMIT 1000').replace('LIMIT 1 OFFSET','LIMIT 2 OFFSET'),[],overflow],
+];
+
+const reentry=`WITH l AS MATERIALIZED (${windowBody} LIMIT 1000), q AS MATERIALIZED (${windowBody} LIMIT 2) SELECT q.r AS r, l.r AS s FROM q CROSS JOIN l`;
+
+test('finalized selected levels keep source bindings, bypass inner demand, and re-enter inner positioning',()=>{
+ for(const [sql,cursors] of [[reorderedJoin,[41,31]],[orderCases[1][0],[31,41]],[reentry,null]]){
+  const {ops}=program(sql);
+  const [outer,inner]=ops.flatMap((op,i)=>op.code==='EphemeralRewind'?[i]:[]).slice(-2);
+  const a=reader(ops,outer),b=reader(ops,inner);
+  if(cursors)assert.deepEqual([a.cursor,b.cursor],cursors);
+  assert.equal(ops[outer].p2,ops.length-1);
+  const outerNext=ops.findIndex(op=>op.code==='EphemeralNext'&&op.p1===a.cursor);
+  assert.equal(ops[inner].p2,outerNext);
+  assert.equal(ops[outerNext].p2,outer+1);
+  assert.equal(inner-2,outer+2);
+ }
+});
+
+const sqliteError=(code,message)=>error=>error.kind==='sqlite'&&error.code===code&&error.message===message;
+for(const encoding of ['utf8','utf16le','utf16be']) test(`CTE fill demand, error precedence and reset: ${encoding}`,async()=>{
+ fixture(encoding);
+ const bridge=await startCaseFixtureServer();let db;
+ try{
+  db=await openFixture(new Request(`http://127.0.0.1:${bridge.port}/fixture/${bridge.token}/subquery-${encoding}`));
+  for(const [sql,rows,error] of [
+   ...orderCases,
+   [distinct(0,"'bad'"),[]], [distinct(1,"'bad'"),[],[20,'datatype mismatch']],
+   [distinct(0,1),[]], [distinct(1,1),[1n]],
+   [distinct(0,1,overflowBody),[]], [distinct(1,1,overflowBody),[],[1,'integer overflow']],
+   [distinct("'bad'",1,overflowBody),[],[20,'datatype mismatch']],
+   [cases[0].sql.replace('LIMIT 2','LIMIT 0'),[]],
+   [cases[0].sql.replace('LIMIT 2',"LIMIT 'bad'"),[],[20,'datatype mismatch']],
+  ]){
+   const s=db.prepare(sql).statement;
+   assert.equal(s.columnCount,1);assert.deepEqual(s.columnMetadata(0),metadata('r'));
+   if(error){
+    const match=sqliteError(...error);
+    await assert.rejects(s.step(),match);assert.throws(()=>s.reset(),match);
+    await assert.rejects(s.step(),match);assert.throws(()=>s.finalize(),match);
+   }else{
+    try{await integerRows(s,rows);s.reset();await integerRows(s,rows);}finally{s.finalize();}
+   }
+  }
+  const both=db.prepare(reentry).statement;
+  try{
+   assert.deepEqual([both.columnMetadata(0),both.columnMetadata(1)],[metadata('r'),metadata('s')]);
+   for(let iteration=0;iteration<2;iteration++){
+    const rows=[];let state;
+    while((state=await both.step())==='row'){
+     assert.deepEqual([both.columnType(0),both.columnType(1)],['integer','integer']);
+     rows.push([both.column(0),both.column(1)]);
+    }
+    assert.equal(state,'done');
+    assert.deepEqual(rows,[1n,2n].flatMap(q=>[1n,2n,3n,4n].map(l=>[q,l])));
+    if(iteration===0)both.reset();
+   }
+  }finally{both.finalize();}
+  const s=db.prepare(repeatedBound).statement;
+  try{
+   assert.deepEqual(s.columnMetadata(0),metadata('r'));
+   for(const [count,offset,rows] of [[2n,1n,[2n,2n,3n,3n]],[0n,0n,[]],[1n,4n,[]],['bad',0n,null],[1n,0n,[1n]]]){
+    s.bind(1,count);s.bind(2,offset);
+    if(rows===null){const match=sqliteError(20,'datatype mismatch');await assert.rejects(s.step(),match);assert.throws(()=>s.reset(),match);}
+    else{await integerRows(s,rows);s.reset();}
+   }
+  }finally{s.finalize();}
+  const reusable=db.prepare('SELECT 99 AS r').statement;
+  try{await integerRows(reusable,[99n]);}finally{reusable.finalize();}
+ }finally{try{db?.close();}finally{await new Promise((resolve,reject)=>bridge.server.close(error=>error?reject(error):resolve()));}}
+});
+async function integerRows(s,rows){
+ const actual=[];let state;
+ while((state=await s.step())==='row')actual.push([s.columnType(0),s.column(0)]);
+ assert.equal(state,'done');assert.deepEqual(actual,rows.map(value=>['integer',value]));
+}
 
 test('forced CTE child missing identifier stays lexical before empty LIMIT',async()=>{
  const bridge=await startCaseFixtureServer();let db;

@@ -10,6 +10,7 @@ import {fromClauseTermCanBeCoroutine, precedingFromCoroutineBarrier} from './sel
 import {legacyOrderPosition} from './select-order.ts';
 import {emitSelectDestination, SelectProgramBuilder, type SelectDest} from './select-program.ts';
 import {JSQLiteError} from './sqlite-error.ts';
+import {planWhere} from './where-plan.ts';
 
 type DestinationOwner={builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest};
 type FillOwner=DestinationOwner & {destination:Extract<SelectDest,{kind:'ephemeral'}>};
@@ -21,17 +22,15 @@ type ChildProducers={
  hasWindow:(child:SelectNode)=>boolean;
  hasAggregate:(child:SelectNode)=>boolean;
  compound:EmitChild;
- window:(plan:ResolvedSelect,context:CompileContext,owner:FillOwner)=>void;
+ window:(plan:ResolvedSelect,context:CompileContext,owner:FillOwner)=>bigint|undefined;
  aggregate:EmitChild;
  physical:(child:SelectNode,plan:ResolvedSelect,context:CompileContext,owner:FillOwner,cursorFor:(source:ResolvedSource)=>number)=>void;
  scalar:EmitChild;
 };
 
-// select.c:8075–8086 calls the recorded fill before OpenDup on reuse;
-// 8100–8142 builds the first materialization subroutine for SRT_EphemTab.
-// This bounded TS path keeps its existing eager fill and sort, then opens
-// duplicate readers without another Gosub. This is construction, not a
-// translation of upstream's lazy fill schedule or rowid-table storage.
+// select.c 0484/0488 and where.c's materialized read-site call. The schedule
+// is independent of the retained sorted-index representation of the fill.
+type Fill = {cursor:number; entry:number; returnRegister:number; outputRowLogEst?:bigint};
 export function createMaterializedCteCompiler(
  decode:(reduction:NonNullable<ExprNode['reduction']>)=>Expression,
  describe:(child:SelectNode,schema:SchemaGraph)=>Program['columns'],
@@ -65,32 +64,74 @@ export function createMaterializedCteCompiler(
   let predicate:{left:{source:number;column:number};right:{source:number;column:number}}|null=null;if(sources.length===2&&select.from.items[1]!.on?.reduction){const tree=decode(select.from.items[1]!.on!.reduction!);if(tree.kind!=="binary"||tree.op!=="=")return undefined;const onReduction=select.from.items[1]!.on!.reduction!;if(onReduction.kind!=='reduction')return undefined;const operands=resolvedExpressionCarrier(plan,onReduction).children;if(operands.length!==2)return undefined;const left=direct(operands[0]!.reduction),right=direct(operands[1]!.reduction);if(!left||!right)return undefined;predicate={left,right};}else if(sources.length===2&&!select.from.items[1]!.joinFromLeft.cross)return undefined;
   if(select.orderBy.length>1)return undefined;if(select.orderBy.length===1){if(legacyOrderPosition(select.orderBy[0]!.expr,true,decode)!==1n||select.orderBy[0]!.descending||select.orderBy[0]!.nulls!==null)return undefined;}
   const context={schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits};
-  const builder=parent?.builder??new SelectProgramBuilder<Op>(),ops=builder.ops,parameters:ParameterBuilder=parent?.parameters??{maximum:0,names:[],named:new Map()},owners=new Map<CteUseCarrier,number>(),cursors:number[]=[];
+  const builder=parent?.builder??new SelectProgramBuilder<Op>(),ops=builder.ops,parameters:ParameterBuilder=parent?.parameters??{maximum:0,names:[],named:new Map()},owners=new Map<CteUseCarrier,Fill>(),cursors:number[]=[],readFills:(Fill|undefined)[]=[];
   // Legacy physical WHERE cursor identities remain root-owned.
   builder.reserveCursorsThrough(30);
   for(const source of sources){
    const prior=owners.get(source.use);
-   if(prior!==undefined){const cursor=builder.cursor();ops.push({code:'OpenDup',p1:cursor,p2:prior});cursors[source.index]=cursor;continue;}
-   const columns=descriptors.get(source.use)!,ownerCursor=builder.cursor();owners.set(source.use,ownerCursor);cursors[source.index]=ownerCursor;
+   if(prior!==undefined){
+    // 0484: setup must demand the backing fill before duplicating its cursor.
+    const cursor=builder.cursor();
+    ops.push({code:'Gosub',p1:prior.returnRegister,p2:prior.entry},{code:'OpenDup',p1:cursor,p2:prior.cursor});
+    cursors[source.index]=cursor;
+    continue;
+   }
+   const columns=descriptors.get(source.use)!,ownerCursor=builder.cursor();cursors[source.index]=ownerCursor;
    const keyInfo=new KeyInfo({encoding:database.encoding,totalFieldCount:columns.length,keyFieldCount:columns.length,terms:columns.map(()=>({collation:'binary' as const}))});
-   ops.push({code:'OpenEphemeral',p1:ownerCursor,keyInfo});
-   const ret=builder.register(),once=builder.register(),onceAt=ops.length;
-   ops.push({code:'Once',p1:once,p2:0});const gosub=ops.length;ops.push({code:'Gosub',p1:ret,p2:0},{code:'Goto',p2:0});
-   const skipProducer=gosub+1;(ops[gosub] as {p2:number}).p2=ops.length;
+   // 0488: setup skips the first fill body. Both call sites enter at Once,
+   // whose cached path still returns to the current caller.
+   const skipProducer=ops.length,ret=builder.register();
+   ops.push({code:'Goto',p2:0});
+   const entry=ops.length;
+   ops.push({code:'Once',p1:builder.register(),p2:0},{code:'OpenEphemeral',p1:ownerCursor,keyInfo});
+   const fill:Fill={cursor:ownerCursor,entry,returnRegister:ret};
+   owners.set(source.use,fill);readFills[source.index]=fill;
    const child=source.select,owner:FillOwner={builder,parameters,destination:{kind:'ephemeral',cursor:ownerCursor}};
    if(child.hasCompound)producers.compound(child,context,owner);
-   else if(producers.hasWindow(child))producers.window(resolve(child,schema),context,owner);
+   else if(producers.hasWindow(child)){
+    const rows=producers.window(resolve(child,schema),context,owner);
+    if(rows!==undefined)fill.outputRowLogEst=rows;
+   }
    else if(producers.hasAggregate(child)||child.hasGroupBy||child.hasHaving)producers.aggregate(child,context,owner);
    else if(child.from.items.length){
     const plan=resolve(child,schema),cursors=new Map(plan.sources.map(source=>[source,builder.cursor()]));
     producers.physical(child,plan,context,owner,source=>cursors.get(source)!);
    }
    else producers.scalar(child,context,owner);
-   ops.push({code:'Return',p1:ret});const consumer=ops.length;(ops[skipProducer] as {p2:number}).p2=consumer;(ops[onceAt] as {p2:number}).p2=consumer;
    ops.push({code:'EphemeralSort',p1:ownerCursor});
+   (ops[entry] as {p2:number}).p2=ops.length;
+   ops.push({code:'Return',p1:ret});
+   (ops[skipProducer] as {p2:number}).p2=ops.length;
   }
-  const bases=sources.map(source=>{return builder.range(descriptors.get(source.use)!.length);}),rewinds:number[]=[],starts:number[]=[];for(const source of sources){rewinds[source.index]=ops.length;ops.push({code:'EphemeralRewind',p1:cursors[source.index]!,p2:0});starts[source.index]=ops.length;ops.push({code:'EphemeralData',p1:cursors[source.index]!,p2:bases[source.index]!,count:descriptors.get(source.use)!.length});}
-  let skip:number|undefined;if(predicate){const test=builder.register(),at=(ref:{source:number;column:number})=>bases[ref.source]!+ref.column;ops.push({code:'Binary',op:'=',p1:at(predicate.left),p2:at(predicate.right),p3:test,collation:'binary'});skip=ops.length;ops.push({code:'IfNot',p1:test,p2:0});}const output=builder.range(projected.length);projected.forEach((v,i)=>ops.push({code:'Copy',p1:bases[v!.source]!+v!.column,p2:output+i}));emitSelectDestination(ops,parent?.destination??{kind:'output'},output,projected.length);const next:number[]=[];for(let i=sources.length-1;i>=0;i--){next[i]=ops.length;ops.push({code:'EphemeralNext',p1:cursors[i]!,p2:starts[i]!});}const halt=ops.length;if(!parent)ops.push({code:'Halt'});for(let i=0;i<sources.length;i++)(ops[rewinds[i]!] as {p2:number}).p2=i?next[i-1]!:halt;if(skip!==undefined)(ops[skip] as {p2:number}).p2=next.at(-1)!;
+  // Fill and binding remain in SrcItem order. Only the read-side levels
+  // follow WHERE's selected path. Keep the existing schedule when any
+  // reached producer does not yet publish a population.
+  const scans=new Map<ResolvedSource,bigint>();
+  for(const source of sources){
+   const rows=owners.get(source.use)!.outputRowLogEst;
+   if(rows!==undefined)scans.set(plan.sources[source.index]!,rows);
+  }
+  const selected=scans.size===sources.length&&sources.length>1
+   ?planWhere(plan,{materializedScans:scans,neededColumns:plan.sources.map(()=>new Set()),orderBy:[]}).path
+   :undefined;
+  const levels=selected?.loops.map(loop=>loop.sourceOrdinal)??sources.map(source=>source.index);
+  const bases:number[]=[],rewinds:number[]=[],starts:number[]=[];
+  for(const source of sources)bases[source.index]=builder.range(descriptors.get(source.use)!.length);
+  for(const i of levels){
+   const source=sources.find(source=>source.index===i)!,fill=readFills[i];
+   // where.c: call only when this loop level is entered. Re-entering the
+   // inner level must still rewind it, but need not call the fill again.
+   if(fill)ops.push({code:'Once',p1:builder.register(),p2:ops.length+2},{code:'Gosub',p1:fill.returnRegister,p2:fill.entry});
+   rewinds[i]=ops.length;ops.push({code:'EphemeralRewind',p1:cursors[i]!,p2:0});
+   starts[i]=ops.length;ops.push({code:'EphemeralData',p1:cursors[i]!,p2:bases[i]!,count:descriptors.get(source.use)!.length});
+  }
+  let skip:number|undefined;if(predicate){const test=builder.register(),at=(ref:{source:number;column:number})=>bases[ref.source]!+ref.column;ops.push({code:'Binary',op:'=',p1:at(predicate.left),p2:at(predicate.right),p3:test,collation:'binary'});skip=ops.length;ops.push({code:'IfNot',p1:test,p2:0});}
+  const output=builder.range(projected.length);projected.forEach((v,i)=>ops.push({code:'Copy',p1:bases[v!.source]!+v!.column,p2:output+i}));emitSelectDestination(ops,parent?.destination??{kind:'output'},output,projected.length);
+  const next:number[]=[];
+  for(let depth=levels.length-1;depth>=0;depth--){const i=levels[depth]!;next[depth]=ops.length;ops.push({code:'EphemeralNext',p1:cursors[i]!,p2:starts[i]!});}
+  const halt=ops.length;if(!parent)ops.push({code:'Halt'});
+  levels.forEach((i,depth)=>{(ops[rewinds[i]!] as {p2:number}).p2=depth?next[depth-1]!:halt;});
+  if(skip!==undefined)(ops[skip] as {p2:number}).p2=next.at(-1)!;
   const columns=projected.map((v,i)=>{
    // select.c columnTypeImpl follows the resolved SrcItem's attached SELECT
    // by position. Keep the exposed name independent of that arm's lineage.

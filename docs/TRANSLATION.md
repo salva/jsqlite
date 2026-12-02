@@ -1066,11 +1066,25 @@ ORDER/OFFSET/LIMIT; repeated CteUse aliases share Once fill with independent Ope
 readers. Window/set fallback still rejects outer WHERE after resolution rather
 than dropping it. `select-materialized-cte.ts` owns this bounded fallback’s
 admission, logical-slot adaptation, CteUse identity, fill and reader loops. VDBE
-retains branch dispatch and binds the existing child producers. Unlike upstream
-`select.c:8075–8086`, which calls the recorded fill before opening a duplicate,
-this path emits the first Once/Gosub/Return, sorts the ephemeral index, then
-opens duplicate readers without a second Gosub. The fill targets the existing
-ephemeral destination, not native rowid storage or lazy scheduling. For the
+retains branch dispatch and binds the existing child producers. `select.c`
+0488 emits a bypass and a fill-local Once/Return; 0484 calls that recorded fill
+before opening each CteUse duplicate. The original reader has a separate
+`where.c` Once/Gosub immediately before positioning. A distinct inner reader
+need not fill if the outer loop is empty; a repeated CteUse can already be
+filled during setup. The adjacent 0486 self-join view branch is not this route.
+For reached window fills with a live ordinary WHERE input, the producer publishes
+its selected input LogEst (including the proven rowid shortcut result) capped by
+a recognized positive output LIMIT. OFFSET and LIMIT 0 remain runtime demand
+controls, and LogEst 0 means one estimated row. The fill carries that population
+through CteUse reuse. When all reader populations are known, the shared WHERE
+analysis, candidate insertion and solver select from supported transient scans
+with the resolved source prerequisites. The selected levels drive demand, rewind,
+Next and exhaustion; bindings and setup still follow source identity. Other
+producer branches without a published population retain their previous schedule.
+This reader does not lower transient automatic indexes; scan controls do not
+qualify native plans using automatic indexes or Bloom filters.
+The existing ephemeral index is still sorted before returning to the caller;
+native `SRT_EphemTab` rowid-table storage remains separate work. For the
 unordered MATERIALIZED compound fallback, resolve
 logical columns from the left arm with its own FROM, result aliases and WHERE.
 Apply explicit CTE names after arm resolution; they name the transient table's

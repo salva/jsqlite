@@ -590,7 +590,11 @@ physical/aggregate CTE producers support linked WHERE/expression consumers,
 including LEFT completion and final ORDER/OFFSET/LIMIT. Repeated aliases share
 materialization with independent reader positions. Window/set fallback consumers
 still reject outer WHERE with `temporary` unsupported after name resolution,
-rather than omitting it. General retained-source composition is not yet complete.
+rather than omitting it. In the bounded window-fill fallback, known child estimates
+feed scan-level selection. An empty selected outer reader need not demand the inner
+fill; CROSS JOIN preserves source order for the two-reader case. Setup reuse for
+repeated aliases can still demand a fill before positioning. General retained-source
+composition is not yet complete.
 [Boundaries and source-based controls](research/retained-constant-composition.md).
 
 Admission follows parsed/resolved graph branches and is atomic at prepare unless a

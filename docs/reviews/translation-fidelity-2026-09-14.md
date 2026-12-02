@@ -190,10 +190,18 @@ original applicability; none is a fresh execution.
   CteUse duplicate readers and outer delivery in `select-materialized-cte.ts`.
   Shared resolver and child producer adapters preserve diagnostic order and
   the enclosing destination (including the mixed JSON aggregate’s ephemeral
-  input). It retains TS’s eager sorted-index fill and no reuse Gosub, not
-  SQLite’s lazy `SRT_EphemTab` schedule. The joined witness is repaired in
-  the shared resolved-source producer, not here; this separate fallback’s
-  outer-WHERE support is unchanged.
+  input). First fills are bypassed at setup (0488); duplicates call the
+  recorded fill before OpenDup (0484), while original readers use a separate
+  where.c guard at positioning. Reached window producers now publish the live
+  selected input estimate and positive LIMIT cap; the transient scan path is
+  selected in shared WHERE and controls reader entry and back edges. An empty
+  selected outer reader no longer demands its inner fill, while CROSS retains
+  source prerequisites. Finalized control and pinned execution are checked
+  separately. Transient automatic indexes and other producers' estimates are
+  not qualified by these controls.
+  Sorted-index storage remains distinct from native rowid storage. The joined
+  witness uses the shared resolved-source producer, not here; this separate
+  fallback’s outer-WHERE support is unchanged.
 
 - The bounded ordinary table aggregate ALL admission repair exercises the
   existing retained coroutine and top-level Output destinations. It covers

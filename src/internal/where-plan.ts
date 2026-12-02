@@ -545,7 +545,7 @@ function indexMightHelpWithOrderBy(index:IndexNode|null,ordinal:number,table:Res
 /** expr.c:2899 sqlite3ExprIsInteger with pParse=0: EP_IntValue only,
  * unary signs recurse; parentheses are transparent parse nodes. Do not use
  * runtime INTEGER conversion or constant folding to manufacture EP_IntValue. */
-function exprInteger32(value:ExprReduction):bigint|null {
+export function exprInteger32(value:ExprReduction):bigint|null {
  if(value.signature==="expr ::= LP expr RP")return exprInteger32(exprChildren(value)[0]!);
  if(value.signature==="expr ::= PLUS|MINUS expr"){
   const child=exprInteger32(exprChildren(value)[0]!);if(child===null)return null;
@@ -563,7 +563,7 @@ function exprInteger32(value:ExprReduction):bigint|null {
  * feeds builder-owned HIGHTRUTH/second-pass state (where.c3519/7086). SELFCULL
  * is published on the same immutable loop for standalone admission, not guessed
  * by its consumer from output cardinality or a nonempty residual list. */
-function outputAdjust(loop:BtreeWhereLoop,clause:WhereClause,budget:WherePlanBudget):{outputRows:bigint;selfCulling:boolean} {
+function outputAdjust(loop:BtreeWhereLoop,clause:WhereClause,budget:WherePlanBudget,rowLogEst?:bigint):{outputRows:bigint;selfCulling:boolean} {
  const truth=budget.truth??=( {high:new Set(),heuristic:new Set(),secondPass:false} );
  const cap=loop.capability,used=cap?[...cap.equalitySlots.filter((a):a is IndexConstraintAdmission=>a!==null).map(a=>a.term),cap.lower?.term,cap.upper?.term,cap.rowidEquality?.term,cap.rowidLower?.term,cap.rowidUpper?.term].filter((t):t is WhereTerm=>!!t):[];
  const self=sourceBit(loop.sourceOrdinal),allowed=loop.prereq|self;
@@ -586,7 +586,7 @@ function outputAdjust(loop:BtreeWhereLoop,clause:WhereClause,budget:WherePlanBud
   }
  }
  if(loop.source.table.kind!=='table')throw new Error('physical output adjustment on module');
- const limit=BigInt(loop.source.table.nRowLogEst)-reduce;
+ const limit=(rowLogEst??BigInt(loop.source.table.nRowLogEst))-reduce;
  return {outputRows:rows>limit?limit:rows,selfCulling};
 }
 function insertWhereLoop(loop:BtreeWhereLoop,source:ResolvedSource,sourceOrdinal:number,clause:WhereClause,options:CandidateOptions,loops:WhereLoop[],budget:WherePlanBudget,completion:{done:boolean}):boolean {
@@ -1857,7 +1857,7 @@ export function rightJoinResidual(resolved:ResolvedSelect,ordinal:number):readon
  return Object.freeze(out);
 }
 
-export interface WherePlanRequest {/** Caller can lower paired TEXT/BLOB prefix ranges. */readonly likePrefixes?:boolean;readonly automaticIndex?:AutomaticIndexContext;readonly automaticIndexEphemeralSources?:ReadonlySet<ResolvedSource>;readonly neededColumns:readonly ReadonlySet<NeededColumn>[];readonly orderBy:readonly OrderRequirement[];readonly excludedIndexSources?:ReadonlySet<number>;readonly planBudget?:WherePlanBudget;readonly externalAvailable?:ReadonlySet<ResolvedSource>}
+export interface WherePlanRequest {/** Scan-only transient readers, keyed by their resolved SrcItem. */readonly materializedScans?:ReadonlyMap<ResolvedSource,bigint>;/** Caller can lower paired TEXT/BLOB prefix ranges. */readonly likePrefixes?:boolean;readonly automaticIndex?:AutomaticIndexContext;readonly automaticIndexEphemeralSources?:ReadonlySet<ResolvedSource>;readonly neededColumns:readonly ReadonlySet<NeededColumn>[];readonly orderBy:readonly OrderRequirement[];readonly excludedIndexSources?:ReadonlySet<number>;readonly planBudget?:WherePlanBudget;readonly externalAvailable?:ReadonlySet<ResolvedSource>}
 /** Internal lowering publication: source term flags are mutable while AddAll
  * explores/rebuilds, then copied without retaining the reusable builder sets. */
 export interface WhereTruthPublication {readonly high:readonly WhereTerm[];readonly heuristic:readonly WhereTerm[];readonly secondPass:boolean}
@@ -1907,7 +1907,16 @@ function planWhereInvocation(resolved:ResolvedSelect,request:WherePlanRequest):W
   if(source.leftOfRightJoin||source.joinFromLeft.cross)hasRightCross=true;
   joinBarrier|=prefix;firstPastRight=source.joinFromLeft.right;
  }else if(!hasRightCross)joinBarrier=0n;
- }else{if(source.joinFromLeft.left)joinBarrier|=prefix|sourceBit(ordinal);if(source.joinFromLeft.cross)joinBarrier|=prefix;}const sourcePrereq=joinBarrier&~sourceBit(ordinal);if(source.table.kind==='metadata-module'){const added=whereLoopInsertCandidates(metadataWhereLoops(resolved,source,request.externalAvailable??new Set(),sourcePrereq),planBudget);ordinaryLoops.push(...added);return added;}if(source.table.kind==='json-module'){
+ }else{if(source.joinFromLeft.left)joinBarrier|=prefix|sourceBit(ordinal);if(source.joinFromLeft.cross)joinBarrier|=prefix;}const sourcePrereq=joinBarrier&~sourceBit(ordinal); const scanPopulation=request.materializedScans?.get(source);
+ if(scanPopulation!==undefined){
+  // whereLoopAddBtree full scan only: this caller cannot position a rowid,
+  // declared index or automatic index on its retained ephemeral cursor.
+  const scan:BtreeWhereLoop={source,sourceOrdinal:ordinal,prereq:sourcePrereq,capability:null,kind:'table-scan',setupCost:0n,runCost:scanPopulation+16n,outputRows:scanPopulation,terms:Object.freeze([])};
+  const added:WhereLoop[]=[];
+  whereLoopInsert(added,freeze({...scan,...outputAdjust(scan,analysis.clause,planBudget,scanPopulation)}),planBudget,ordinaryLoops);
+  ordinaryLoops.push(...added);return added;
+ }
+ if(source.table.kind==='metadata-module'){const added=whereLoopInsertCandidates(metadataWhereLoops(resolved,source,request.externalAvailable??new Set(),sourcePrereq),planBudget);ordinaryLoops.push(...added);return added;}if(source.table.kind==='json-module'){
  if(source.indexedBy!==null)throw new WherePlanningUnsupportedError(`no such index: ${source.indexedBy}`);
  // whereLoopAddVirtualOne inserts every successful BestIndex template via
  // whereLoopInsert, just like AddBtree. Share dominance and builder budget;

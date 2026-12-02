@@ -36,24 +36,25 @@ function sharedOwner(){
  return {builder,parameters,destination:{kind:'coroutine',register:2,first:3}};
 }
 
-// C1072 full instruction operands/targets, metadata, limits, and parameter state.
+// Full instruction operands/targets, metadata, limits, and parameter state.
+// The bounded direct path (limited) retains its original signatures.
 // 'shared' is a synthetic prefilled caller, not proof of public nested reach.
 const snapshots={
- 'compound:table':'007685ff0418e69145198d4847492e14645fbf91379a828af5c4f990161a6e69',
- 'compound:shared':'316929d23d75cf6a0a5d4753908f75fddbb3a1111f14dc6372eaa82e638c6ded',
- 'compound:select':'cd912242a25478dccbc7273dccd7624af4206c4007beff50cebb95a54124b123',
- 'repeat:table':'6353b8a4f3d4b9b4e3e8f8f94340fe2c344318dbcd17994a6dfbe13fad74abd7',
- 'repeat:shared':'ffebb3d699bec5ebbf7b0c7ed2302ec9ee68e555eaee50761e484d6dbd3002b8',
- 'repeat:select':'c0f1f53bd61ecf569c334a967ac7c5a49362c764eb775cf063d94437d866e684',
- 'distinct:table':'b29d460a9ebf42600b8ef3a120b8ae671ec291e74a9b97d77e8589fa879ab5c0',
- 'distinct:shared':'656df16582dd9f4f1b056dd94be0748cd2b6695d661c7191770127db72a3f172',
- 'distinct:select':'2ad79892fe07d8585058c4a1f06648759e6f9a8642980d31fceab9526e7d7051',
- 'aggregate:table':'910234682bd3ca04fc8afce916969a314a25ec71e0d5e257f0e1260ca816c2b9',
- 'aggregate:shared':'45420a637005e7f2ef0e91e04016edc24d3b863ca354ea3e8e3748b23ef4c9b3',
- 'aggregate:select':'e95482b0ffbcd45336b1cd4132c3bcdeecb2919522212a8828047b4f2fd2167a',
- 'physical:table':'455a182f3ada14f9b6c7a98f1904e2d39c87065259be8f2469c27ce2f2f6014d',
- 'physical:shared':'460504425cbde6047baaaa57313869b34835fcf8937d2b4ada740090da47507d',
- 'physical:select':'8c9c74959bccc0077140be7800c99a4d6180ff1753aaefaaf95b833cd7af8259',
+ 'compound:table':'3df389d8bd7e3113c52c568f5b3b5d441c465599544168ecf525d00c288dadb9',
+ 'compound:shared':'25dc399302490d5064452731151ecf2eecfb51e91e2efea7b849587f7a95aebd',
+ 'compound:select':'38d2bb5d47bc383d5f214b301e6035210039d65a11250fa6f795e95e0d05ab6b',
+ 'repeat:table':'3dc7d55868afd4f68a8637cc5e9e300919ec589babb838167cff420cf65eabb5',
+ 'repeat:shared':'5b675b849baa3903cf41aaa2c566028438178a9d0c7aeebf39b8cefeb5702f26',
+ 'repeat:select':'4c4d5cae9e38ec98dc62a649878bfc6f2a541b63d35f6c2aa33043e0416a89f5',
+ 'distinct:table':'ab8b0ef40efeacbdf86448ff9e21b714938dd2fe1e81b50c7b63b1a9d71afbe2',
+ 'distinct:shared':'c447a8c2f13dbe0cfb5732d069d196794b2b776614cf26a6e9cf152361b38ff8',
+ 'distinct:select':'6ad13b4171a265165e519a52bf9a61443d98f5e5f77ca2faef8fec49c0d81d33',
+ 'aggregate:table':'4d2fb44a3ae6cb7e20f73f8e1953722075c4fa9298238683469c11034c71f534',
+ 'aggregate:shared':'0a3dcf1cea05ab2065efe1f2a08b7efc09e5868af8d1a67a6803072acf8baa52',
+ 'aggregate:select':'5b120e5dcd4b2cf979cf39ea4bfc5d5f8cbd8a0de79604031e450520204171af',
+ 'physical:table':'0b30432ca3d55381e9801f0d6a560508f6ef6086fee39871c9e725402f4c26a5',
+ 'physical:shared':'f5b5d101a89c44b324455c91322ac36bc6f03812b5ecd3b2cc2d3250bc130273',
+ 'physical:select':'c344ca35229d2874542693414ee5a41120d54d17e6a6a4251cc383ad915a543f',
  'limited:table':'8a77daff8c45b8c8bc0236e67d899fba9dfd1b6e1de535399e2b460e6215886c',
  'limited:shared':'aead8d41e31e934c4886442c604869d16b9c99b1654b772a22480cd64ac8bbe3',
  'limited:select':'cf9ddcd6a57f557c71939e4b657ca6c53ae90cb5351555ee8b1a5d8f910836da',
@@ -87,12 +88,20 @@ test('materialized fallback preserves complete published and prefilled caller pr
 test('mixed JSON aggregate uses the materialized fallback in its real ephemeral destination',()=>{
  const {database:owner,...program}=compileSelect(node(nested),schema,database,database.encoding,...limits,false);
  assert.equal(owner,database);
- // The outer aggregate opens an insertion-order table; the nested CTE opens
- // and fills a different cursor before copying rows into that destination.
- assert.deepEqual(program.ops.slice(0,2).map(o=>[o.code,o.p1,o.insertionOrder??false]),[
-  ['OpenEphemeral',31,true],['OpenEphemeral',32,false],
- ]);
- assert.equal(digest(program),'487ac77341259b2b1b905a699ea46446e343a9bf9a90035fbb01d3efd645ca9f');
+ const ops=program.ops;
+ assert.equal(ops[0].code,'OpenEphemeral');assert.equal(ops[0].insertionOrder,true);
+ const destination=ops[0].p1;
+ const guard=ops[2],fill=ops[3];
+ assert.equal(guard.code,'Once');assert.equal(fill.code,'OpenEphemeral');
+ assert.notEqual(fill.p1,destination);
+ assert.deepEqual(ops[1],{code:'Goto',p2:guard.p2+1});
+ const call=ops[guard.p2+2];
+ assert.equal(call.code,'Gosub');assert.equal(call.p2,2);
+ assert.deepEqual(ops[guard.p2],{code:'Return',p1:call.p1});
+ assert.deepEqual(ops[guard.p2+3],{code:'EphemeralRewind',p1:fill.p1,p2:ops.findIndex(o=>o.code==='EphemeralSort'&&o.p1===destination)});
+ assert.ok(ops.slice(3,guard.p2).some(o=>o.code==='IdxInsert'&&o.p1===fill.p1));
+ assert.ok(ops.slice(guard.p2+4,ops[guard.p2+3].p2).some(o=>o.code==='IdxInsert'&&o.p1===destination));
+ assert.deepEqual(ops.filter(o=>['ResultRow','Halt'].includes(o.code)).map(o=>o.code),['ResultRow','Halt']);
 });
 
 test('fallback resolver diagnostics precede the atomic temporary WHERE rejection',()=>{
