@@ -180,6 +180,14 @@ original applicability; none is a fresh execution.
   adapters from `vdbe.ts`. The reached MATERIALIZED fixture still fails at
   TS step/finalize (SQLite code 11), separately from the ownership finding.
 
+- The separate bounded MATERIALIZED fallback now constructs the first fill,
+  CteUse duplicate readers and outer delivery in `select-materialized-cte.ts`.
+  Shared resolver and child producer adapters preserve diagnostic order and
+  the enclosing destination (including the mixed JSON aggregate’s ephemeral
+  input). It retains TS’s eager sorted-index fill and no reuse Gosub, not
+  SQLite’s lazy `SRT_EphemTab` schedule. This does not resolve the joined
+  witness above or broaden the outer-WHERE support.
+
 - The bounded ordinary table aggregate ALL admission repair exercises the
   existing retained coroutine and top-level Output destinations. It covers
   FROM/index and wildcard expansion, including nested scalar SELECT expansion

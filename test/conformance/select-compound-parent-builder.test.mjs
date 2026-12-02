@@ -9,7 +9,7 @@ import test from 'node:test';
 test('table-backed compound derived emits arms into a shared SELECT builder',()=>{
  const source=readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');
  const start=source.indexOf('function compileSingleCompoundDerived(');
- const end=source.indexOf('\nexport type FromSubqueryRouteFacts',start);
+ const end=source.indexOf('\nfunction flattenOrdinaryDerived(',start);
  assert.ok(start>=0&&end>start,'table-backed compound owner must remain identifiable');
  const owner=source.slice(start,end);
  assert.match(owner,/compileInnerTableSelect\(/,'table-arm production consumes parent builder');

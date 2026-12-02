@@ -1,3 +1,6 @@
+import {createMaterializedCteCompiler} from './select-materialized-cte.ts';
+import {fromClauseTermCanBeCoroutine, precedingFromCoroutineBarrier} from './select-from-route.ts';
+export {fromClauseTermCanBeCoroutine, precedingFromCoroutineBarrier, type FromSubqueryRouteFacts} from './select-from-route.ts';
 import {createJoinedUnionAllCompiler} from './select-joined-union-all.ts';
 import {legacyLiteralOrderOrdinal, legacyOrderPosition as legacyOrderPositionForReduction} from './select-order.ts';
 import {createOrderedUnionAllCompiler} from './select-ordered-union-all.ts';
@@ -46,7 +49,7 @@ import { BtreeFormatError, BtreeLimitError, type BtreeDatabase, type IndexCursor
 import type { PhysicalIndex, SchemaGraph, TableNode, ViewNode } from "./schema.ts";
 import type { DatabaseEncoding } from "./record.ts";
 import { type ResolvedAggregatePhaseCarrier, transientColumnNames as uniqueTransientColumnNames, expandAndResolveSelect, resolveExpressionSelect, resolveOrdinaryUnionAll, resultStarQualifier, NameResolutionError, preparedValuesAffinityTerms, resolvedCompoundAffinity, resolvedDerivedField, bindTransientProducer, transientProducerPlan, transientDeclaredType, resolvedExpressionDeclaredType, resolvedCompoundCollation, resolvedExpressionAffinity, resolvedExpressionCollation } from "./resolve.ts";
-import { sqliteAsciiFold, sqliteIdentifierEqual } from "./sqlite-case.ts";
+import { sqliteAsciiFold, sqliteIdentifierEqual, sqlName } from "./sqlite-case.ts";
 import type { LemonValue } from "./lemon-runtime.ts";
 import type { SqlToken } from "./tokenize.ts";
 import { tokenIds } from "../generated/parser-tables.ts";
@@ -5702,12 +5705,6 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
   const columns=expanded.result.map(result=>Object.freeze({name:result.name,declaredType:result.descriptor.declaredType,database:result.descriptor.database,table:result.descriptor.table,origin:result.descriptor.origin}));return Object.freeze({ops:builder.finish(),registers:builder.registers,encoding:database.encoding,columns:Object.freeze(columns),parameters:Object.freeze(parameters.names.map(name=>Object.freeze({name}))),database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,whereAccounting});
 }
 
-function sqlName(text: string): string {
-  if (text[0] === "[" && text.at(-1) === "]") return text.slice(1, -1);
-  if ((text[0] === '"' || text[0] === "`") && text.at(-1) === text[0]) return text.slice(1, -1).replaceAll(text[0] + text[0], text[0]);
-  return text;
-}
-
 /** wherecode.c Case5: PK aiColumn order, not declaration or suffix order. */
 function case5KeyInfo(primary:PhysicalIndex):KeyInfo {
   const n=primary.keyInfo.keyFieldCount;
@@ -6153,22 +6150,6 @@ function compileSingleCompoundDerived(select:SelectNode,schema:SchemaGraph,datab
  if(parent)return {columns:Object.freeze(columns)};
  return Object.freeze({ops:builder.finish(),registers:builder.registers,encoding:database.encoding,columns:Object.freeze(columns),parameters:Object.freeze(parameters.names.map(name=>Object.freeze({name}))),database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits});
 }
-
-export type FromSubqueryRouteFacts=Readonly<{sourceCount:number;index:number;joinFromLeft:SelectNode["from"]["items"][number]["joinFromLeft"];nextCross:boolean;leftOfRightJoin:boolean;updateFrom:boolean;coroutineOptimization:boolean;isCte:boolean|null;cteMaterialized:boolean|null;cteUseCount:number|null;cteNotMaterialized:boolean|null;earlierSubquery:boolean|null;selfJoinView:boolean|null}>;
-// select.c:7290-7295 walks SrcItems, including expanded views/CTEs.
-// A physical prefix is not a subquery; every crossed join edge is a barrier.
-export function precedingFromCoroutineBarrier(select:SelectNode,index:number,schema:SchemaGraph):boolean {
- const derived=select.from.derivedSources??(select.from.derived?[select.from.derived]:[]);
- for(let i=index;i>0;i--){
-  const edge=select.from.items[i]!.joinFromLeft;
-  if(edge.outer||edge.left||edge.right||edge.cross)return true;
-  const prior=i-1,item=select.from.items[prior]!;
-  if(derived.some(source=>source.index===prior)||select.from.cteDerived?.some(source=>source.index===prior)||schema.views.has(sqliteAsciiFold(sqlName(item.tableName))))return true;
- }
- return false;
-}
-/** Direct translation of select.c:fromClauseTermCanBeCoroutine conditions 1a-c/2a-b/3-5. */
-export function fromClauseTermCanBeCoroutine(f:FromSubqueryRouteFacts):boolean{if(f.isCte===null||f.selfJoinView===null||f.earlierSubquery===null)return false;if(f.isCte){if(f.cteMaterialized===null||f.cteUseCount===null||f.cteNotMaterialized===null)return false;if(f.cteMaterialized)return false;if(f.cteUseCount>=2&&!f.cteNotMaterialized)return false;}if(f.leftOfRightJoin||!f.coroutineOptimization||f.selfJoinView)return false;if(f.index===0){if(f.sourceCount===1)return true;if(f.nextCross)return true;if(f.updateFrom)return false;return true;}if(f.updateFrom||f.joinFromLeft.outer||f.joinFromLeft.cross||f.earlierSubquery)return false;return true;}
 
 /** select.c tag-select-0488: the admitted window-derived child emits into the
  * enclosing typed materialization destination before the outer consumer.
@@ -7404,66 +7385,27 @@ let offsetSkip:number|undefined;if(limit?.offset!==undefined){offsetSkip=ops.len
  return Object.freeze({ops:builder.finish(),registers:builder.registers,encoding:database.encoding,columns:Object.freeze(columns),parameters:Object.freeze(parameters.names.map(name=>Object.freeze({name}))),database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits});
 }
 
-function compileCteDerivedSourcesFallback(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,parent?:{builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest}):Program|{columns:Program['columns']}|undefined {
- const sources=select.from.cteDerived;if(!sources?.length||sources.length!==select.from.items.length||sources.length>2||select.hasDistinct||select.hasGroupBy||select.hasHaving||select.hasCompound||select.limit||select.offset)return undefined;
- // select.c consults the CteUse facts before tag-select-0482. Preserve the
- // ordinary derived compiler for an eligible coroutine, but retain this owner
- // for forced/repeated materialization. The CteUse object is shared across all
- // references and has its final prepare-time nUse before compilation begins.
- if(sources.length===1){const source=sources[0]!,item=select.from.items[source.index]!;if(fromClauseTermCanBeCoroutine({sourceCount:select.from.items.length,index:source.index,joinFromLeft:item.joinFromLeft,nextCross:false,leftOfRightJoin:select.from.items[0]!.leftOfRightJoin,updateFrom:false,coroutineOptimization:true,isCte:true,cteMaterialized:source.materialization==='materialized',cteUseCount:source.use.nUse,cteNotMaterialized:source.materialization==='not-materialized',earlierSubquery:precedingFromCoroutineBarrier(select,source.index,schema),selfJoinView:false}))return undefined;}
- const descriptors=new Map<object,Program['columns']>(),names:(readonly string[])[]=[];
- for(const source of sources){let columns=descriptors.get(source.use);if(!columns){columns=compoundArmColumns(source.select,schema);descriptors.set(source.use,columns);}names[source.index]=uniqueTransientColumnNames(source.select.result.map((e,i)=>e.alias??columns[i]?.name??`column${i+1}`));}
- // resolve.c owns source/column selection. This owner only adapts linked
- // logical columns to the materialized row registers allocated below.
- const plan=resolveTransientArm(select,schema);
- // select.c materializes before the outer sqlite3WhereBegin. These legacy
- // loops implement ON only, not wherecode.c residual WHERE. Preserve resolver
- // diagnostics, then reject atomically rather than silently dropping filters.
- if(select.where)throw new JSQLiteError('unsupported','outer WHERE on this materialized CTE consumer is not implemented',{unsupportedClassification:'temporary'});
- const direct=(reduction:NonNullable<SelectNode['result'][number]['reduction']>):{source:number;column:number}|null=>{
-  if(reduction.kind!=='reduction')return null;
-  const use=resolvedExpressionCarrier(plan,reduction).column;
-  if(!use||use.selectDepth!==0||use.columnIndex<0||use.mergedSources?.length)return null;
-  const source=plan.sources.indexOf(use.source);
-  return source<0?null:{source,column:use.columnIndex};
- };
- const projected=select.result.map(e=>e.reduction?direct(e.reduction):null);if(projected.some(x=>x===null))return undefined;
- let predicate:{left:{source:number;column:number};right:{source:number;column:number}}|null=null;if(sources.length===2&&select.from.items[1]!.on?.reduction){const tree=expressionFromReduction(select.from.items[1]!.on!.reduction!);if(tree.kind!=="binary"||tree.op!=="=")return undefined;const onReduction=select.from.items[1]!.on!.reduction!;if(onReduction.kind!=='reduction')return undefined;const operands=resolvedExpressionCarrier(plan,onReduction).children;if(operands.length!==2)return undefined;const left=direct(operands[0]!.reduction),right=direct(operands[1]!.reduction);if(!left||!right)return undefined;predicate={left,right};}else if(sources.length===2&&!select.from.items[1]!.joinFromLeft.cross)return undefined;
- if(select.orderBy.length>1)return undefined;if(select.orderBy.length===1){if(legacyOrderPosition(select.orderBy[0]!.expr,true)!==1n||select.orderBy[0]!.descending||select.orderBy[0]!.nulls!==null)return undefined;}
- const builder=parent?.builder??new SelectProgramBuilder<Op>(),ops=builder.ops,parameters:ParameterBuilder=parent?.parameters??{maximum:0,names:[],named:new Map()},owners=new Map<object,number>(),cursors:number[]=[];
- // Legacy physical WHERE cursor identities remain root-owned.
- builder.reserveCursorsThrough(30);
- for(const source of sources){
-  const prior=owners.get(source.use);
-  if(prior!==undefined){const cursor=builder.cursor();ops.push({code:'OpenDup',p1:cursor,p2:prior});cursors[source.index]=cursor;continue;}
-  const columns=descriptors.get(source.use)!,owner=builder.cursor();owners.set(source.use,owner);cursors[source.index]=owner;
-  const keyInfo=new KeyInfo({encoding:database.encoding,totalFieldCount:columns.length,keyFieldCount:columns.length,terms:columns.map(()=>({collation:'binary' as const}))});
-  ops.push({code:'OpenEphemeral',p1:owner,keyInfo});
-  const ret=builder.register(),once=builder.register(),onceAt=ops.length;
-  ops.push({code:'Once',p1:once,p2:0});const gosub=ops.length;ops.push({code:'Gosub',p1:ret,p2:0},{code:'Goto',p2:0});
-  const skipProducer=gosub+1;(ops[gosub] as {p2:number}).p2=ops.length;
-  const child=source.select,destination:SelectDest={kind:'ephemeral',cursor:owner};
-  if(child.hasCompound)compileTableCompoundProducer(child,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,parameters,destination});
-  else if(selectHasWindow(child))compileWindowSelectLowering(resolveTransientArm(child,schema),database.encoding,database,maxWorkUnits,maxResultBytes,privateStateLimits,schema,undefined,{builder,parameters,destination});
-  else if(selectHasAggregate(child)||child.hasGroupBy||child.hasHaving)compileAggregateSelect(child,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,ops,parameters,destination});
-  else if(child.from.items.length){
-   const plan=resolveTransientArm(child,schema),cursors=new Map(plan.sources.map(source=>[source,builder.cursor()]));
-   compileInnerTableSelect(child,plan,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,ops,parameters,destination,cursorFor:source=>cursors.get(source)!});
-  }
-  else compileScalarSelect(child,database.encoding,maxWorkUnits,maxResultBytes,privateStateLimits,schema,database,maxRows,{builder,parameters,emitRow:(first,count)=>emitSelectDestination(ops,destination,first,count)});
-  ops.push({code:'Return',p1:ret});const consumer=ops.length;(ops[skipProducer] as {p2:number}).p2=consumer;(ops[onceAt] as {p2:number}).p2=consumer;
-  ops.push({code:'EphemeralSort',p1:owner});
- }
- const bases=sources.map(source=>{return builder.range(descriptors.get(source.use)!.length);}),rewinds:number[]=[],starts:number[]=[];for(const source of sources){rewinds[source.index]=ops.length;ops.push({code:'EphemeralRewind',p1:cursors[source.index]!,p2:0});starts[source.index]=ops.length;ops.push({code:'EphemeralData',p1:cursors[source.index]!,p2:bases[source.index]!,count:descriptors.get(source.use)!.length});}
- let skip:number|undefined;if(predicate){const test=builder.register(),at=(ref:{source:number;column:number})=>bases[ref.source]!+ref.column;ops.push({code:'Binary',op:'=',p1:at(predicate.left),p2:at(predicate.right),p3:test,collation:'binary'});skip=ops.length;ops.push({code:'IfNot',p1:test,p2:0});}const output=builder.range(projected.length);projected.forEach((v,i)=>ops.push({code:'Copy',p1:bases[v!.source]!+v!.column,p2:output+i}));emitSelectDestination(ops,parent?.destination??{kind:'output'},output,projected.length);const next:number[]=[];for(let i=sources.length-1;i>=0;i--){next[i]=ops.length;ops.push({code:'EphemeralNext',p1:cursors[i]!,p2:starts[i]!});}const halt=ops.length;if(!parent)ops.push({code:'Halt'});for(let i=0;i<sources.length;i++)(ops[rewinds[i]!] as {p2:number}).p2=i?next[i-1]!:halt;if(skip!==undefined)(ops[skip] as {p2:number}).p2=next.at(-1)!;
- const columns=projected.map((v,i)=>{
-  // select.c columnTypeImpl follows the resolved SrcItem's attached SELECT
-  // by position. Keep the exposed name independent of that arm's lineage.
-  const {declaredType,database,table,origin}=plan.result[i]!.descriptor;
-  return Object.freeze({name:select.result[i]!.alias??names[v!.source]![v!.column]!,declaredType,database,table,origin});
- });if(parent)return {columns:Object.freeze(columns)};
- return Object.freeze({ops:Object.freeze(ops),registers:builder.registers,encoding:database.encoding,columns:Object.freeze(columns),parameters:Object.freeze(parameters.names.map(name=>Object.freeze({name}))),database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits});
-}
+// Bind the existing child producers; the SELECT owner chooses the route and
+// emits the enclosing fill, reader cursors and consumer continuation itself.
+const compileCteDerivedSourcesFallback=createMaterializedCteCompiler(
+ expressionFromReduction,compoundArmColumns,resolveTransientArm,{
+  hasWindow:selectHasWindow,hasAggregate:selectHasAggregate,
+  compound(child,c,owner){
+   compileTableCompoundProducer(child,c.schema,c.database,c.maxRows,c.maxWorkUnits,c.maxResultBytes,c.privateStateLimits,owner);
+  },
+  window(plan,c,owner){
+   compileWindowSelectLowering(plan,c.database.encoding,c.database,c.maxWorkUnits,c.maxResultBytes,c.privateStateLimits,c.schema,undefined,owner);
+  },
+  aggregate(child,c,owner){
+   compileAggregateSelect(child,c.schema,c.database,c.maxRows,c.maxWorkUnits,c.maxResultBytes,c.privateStateLimits,{...owner,ops:owner.builder.ops});
+  },
+  physical(child,plan,c,owner,cursorFor){
+   compileInnerTableSelect(child,plan,c.database,c.maxRows,c.maxWorkUnits,c.maxResultBytes,c.privateStateLimits,{...owner,ops:owner.builder.ops,cursorFor});
+  },
+  scalar(child,c,{builder,parameters,destination}){
+   compileScalarSelect(child,c.database.encoding,c.maxWorkUnits,c.maxResultBytes,c.privateStateLimits,c.schema,c.database,c.maxRows,{builder,parameters,emitRow:(first,count)=>emitSelectDestination(builder.ops,destination,first,count)});
+  },
+ });
 
 /** Initial resolve.c/select.c-shaped single rowid-table full-scan compiler. */
 export function compileTableSelect(select: SelectNode, schema: SchemaGraph, database: BtreeDatabase, maxRows: number, maxWorkUnits = 10_000_000, maxResultBytes = 1_000_000_000, privateStateLimits:PrivateStateLimits=DEFAULT_PRIVATE_STATE_LIMITS, shared?:{builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest;scalarPrepared?:boolean;sharedLimit?:LimitRegisters;linkedPlan?:ReturnType<typeof expandAndResolveSelect>;expressionBinding?:ResolvedExpressionBinding}): Program {

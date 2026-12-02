@@ -1047,7 +1047,14 @@ Explicit MATERIALIZED noncompound source-free SELECT/VALUES and single physical/
 aggregate producers use linked WHERE/expressions, LEFT completion and final
 ORDER/OFFSET/LIMIT; repeated CteUse aliases share Once fill with independent OpenDup
 readers. Window/set fallback still rejects outer WHERE after resolution rather
-than dropping it. For the unordered MATERIALIZED compound fallback, resolve
+than dropping it. `select-materialized-cte.ts` owns this bounded fallback’s
+admission, logical-slot adaptation, CteUse identity, fill and reader loops. VDBE
+retains branch dispatch and binds the existing child producers. Unlike upstream
+`select.c:8075–8086`, which calls the recorded fill before opening a duplicate,
+this path emits the first Once/Gosub/Return, sorts the ephemeral index, then
+opens duplicate readers without a second Gosub. The fill targets the existing
+ephemeral destination, not native rowid storage or lazy scheduling. For the
+unordered MATERIALIZED compound fallback, resolve
 logical columns from the left arm with its own FROM, result aliases and WHERE.
 Apply explicit CTE names after arm resolution; they name the transient table's
 columns and do not become aliases inside the body. Preserve independent
