@@ -80,8 +80,12 @@ function mergeOwner(source){
  assert.match(wrapper,/explicitCollation\(expressionFromReduction\(term.expr.reduction!\)\)/);
  assert.doesNotMatch(adapter+wrapper+merge,forbidden);
  const destinations=fs.readFileSync(new URL('../../src/internal/select-program.ts',import.meta.url),'utf8');
- assert.doesNotMatch(destinations,forbidden);
- assert.match(destinations,/if\(dest.kind==="coroutine"\)\{[\s\S]*?code:"Copy"[\s\S]*?code:"Yield"/);
+ const coroutine=destinations.match(/if\(dest.kind==="coroutine"\)\{([^]*?)\n  \}/)?.[1];
+ assert.ok(coroutine,'missing coroutine publication branch');
+ assert.match(coroutine,/code:"Copy"[^]*?code:"Yield"/);
+ assert.doesNotMatch(coroutine,forbidden);
+ // The separate table opener is legal, but must not be used by this route.
+ assert.doesNotMatch(adapter+wrapper+merge+coroutine,/openSelectTable|selectTableDestination/);
  return adapter+wrapper+merge;
 }
 

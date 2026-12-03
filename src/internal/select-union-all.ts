@@ -1,7 +1,7 @@
 import {JSQLiteError} from './sqlite-error.ts';
 import {KeyInfo} from './comparison.ts';
 import {expandAndResolveSelect, NameResolutionError, type ResolvedSource, type ResolvedExpressionBinding} from './resolve.ts';
-import {SelectProgramBuilder, emitSelectDestination, type SelectDest} from './select-program.ts';
+import {SelectProgramBuilder, emitSelectDestination, openSelectTable, type SelectDest} from './select-program.ts';
 import type {LimitRegisters} from './select-bounds.ts';
 import type {ExprNode, SelectNode} from './parse.ts';
 import type {SchemaGraph} from './schema.ts';
@@ -171,16 +171,18 @@ export function createUnionAllCompiler({
           // Keep the fill guard separate from expr.c's scalar result cache.
           const fillOnce=ops.length;
           ops.push({code:'Once',p1:builder.register(),p2:0});
-          ops.push({code:'OpenEphemeral',p1:cursor,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:payloadWidth,keyFieldCount:payloadWidth,terms:producerColumns.map(()=>({collation:'binary' as const}))}),insertionOrder:true});
+          const destination=source.materialization==='materialized'?openSelectTable(builder,cursor,payloadWidth):{kind:'ephemeral' as const,cursor};
+          if(destination.kind==='ephemeral')ops.push({code:'OpenEphemeral',p1:cursor,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:payloadWidth,keyFieldCount:payloadWidth,terms:producerColumns.map(()=>({collation:'binary' as const}))}),insertionOrder:true});
           const ret=builder.register(),call=ops.length;ops.push({code:'Gosub',p1:ret,p2:0},{code:'Goto',p2:0});
           (ops[call] as {p2:number}).p2=ops.length;
           let producerPlan:ReturnType<typeof expandAndResolveSelect>;
           try{producerPlan=expandAndResolveSelect(producer,schema,null,builder.cursors)}catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}
           // select.c tag-select-0488 delegates materialized row production
           // to sqlite3Select with SRT_EphemTab, including all VALUES ELists.
-          if(physical)compileInnerTableSelect(producer,producerPlan,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{schema,builder,ops,parameters,destination:{kind:'ephemeral',cursor:cursor!}});
-          else compileScalarSelect(producer,database.encoding,maxWorkUnits,maxResultBytes,privateStateLimits,schema,database,maxRows,{builder,parameters,emitRow:(first,count)=>emitSelectDestination(ops,{kind:'ephemeral',cursor:cursor!},first,count)});
-          ops.push({code:'Return',p1:ret});(ops[call+1] as {p2:number}).p2=ops.length;ops.push({code:'EphemeralSort',p1:cursor});
+          if(physical)compileInnerTableSelect(producer,producerPlan,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{schema,builder,ops,parameters,destination});
+          else compileScalarSelect(producer,database.encoding,maxWorkUnits,maxResultBytes,privateStateLimits,schema,database,maxRows,{builder,parameters,emitRow:(first,count)=>emitSelectDestination(ops,destination,first,count)});
+          ops.push({code:'Return',p1:ret});(ops[call+1] as {p2:number}).p2=ops.length;
+          if(destination.kind==='ephemeral')ops.push({code:'EphemeralSort',p1:cursor});
           (ops[fillOnce] as {p2:number}).p2=ops.length;
         }
         const reader=builder.cursor();ops.push({code:'OpenDup',p1:reader,p2:cursor});
@@ -190,9 +192,12 @@ export function createUnionAllCompiler({
         // flatten away the MATERIALIZED fence. Aggregate output owns HAVING and
         // the enclosing compound's shared LIMIT/OFFSET/stop transitions.
         const scan=(consume:()=>void)=>{
-          const rewind=ops.length;ops.push({code:'EphemeralRewind',p1:reader,p2:0});
-          const loop=ops.length;ops.push({code:'EphemeralData',p1:reader,p2:value,count:payloadWidth});
-          consume();ops.push({code:'EphemeralNext',p1:reader,p2:loop});
+          const table=source.materialization==='materialized';
+          const rewind=ops.length;ops.push({code:table?'Rewind':'EphemeralRewind',p1:reader,p2:0});
+          const loop=ops.length;
+          if(table)for(let i=0;i<payloadWidth;i++)ops.push({code:'Column',p1:i,p2:value+i,p3:reader});
+          else ops.push({code:'EphemeralData',p1:reader,p2:value,count:payloadWidth});
+          consume();ops.push({code:table?'Next':'EphemeralNext',p1:reader,p2:loop});
           (ops[rewind] as {p2:number}).p2=ops.length;
         };
         if(aggregate){

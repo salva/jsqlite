@@ -77,53 +77,52 @@ function assertFillGraph(ops,width,id){
  assert.notEqual(backing,owner,id);
  assert.equal(new Set(readers.map(({op})=>op.p1)).size,readers.length,id);
  assert.ok(readers.every(({op})=>op.p2===backing),id);
- const insert=located('IdxInsert');
+ const insert=located('Insert');
+ const firstReader=readers[0].pc;
  for(const cursor of [owner,backing]){
-  const opened=located('OpenEphemeral').find(({op})=>op.p1===cursor).pc;
-  const sort=located('EphemeralSort').find(({op})=>op.p1===cursor).pc;
+  const {op:open,pc:opened}=located('OpenEphemeral').find(({op})=>op.p1===cursor);
+  assert.equal(open.tableColumns,width,id);assert.equal(open.keyInfo,undefined,id);
+  assert.ok(!ops.some(op=>op.p1===cursor&&(op.code==='EphemeralSort'||op.code==='IdxInsert')),id);
+  const calls=located('Gosub');
+  const fill=cursor===backing?calls.find(({pc})=>pc===opened+1):calls.find(({op})=>op.p2===opened-1);
+  const returned=located('Return').find(({op})=>op.p1===fill.op.p1);
+  assert.equal(ops[opened-1].code,'Once',id);
+  if(cursor===backing){
+   assert.equal(ops[opened-1].p2,firstReader,id);
+   assert.equal(ops[fill.pc+1].code,'Goto',id);
+   assert.equal(ops[fill.pc+1].p2,firstReader,id);
+   assert.equal(returned.pc+1,firstReader,id);
+  }else{
+   assert.equal(ops[opened-1].p2,returned.pc,id);
+   assert.equal(ops[fill.pc+1].code,'Rewind',id);
+  }
   const writes=insert.filter(({op})=>op.p1===cursor);
   assert.equal(writes.length,cursor===backing?1:id==='literal'||id==='positional'?3:2,id);
-  // The consumer calls the outer fill just before positioning its cursor.
-  // The backing fill instead returns to a local jump into its own sort.
-  const rewind=located('EphemeralRewind').find(({op})=>op.p1===cursor);
-  const calls=located('Gosub').filter(({pc,op})=>cursor===owner
-   ? pc+1===rewind.pc&&op.p2<opened
-   : opened<pc&&pc<op.p2&&ops[pc+1].code==='Goto'&&ops[pc+1].p2===sort);
-  assert.equal(calls.length,1,id);
-  const [fill]=calls;
-  const returns=located('Return').filter(({op,pc})=>op.p1===fill.op.p1&&pc>=fill.op.p2);
-  assert.equal(returns.length,1,id);
-  const [returned]=returns;
-  if(cursor===owner){
-   assert.equal(ops[fill.op.p2].code,'Once',id);
-   assert.equal(ops[fill.op.p2].p2,returned.pc,id);
-   assert.ok(opened<sort&&sort<returned.pc&&returned.pc<fill.pc,id);
-   assert.equal(ops[fill.pc-1].code,'Once',id);
-   assert.equal(ops[fill.pc-1].p2,rewind.pc,id);
-  }else{
-   assert.equal(ops[opened-1].code,'Once',id);
-   assert.equal(ops[opened-1].p2,sort+1,id);
-   assert.ok(returned.pc<sort,id);
+  for(const {op,pc} of writes){
+   assert.ok(pc>opened&&pc<returned.pc,id);
+   assert.deepEqual([ops[pc-2].code,ops[pc-2].p2,ops[pc-2].p3],['MakeRecord',width,op.p2],id);
+   assert.deepEqual([ops[pc-1].code,ops[pc-1].p1,ops[pc-1].p2],['NewRowid',cursor,op.p3],id);
   }
-  for(const {op,pc} of writes){assert.ok(pc>=fill.op.p2&&pc<returned.pc&&pc<sort,id);assert.equal(op.keyCount,width,id);}
  }
+ const columns=cursor=>located('Column').filter(({op})=>op.p3===cursor);
  for(const {op} of readers){
-  const {op:data,pc}=located('EphemeralData').find(({op:d})=>d.p1===op.p1);
-  assert.equal(data.count,width,id);
-  const rewind=located('EphemeralRewind').find(({op:r})=>r.p1===op.p1);
-  const next=located('EphemeralNext').find(({op:n})=>n.p1===op.p1);
+  const fields=columns(op.p1),pc=fields[0].pc;
+  assert.deepEqual(fields.map(({op})=>op.p1),Array.from({length:width},(_,i)=>i),id);
+  const rewind=located('Rewind').find(({op:r})=>r.p1===op.p1);
+  const next=located('Next').find(({op:n})=>n.p1===op.p1);
   const write=insert.find(({op:w,pc:wpc})=>w.p1===owner&&wpc>pc&&wpc<next.pc);
+  const packed=ops[write.pc-2];
   assert.equal(next.op.p2,pc,id);assert.equal(rewind.op.p2,next.pc+1,id);
   if(id==='positional'||id==='empty'){
-   assert.deepEqual(ops.slice(pc+1,write.pc).filter(x=>x.code==='Copy').map(x=>[x.p1,x.p2]),[[data.p2+1,write.op.keyStart],[data.p2,write.op.keyStart+1]],id);
-  }else assert.equal(write.op.keyStart,data.p2,id);
+   assert.deepEqual(ops.slice(pc+width,write.pc-2).filter(x=>x.code==='Copy').map(x=>[x.p1,x.p2]),[[fields[1].op.p2,packed.p1],[fields[0].op.p2,packed.p1+1]],id);
+  }else assert.equal(packed.p1,fields[0].op.p2,id);
  }
  const [result,...others]=located('ResultRow');assert.equal(others.length,0,id);
- const consumer=located('EphemeralData').find(({op})=>op.p1===owner);
- assert.equal(consumer.op.count,width,id);
+ const consumer=columns(owner);
+ assert.equal(consumer.length,width,id);
  assert.equal(result.op.p2,width,id);
- const drain=located('EphemeralNext').find(({op})=>op.p1===owner);
- assert.equal(drain.op.p2,consumer.pc,id);
- assert.equal(ops[located('EphemeralRewind').find(({op})=>op.p1===owner).op.p2].code,'Halt',id);
- assert.deepEqual(ops.slice(consumer.pc+1,result.pc).filter(op=>op.code==='Copy').map(op=>op.p2),Array.from({length:width},(_,i)=>result.op.p1+i),id);
+ const drain=located('Next').find(({op})=>op.p1===owner);
+ assert.equal(drain.op.p2,consumer[0].pc,id);
+ assert.equal(ops[located('Rewind').find(({op})=>op.p1===owner).op.p2].code,'Halt',id);
+ assert.deepEqual(ops.slice(consumer[0].pc+width,result.pc).filter(op=>op.code==='Copy').map(op=>op.p2),Array.from({length:width},(_,i)=>result.op.p1+i),id);
 }

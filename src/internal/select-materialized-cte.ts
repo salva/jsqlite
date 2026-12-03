@@ -1,5 +1,4 @@
 import type {BtreeDatabase} from './btree.ts';
-import {KeyInfo} from './comparison.ts';
 import type {Expression} from './expression-compiler.ts';
 import type {CteUseCarrier, ExprNode, SelectNode} from './parse.ts';
 import type {PrivateStateLimits} from './private-state.ts';
@@ -8,12 +7,12 @@ import {resolvedExpressionCarrier, transientColumnNames, type ResolvedSelect, ty
 import type {SchemaGraph} from './schema.ts';
 import {fromClauseTermCanBeCoroutine, precedingFromCoroutineBarrier} from './select-from-route.ts';
 import {legacyOrderPosition} from './select-order.ts';
-import {emitSelectDestination, SelectProgramBuilder, type SelectDest} from './select-program.ts';
+import {emitSelectDestination, openSelectTable, SelectProgramBuilder, type SelectDest} from './select-program.ts';
 import {JSQLiteError} from './sqlite-error.ts';
 import {planWhere} from './where-plan.ts';
 
 type DestinationOwner={builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest};
-type FillOwner=DestinationOwner & {destination:Extract<SelectDest,{kind:'ephemeral'}>};
+type FillOwner=DestinationOwner & {destination:Extract<SelectDest,{kind:'table'}>};
 type CompileContext={schema:SchemaGraph;database:BtreeDatabase;maxRows:number;maxWorkUnits:number;maxResultBytes:number;privateStateLimits:PrivateStateLimits};
 type EmitChild=(child:SelectNode,context:CompileContext,owner:FillOwner)=>void;
 // Only the existing child SELECT producers cross this boundary. They consume
@@ -28,8 +27,8 @@ type ChildProducers={
  scalar:EmitChild;
 };
 
-// select.c 0484/0488 and where.c's materialized read-site call. The schedule
-// is independent of the retained sorted-index representation of the fill.
+// select.c 0484/0488 and where.c's materialized read-site call. The same
+// integer-key table backs the fill and each separately positioned reader.
 type Fill = {cursor:number; entry:number; returnRegister:number; outputRowLogEst?:bigint};
 export function createMaterializedCteCompiler(
  decode:(reduction:NonNullable<ExprNode['reduction']>)=>Expression,
@@ -77,16 +76,16 @@ export function createMaterializedCteCompiler(
     continue;
    }
    const columns=descriptors.get(source.use)!,ownerCursor=builder.cursor();cursors[source.index]=ownerCursor;
-   const keyInfo=new KeyInfo({encoding:database.encoding,totalFieldCount:columns.length,keyFieldCount:columns.length,terms:columns.map(()=>({collation:'binary' as const}))});
    // 0488: setup skips the first fill body. Both call sites enter at Once,
    // whose cached path still returns to the current caller.
    const skipProducer=ops.length,ret=builder.register();
    ops.push({code:'Goto',p2:0});
    const entry=ops.length;
-   ops.push({code:'Once',p1:builder.register(),p2:0},{code:'OpenEphemeral',p1:ownerCursor,keyInfo});
+   ops.push({code:'Once',p1:builder.register(),p2:0});
+   const destination=openSelectTable(builder,ownerCursor,columns.length);
    const fill:Fill={cursor:ownerCursor,entry,returnRegister:ret};
    owners.set(source.use,fill);readFills[source.index]=fill;
-   const child=source.select,owner:FillOwner={builder,parameters,destination:{kind:'ephemeral',cursor:ownerCursor}};
+   const child=source.select,owner:FillOwner={builder,parameters,destination};
    if(child.hasCompound)producers.compound(child,context,owner);
    else if(producers.hasWindow(child)){
     const rows=producers.window(resolve(child,schema),context,owner);
@@ -98,7 +97,6 @@ export function createMaterializedCteCompiler(
     producers.physical(child,plan,context,owner,source=>cursors.get(source)!);
    }
    else producers.scalar(child,context,owner);
-   ops.push({code:'EphemeralSort',p1:ownerCursor});
    (ops[entry] as {p2:number}).p2=ops.length;
    ops.push({code:'Return',p1:ret});
    (ops[skipProducer] as {p2:number}).p2=ops.length;
@@ -122,13 +120,14 @@ export function createMaterializedCteCompiler(
    // where.c: call only when this loop level is entered. Re-entering the
    // inner level must still rewind it, but need not call the fill again.
    if(fill)ops.push({code:'Once',p1:builder.register(),p2:ops.length+2},{code:'Gosub',p1:fill.returnRegister,p2:fill.entry});
-   rewinds[i]=ops.length;ops.push({code:'EphemeralRewind',p1:cursors[i]!,p2:0});
-   starts[i]=ops.length;ops.push({code:'EphemeralData',p1:cursors[i]!,p2:bases[i]!,count:descriptors.get(source.use)!.length});
+   rewinds[i]=ops.length;ops.push({code:'Rewind',p1:cursors[i]!,p2:0});
+   starts[i]=ops.length;
+   for(let field=0;field<descriptors.get(source.use)!.length;field++)ops.push({code:'Column',p1:field,p2:bases[i]!+field,p3:cursors[i]!});
   }
   let skip:number|undefined;if(predicate){const test=builder.register(),at=(ref:{source:number;column:number})=>bases[ref.source]!+ref.column;ops.push({code:'Binary',op:'=',p1:at(predicate.left),p2:at(predicate.right),p3:test,collation:'binary'});skip=ops.length;ops.push({code:'IfNot',p1:test,p2:0});}
   const output=builder.range(projected.length);projected.forEach((v,i)=>ops.push({code:'Copy',p1:bases[v!.source]!+v!.column,p2:output+i}));emitSelectDestination(ops,parent?.destination??{kind:'output'},output,projected.length);
   const next:number[]=[];
-  for(let depth=levels.length-1;depth>=0;depth--){const i=levels[depth]!;next[depth]=ops.length;ops.push({code:'EphemeralNext',p1:cursors[i]!,p2:starts[i]!});}
+  for(let depth=levels.length-1;depth>=0;depth--){const i=levels[depth]!;next[depth]=ops.length;ops.push({code:'Next',p1:cursors[i]!,p2:starts[i]!});}
   const halt=ops.length;if(!parent)ops.push({code:'Halt'});
   levels.forEach((i,depth)=>{(ops[rewinds[i]!] as {p2:number}).p2=depth?next[depth-1]!:halt;});
   if(skip!==undefined)(ops[skip] as {p2:number}).p2=next.at(-1)!;

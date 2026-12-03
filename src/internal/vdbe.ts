@@ -35,7 +35,7 @@ import {requireCollation} from './collation.ts';
 import { JSQLiteError } from "../index.ts";
 import { emitLimitRegisters, emitScalarLimitRegisters, type LimitRegisters, type SelectBoundsEmitter } from "./select-bounds.ts";
 import { createSelectDelivery } from "./select-delivery.ts";
-import { SelectProgramBuilder, reachesOwningReturn, emitSelectDestination, type SelectDest } from "./select-program.ts";
+import { SelectProgramBuilder, reachesOwningReturn, emitSelectDestination, openSelectTable, selectTableDestination, type SelectDest } from "./select-program.ts";
 import {castTypeAffinity, columnDeclaredAffinity} from './type-affinity.ts';
 import { BorrowLifetime, Mem, type MemAffinity, memFromPublic, memFromRawRecord, memToPublicInitial } from "./mem.ts";
 import type { ExprNode, SelectNode } from "./parse.ts";
@@ -44,7 +44,7 @@ import { lowerOrdinaryCtes } from "./cte.ts";
 import { windowRangeTest, arithmeticBinary, bitwiseBinary, bitwiseNot, booleanValue, logicalNot } from "./vdbe-primitives.ts";
 import { compareMem, compareRecordKey, KeyInfo, UnpackedRecordKey, unpackRecordKey, type BuiltinCollation } from "./comparison.ts";
 import {PrivateBloomFilter} from './private-bloom.ts';
-import { EphemeralIndexCursor, FifoCursor, PriorityQueueCursor, PrivateStateByteBudget, PrivateStateLimitError, SorterCursor, type PrivateStateControl, type PrivateStateLimits } from "./private-state.ts";
+import { EphemeralTableCursor, EphemeralIndexCursor, FifoCursor, PriorityQueueCursor, PrivateStateByteBudget, PrivateStateLimitError, SorterCursor, type PrivateStateControl, type PrivateStateLimits } from "./private-state.ts";
 import { decodeRecord, CursorRecord, RawRecordReader, RecordFormatError } from "./record.ts";
 import { BtreeFormatError, BtreeLimitError, type BtreeDatabase, type IndexCursor, type TableCursor, type TableScanCursor } from "./btree.ts";
 import type { PhysicalIndex, SchemaGraph, TableNode, ViewNode } from "./schema.ts";
@@ -2242,7 +2242,7 @@ export function programMembershipStorage(program:Program):readonly Readonly<{cur
     const cursor=op.p1;
     const opens=program.ops.filter(other=>other.code==='OpenEphemeral'&&other.p1===cursor);
     const inserts=program.ops.filter(other=>other.code==='IdxInsert'&&other.p1===cursor);
-    const packed=opens.length>0&&opens.every(other=>other.code==='OpenEphemeral'&&(other.p4KeyInfo!==undefined||inserts.some(insert=>insert.code==='IdxInsert'&&insert.p2!==undefined)))&&inserts.every(insert=>insert.code==='IdxInsert'&&insert.p2!==undefined);
+    const packed=opens.length>0&&opens.every(other=>other.code==='OpenEphemeral'&&!('tableColumns' in other)&&(other.p4KeyInfo!==undefined||inserts.some(insert=>insert.code==='IdxInsert'&&insert.p2!==undefined)))&&inserts.every(insert=>insert.code==='IdxInsert'&&insert.p2!==undefined);
     return Object.freeze({cursor,packed});
   }));
 }
@@ -6601,8 +6601,11 @@ function compileResolvedTableProducer(select:SelectNode,schema:SchemaGraph,datab
    const register=builder.register(),skip=ops.length;
    ops.push({code:'Goto',p2:0});const entry=ops.length,once=ops.length;
    ops.push({code:'Once',p1:builder.register(),p2:0});
-   ops.push({code:'OpenEphemeral',p1:cursor,insertionOrder:true,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:width,keyFieldCount:width,terms:Array.from({length:width},()=>({collation:'binary' as const}))})});
-   compileChild(child,{builder,parameters,destination:{kind:'ephemeral',cursor}},prepared);
+   const destination=cte?.materialization==='materialized'
+     ?openSelectTable(builder,cursor,width)
+     :{kind:'ephemeral' as const,cursor};
+   if(destination.kind==='ephemeral')ops.push({code:'OpenEphemeral',p1:cursor,insertionOrder:true,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:width,keyFieldCount:width,terms:Array.from({length:width},()=>({collation:'binary' as const}))})});
+   compileChild(child,{builder,parameters,destination},prepared);
    (ops[once] as {p2:number}).p2=ops.length;ops.push({code:'Return',p1:register});(ops[skip] as {p2:number}).p2=ops.length;
    sourceProducers.set(resolved,{materialize:{register,entry}});
    if(cte)materializations.set(cte.use,{cursor,register,entry});
@@ -7286,9 +7289,10 @@ function compileCteDerivedSources(select:SelectNode,schema:SchemaGraph,database:
  for(const source of sources){const prior=owners.get(source.use);if(prior!==undefined){const cursor=builder.cursor();ops.push({code:'OpenDup',p1:cursor,p2:prior});cursors[source.index]=cursor;continue;}
   const cursor=builder.cursor(),columns=metadata.get(source.use)!;owners.set(source.use,cursor);cursors[source.index]=cursor;
   const keyInfo=new KeyInfo({encoding:database.encoding,totalFieldCount:columns.length,keyFieldCount:columns.length,terms:columns.map(()=>({collation:'binary'}))});
-  ops.push({code:'OpenEphemeral',p1:cursor,keyInfo,insertionOrder:true});const ret=builder.register(),call=ops.length;ops.push({code:'Gosub',p1:ret,p2:0},{code:'Goto',p2:0});const bypass=call+1;
+  const destination:SelectDest=!derived&&source.materialization==='materialized'?openSelectTable(builder,cursor,columns.length):{kind:'ephemeral',cursor};
+  if(destination.kind==='ephemeral')ops.push({code:'OpenEphemeral',p1:cursor,keyInfo,insertionOrder:true});const ret=builder.register(),call=ops.length;ops.push({code:'Gosub',p1:ret,p2:0},{code:'Goto',p2:0});const bypass=call+1;
   (ops[call] as {p2:number}).p2=ops.length;
-  const producer=source.select,destination:SelectDest={kind:'ephemeral',cursor};
+  const producer=source.select;
   if(compoundOwners&&producer.hasCompound){
     if(producer.hasOrderBy||producer.hasLimit||producer.arms.slice(1).some(arm=>arm.operatorFromPrior!=='union-all')||producer.arms.some(arm=>arm.result.length!==columns.length||arm.from.items.length>1||arm.from.derived||arm.from.cteDerived||arm.hasDistinct||arm.hasGroupBy||arm.hasHaving||arm.origin!=='select'))return undefined;
     for(const arm of producer.arms){
@@ -7335,18 +7339,24 @@ function compileCteDerivedSources(select:SelectNode,schema:SchemaGraph,database:
      emitSelectDestination(ops,destination,first,columns.length);
      if(skip!==null)(ops[skip] as {p2:number}).p2=ops.length;
    }
-  ops.push({code:'Return',p1:ret});(ops[bypass] as {p2:number}).p2=ops.length;ops.push({code:'EphemeralSort',p1:cursor});
+  ops.push({code:'Return',p1:ret});(ops[bypass] as {p2:number}).p2=ops.length;
+  if(destination.kind==='ephemeral')ops.push({code:'EphemeralSort',p1:cursor});
  }
  const sortCursor=orderIndices.length?builder.cursor():undefined;
  if(sortCursor!==undefined)ops.push({code:'SorterOpen',p1:sortCursor,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:orderIndices.length+projected.length,keyFieldCount:orderIndices.length,terms:orderIndices.map(()=>({collation:'binary'}))})});
  const bases=sources.map(source=>builder.range(metadata.get(source.use)!.length));
- for(const source of sources){rewinds[source.index]=ops.length;ops.push({code:'EphemeralRewind',p1:cursors[source.index]!,p2:0});starts[source.index]=ops.length;ops.push({code:'EphemeralData',p1:cursors[source.index]!,p2:bases[source.index]!,count:metadata.get(source.use)!.length});}
+ const tableReaders=sources.map(source=>!derived&&source.materialization==='materialized');
+ for(const source of sources){const i=source.index,cursor=cursors[i]!,width=metadata.get(source.use)!.length;
+  rewinds[i]=ops.length;ops.push({code:tableReaders[i]?'Rewind':'EphemeralRewind',p1:cursor,p2:0});starts[i]=ops.length;
+  if(tableReaders[i])for(let field=0;field<width;field++)ops.push({code:'Column',p1:field,p2:bases[i]!+field,p3:cursor});
+  else ops.push({code:'EphemeralData',p1:cursor,p2:bases[i]!,count:width});
+ }
  const skips:number[]=[];if(literalOn){const right=compileExpressionTree(literalOn.value,ops,()=>builder.register(),parameters),test=builder.register();ops.push({code:'Binary',op:literalOn.op,p1:bases[literalOn.column.source]!+literalOn.column.column,p2:right,p3:test,collation:'binary'});skips.push(ops.length);ops.push({code:'IfNot',p1:test,p2:0});}if(predicate){const test=builder.register(),at=(ref:{source:number;column:number})=>bases[ref.source]!+ref.column;ops.push({code:'Binary',op:'=',p1:at(predicate.left),p2:at(predicate.right),p3:test,collation:'binary'});skips.push(ops.length);ops.push({code:'IfNot',p1:test,p2:0});}
  if(outerFilter){const right=compileExpressionTree(outerFilter.value,ops,()=>builder.register(),parameters),test=builder.register();ops.push({code:'Binary',op:outerFilter.op,p1:bases[outerFilter.column.source]!+outerFilter.column.column,p2:right,p3:test,collation:'binary'});skips.push(ops.length);ops.push({code:'IfNot',p1:test,p2:0});}
  const output=builder.range(projected.length);projected.forEach((v,i)=>ops.push({code:'Copy',p1:bases[v!.source]!+v!.column,p2:output+i}));
 let offsetSkip:number|undefined;if(limit?.offset!==undefined){offsetSkip=ops.length;ops.push({code:'IfPos',p1:limit.offset,p2:0,p3:1});}
  if(sortCursor!==undefined){const keys=builder.range(orderIndices.length);orderIndices.forEach((index,i)=>ops.push({code:'Copy',p1:output+index,p2:keys+i}));ops.push({code:'SorterInsert',p1:sortCursor,keyStart:keys,keyCount:orderIndices.length,payload:output,payloadCount:projected.length});}else emitSelectDestination(ops,parent?.destination??{kind:'output'},output,projected.length);const limitEnd=limit?ops.length:undefined;if(limit)ops.push({code:'DecrJumpZero',p1:limit.count,p2:0});
- const next:number[]=[];for(let i=sources.length-1;i>=0;i--){next[i]=ops.length;ops.push({code:'EphemeralNext',p1:cursors[i]!,p2:starts[i]!});}
+ const next:number[]=[];for(let i=sources.length-1;i>=0;i--){next[i]=ops.length;ops.push({code:tableReaders[i]?'Next':'EphemeralNext',p1:cursors[i]!,p2:starts[i]!});}
  const halt=ops.length;if(sortCursor!==undefined){const start=ops.length;ops.push({code:'SorterSort',p1:sortCursor,emptyJump:0},{code:'SorterData',p1:sortCursor,p2:output,count:projected.length});emitSelectDestination(ops,parent?.destination??{kind:'output'},output,projected.length);ops.push({code:'SorterNext',p1:sortCursor,p2:start+1});(ops[start] as {emptyJump:number}).emptyJump=ops.length;}if(!parent)ops.push({code:'Halt'});if(limitEnd!==undefined)(ops[limitEnd] as {p2:number}).p2=halt;if(limit)(ops[limit.ifZero] as {p2:number}).p2=halt;if(offsetSkip!==undefined)(ops[offsetSkip] as {p2:number}).p2=next.at(-1)!;for(let i=0;i<sources.length;i++)(ops[rewinds[i]!] as {p2:number}).p2=i?next[i-1]!:halt;for(const at of skips)(ops[at] as {p2:number}).p2=next.at(-1)!;
  const columns=projected.map((v,i)=>Object.freeze({...metadata.get(sources[v!.source]!.use)![v!.column]!,name:select.result[i]!.alias??names[v!.source]![v!.column]!}));
  if(parent)return {columns:Object.freeze(columns)};
@@ -7389,7 +7399,7 @@ export function compileTableSelect(select: SelectNode, schema: SchemaGraph, data
   return Object.freeze({...produced,ops:builder.finish(),registers:builder.registers,parameters:Object.freeze(parameters.names.map(name=>Object.freeze({name})))});
 }
 
-function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, database: BtreeDatabase, maxRows: number, maxWorkUnits = 10_000_000, maxResultBytes = 1_000_000_000, privateStateLimits:PrivateStateLimits=DEFAULT_PRIVATE_STATE_LIMITS, shared?:{builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest;consume?:(first:number,count:number)=>void;scalarPrepared?:boolean;sharedLimit?:LimitRegisters;linkedPlan?:ReturnType<typeof expandAndResolveSelect>;expressionBinding?:ResolvedExpressionBinding}, resultTableOpen?:Readonly<{code:'OpenEphemeral';p1:number;keyInfo:KeyInfo;insertionOrder:true}>): Program {
+function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, database: BtreeDatabase, maxRows: number, maxWorkUnits = 10_000_000, maxResultBytes = 1_000_000_000, privateStateLimits:PrivateStateLimits=DEFAULT_PRIVATE_STATE_LIMITS, shared?:{builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest;consume?:(first:number,count:number)=>void;scalarPrepared?:boolean;sharedLimit?:LimitRegisters;linkedPlan?:ReturnType<typeof expandAndResolveSelect>;expressionBinding?:ResolvedExpressionBinding}, resultTableOpen?:Extract<Op,{code:'OpenEphemeral'}>|Readonly<{code:'OpenEphemeral';p1:number;keyInfo:KeyInfo;insertionOrder:true}>): Program {
   const builder=shared?.builder??new SelectProgramBuilder<Op>();
   // The parser's bounded flattenSubquery translation retains the generated
   // child in flattenedDerived even though its SrcList has already been spliced.
@@ -9086,10 +9096,17 @@ export function compileAggregateSelect(select:SelectNode,schema:SchemaGraph|unde
   // the resolution-only rootPage=0 descriptor against the database pager.
   const retainedCursor=retained?builder.cursor():undefined;
   if(retained&&physical&&retainedCursor!==undefined){
-   const keyInfo=new KeyInfo({encoding:database.encoding,totalFieldCount:physical.columns.length,keyFieldCount:physical.columns.length,terms:transientResultCollations(retained.select,schema).map(collation=>({collation}))});
-   compileTableSelectProducer(retained.select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,parameters,destination:{kind:'ephemeral',cursor:retainedCursor}},
-    {code:'OpenEphemeral',p1:retainedCursor,keyInfo,insertionOrder:true});
-   builder.ops.push({code:'EphemeralSort',p1:retainedCursor});
+   const width=physical.columns.length;
+   if(retained.materialization==='materialized'){
+    const destination=selectTableDestination(builder,retainedCursor,width);
+    compileTableSelectProducer(retained.select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,parameters,destination},
+     {code:'OpenEphemeral',p1:retainedCursor,tableColumns:width});
+   }else{
+    const keyInfo=new KeyInfo({encoding:database.encoding,totalFieldCount:width,keyFieldCount:width,terms:transientResultCollations(retained.select,schema).map(collation=>({collation}))});
+    compileTableSelectProducer(retained.select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,parameters,destination:{kind:'ephemeral',cursor:retainedCursor}},
+     {code:'OpenEphemeral',p1:retainedCursor,keyInfo,insertionOrder:true});
+    builder.ops.push({code:'EphemeralSort',p1:retainedCursor});
+   }
   }
   const input={first,rowIdentities:true,emit:(consume:()=>void)=>{compileInnerTableSelect(producer,producerPlan,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{
    builder,ops:builder.ops,parameters,destination:{kind:'output'},
@@ -10241,7 +10258,7 @@ export class VdbeStatement implements Statement {
   // vdbe.c OP_DeferredSeek keeps only a pending index-to-table mapping. The
   // table btree is moved (and accounted) on its first uncovered Column read.
   #deferredRowids = new Map<number,bigint>();
-  #privateCursors = new Map<number, SorterCursor | EphemeralIndexCursor | FifoCursor | PriorityQueueCursor>();
+  #privateCursors = new Map<number, SorterCursor | EphemeralTableCursor | EphemeralIndexCursor | FifoCursor | PriorityQueueCursor>();
   // MakeRecord owns an execution-budgeted packed snapshot independent of the
   // source registers. Insert consumes it; overwrite or halt refunds its charge.
   #packedRecords = new Map<number, {packed:Uint8Array;charge:number}>();
@@ -10483,6 +10500,11 @@ export class VdbeStatement implements Statement {
           case "FifoInsert": await (this.#privateCursors.get(op.p1) as FifoCursor).insert(this.#registers.slice(op.keyStart,op.keyStart+op.keyCount),this.#privateControl(options,limit,started));break;
           case "FifoShift": {const values=(this.#privateCursors.get(op.p1) as FifoCursor).shift();if(!values)this.#pc=op.emptyJump;else{for(let i=0;i<op.count;i++){this.#registers[op.p2+i]!.copyFrom(values[i]!);values[i]!.release();}}break;}
           case "OpenAutoindex":case "OpenEphemeral": {
+            if('tableColumns' in op){
+              this.#privateCursors.get(op.p1)?.close();
+              this.#privateCursors.set(op.p1,new EphemeralTableCursor(this.#program.privateStateLimits,this.#privateBytes,this.#program.encoding));
+              break;
+            }
             if(op.code==='OpenAutoindex'){this.#automaticCursors.add(op.p1);this.#privateAccounting={...this.#privateAccounting,automaticBuilds:this.#privateAccounting.automaticBuilds+1};}
             // Explicit consuming seam. Legacy auxiliary readers retain their
             // own contract; packed membership owns BLOBKEY First/Next traversal.
@@ -10543,9 +10565,17 @@ export class VdbeStatement implements Statement {
             }finally{this.#privateBytes.releaseScratch(conversion);}
             break;
           }
-          case "NewRowid": this.#registers[op.p2]!.setInt64((this.#privateCursors.get(op.p1) as EphemeralIndexCursor).newRowid());break;
+          case "NewRowid": {
+            const cursor=this.#privateCursors.get(op.p1) as EphemeralTableCursor|EphemeralIndexCursor;
+            this.#registers[op.p2]!.setInt64(cursor.newRowid());break;
+          }
           case "Insert": {
             const record=this.#packedRecords.get(op.p2);if(!record)throw new JSQLiteError("internal","Insert record register was not packed");
+            const table=this.#privateCursors.get(op.p1);
+            if(table?.kind==='ephemeral-table'){
+              await table.insert(this.#registers[op.p3]!.integerValue(),record.packed,this.#privateControl(options,limit,started));
+              this.#privateBytes.releaseRecord(record.charge);this.#packedRecords.delete(op.p2);break;
+            }
             const values=decodeRecord(record.packed,this.#program.encoding).values.map(value=>memFromRawRecord(value,this.#borrow));
             try{await (this.#privateCursors.get(op.p1) as EphemeralIndexCursor).insert(values,this.#privateControl(options,limit,started))}finally{for(const value of values)value.release()}
             this.#privateBytes.releaseRecord(record.charge);this.#packedRecords.delete(op.p2);break;
@@ -10696,7 +10726,7 @@ export class VdbeStatement implements Statement {
           case "EphemeralAdvanceData": {const cursor=this.#privateCursors.get(op.p1) as EphemeralIndexCursor;if(!cursor.next()){if(op.emptyJump!==undefined){this.#pc=op.emptyJump;break;}throw new JSQLiteError("internal","window inverse cursor exhausted");}const values=cursor.data();for(let i=0;i<op.count;i++)this.#registers[op.p2+i]!.copyFrom(values[i]!);break;}
           case "IfEphemeralHasNext": if((this.#privateCursors.get(op.p1) as EphemeralIndexCursor).hasNext())this.#pc=op.jump;break;
           case "EphemeralResetPosition": (this.#privateCursors.get(op.p1) as EphemeralIndexCursor).rewindBeforeFirst();break;
-          case "Rewind": {const cursor=op.p1??0,packed=this.#privateKeys.get(cursor);if(packed){if(!await packed.first(this.#privateControl(options,limit,started)))this.#pc=op.p2;break;}const privateCursor=this.#privateCursors.get(cursor);if(privateCursor?.kind==='ephemeral-index'){if(!privateCursor.first())this.#pc=op.p2;break;}const root=this.#cursorRoots.get(cursor);if(root===undefined)throw new JSQLiteError("internal","rewind on unopened cursor");const scan=this.#program.database!.tableScanCursor(root);this.#cursors.set(cursor,scan);this.#tableSeekCursors.delete(cursor);this.#deferredRowids.delete(cursor);this.#records.delete(cursor);this.#recordRowids.delete(cursor);if (!scan.first()) this.#pc = op.p2; else await this.#loadRecord(cursor,options, limit, started); break;}
+          case "Rewind": {const cursor=op.p1??0,packed=this.#privateKeys.get(cursor);if(packed){if(!await packed.first(this.#privateControl(options,limit,started)))this.#pc=op.p2;break;}const privateCursor=this.#privateCursors.get(cursor);if(privateCursor?.kind==='ephemeral-index'||privateCursor?.kind==='ephemeral-table'){if(!privateCursor.first())this.#pc=op.p2;break;}const root=this.#cursorRoots.get(cursor);if(root===undefined)throw new JSQLiteError("internal","rewind on unopened cursor");const scan=this.#program.database!.tableScanCursor(root);this.#cursors.set(cursor,scan);this.#tableSeekCursors.delete(cursor);this.#deferredRowids.delete(cursor);this.#records.delete(cursor);this.#recordRowids.delete(cursor);if (!scan.first()) this.#pc = op.p2; else await this.#loadRecord(cursor,options, limit, started); break;}
           case "Last": {const cursor=op.p1??0,packed=this.#privateKeys.get(cursor);if(packed){if(!await packed.last(this.#privateControl(options,limit,started)))this.#pc=op.p2;break;}const root=this.#cursorRoots.get(cursor);if(root===undefined)throw new JSQLiteError("internal","last on unopened cursor");const table=this.#program.database!.tableCursor(root);this.#tableSeekCursors.set(cursor,table);this.#cursors.delete(cursor);this.#records.delete(cursor);this.#recordRowids.delete(cursor);if(!table.last())this.#pc=op.p2;else this.#loadTableSeekRecord(cursor,table);break;}
           case "SeekRowid": {const cursor=op.p1??0,root=this.#cursorRoots.get(cursor);if(root===undefined)throw new JSQLiteError("internal","seek on unopened cursor");const keyMem=new Mem();keyMem.copyFrom(this.#registers[op.key]!);keyMem.applyAffinity("numeric",this.#program.database!.encoding);if(keyMem.initialStorageClass!=="integer"){this.#pc=op.p2;break;}let table=this.#tableSeekCursors.get(cursor);if(!table){table=this.#program.database!.tableCursor(root);this.#tableSeekCursors.set(cursor,table);}this.#privateAccounting={...this.#privateAccounting,tableSeeks:this.#privateAccounting.tableSeeks+1};if(!table.seek(keyMem.integerValue(),"ge")){this.#records.delete(cursor);this.#recordRowids.delete(cursor);this.#pc=op.p2;}else this.#loadTableSeekRecord(cursor,table);break;}
           case "SeekRowidRange": {const cursor=op.p1??0,root=this.#cursorRoots.get(cursor),key=this.#registers[op.key]!;if(root===undefined)throw new JSQLiteError("internal","range seek on unopened cursor");if(key.initialStorageClass!=="integer"){this.#pc=op.p2;break;}let table=this.#tableSeekCursors.get(cursor);if(!table){table=this.#program.database!.tableCursor(root);this.#tableSeekCursors.set(cursor,table);}this.#privateAccounting={...this.#privateAccounting,tableSeeks:this.#privateAccounting.tableSeeks+1};const exact=table.seek(key.integerValue(),op.reverse?"le":"ge");if(!table.valid||(!op.inclusive&&exact&&!(op.reverse?table.previous():table.next()))){this.#pc=op.p2;break;}this.#loadTableSeekRecord(cursor,table);break;}
@@ -10839,15 +10869,21 @@ export class VdbeStatement implements Statement {
             this.#borrow.invalidate();
             this.#records.delete(op.p1);
             const privateCursor=this.#privateCursors.get(op.p1);
-            if(privateCursor?.kind==='ephemeral-index')privateCursor.setNullRow();
+            if(privateCursor?.kind==='ephemeral-index'||privateCursor?.kind==='ephemeral-table')privateCursor.setNullRow();
             this.#recordRowids.delete(op.p1);
             this.#deferredRowids.delete(op.p1);
             this.#tableSeekCursors.get(op.p1)?.clearPosition();
             this.#indexCursors.get(op.p1)?.clearPosition();
             break;
           }
-          case "Column": {const cursorNumber=op.p3??0,packed=this.#privateKeys.get(cursorNumber);if(packed){await packed.column(op.p1,this.#registers[op.p2]!,this.#privateControl(options,limit,started));if(op.affinity){this.#registers[op.p2]!.applyAffinity(op.affinity,this.#program.encoding);if(op.affinity==='real')this.#registers[op.p2]!.cast('real',this.#program.encoding);}break;}const privateCursor=this.#privateCursors.get(cursorNumber);if(privateCursor?.kind==='ephemeral-index'){if(privateCursor.nullRow)this.#registers[op.p2]!.setNull();else {const field=privateCursor.data()[op.p1];if(field)this.#registers[op.p2]!.copyFrom(field);else if(op.defaultMem)this.#registers[op.p2]!.copyFrom(op.defaultMem);else this.#registers[op.p2]!.setNull();}if(op.affinity){this.#registers[op.p2]!.applyAffinity(op.affinity,this.#program.encoding);if(op.affinity==='real')this.#registers[op.p2]!.cast('real',this.#program.encoding);}break;}const pending=this.#deferredRowids.get(cursorNumber);if(pending!==undefined){let table=this.#tableSeekCursors.get(cursorNumber);if(!table){const root=this.#cursorRoots.get(cursorNumber);if(root===undefined)throw new JSQLiteError("internal","deferred seek on unopened table cursor");table=this.#program.database!.tableCursor(root);this.#tableSeekCursors.set(cursorNumber,table);}this.#privateAccounting={...this.#privateAccounting,tableSeeks:this.#privateAccounting.tableSeeks+1};if(!table.seek(pending,"ge"))throw new BtreeFormatError("secondary rowid does not reference a table row");this.#loadTableSeekRecord(cursorNumber,table);this.#deferredRowids.delete(cursorNumber);}const record=this.#records.get(cursorNumber),field=record?.field(op.p1);if(record&&field===undefined&&op.defaultMem){this.#registers[op.p2]!.copyFrom(op.defaultMem);}else{const raw=field??{storageClass:"null" as const},borrowed=memFromRawRecord(raw,this.#borrow);this.#registers[op.p2]!.copyFrom(borrowed);borrowed.release();} if(op.inProbe&&this.#registers[op.p2]!.initialStorageClass!=='null')this.#privateAccounting={...this.#privateAccounting,inProbes:this.#privateAccounting.inProbes+1}; if(op.affinity){this.#registers[op.p2]!.applyAffinity(op.affinity,this.#program.encoding);if(op.affinity==="real")this.#registers[op.p2]!.cast("real",this.#program.encoding);} break; }
-          case "IfNullRow": {const privateCursor=this.#privateCursors.get(op.p1);if(privateCursor?.kind==='ephemeral-index'?privateCursor.nullRow:!this.#records.has(op.p1)&&!this.#deferredRowids.has(op.p1)){this.#registers[op.p3]!.setNull();this.#pc=op.p2;}break;}
+          case "Column": {const cursorNumber=op.p3??0,packed=this.#privateKeys.get(cursorNumber);if(packed){await packed.column(op.p1,this.#registers[op.p2]!,this.#privateControl(options,limit,started));if(op.affinity){this.#registers[op.p2]!.applyAffinity(op.affinity,this.#program.encoding);if(op.affinity==='real')this.#registers[op.p2]!.cast('real',this.#program.encoding);}break;}const privateCursor=this.#privateCursors.get(cursorNumber);if(privateCursor?.kind==='ephemeral-table'){
+            const out=this.#registers[op.p2]!, raw=privateCursor.field(op.p1);
+            if(raw){const value=memFromRawRecord(raw,this.#borrow);try{out.copyFrom(value)}finally{value.release()}}
+            else if(!privateCursor.nullRow&&op.defaultMem)out.copyFrom(op.defaultMem);else out.setNull();
+            if(op.affinity){out.applyAffinity(op.affinity,this.#program.encoding);if(op.affinity==='real')out.cast('real',this.#program.encoding);}
+            break;
+          }if(privateCursor?.kind==='ephemeral-index'){if(privateCursor.nullRow)this.#registers[op.p2]!.setNull();else {const field=privateCursor.data()[op.p1];if(field)this.#registers[op.p2]!.copyFrom(field);else if(op.defaultMem)this.#registers[op.p2]!.copyFrom(op.defaultMem);else this.#registers[op.p2]!.setNull();}if(op.affinity){this.#registers[op.p2]!.applyAffinity(op.affinity,this.#program.encoding);if(op.affinity==='real')this.#registers[op.p2]!.cast('real',this.#program.encoding);}break;}const pending=this.#deferredRowids.get(cursorNumber);if(pending!==undefined){let table=this.#tableSeekCursors.get(cursorNumber);if(!table){const root=this.#cursorRoots.get(cursorNumber);if(root===undefined)throw new JSQLiteError("internal","deferred seek on unopened table cursor");table=this.#program.database!.tableCursor(root);this.#tableSeekCursors.set(cursorNumber,table);}this.#privateAccounting={...this.#privateAccounting,tableSeeks:this.#privateAccounting.tableSeeks+1};if(!table.seek(pending,"ge"))throw new BtreeFormatError("secondary rowid does not reference a table row");this.#loadTableSeekRecord(cursorNumber,table);this.#deferredRowids.delete(cursorNumber);}const record=this.#records.get(cursorNumber),field=record?.field(op.p1);if(record&&field===undefined&&op.defaultMem){this.#registers[op.p2]!.copyFrom(op.defaultMem);}else{const raw=field??{storageClass:"null" as const},borrowed=memFromRawRecord(raw,this.#borrow);this.#registers[op.p2]!.copyFrom(borrowed);borrowed.release();} if(op.inProbe&&this.#registers[op.p2]!.initialStorageClass!=='null')this.#privateAccounting={...this.#privateAccounting,inProbes:this.#privateAccounting.inProbes+1}; if(op.affinity){this.#registers[op.p2]!.applyAffinity(op.affinity,this.#program.encoding);if(op.affinity==="real")this.#registers[op.p2]!.cast("real",this.#program.encoding);} break; }
+          case "IfNullRow": {const privateCursor=this.#privateCursors.get(op.p1);if((privateCursor?.kind==='ephemeral-index'||privateCursor?.kind==='ephemeral-table')?privateCursor.nullRow:!this.#records.has(op.p1)&&!this.#deferredRowids.has(op.p1)){this.#registers[op.p3]!.setNull();this.#pc=op.p2;}break;}
           // vdbe.c OP_TypeCheck P3>=2: one STRICT virtual column on reads.
           case "TypeCheck": {
             const value=this.#registers[op.p1]!;
@@ -10862,7 +10898,7 @@ export class VdbeStatement implements Statement {
           }
           case "Affinity": {const value=this.#registers[op.p1]!;value.applyAffinity(op.affinity,this.#program.encoding);if(op.affinity==="real")opcodeRealAffinity(value);break;}
           case "RealAffinity": {const value=this.#registers[op.p1]!;if(value.initialStorageClass==="integer")value.cast("real",this.#program.encoding);break;}
-          case "Rowid": {if(op.inProbe)this.#privateAccounting={...this.#privateAccounting,inProbes:this.#privateAccounting.inProbes+1};const privateCursor=this.#privateCursors.get(op.p1??0);if(privateCursor?.kind==='ephemeral-index'){if(privateCursor.nullRow)this.#registers[op.p2]!.setNull();else this.#registers[op.p2]!.setInt64(privateCursor.rowid());break;}const cursorId=op.p1??0;let rowid=this.#recordRowids.get(cursorId);if(rowid===undefined&&this.#indexCursors.has(cursorId)){const tail=this.#records.get(cursorId)?.last();if(tail?.storageClass==='integer')rowid=tail.value;}if(rowid!==undefined)this.#registers[op.p2]!.setInt64(rowid);else this.#registers[op.p2]!.setNull();break;}
+          case "Rowid": {if(op.inProbe)this.#privateAccounting={...this.#privateAccounting,inProbes:this.#privateAccounting.inProbes+1};const privateCursor=this.#privateCursors.get(op.p1??0);if(privateCursor?.kind==='ephemeral-index'||privateCursor?.kind==='ephemeral-table'){if(privateCursor.nullRow)this.#registers[op.p2]!.setNull();else this.#registers[op.p2]!.setInt64(privateCursor.rowid());break;}const cursorId=op.p1??0;let rowid=this.#recordRowids.get(cursorId);if(rowid===undefined&&this.#indexCursors.has(cursorId)){const tail=this.#records.get(cursorId)?.last();if(tail?.storageClass==='integer')rowid=tail.value;}if(rowid!==undefined)this.#registers[op.p2]!.setInt64(rowid);else this.#registers[op.p2]!.setNull();break;}
           case "Eq": { const a=this.#registers[op.p1]!, b=this.#registers[op.p2]!, out=this.#registers[op.p3]!; a.applyAffinity(op.affinity,this.#program.database!.encoding); b.applyAffinity(op.affinity,this.#program.database!.encoding); out.setInt64(a.initialStorageClass!=="null" && b.initialStorageClass!=="null" && compareMem(a,b,op.collation)===0 ? 1n : 0n); break; }
           case "IsNull": if(this.#registers[op.p1]!.initialStorageClass==="null")this.#pc=op.p2;break;
           case "IfNot": {
@@ -10871,7 +10907,7 @@ export class VdbeStatement implements Statement {
             if(value===null?(op.jumpIfNull??true):value===(op.whenTrue??false))this.#pc=op.p2;
             break;
           }
-          case "Next": {const cursor=op.p1??0,packed=this.#privateKeys.get(cursor);if(packed){if(await packed.next(this.#privateControl(options,limit,started)))this.#pc=op.p2;break;}const privateCursor=this.#privateCursors.get(cursor);if(privateCursor?.kind==='ephemeral-index'){if(privateCursor.next())this.#pc=op.p2;break;}const table=this.#tableSeekCursors.get(cursor);this.#privateAccounting={...this.#privateAccounting,tableNext:this.#privateAccounting.tableNext+1};if(table||this.#cursors.has(cursor)){this.#records.delete(cursor);this.#recordRowids.delete(cursor);}if(table?table.next():this.#cursors.get(cursor)!.next()){if(table)this.#loadTableSeekRecord(cursor,table);else await this.#loadRecord(cursor,options,limit,started);this.#pc=op.p2;}break;}
+          case "Next": {const cursor=op.p1??0,packed=this.#privateKeys.get(cursor);if(packed){if(await packed.next(this.#privateControl(options,limit,started)))this.#pc=op.p2;break;}const privateCursor=this.#privateCursors.get(cursor);if(privateCursor?.kind==='ephemeral-index'||privateCursor?.kind==='ephemeral-table'){if(privateCursor.next())this.#pc=op.p2;break;}const table=this.#tableSeekCursors.get(cursor);this.#privateAccounting={...this.#privateAccounting,tableNext:this.#privateAccounting.tableNext+1};if(table||this.#cursors.has(cursor)){this.#records.delete(cursor);this.#recordRowids.delete(cursor);}if(table?table.next():this.#cursors.get(cursor)!.next()){if(table)this.#loadTableSeekRecord(cursor,table);else await this.#loadRecord(cursor,options,limit,started);this.#pc=op.p2;}break;}
           case "Prev": {const cursor=op.p1??0,packed=this.#privateKeys.get(cursor);if(packed){if(await packed.previous(this.#privateControl(options,limit,started)))this.#pc=op.p2;break;}const table=this.#tableSeekCursors.get(cursor);if(!table)throw new JSQLiteError("internal","reverse movement without seek cursor");this.#privateAccounting={...this.#privateAccounting,tableNext:this.#privateAccounting.tableNext+1};this.#records.delete(cursor);this.#recordRowids.delete(cursor);if(table.previous()){this.#loadTableSeekRecord(cursor,table);this.#pc=op.p2;}break;}
           case "IndexNext": {this.#privateAccounting={...this.#privateAccounting,indexNext:this.#privateAccounting.indexNext+1};const cursor=this.#indexCursors.get(op.p1);if(!cursor)throw new JSQLiteError("internal","next on unopened index cursor");this.#records.delete(op.p1);this.#recordRowids.delete(op.p1);if(cursor.next()){this.#loadIndexRecord(op.p1);this.#pc=op.p2;}break;}
           case "IndexPrev": {this.#privateAccounting={...this.#privateAccounting,indexNext:this.#privateAccounting.indexNext+1};const cursor=this.#indexCursors.get(op.p1);if(!cursor)throw new JSQLiteError("internal","previous on unopened index cursor");this.#records.delete(op.p1);this.#recordRowids.delete(op.p1);if(cursor.previous()){this.#loadIndexRecord(op.p1);this.#pc=op.p2;}break;}
@@ -10957,7 +10993,7 @@ export class VdbeStatement implements Statement {
             if(target?.code!=="Yield")throw new JSQLiteError("internal","coroutine ended without caller Yield");
             this.#registers[op.p1]!.setInt64(BigInt(this.#pc-1));this.#pc=target.p2||op.p2;break;
           }
-          case "OpenDup": {const source=this.#privateCursors.get(op.p2);if(!source)throw new JSQLiteError("internal","OpenDup source cursor is not open");if(!(source instanceof EphemeralIndexCursor))throw new JSQLiteError("internal","OpenDup source is not ephemeral");this.#privateCursors.set(op.p1,source.duplicate());break;}
+          case "OpenDup": {const source=this.#privateCursors.get(op.p2);if(!source)throw new JSQLiteError("internal","OpenDup source cursor is not open");if(!(source instanceof EphemeralIndexCursor)&&!(source instanceof EphemeralTableCursor))throw new JSQLiteError("internal","OpenDup source is not ephemeral");const duplicate=source.duplicate();this.#privateCursors.get(op.p1)?.close();this.#privateCursors.set(op.p1,duplicate);break;}
           case "Goto": this.#pc=op.p2; break;
           case "CollSeq": break;
           case "Cast": {const value=new Mem();value.copyFrom(this.#registers[op.p1]!);value.cast(op.affinity,this.#program.encoding);this.#registers[op.p2]!.moveFrom(value);break;}

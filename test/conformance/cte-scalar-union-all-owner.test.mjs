@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {assertRowidTableFill} from './rowid-table-fill-control.mjs';
 import fs from 'node:fs';
 import test from 'node:test';
 import {open} from '../../src/index.ts';
@@ -65,11 +66,27 @@ for(const encoding of ['utf8','utf16le','utf16be'])test(`retained scalar UNION A
   const plan=compileSelect(lowerOrdinaryCtes(parseSql(scalar).statement),loadSchemaGraph({[storageOwner]:storage}),database,database.encoding,100,10_000_000,1_000_000_000,{maxEntries:100,maxBytes:1_000_000,maxKeyBytes:1_000_000},false);
   assert.deepEqual(plan.columns,[meta]);assert.deepEqual(plan.parameters,[{name:'?1'},{name:'?2'}]);
   const ops=plan.ops, at=(code,start=0)=>{const i=ops.findIndex((op,index)=>index>=start&&op.code===code);assert.ok(i>=start,code);return i;};
-  const once=at('Once'), fill=at('Once',once+1), spool=at('OpenEphemeral',fill), call=at('Gosub',spool), insert=at('IdxInsert',ops[call].p2), ret=at('Return',insert), dup=at('OpenDup',ret), rewind=at('EphemeralRewind',dup);
-  assert.equal(ops[fill].p2,dup);assert.notEqual(ops[fill].p1,ops[once].p1);
-  assert.equal(ops[spool].insertionOrder,true);assert.equal(ops[insert].p1,ops[spool].p1);assert.equal(ops[ret].p1,ops[call].p1);
-  assert.equal(ops[dup].p2,ops[spool].p1);assert.equal(ops[rewind].p1,ops[dup].p1);
+  const once=at('Once'), fill=at('Once',once+1), spool=fill+1, cursor=ops[spool].p1;
+  const dup=ops[fill].p2;
+  assert.ok(dup>spool+3&&dup<ops.length);
+  assert.notEqual(ops[fill].p1,ops[once].p1);
+  assert.equal(ops[dup].code,'OpenDup');
+  assert.equal(ops[dup].p2,cursor);
+  assert.notEqual(ops[dup].p1,cursor);
+  // This retained producer opens inside Once, then calls the population body.
+  const call=spool+1, ret=dup-1;
+  assert.deepEqual(ops[call],{code:'Gosub',p1:ops[ret].p1,p2:call+2});
+  assert.deepEqual(ops[call+1],{code:'Goto',p2:dup});
+  assert.deepEqual(ops[ret],{code:'Return',p1:ops[call].p1});
+  assert.ok(assertRowidTableFill(ops,spool,ret,1).every(pc=>pc-2>=ops[call].p2));
+  const rewind=ops.findIndex((op,pc)=>pc>dup&&op.code==='Rewind'&&op.p1===ops[dup].p1);
+  assert.ok(rewind>dup,'aggregate positions the duplicate table reader');
   const final=at('AggFinal',rewind), having=at('IfNot',final), stop=at('DecrJumpZero',having), second=at('AggReset',stop), secondFinal=at('AggFinal',second), secondStop=at('DecrJumpZero',secondFinal), result=at('ResultRow',secondStop);
+  assert.equal(ops[rewind].p2,final,'empty duplicate scan still finalizes the first aggregate');
+  const advance=ops[final-1];
+  assert.equal(advance.code,'Next');
+  assert.equal(advance.p1,ops[dup].p1);
+  assert.ok(advance.p2>rewind&&advance.p2<final-1);
   assert.equal(ops[having].p2,second,'suppressed aggregate reaches next arm');
   const dest=ops[at('Null',once)].p2;
   for(const pc of [stop,secondStop]){

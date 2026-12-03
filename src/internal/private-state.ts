@@ -1,5 +1,6 @@
 import { KeyInfo, compareMem } from "./comparison.ts";
 import { Mem } from "./mem.ts";
+import { CursorRecord, type DatabaseEncoding } from "./record.ts";
 
 export interface PrivateStateLimits {
   readonly maxEntries: number;
@@ -50,6 +51,68 @@ export class PrivateStateByteBudget {
   release(bytes:number):void{if(!Number.isSafeInteger(bytes)||bytes<0||bytes>this.#used)throw new Error("invalid private-state byte release");this.#used-=bytes;this.#refunded+=bytes}
   get usedBytes():number{return this.#used}
 }
+type RowidEntry = {rowid:bigint; record:Uint8Array};
+type RowidBacking = {rows:RowidEntry[]; handles:number; bytes:number};
+
+/** Integer-key SRT_Table for append-only SRT_EphemTab fills. Array positions
+ * are an implementation detail of the dense generated keys, not payload keys.
+ * Each reader starts unpositioned and caches only its current record header. */
+export class EphemeralTableCursor {
+  readonly kind = "ephemeral-table";
+  #at = -1;
+  #record: CursorRecord | undefined;
+  #closed = false;
+  readonly #limits:PrivateStateLimits;
+  readonly #budget:PrivateStateByteBudget;
+  readonly #encoding:DatabaseEncoding;
+  readonly #backing:RowidBacking;
+  constructor(limits:PrivateStateLimits,budget:PrivateStateByteBudget,
+    encoding:DatabaseEncoding,backing:RowidBacking={rows:[],handles:0,bytes:0}) {
+    this.#limits=limits;this.#budget=budget;this.#encoding=encoding;this.#backing=backing;
+    backing.handles++;
+  }
+  duplicate():EphemeralTableCursor {
+    return new EphemeralTableCursor(this.#limits,this.#budget,this.#encoding,this.#backing);
+  }
+  newRowid():bigint { return (this.#backing.rows.at(-1)?.rowid ?? 0n)+1n; }
+  async insert(rowid:bigint,record:Uint8Array,control:PrivateStateControl):Promise<void> {
+    // Only NewRowid-generated keys reach this owner; maxEntries bounds the
+    // count below the signed 64-bit overflow/random-search branch.
+    if(rowid!==this.newRowid())throw new Error("ephemeral table requires the next generated rowid");
+    const bytes=record.byteLength+8;
+    if(record.byteLength>this.#limits.maxKeyBytes)throw new PrivateStateLimitError("ephemeral table record exceeds byte limit");
+    if(this.#backing.rows.length>=this.#limits.maxEntries)throw new PrivateStateLimitError("ephemeral table exceeds entry limit");
+    this.#budget.observeDemand(this.#backing.rows.length+1,record.byteLength);
+    this.#budget.reserve(bytes,"ephemeral table exceeds total byte limit");
+    try {
+      await control.checkpoint(1+bytes);
+      const owned=record.slice();
+      await control.checkpoint(0);
+      this.#backing.rows.push({rowid,record:owned});
+    } catch(error) { this.#budget.release(bytes); throw error; }
+    this.#backing.bytes+=bytes;
+  }
+  get nullRow():boolean { return this.#backing.rows[this.#at]===undefined; }
+  setNullRow():void { this.#at=-1; this.#record=undefined; }
+  first():boolean { return this.#position(0); }
+  next():boolean { return !this.nullRow && this.#position(this.#at+1); }
+  rowid():bigint { return this.#backing.rows[this.#at]!.rowid; }
+  field(index:number) { return this.#record?.field(index); }
+  #position(at:number):boolean {
+    const row=this.#backing.rows[at];
+    this.#at=row?at:-1;
+    this.#record=row?new CursorRecord(()=>row.record,this.#encoding):undefined;
+    return !!row;
+  }
+  close():void {
+    if(this.#closed)return;
+    this.#closed=true; this.setNullRow();
+    if(--this.#backing.handles!==0)return;
+    this.#budget.release(this.#backing.bytes);
+    this.#backing.bytes=0; this.#backing.rows.length=0;
+  }
+}
+
 type Entry={key:Mem[];payload:Mem[];sequence:number;bytes:number};
 // Mem.diagnostic validates borrow lifetime and reads prefix length+nZero without
 // expansion (vdbemem.c:sqlite3ValueBytes); blobValue is an allocating consumer.

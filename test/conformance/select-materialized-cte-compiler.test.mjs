@@ -40,21 +40,21 @@ function sharedOwner(){
 // The bounded direct path (limited) retains its original signatures.
 // 'shared' is a synthetic prefilled caller, not proof of public nested reach.
 const snapshots={
- 'compound:table':'3df389d8bd7e3113c52c568f5b3b5d441c465599544168ecf525d00c288dadb9',
- 'compound:shared':'25dc399302490d5064452731151ecf2eecfb51e91e2efea7b849587f7a95aebd',
- 'compound:select':'38d2bb5d47bc383d5f214b301e6035210039d65a11250fa6f795e95e0d05ab6b',
- 'repeat:table':'3dc7d55868afd4f68a8637cc5e9e300919ec589babb838167cff420cf65eabb5',
- 'repeat:shared':'5b675b849baa3903cf41aaa2c566028438178a9d0c7aeebf39b8cefeb5702f26',
- 'repeat:select':'4c4d5cae9e38ec98dc62a649878bfc6f2a541b63d35f6c2aa33043e0416a89f5',
- 'distinct:table':'ab8b0ef40efeacbdf86448ff9e21b714938dd2fe1e81b50c7b63b1a9d71afbe2',
- 'distinct:shared':'c447a8c2f13dbe0cfb5732d069d196794b2b776614cf26a6e9cf152361b38ff8',
- 'distinct:select':'6ad13b4171a265165e519a52bf9a61443d98f5e5f77ca2faef8fec49c0d81d33',
- 'aggregate:table':'4d2fb44a3ae6cb7e20f73f8e1953722075c4fa9298238683469c11034c71f534',
- 'aggregate:shared':'0a3dcf1cea05ab2065efe1f2a08b7efc09e5868af8d1a67a6803072acf8baa52',
- 'aggregate:select':'5b120e5dcd4b2cf979cf39ea4bfc5d5f8cbd8a0de79604031e450520204171af',
- 'physical:table':'0b30432ca3d55381e9801f0d6a560508f6ef6086fee39871c9e725402f4c26a5',
- 'physical:shared':'f5b5d101a89c44b324455c91322ac36bc6f03812b5ecd3b2cc2d3250bc130273',
- 'physical:select':'c344ca35229d2874542693414ee5a41120d54d17e6a6a4251cc383ad915a543f',
+ 'compound:table':'961bec74de653ef3b6a9d4f4ed5735a64a5006f06830e45548045f97399f6594',
+ 'compound:shared':'2e4ebfd48b9095aa5bcab97bcad786cabfe2e5d0e7d7abc89314f8bca6e7eb38',
+ 'compound:select':'5a28241e0f8ce9c9bcb7500164399b2a20aa118de457fe4601673fd88630e404',
+ 'repeat:table':'b1abfec89910e574fefe84324279c088197fa78c94cd70147e828865cd5b3741',
+ 'repeat:shared':'557fa961671e11d0aba44c35853c016eb7c3d8d2356d64043eac9904c49d45ee',
+ 'repeat:select':'e908359af8243834263072410262309730d2f3c3d12085ca3cb7c031250dc376',
+ 'distinct:table':'1fd44a8ff6b0adae287bf324bff97663d3ac729975a0e17d2ee1ac28fd8cfae2',
+ 'distinct:shared':'5daf3119f452f073bdc66c4b9a24fd86a162a32983e1b4981d7082ae0eac7fd4',
+ 'distinct:select':'f4778c4d605d4c5e5f4f570c23b236a713fb61f97f732e652fa04ca59151b376',
+ 'aggregate:table':'bad95606bc77eed3fd2970b679873b78314798ba5f56a21c711cf95878302ba1',
+ 'aggregate:shared':'3cbf24231a93636f466f0704cc26353d1e8a8bf00114f18a967f6c57f53a40f8',
+ 'aggregate:select':'76855289c2bc13b3d87aca7dc69a188d8cc7ab4795457a65acfda8328dc71ce3',
+ 'physical:table':'535d98a14c04a36f91efafdfc63ebc039108269128f4c1a9a6eb67db9a576b3d',
+ 'physical:shared':'43becf501d392cd9fb5cbd2829cefc8064603f7573a5079ac0efd1351cfc4ded',
+ 'physical:select':'da25d682ef894bb657736768148afca04f4d4775f91f029d370154684d24e8f1',
  'limited:table':'8a77daff8c45b8c8bc0236e67d899fba9dfd1b6e1de535399e2b460e6215886c',
  'limited:shared':'aead8d41e31e934c4886442c604869d16b9c99b1654b772a22480cd64ac8bbe3',
  'limited:select':'cf9ddcd6a57f557c71939e4b657ca6c53ae90cb5351555ee8b1a5d8f910836da',
@@ -89,7 +89,7 @@ test('mixed JSON aggregate uses the materialized fallback in its real ephemeral 
  const {database:owner,...program}=compileSelect(node(nested),schema,database,database.encoding,...limits,false);
  assert.equal(owner,database);
  const ops=program.ops;
- assert.equal(ops[0].code,'OpenEphemeral');assert.equal(ops[0].insertionOrder,true);
+ assert.equal(ops[0].code,'OpenEphemeral');assert.equal(ops[0].tableColumns,1);
  const destination=ops[0].p1;
  const guard=ops[2],fill=ops[3];
  assert.equal(guard.code,'Once');assert.equal(fill.code,'OpenEphemeral');
@@ -98,9 +98,15 @@ test('mixed JSON aggregate uses the materialized fallback in its real ephemeral 
  const call=ops[guard.p2+2];
  assert.equal(call.code,'Gosub');assert.equal(call.p2,2);
  assert.deepEqual(ops[guard.p2],{code:'Return',p1:call.p1});
- assert.deepEqual(ops[guard.p2+3],{code:'EphemeralRewind',p1:fill.p1,p2:ops.findIndex(o=>o.code==='EphemeralSort'&&o.p1===destination)});
- assert.ok(ops.slice(3,guard.p2).some(o=>o.code==='IdxInsert'&&o.p1===fill.p1));
- assert.ok(ops.slice(guard.p2+4,ops[guard.p2+3].p2).some(o=>o.code==='IdxInsert'&&o.p1===destination));
+ const rewind=ops[guard.p2+3];
+ assert.equal(rewind.code,'Rewind');assert.equal(rewind.p1,fill.p1);
+ assert.equal(ops[rewind.p2].code,'AggReset');
+ assert.deepEqual(ops[rewind.p2-1],{code:'Next',p1:fill.p1,p2:guard.p2+4});
+ for(const cursor of [fill.p1,destination]){
+  assert.ok(ops.some(o=>o.code==='Insert'&&o.p1===cursor));
+  assert.ok(!ops.some(o=>['EphemeralSort','IdxInsert'].includes(o.code)&&o.p1===cursor));
+  assert.ok(ops.some(o=>o.code==='Column'&&o.p3===cursor));
+ }
  assert.deepEqual(ops.filter(o=>['ResultRow','Halt'].includes(o.code)).map(o=>o.code),['ResultRow','Halt']);
 });
 

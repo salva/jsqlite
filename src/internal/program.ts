@@ -76,6 +76,7 @@ export type Op =
   | { readonly code: "PriorityShift"; readonly p1:number; readonly p2:number; readonly count:number; readonly emptyJump:number }
   | { readonly code: "FifoInsert"; readonly p1:number; readonly keyStart:number; readonly keyCount:number }
   | { readonly code: "FifoShift"; readonly p1:number; readonly p2:number; readonly count:number; readonly emptyJump:number }
+  | { readonly code: "OpenEphemeral"; readonly p1:number; readonly keyInfo?:undefined; readonly tableColumns:number }
   | { readonly code: "OpenEphemeral"|"OpenAutoindex"; readonly p1:number; readonly keyInfo:KeyInfo; readonly p4KeyInfo?:KeyInfo; readonly insertionOrder?:boolean; readonly statementEncoding?:boolean }
   | { readonly code: "MakeRecord"; readonly p1:number; readonly p2:number; readonly p3:number; readonly p4Affinity?:readonly MemAffinity[] }
   | { readonly code: "NewRowid"; readonly p1:number; readonly p2:number }

@@ -216,9 +216,12 @@ original applicability; none is a fresh execution.
   source prerequisites. Finalized control and pinned execution are checked
   separately. Transient automatic indexes and other producers' estimates are
   not qualified by these controls.
-  Sorted-index storage remains distinct from native rowid storage. The joined
-  witness uses the shared resolved-source producer, not here; this separate
-  fallback’s outer-WHERE support is unchanged.
+  The ordinary MATERIALIZED fill now uses an integer-key table without payload
+  ordering or deduplication. Repeated aliases share packed records, not scan
+  positions. The joined witness uses the shared resolved-source producer, not
+  this fallback; its outer-WHERE support is unchanged. Other materializers,
+  including repeated immutable views, recursive/window storage and private
+  merge, are not qualified by this repair.
 
 - The bounded ordinary table aggregate ALL admission repair exercises the
   existing retained coroutine and top-level Output destinations. It covers

@@ -1153,8 +1153,13 @@ Next and exhaustion; bindings and setup still follow source identity. Other
 producer branches without a published population retain their previous schedule.
 This reader does not lower transient automatic indexes; scan controls do not
 qualify native plans using automatic indexes or Bloom filters.
-The existing ephemeral index is still sorted before returning to the caller;
-native `SRT_EphemTab` rowid-table storage remains separate work. For the
+The ordinary MATERIALIZED fill uses `SRT_EphemTab`/`SRT_Table`: open without
+KeyInfo, pack each result, generate its integer rowid, then insert without a
+payload-key comparison or destination sort. Duplicate readers share the owned
+records but position independently. Dense generated rowids permit in-memory
+append and direct scan positions; this is not a writable pager B-tree. Logical
+private limits charge the packed record and eight bytes per rowid, with
+separate transient MakeRecord charges, not native page/resource minima. For the
 unordered MATERIALIZED compound fallback, resolve
 logical columns from the left arm with its own FROM, result aliases and WHERE.
 Apply explicit CTE names after arm resolution; they name the transient table's

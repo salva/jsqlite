@@ -716,7 +716,10 @@ compatibility credit.
   compositions preserve empty/NULL and parent-phase semantics; deeper/transient
   relationships remain temporary unsupported.
 - Ordinary WITH has represented flatten/coroutine/materialized and repeated-source
-  routes. Recursive WITH has iterative Queue/Current, duplicate and queue-order
+  routes. Represented ordinary `AS MATERIALIZED` tables preserve typed values
+  and duplicates, and repeated aliases have independent reader positions. This
+  storage does not guarantee SQL result order without outer `ORDER BY`.
+  Recursive WITH has iterative Queue/Current, duplicate and queue-order
   behavior, body LIMIT/OFFSET separate from the outer consumer, and selected
   aggregate/window consumers. Bounded physical setup SELECTs feed the existing
   queue through the ordinary table producer; source-free GROUP/HAVING setup

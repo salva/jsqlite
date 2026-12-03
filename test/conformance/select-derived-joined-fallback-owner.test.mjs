@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {assertRowidTableFill} from './rowid-table-fill-control.mjs';
 import fs from 'node:fs';
 import http from 'node:http';
 import test from 'node:test';
@@ -234,7 +235,7 @@ test('retained joined ordered ALL fills and positions inside A, alongside direct
  const ret=ops[call.p2].p2;
  assert.deepEqual(ops[ret],{code:'Return',p1:call.p1});
  assert.deepEqual(ops[call.p2-1],{code:'Goto',p2:ret+1});
- assert.ok(ops.slice(fillPc,ret).some(op=>op.code==='IdxInsert'&&op.p1===fill.p1));
+ assertRowidTableFill(ops,fillPc,ret,1);
  const scan=ops[callPc+1];
  assert.equal(scan.code,'Rewind');assert.equal(scan.p1,fill.p1);
  assert.deepEqual(ops.filter(op=>op.code==='OpenRead').map(op=>op.p1),[2]);

@@ -16,6 +16,8 @@ for name,args,restype in [
  ('sqlite3_step',[P],C.c_int),('sqlite3_column_count',[P],C.c_int),
  ('sqlite3_column_name',[P,C.c_int],C.c_char_p),('sqlite3_column_type',[P,C.c_int],C.c_int),
  ('sqlite3_column_decltype',[P,C.c_int],C.c_char_p),('sqlite3_column_database_name',[P,C.c_int],C.c_char_p),('sqlite3_column_table_name',[P,C.c_int],C.c_char_p),('sqlite3_column_origin_name',[P,C.c_int],C.c_char_p),
+ ('sqlite3_column_double',[P,C.c_int],C.c_double),('sqlite3_column_text',[P,C.c_int],C.c_char_p),
+ ('sqlite3_column_blob',[P,C.c_int],P),('sqlite3_column_bytes',[P,C.c_int],C.c_int),
  ('sqlite3_column_int64',[P,C.c_int],C.c_longlong),('sqlite3_finalize',[P],C.c_int),('sqlite3_close',[P],C.c_int),
 ]:
  f=getattr(L,name);f.argtypes=args;f.restype=restype
@@ -104,6 +106,18 @@ for encoding in ('utf8','utf16le','utf16be'):
    step(db,stmt,rows,error);assert L.sqlite3_finalize(stmt)==rc,sql
    if sql in (reordered_join,reordered_join.replace('l JOIN','l CROSS JOIN')):
     print(encoding,'CROSS' if ' CROSS JOIN ' in sql else 'ordinary', 'prepare OK; step/reset/step/finalize', (1,1,1,1) if error else (101,0,101,0))
+  typed=prepare(db,"WITH c AS MATERIALIZED (SELECT 7 AS i, 1.25 AS r, '雪é' AS t, x'00ff' AS b, NULL AS n FROM t1 LIMIT 2) SELECT l.i,l.r,l.t,l.b,l.n FROM c l CROSS JOIN c q ORDER BY 1",['i','r','t','b','n'])
+  for i in range(5):
+   assert [f(typed,i) for f in (L.sqlite3_column_decltype,L.sqlite3_column_database_name,L.sqlite3_column_table_name,L.sqlite3_column_origin_name)]==[None]*4
+  for cycle in range(2):
+   for _ in range(4):
+    assert L.sqlite3_step(typed)==100
+    assert [L.sqlite3_column_type(typed,i) for i in range(5)]==[1,2,3,4,5]
+    assert (L.sqlite3_column_int64(typed,0),L.sqlite3_column_double(typed,1),L.sqlite3_column_text(typed,2).decode(),C.string_at(L.sqlite3_column_blob(typed,3),L.sqlite3_column_bytes(typed,3)))==(7,1.25,'雪é',b'\x00\xff')
+   assert L.sqlite3_step(typed)==101
+   if cycle==0:assert L.sqlite3_reset(typed)==0
+  assert L.sqlite3_finalize(typed)==0
+  print(encoding,'typed record and metadata, two cycles passed')
   stmt=prepare(db,reentry,['r','s']);rows=[[q,l] for q in (1,2) for l in (1,2,3,4)]
   step(db,stmt,rows,None,reentry_multiset=True);assert L.sqlite3_reset(stmt)==0
   step(db,stmt,rows,None,reentry_multiset=True);assert L.sqlite3_finalize(stmt)==0

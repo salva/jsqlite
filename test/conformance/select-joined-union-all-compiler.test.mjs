@@ -3,7 +3,8 @@ import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {BtreeDatabase,btreeFromStorage} from '../../src/internal/btree.ts';
-import {EphemeralIndexCursor} from '../../src/internal/private-state.ts';
+import {EphemeralTableCursor,PrivateStateByteBudget} from '../../src/internal/private-state.ts';
+import {assertRowidTableFill} from './rowid-table-fill-control.mjs';
 import {lowerOrdinaryCtes} from '../../src/internal/cte.ts';
 import {parseSql} from '../../src/internal/parse.ts';
 import {loadSchemaGraph} from '../../src/internal/schema.ts';
@@ -89,21 +90,61 @@ test('public joined fill and reader use one ephemeral runtime cursor',async()=>{
   const s=db.prepare(nonempty).statement;
   try{
    observe(BtreeDatabase.prototype,'pageBytes',(_self,page)=>trace.push(['page',page]));
-   for(const action of ['insert','first','data','next','close']){
-    observe(EphemeralIndexCursor.prototype,action,cursor=>trace.push([action,cursor]));
+   observe(EphemeralTableCursor.prototype,'insert',(cursor,rowid)=>trace.push(['insert',cursor,rowid]));
+   for(const action of ['first','field','next','close']){
+    observe(EphemeralTableCursor.prototype,action,cursor=>trace.push([action,cursor]));
    }
    s.bind(1,10n);s.bind(2,2n);
    const rows=[];while(await s.step()==='row')rows.push(s.column(0));
    assert.deepEqual(rows,[1n,2n,3n,7n]);
   }finally{s.finalize();}
-  const [fill]=trace.filter(([action])=>action==='insert');
-  assert.ok(fill);
-  assert.deepEqual(trace.filter(([,cursor])=>cursor===fill[1]).map(([action])=>action),
-   ['insert','insert','insert','first','data','data','next','data','data','next','data','data','next','close']);
+  const inserts=trace.filter(([action])=>action==='insert');
+  assert.deepEqual(inserts.map(([, ,rowid])=>rowid),[1n,2n,3n]);
+  const [,reader]=inserts[0];
+  assert.deepEqual(trace.filter(([,cursor])=>cursor===reader).map(([action])=>action),
+   ['insert','insert','insert','first','field','field','next','field','field','next','field','field','next','close']);
   assert.ok(trace.some(([action,page])=>action==='page'&&page===2));
   assert.ok(!trace.some(([action,page])=>action==='page'&&page===0));
  }finally{
   restore.reverse().forEach(fn=>fn());
+  try{db?.close();}finally{await new Promise((resolve,reject)=>bridge.server.close(e=>e?reject(e):resolve()));}
+ }
+});
+
+test('public joined fill charges packed rows and refunds after a rejected append',async()=>{
+ const bridge=await startFixtureServer(root.pathname);
+ const reserve=PrivateStateByteBudget.prototype.reserve;
+ const insert=EphemeralTableCursor.prototype.insert;
+ const charges=[],attempts=[];let db;
+ try{
+  db=await openFixture(new Request(`http://127.0.0.1:${bridge.port}/fixture/${bridge.token}/subquery-utf8`),{limits:{maxPrivateEntries:1}});
+  PrivateStateByteBudget.prototype.reserve=function(bytes,message){
+   const before=this.usedBytes;
+   const result=reserve.call(this,bytes,message);
+   if(message==='ephemeral table exceeds total byte limit')charges.push({budget:this,bytes,delta:this.usedBytes-before,packed:this.snapshot().recordBytes});
+   return result;
+  };
+  EphemeralTableCursor.prototype.insert=async function(rowid,record,control){
+   const attempt={rowid,bytes:record.byteLength,completed:false};attempts.push(attempt);
+   await insert.call(this,rowid,record,control);attempt.completed=true;
+  };
+  const stmt=db.prepare(nonempty).statement;
+  stmt.bind(1,10n);stmt.bind(2,2n);
+  await assert.rejects(stmt.step(),e=>e.kind==='limit'&&e.message.includes('ephemeral table exceeds entry limit'));
+  assert.throws(()=>stmt.finalize(),e=>e.kind==='limit');
+  assert.deepEqual(attempts.map(({rowid,completed})=>[rowid,completed]),[[1n,true],[2n,false]]);
+  assert.equal(charges.length,1);
+  const [{budget,bytes,delta,packed}]=charges;
+  assert.equal(bytes,attempts[0].bytes+8);assert.equal(delta,bytes);
+  // Other packed registers can coexist with this fill's payload.
+  assert.ok(packed>=attempts[0].bytes);
+  const {ownedBytes,chargedBytes,refundedBytes}=budget.snapshot();
+  assert.equal(ownedBytes,0);assert.equal(chargedBytes,refundedBytes);
+  const reuse=db.prepare('SELECT 99').statement;
+  try{assert.equal(await reuse.step(),'row');assert.equal(reuse.column(0),99n);}finally{reuse.finalize();}
+ }finally{
+  PrivateStateByteBudget.prototype.reserve=reserve;
+  EphemeralTableCursor.prototype.insert=insert;
   try{db?.close();}finally{await new Promise((resolve,reject)=>bridge.server.close(e=>e?reject(e):resolve()));}
  }
 });
@@ -151,7 +192,7 @@ test('joined ALL installs the retained fill before the selected reader',()=>{
   const ret=ops.findIndex((op,i)=>i>fill&&op.code==='Return');
   assert.equal(ops[fill-2].code,'Goto');assert.equal(ops[fill-2].p2,ret+1);
   assert.equal(ops[fill-1].code,'Once');assert.equal(ops[fill-1].p2,ret);
-  assert.ok(ops.slice(fill,ret).some(op=>op.code==='IdxInsert'&&op.p1===cursor));
+  assertRowidTableFill(ops,fill,ret,1);
   const call=ops.findIndex(op=>op.code==='Gosub'&&op.p1===ops[ret].p1&&op.p2===fill-1);
   assert.ok(call>ret);
   assert.ok(ops.slice(call+1).some(op=>op.code==='Rewind'&&op.p1===cursor));
