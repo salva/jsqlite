@@ -42,6 +42,18 @@ Deliver the owner-adopted boundary in [SPEC](SPEC.md#adopted-jsqlite-10-release-
 and the [release ledger/support matrix](RELEASE-1.0.md). Do not restart accepted
 bounded work or turn historical beta sequencing into another terminal gate.
 
+**Checkout priority and delivery.** Use the original `project:///jsqlite-integration`
+`refs/heads/integration` as the sole integration path. Read its exact tip and
+work in a private clone; a private replay, carrier or alternate checkout is not
+another integration line. The original semantic owner delivers the independently
+verified delta by guarded expected-tip fast-forward in the original checkout.
+Verify the landed tip separately; if the expected tip or required access is
+unavailable, reconcile or report the exact conflict rather than rerouting or
+repeating an uncertain operation. The Planner sequences work; existing owners
+make ordinary engineering decisions autonomously without routine owner sign-off.
+Independent verification, actual dependency and safety gates, explicit owner
+scope decisions and operator-controlled publication remain distinct.
+
 1. Existing semantic owners reconcile/correct the finite submitted A1–A21,
    CF01–CF06, algorithm/ownership inventory and owner-adopted
    [frozen SQLF packet](research/sqlf-intake.md). Triage/reduce SQLF candidates
@@ -50,9 +62,16 @@ bounded work or turn historical beta sequencing into another terminal gate.
    retain explicit non-defect dispositions. No campaign restart or all-corpus
    research prerequisite. Preserve qualifications, failures
    and candidate identities. Guards are interim, not closure of applicable issues.
-   Independently reviewed finite repairs integrate through G.
+   The [November source-fidelity findings](RELEASE-1.0.md#november-source-fidelity-findings)
+   enroll existing-owner repair obligations before 1.0, including evidenced
+   deviations found incidentally in older code. A recent-fix audit is an entry
+   point, not an exclusion boundary; historical observations retain their
+   attribution and require candidate-bound closure.
+   Record bounded corrections and applicable independent evidence in the ledger.
 2. **Before freezing 1.0, separate SELECT bytecode generation from VM execution.**
-   After the active bounded `ORDER BY` repair lands, have the SELECT/VDBE owner
+   The bounded [grouped `ORDER BY` correction](RELEASE-1.0.md#landed-grouped-order-correction)
+   has landed and passed independent L Review16; this removes the sequencing
+   prerequisite, not the extraction obligation. Have the SELECT/VDBE owner
    extract behavior-preserving slices along pinned SQLite's `select.c`/`vdbe.c`
    boundary. Build on `select-compiler.ts` and `select-program.ts`; leave dispatch
    and execution state in `vdbe.ts`. Put shared instruction/program contracts in
@@ -63,8 +82,9 @@ bounded work or turn historical beta sequencing into another terminal gate.
    quota. Update the translation guide and source map with the resulting entry
    points. Check each extraction with type/build, focused affected conformance
    tests and existing bytecode assertions; reuse applicable evidence and keep
-   semantic fixes separate from the moves. The Planner owns decomposition and
-   normal expected-tip delivery; final installed R1–R7 qualification is unchanged.
+   semantic fixes separate from the moves. The Planner sequences decomposition;
+   delivery follows checkout priority above. Final installed R1–R7 qualification
+   is unchanged.
 3. Freeze structural support rows, small/larger catalog/report/inspection cases,
    typed expectations, app budgets and source/artifact identities. W/V and subsystem
    owners supply R1–R7 evidence with explicit reuse/applicability accounting.

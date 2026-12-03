@@ -16,7 +16,7 @@ is authorized. Current policy is in [SPEC](SPEC.md#adopted-jsqlite-10-release-bo
 
 ## Authority, precedence and evidence
 
-The accepted root [brief v11](record:///brief.md?card=project&v=11) adopts the
+The accepted root [brief v15](record:///brief.md?card=project&v=15) adopts the
 full substantive r2 contract at
 `/home/salva/review-inputs/jsqlite-alignment-20261111/jsqlite-release-boundaries-astra-20261111-KD8APP/RELEASE-BOUNDARIES.md`, approved in adjacent `REVIEW-r2.md`.
 Its historical proposal-only/prerelease headers are superseded: release is **1.0**.
@@ -135,7 +135,16 @@ artifact freeze or release tranche; later validation is scoped to actual changes
 
 ## Exact baseline and candidate enrollment
 
-Current reviewed bounded base: G69 `51cad9a241ccee05e5925e14af2d478268d9f6ca`,
+Current integration baseline (not a frozen or installed candidate):
+`ee4eaee32d4e237176b42cde8af0da01b9636f79` / tree
+`30ae330f7b2665e304d296a67402b0ffa3b6b684`, on `refs/heads/integration` in
+`project:///jsqlite-integration`. Follow [PLAN checkout priority](PLAN.md#current-finite-jsqlite-10-delivery):
+independent verification binds the delta and tested tree; the original owner
+separately authenticates and delivers against the expected tip. No routine
+sign-off for ordinary engineering. See the [landed scope and residuals](#landed-select-scope-and-residuals)
+and [WITHOUT ROWID settlement and limits](#without-rowid-prior-private-hold-and-bounded-landed-settlement).
+
+Historical bounded enrollment: G69 `51cad9a241ccee05e5925e14af2d478268d9f6ca`,
 tree `969721c210528ad3617f9f4a0f8238b3faa227c5`, actual parent G68.
 [Root review37](record:///review.md?card=project&v=37) accepts its finite0004
 increment. O21/c58 independently accept the0005 evidence overlay and only-ID
@@ -159,7 +168,7 @@ G26/G23 rows remain historical enrollment provenance, not the current base.
 | Integrated evidence-only materializer overlay | Original H `163eaaed6301bb222c93003f781c77bf218fedd0`, tree `6571cb2c8afe85848746ffef9830225efe029a03`; [review12](record:///review.md?card=card-h&v=12). Sevenpath carrier was not a full product tree or genuine ancestry. G68 integrates those postimages plus two U documents; [root review36](record:///review.md?card=project&v=36) accepts finite43/43 and eight regenerated receipts, unchanged runtime/Y6 tar closure. Not materializer browser or full R4 qualification. |
 | Integrated G69 SQLF-0004 regression/evidence | [T review62](record:///review.md?card=card-t&v=62) accepts eight paths on authenticated G68: test/helper, manifest/three originals, research and source-map link. Carrier2338374 is NOT a product tree/G68 descendant. Existing exact-DISTINCT correction899af5b4 fixes original ALL multiplicity; no new runtime.27 comparisons across three original encodings and combined63/63 support this ID only. G69 integrated it; root review37 accepts this finite increment. |
 | Integrated SQLF-0005 evidence and disposition | [Original query4](research/sqlf0005-window-vector.md), three original encodings, already fixed on G69. [O21](record:///status.md?card=card-o&v=21)/[c58](record:///status.md?card=card-o-b-c&v=58) independently accept original carrier3dd2af6a (tree e4d9115149137cd29d6d355cbaaf6dfe2bed1f7e); its pending-review bytes are provenance, not this promoted successor identity. Only0005 changes:361 rows retained, OPEN356→355. No A7 causal claim or runtime repair. |
-| Remaining release boundary | All355 OPEN SQLF IDs, remaining R1–R7, materializer interruption/cap/reuse and native binding-limit/replacement-error gaps survive. X exactA18 and Y exactR3 are scoped qualifications only; broad dependencies, refusal safeguards and owner-controlled publication are unchanged. No count-derived compatibility credit. |
+| Historical G69 release boundary | Then 355 OPEN SQLF IDs (see [updated accounting](#exact-u38-sqlf-dispositions)); R1–R7, materializer interruption/cap/reuse and native binding-limit/replacement-error gaps were unclosed. X exact A18 and Y exact R3 are scoped qualifications only. No count-derived compatibility credit. |
 | Historical integrated intake base | G26 `c2ac11587741ea12afb234f4f3bb14e65b45e3ca`, tree `a339e825fc31aa2762a023dd80fe2476c8dc0ae0`; [G26](record:///status.md?card=card-g&v=26). 5516-member manifest SHA256 `5303e51af1e60bbbd7a446490e478bdc787c4e7ea1aa1916f352053ffde67062`. Authenticated intake base, not final qualification. The current integration additionally adopts O15/c45-approved W301 coverage and U5 SQLF documentation; exact combined identity is in [[card:card-g]] status. |
 | Historical accepted baseline | G23 `38aa53d7ea8aabdd22b1e5550ac3e3ca1a5867bb`, tree `2fbb3e2f11564e60126f3a714324ba451319483a`; [G23](record:///status.md?card=card-g&v=23), root [status51](record:///status.md?card=project&v=51). Not 1.0 acceptance. |
 | Historical G23 source manifest | 5508 members, SHA256 `41241208c4ce31b43c54856827ab769dfd782edf5a1d0109fbd059863a3e05db`; `work:///cards/card-g/t69-integration/source-manifest.json`. |
@@ -202,9 +211,10 @@ Still actionable: wider Window frames/functions/encodings, compound/recursive an
 other unqualified routes, materializer cross-compositions, remaining transport,
 changed-runtime mandatory workloads and frozen support/outcome/source/tool/oracle/
 fixture closure, final1.0 artifact/channel/root readiness. Native binding input-limit
-and replacement-error parity remain limitations. Independently, all355 OPEN SQLF
-IDs/applicable submitted corrections (R-1) and finite R1–R7 qualification (R-2)
-remain release blockers; named passes do not close either. Preserve dependencies
+and replacement-error parity remain limitations. Independently, the [open SQLF
+register](#exact-u38-sqlf-dispositions), applicable submitted corrections (R-1)
+and finite R1–R7 qualification (R-2) remain release obligations; named passes
+do not close them. Preserve dependencies
 and genuine stored-view refusal8ba723d9, with no workaround or new audit quota.
 
 ### R4 evidence reconciliation on f6 (gate still open)
@@ -269,8 +279,505 @@ access, replay or reuse authority. Separately, accepted
 [I-b109](record:///status.md?card=card-i-b&v=109) preserve the exact-f6 quoted
 `abs` prepare red versus native INTEGER 1, attributed there to raw-token lowering
 after resolution. This is neither a repair nor completion of either activation.
-The 355-open count in the earlier paragraph is historical: current SQLF remains
-361 IDs / 354 open, not a failure count. No prior run is rescored or gate moved.
+The 355-open count above and the 354-open count at U38 intake are historical.
+See the [current SQLF accounting](#exact-u38-sqlf-dispositions) below. No prior
+run is rescored or gate moved.
+
+### R4 and workload applicability after U38
+
+- [Review110](record:///review.md?card=project&v=110) / [U39](record:///status.md?card=card-u&v=39): exact U38, one fixture-backed public `SELECT ?1,?2` assertion in two cycles. Bind copies caller BLOB bytes; reset from DONE retains BLOB, reset from ROW then slot-1 rebind leaves slot 2 intact, clear gives two NULLs, and distinct saved output arrays survive finalize and close. No conversion/replacement error ordering, output mutation, other encodings or HTTP credit. Saved-SQL **failed replacement** is separate from ordinary sticky step error: the checked-in [H-B witness](research/card-h-b-reprepare/README.md) and [G67 20/20](record:///review.md?card=project&v=35) remain historical. Identical assertion/fixture blobs do not bridge changed parser/compiler/VM paths. U38 source supports construction-before-swap and saved-primary cleanup, not a new failed-replacement run. Review82 is ordinary GROUP/HAVING step/reset/finalize evidence, not saved-SQL replacement. H/H-B own that qualification; A21 remains open.
+- [U43](record:///status.md?card=card-u&v=43): eight G67/G68 native reference answers are reusable only with matched SQL/fixture/oracle. Six runtime materializer verdicts do not transfer to U38 or its successor: ordinary ORDER, DISTINCT, GROUP input sorter, retained CTE, Window frame and selected-IN private-key cursor. Keep the incomplete/failed inputs and harness runs documented in the [matrix](research/h-b-r4-materializer-matrix.md) and U43. Retained UTF-8 ordinary CTE is a proposed focused discriminator, not a completed successor run. Review16 does not cover the separate resource suites.
+- [Reviews129–131](record:///review.md?card=project&v=131): reporting evidence on exact U38, including six original images (two sizes × three encodings) and fixture-backed cancellation during correlated EXISTS. Review131 reaches a real VM checkpoint, with cause, no rows, sticky step/reset, retained-bind typed replay, clear/empty path and cleanup. Preserve the initial empty-tail entropy harness failure; no credit for failed tails. This is not populated-materializer refund, direct failed finalize, real HTTP or installed execution. [U40](record:///status.md?card=card-u&v=40), [U41](record:///status.md?card=card-u&v=41) and [U42](record:///status.md?card=card-u&v=42) keep grouped-HAVING LEFT, catalog pagination and physical/inspection findings separate: ties away from a cutoff do not test tie selection at the cutoff; inspection does not establish secondary fetch or FK enforcement. The corrected installed inspection evidence stays on its actual artifact, not a fresh focused run.
+- [U44](record:///status.md?card=card-u&v=44) separates exact U38 A12/A13 source predicates from older real HTTP: Review76 Node body/encoding/cap/teardown, Review88 paired declared/decoded cap recovery on ff23, and Review25 installed Chromium controls on G43. Node204 null body and Chromium204 non-null empty stream have different reached phases. Neither gzip cap nor separate held-response cases establish paired held gzip-cap/close/recovery. No fresh real HTTP on U38 or grouped ORDER successor; reuse requires matching reached code, entry initialization, harness, fixture, options and Fetch host. Do not transfer installed results to tree bytes.
+
+No U38 assertion above was rerun on the grouped ORDER successor. Its diff includes
+shared resolver and VM changes: compare the reached closure before carrying any
+runtime credit forward, even for ordinary physical paths that do not request
+GROUP or ORDER. No broad replay or final-artifact claim follows.
+
+### Review16 public workload controls (R4/R5/R7; no gate closure)
+
+Root Reviews153–156 qualify four focused controls, not the normal workload
+panels. All used authenticated subsets of Review16
+`300f7ce7b18cf7236a6c85fabf7a56bcb4ab2b9c`, tree
+`dbfe324d5b15486eaa8dff177d66991477092a46`: 70 `src/` files (tree
+`5a547077111f9003983c2f23e0d964c817badf52`), package/lock and original workload
+inputs, not an installed distribution. Those tracked inputs are byte-identical
+in the private ledger parent U47. Per-path and carrier identities: report
+81 files [U48](record:///status.md?card=card-u&v=48), inspection 81 files
+[U50](record:///status.md?card=card-u&v=50), catalog 78 files
+[U51](record:///status.md?card=card-u&v=51); per-image hashes and harness pins
+are in the run receipts below. All originals under `examples/browser/{report,inspection,catalog}/`
+use physical 4096-byte pages; the report and inspection images each use UTF-8,
+UTF-16le and UTF-16be (tags 1/2/3) at both scales; catalog is UTF-8 only.
+
+| Original inputs and native answers | Accepted public control and receipt |
+|---|---|
+| **Report:** 16,384 / 40,960 B per encoding. `expected.json` SHA-256 `b3b4a56adde878a7f5c7103a10ac3486a30d59b1ab3166afd41103c9b9778544` ([Review112](record:///review.md?card=project&v=112), `test/demo/report-capture.py`). Grouped/HAVING MATERIALIZED CTE with outer `ORDER BY revenue DESC,employee LIMIT ?2`. | **Same-handle reset** ([Review153](record:///review.md?card=project&v=153)): with `maxRows=3`, INTEGER `(1,6)` yields three exact ordered rows of six, step four throws `limit`, and no row is readable. Repeat step and first reset throw the identical saved object. Clear/rebind `(2,3)` immediately on the same statement and connection: three exact rows then explicit DONE, finalize and close. The changed third row on the small images distinguishes recovery from prefix replay; equal larger prefixes are expected. [Run](work:///cards/card-t-al/processes/proc-b9534b8a5c2b/stdout.log) · [162-event comparison](work:///cards/card-t-al/processes/proc-2ccd8254b697/stdout.log). |
+| **Same report inputs**, separate execution. | **Direct failed finalize** ([Review154](record:///review.md?card=project&v=154)): same three-row prefix and fourth-step failure/no row; no reset. Finalize throws the original object, then old-handle step reports a different `misuse: statement is finalized`. Fresh prepare of identical SQL on the same connection at the unchanged cap checks metadata, `(2,3)`, all three rows and DONE, then fresh finalize and normal close (no live registration). [Run](work:///cards/card-t-al/processes/proc-f673f0d41c5d/stdout.log) · [150-event comparison](work:///cards/card-t-al/processes/proc-2ad2a645de5b/stdout.log). |
+| **Inspection:** 57,344 / 667,648 B per encoding, WR primary root leaf/interior by scale. `expected.json` SHA-256 `b2d1089c4c4c7f8e895a1043b40dcc15c7d57c5bbbcb25131139707d31112f3a` ([Review127](record:///review.md?card=project&v=127), `test/demo/inspection-capture.py`). | **Mixed to WR reuse** ([Review155](record:///review.md?card=project&v=155)): `maxRows=2`; original `mixed`, INTEGER `1`, publishes two of six rows (signed int64 max/min values), then third-step `limit`, no row, identical repeat-step/reset error. Clear/rebind `7` on that handle for empty DONE and finalize. On the same connection, fresh original `wr` with INTEGER `(1,2)` delivers two typed rows with full overflow TEXT/BLOB (2,880 UTF-8 / 1,280 B per row), then explicit DONE at cap, finalize and close. Empty recovery alone would not demonstrate nonempty delivery. [Run](work:///cards/card-t-ak/processes/proc-69c252d993be/stdout.log) · [150-event comparison](work:///cards/card-t-ak/processes/proc-e9bed0ca5124/stdout.log). |
+| **Catalog:** 28,672 / 225,280 B, 7/55 pages. `expected.json` SHA-256 `80d13b1c1b147cda09164345106364b29cd274471f07e412b4c4ce4886136a54` ([Review124](record:///review.md?card=project&v=124), `test/demo/catalog-capture.py`). Original 210-byte Album/Track browse SQL ordered by Name/AlbumId/TrackId. | **Artist rebind** ([Review156](record:///review.md?card=project&v=156)): `maxRows=4`; INTEGER `[1,1,8,0]` publishes four of eight rows (TrackIds `18,12,11,16`), then fifth-step `limit`, no row, identical repeat-step/reset error. On the same statement and connection, clear and fully rebind `[2,1,8,0]`: exact typed rows `2,3,5,4`, explicit DONE, finalize and close. Only artist value changes; no floor/LIMIT sensitivity or split-tie qualification. [Run](work:///cards/card-t-ap/processes/proc-28ac9c939b92/stdout.log) · [82-event comparison](work:///cards/card-t-ap/processes/proc-30ea9c62568d/stdout.log). |
+
+**Settings and closure.** Node 24.18.0 public `src/index.ts`, one checked
+fixture-backed GET per image with explicit `omit`, 10 s open/step, 1 MiB file
+and 10M work limits. Six serial children per report/inspection control, one
+serial file for both catalog images; 100 s/file under independent 600 s batch
+ceilings with termination grace. The native typed rows and five-field positional
+metadata come from the metadata-enabled [SQLite 3.53.4 profile](../reference/sqlite/manifest.json),
+SourceID `2026-07-24 19:02:57 bf7c7f30031888f4e796e429ab3978879485813aaca6f641c7b33e4e09459bcc`,
+library SHA-256 `f25939901729cede1f66585999ca74c7ae9be57e298b87a5485ea5558d60cbcf`;
+those answers do not implement or qualify the host cap. Runtime closure includes
+public entry/open/prepare and bind/column/registration, schema/storage decoding,
+resolver/SELECT/WHERE and VDBE publication/cleanup: report callable `Once`/
+ephemeral fill vs outer sort/LIMIT delivery; inspection mixed scan and WR key/
+overflow read; catalog joined producer and sorter OFFSET/LIMIT drain. See the
+source and caller excerpts in each review. The [API](api.md#lifecycle-and-cleanup)
+and [map](SQLITE_SOURCE_MAP.md#sort-compound-and-aggregates) distinguish SQL
+bounds from `ResultRow` checking the host count before publishing a row window
+and `Halt` allowing DONE at the cap. The failed step saves the primary `limit`
+(`statement exceeds maxRows`, null SQLite code); column access then reports
+`misuse: no current row`. Reset restores prepared state before reporting the
+primary, while finalize releases and deregisters before reporting it. Compare pinned
+`vdbe.c:OP_ResultRow`, `vdbeapi.c:sqlite3_reset`/`sqlite3_finalize` and
+`vdbeaux.c:sqlite3VdbeReset`; host limits and JS error identity are adaptations.
+
+**Reuse and remaining evidence.** Reuse each receipt only with documented
+applicability of its reached API/runtime, lowering/delivery, storage and lifecycle
+closure, exact SQL/binds, harness/runner/assertions, physical images, golden and
+oracle/profile, settings and environment. Native answers can be reused separately
+when those answer inputs match; assess drift and recheck affected/combined seams,
+not unchanged panels. These are observed public effects, not internal reprepare,
+private-budget refunds, cancellation, capped-tail success, transport/CORS/default
+credentials, or coverage of other materializing/WR paths. Keep the normal U38
+panels ([inspection](record:///review.md?card=project&v=128),
+[report](record:///review.md?card=project&v=129),
+[catalog](record:///review.md?card=project&v=133)), the catalog floor/LIMIT/split-tie
+[supplement](record:///review.md?card=project&v=126), and [correlated report
+cancellation](record:///review.md?card=project&v=131) separate. R4's other lifecycle, parser/schema and
+populated materializer controls remain due. R5/R6 still require applicable normal,
+supplemental and controlled full two-scale workload evidence on the final installed
+bytes, with real HTTP/Fetch and Chromium; historical installed artifacts do not
+transfer. R7 still requires candidate freeze identities, drift and outcome/red
+accounting, and an independent readiness decision. No support change or shared-tip
+claim follows.
+
+### Review16 mid-work cancellation and binding-retaining recovery
+
+These three source-level controls add evidence separate from the four cap
+controls above and the correlated U38 result. They used exact Review16
+`300f7ce7b18cf7236a6c85fabf7a56bcb4ab2b9c` / tree
+`dbfe324d5b15486eaa8dff177d66991477092a46` with the original p4096 images
+and corresponding pinned SQLite 3.53.4 typed goldens identified above. Each run
+receipt binds the carrier, tracked subset, per-image identities and observer
+versions. Public TS on Node 24.18.0, one checked fixture-backed GET per image
+with explicit `omit`, 10 s open/step, 1 MiB file limit, 1,000 rows and 10M work;
+100 s/file under an independent 600 s batch ceiling with grace. The in-process
+inspector verified the live caller and read actual state inside the first step,
+removed the breakpoint, requested one abort and resumed without writing VM state.
+The goldens govern typed SQL results and positional metadata, not host cancellation.
+
+- **Catalog — joined payload staged in sorter** ([Review158](record:///review.md?card=project&v=158)). U51's 78-file subset, both original UTF-8 browse images, original 210-byte SQL, INTEGER `[1,1,8,0]`. At `private-state.ts:124:18` with `vdbe.ts:10553` on stack, the sorter snapshot already contained eight staged joined records (sample Album 1 / Track 1 and exact title). This is after awaited inserts and before merge/delivery; the first charged key comparison checks the signal before comparing. No completed comparison count is inferred. Binding-retaining replay delivered TrackIds `18,12,11,16,999991,999992,10,1` and DONE; distinct reset/clear/refill `[2,1,8,0]` yielded `2,3,5,4` and DONE. [Observer](work:///cards/card-t-ap/public/review16-catalog-cap/cancel-observe.mjs) · [instrument](work:///cards/card-t-ap/public/review16-catalog-cap/cancel-checkpoint.mjs) · [run](work:///cards/card-t-ap/processes/proc-10a80053c08d/stdout.log) · [120-event comparison](work:///cards/card-t-ap/processes/proc-767a1a38ebda/stdout.log). The initial Python reconciliation failed at syntax before any comparison; only the reader was corrected, not the sole SQL run.
+- **Inspection — computed result not yet published** ([Review159](record:///review.md?card=project&v=159)). U50's 81-file subset, both original sizes at UTF-8/16le/16be, `SELECT id,value FROM mixed WHERE id>=?1 ORDER BY id`, INTEGER `1`. At `#checkControl` (`vdbe.ts:11129`, dispatch caller `10320`), pending PC 5 `ResultRow` had width two, registers already contained INTEGER `1` and `9223372036854775807`, and row window was zero. This proves evaluated values before publication, not a cursor/overflow read trace. Replay matched six typed rows/image and metadata before and after the interruption. [Observer/source](work:///cards/card-t-ak/processes/proc-eacf1f5bb9f6/stdout.log) · [qualified run](work:///cards/card-t-ak/processes/proc-a0c41858de94/stdout.log) · [126-event comparison](work:///cards/card-t-ak/processes/proc-06b5223d1faf/stdout.log). The [exit-1 first attempt](work:///cards/card-t-ak/public/review16-cap.mZDPEv1Q/cancel-small-UTF-8.jsonl) opened and prepared small UTF-8, then failed the stale zero-based breakpoint-line assertion (11128 versus 10319). No step, abort or recovery; the other five images were unrun. The qualifying attempt corrected the instrument, not SQL or assertions of public behavior.
+- **Ordinary report — retained group before outer sort/output** ([Review160](record:///review.md?card=project&v=160)). U48's 81-file subset, both original sizes at UTF-8/16le/16be, original grouped/HAVING MATERIALIZED CTE with outer `ORDER BY revenue DESC,employee LIMIT ?2`, INTEGER `(1,6)`. At the dispatch caller `vdbe.ts:10320` of `#checkControl`, `AggReset` PC49 was pending after awaited `IdxInsert` PC48. Cursor 33 owned sequence 0 `(SQL NULL, INTEGER 7)` inside the `Once`/`Gosub` fill; cursor 45 (outer sorter) was open but empty, with outer insert downstream, and no `ResultRow` had dispatched. The earlier private-control caller `11147` was skipped: its pause does not prove completed insertion. Earlier group input sorting is not outer sorting. Replay matched six ordered rows/image (including exact large INTEGERs) and positional metadata before and after. [Observer](work:///cards/card-t-al/public/review16-report-cap.6QeZl5ww/control-cte-cancel.mjs) · [qualified run](work:///cards/card-t-al/processes/proc-f8854f517ecf/stdout.log) · [150-event comparison](work:///cards/card-t-al/processes/proc-a8ffff461f62/stdout.log).
+
+  **Report reds retained:** [attempt 1](work:///cards/card-t-al/processes/proc-49c35a5599a0/stdout.log) used `Insert` instead of `IdxInsert` and missed the checkpoint; [attempt 2](work:///cards/card-t-al/processes/proc-204b1ea7bcba/stdout.log) reached the dispatch observation but used an INTEGER getter on a non-INTEGER field before recording the payload; [attempt 3](work:///cards/card-t-al/processes/proc-e2150afe7ac3/stdout.log) recorded `(NULL, INTEGER 7)` but wrongly required an INTEGER employee. Each launched only small UTF-8, produced one uncancelled ROW and exited 1: zero aborts, no asserted sticky/reset/recovery/DONE/finalize/close, five unlaunched images each. Attempt 4 fixed only the observer and did not erase those attempts.
+
+**Public failure and cleanup.** In each qualifying case the first step rejected
+with public `JSQLiteError` (`cancelled`, `statement execution was cancelled`,
+null primary/extended codes, matching distinctive cause), not ROW or DONE;
+column access reported `misuse: no current row`. Signal-free repeat step and
+first reset threw the identical saved object. The VM checks the signal before
+further work/publication, saves the primary error, halts and releases active
+admission. Reset clears execution state and rewinds to prepared before reporting
+that error, retaining the bindings. Same statement and connection then recovered
+without another reset, clear, bind, prepare or open, through exact typed output
+and explicit DONE, with successful finalize after recovery and normal close.
+See the [API](api.md#lifecycle-and-cleanup) and [host-control map](SQLITE_SOURCE_MAP.md#vm-host-delivery-control-boundary).
+Pinned `vdbe.c:OP_ResultRow`, `vdbeaux.c:sqlite3VdbeReset` and `vdbeapi.c:sqlite3_reset`
+map publication/rewind and reporting order, not AbortSignal or JS exception
+identity. For the report, pinned `select.c:8100–8139` maps callable ephemeral
+fill/return separately from downstream delivery.
+
+**Applicability and gaps.** Match the reached compiler/VM/storage/API and
+lifecycle closures (joined sorter/charged comparator, mixed projection/dispatch,
+callable fill/private insertion), exact observer and checkpoint caller/location,
+SQL/binds, fixture/golden/oracle, settings and environment before reuse. Reassess
+affected and combined paths on drift; do not replay settled panels for enrollment.
+No generalized interruption latency, private-budget refund amount/timing, direct
+finalize of a cancellation-failed handle, real HTTP/CORS/default credentials or
+installed browser/workload evidence. The final installed two-scale workloads,
+paired gzip teardown/reopen and applicable populated-state refund/lifecycle
+controls remain due. No support change, candidate freeze or gate closure.
+
+### Review16 direct disposal and logical refund after CTE cancellation (R4/R7)
+
+[Review162](record:///review.md?card=project&v=162) adds **direct finalize**, not
+Review160's reset/reuse or Review154's direct finalize after a cap. On the exact
+[U48](record:///status.md?card=card-u&v=48) Review16 81-file subset, both original
+report sizes (16,384 and 40,960 bytes) ran in UTF-8/16le/16be under the source
+settings above (+5 s grace for both watchdogs). The ordinary MATERIALIZED report
+used INTEGER `(1,6)` and the populated fill checkpoint above: `10320 → 11129`
+after awaited `IdxInsert` PC48, pending `AggReset` PC49, cursor 33 holding
+`(NULL, INTEGER 7)`, outer sorter 45 empty. The observer read state and aborted
+the live signal once; it skipped the earlier reversible callback at `11147` and
+neither wrote VM data nor injected an exception.
+
+The step rejected with public `JSQLiteError` (`cancelled`, `statement execution
+was cancelled`, null SQLite codes, image-specific cause), no ROW/DONE and no
+current row. Direct finalize without repeat step or reset threw the identical
+object; the next old-handle step was distinct finalized misuse. Fresh same-
+connection prepare with INTEGER `(2,3)` matched 18 ordered rows/36 INTEGER BigInt
+cells, and matched 120 positional metadata fields in total (two prepares per
+image), then explicit DONE, fresh finalize and normal close without more old-handle
+cleanup. Fresh prepare tests active-operation release; noncascading close tests
+statement deregistration. Cursor/register/bind releases are source-inferred, not
+refund measurements. [Six exits and pinned inputs/transcripts](work:///cards/card-t-al/processes/proc-e83408e42ec3/stdout.log) ·
+[6 × 24 events](work:///cards/card-t-al/processes/proc-b87ebdeed498/stdout.log).
+The three Review160 observer reds above are separate, not cases of direct disposal.
+
+[Review163](record:///review.md?card=project&v=163) measured **only the original
+16,384-byte UTF-8 image** (`07696b36a68abdf4e2aa232219292b7b3441713b25e362bf33e441f8e0026b15`),
+with the same subset, SQL/binds, checkpoint, settings and [Review112 golden](record:///review.md?card=project&v=112).
+The five companions were authenticated, not measured. The observer retained the
+actual `#privateBytes` object shared by the CTE cursor and both sorters and matched
+its snapshots to `st.privateAccounting()` (owner 2). Used/charged/refunded bytes
+were `821/1031/210` live, `0/1031/1031` after step rejection **before** finalize,
+and unchanged after direct finalize threw. The live census was cursor 8 bytes
+(one reference), producer sorter 788 (19 entries) and Mem 25; outer sorter,
+packed records and scratch were zero. The discharge predicate failed live and
+passed at both settlements: halt refunded all 821 outstanding logical bytes by
+rejection, finalize added no refund. This is not heap/GC or native-allocation parity.
+[Qualifying receipt](work:///cards/card-t-al/processes/proc-2ab0edb9dbdb/stdout.log) ·
+[27 events](work:///cards/card-t-al/processes/proc-795ee585d0b7/stdout.log) ·
+[24 unchanged public events](work:///cards/card-t-al/processes/proc-39f365537b6e/stdout.log).
+[Attempt 1](work:///cards/card-t-al/processes/proc-9c1fe6d6ea2b/stdout.log) compared
+cursor-only 796 with 821 and pinned the old wrapper: exit 1, zero aborts, an
+uncancelled ROW and no settlement. Terminal effects were checked before the
+separate corrected attempt. The [first readback error](work:///cards/card-t-al/processes/proc-a0ce221d3240/stderr.log)
+required unused golden binds; only the reader was corrected.
+
+**Reuse limits.** These are two bounded source controls. Match the reached
+compiler/VM/storage/API and lifecycle closure, exact observer/caller/checkpoint,
+SQL/binds, fixtures/golden/oracle, settings and environment; reassess affected
+and combined paths on drift, without enrollment replay. Pinned SQLite 3.53.4 is
+the typed SQL oracle, not the oracle for JS cancellation, identity or accounting.
+No other-image refund, dual-failure, latency, real HTTP/CORS/default credentials,
+installed workload/package/Chromium or support credit. Review134's 43/43 physical
+materializer matrix remains separate and does not measure this report.
+
+### Open secondary-cleanup diagnostic discrepancy (R1/R4/R7)
+
+[Review164](record:///review.md?card=project&v=164) approves a **design and handback
+only**. The [API](api.md#lifecycle-and-cleanup) promises attachment of detected
+secondary failures without replacing the saved primary. Review16 `vdbe.ts:11029–11056`
+drops the step halt diagnostic and throws the saved error before exposing later
+diagnostics; `11152–11166` retains at most one guarded diagnostic, can lose thrown
+`null`, and leaves some releases unguarded. An independent release can be skipped
+or the primary displaced if a release throws. Neither a simultaneous failure nor
+a lost refund was observed in the controls above. The contract is not weakened;
+`readonly cleanupErrors?: readonly unknown[]` is **proposed, not shipped**.
+
+Preserve mapped primary identity on failed/sticky step and consuming reset or
+direct finalize, including fields and opaque cause. Expose actual secondaries in
+detection order as runtime-read-only snapshots, absent without secondaries;
+collect occurrences once, without value deduplication or mutating old snapshots.
+Capture returned diagnostics and thrown values by presence, not truthiness; with
+no execution primary, report the first cleanup failure, retaining its original
+value. Attempt later independent releases without retrying detached destructors;
+settle normal Halt/exhaustion once and keep cleanup-only completion sticky.
+Release active admission and invalidate row before failed-step reporting; rewind
+and retain binds on reset; retire/deregister on finalize and attempt applicable
+last-zombie disposal before reporting. Audit expired-program replacement and
+applicable unpublished-prepare/zombie boundaries without widening the repair.
+
+Original [[card:card-h-b]] under [[card:card-h]] owns VM/registration implementation;
+[[card:card-h-d]] independently qualifies lifecycle, [[card:card-b]] owns the
+public API, and [[card:card-t]] owns caller/combined applicability. H revision 58
+has a real dependency on [[card:card-g]] (G revision 297 failed; G98's scoped
+landing does not satisfy it). Resolve H→G legitimately and obtain positive H-B
+admission with exact owner-designated readable baseline and supported workspace,
+scratch, inputs and toolchain. Historical H-B DONE and AL's subset confer no
+author handoff or dependency completion.
+
+Require nonauthor verification on changed bytes: primary-only, primary plus halt
+fault, saved primary plus reset fault, and on a separate handle saved primary plus
+direct finalize fault. Cover returned/thrown values (including sentinel-like
+values), identity/cause, ordered immutable snapshots without sticky duplication,
+cleanup-only Halt/exhaustion/reset/finalize, ordinary success and affected callers.
+At actual owning releases use a private seam, not a public injection option;
+verify later independent cleanup, no duplicate destructor, row invalidation,
+READY with retained binds and clean reuse, terminal misuse, ordinary close and
+last-zombie disposal on the reached path. Update declarations, documentation and
+source mappings with the implementation. Record exact changed source/tree,
+harness, inputs/options/commands and reached outcomes, declaration/build and
+affected regression checks within PLAN's serial 100 s/file, ≤80 files/batch,
+independent 600 s ceiling and grace. This JS contract is not native differential
+credit. No runtime patch, fault replay, gate closure or shared advance follows.
+
+### Landed grouped ORDER correction
+
+[L Review16](record:///review.md?card=card-l&v=16) independently accepts the bounded
+Stage 3 goal and the grouped ORDER correction. The [owner landing receipt](work:///cards/card-l-b/processes/proc-4e1900251c75/stdout.log)
+records the four-commit fast-forward from U38 to
+`300f7ce7b18cf7236a6c85fabf7a56bcb4ab2b9c` / tree
+`dbfe324d5b15486eaa8dff177d66991477092a46`; the
+[independent reconstruction](work:///cards/card-l-e/processes/proc-e78863028559/stdout.log)
+verified the exact six-path tree. Preserve Reviews111/113's five historical wrong
+orders per encoding (two comparator, three false elision), not bag differences.
+The fix separates effective ORDER comparator from value registers, checks linked
+COLLATE before binding equality, and requires actual producer slots/order rather
+than equal payloads. The [guide](TRANSLATION.md) and [source map](SQLITE_SOURCE_MAP.md)
+cover the upstream GROUP-mode slot match and distinct final-delivery recheck.
+Exact-tree independent results: 37/37 per encoding including the originals,
+315/315 focused TAP, TypeScript 5.9.3 and indexed whitespace; overlapping controls
+are not additive. No broad suite, separate GROUP resource suites, real HTTP,
+installed/browser, generic Window or release credit. Prior failed custody and
+companion-batch failures remain in Review16.
+
+ORDER is no longer awaiting landing. The inherited retained-derived GROUP inside
+scalar/EXISTS prepare refusal is still open (T with expression-subquery and
+source owners). S/T still own actual WHERE/index order, early sorter setup/removal,
+LIMIT and allocation/error order, and simple Count. A9's named-CTE and unordered
+ALL width sites stay separately accountable; CF03 and ordered compound width
+require their own controls. Review16 removed the sequencing prerequisite, not
+substantial SELECT emission extraction. Keep dispatch/state in the VM, shared
+contracts neutral, and validate remaining moves with mapped source, guide and
+bytecode/conformance/type/build checks. See the [later bounded SELECT slices](#landed-select-scope-and-residuals)
+and [WR settlement](#without-rowid-prior-private-hold-and-bounded-landed-settlement).
+Other submitted defects, W→M dependency, exact A18-only X and the
+stored-view/refusal/unknown-effect holds
+survive. **1.0 remains NOT READY; R1–R7 remain open.**
+
+### Historical nested producer prepare failures
+
+See [landed scope and residuals](#landed-select-scope-and-residuals) before acting
+on the original handback below. Review171 closes the demonstrated nested-star
+prepare/descriptor and saved-predicate binding paths, not Review145's separate
+retained-filter comparator or all linked flatten admissions.
+
+[Reviews145](record:///review.md?card=project&v=145) and [146](record:///review.md?card=project&v=146)
+accept diagnoses on the landed Review16 baseline above, not fixes. Both expose
+consumers assuming a resolved slot has a syntax reduction. They fail at different
+prepare stages: neither is a measured wrong row or sorter execution failure.
+
+- **145 — retained-filter comparator.** The [baseline run](work:///cards/card-t-c/processes/proc-a9635b753864/stdout.log)
+  was 18/21: all three membership cases (UTF-8, UTF-16le, UTF-16be) throw in
+  `compileRetainedFilter → compileResolvedTableProducer → compileChild → compileInnerTableSelect`
+  (`vdbe.ts:4843`). Clause reduction succeeded; the first failing consumer lowers
+  the selected result expression for comparator semantics, not the key's value
+  (copied from its result slot). The exact slot/match form and where reduction
+  went missing are not established. The 18 cleanup controls do not reach the
+  failed cases' metadata, membership or lifecycle tails. Keep the three separate
+  source-observer and nine VM owner-boundary reds. The failure repeats on the
+  private [DISTINCT Mem correction](record:///review.md?card=project&v=144);
+  it is inherited there, neither caused nor fixed by that correction.
+- **146 — nested transient descriptor; observer #6.** On the hashed view-free
+  p4096 UTF-8 image against metadata-enabled pinned SQLite 3.53.4 ([Y33](record:///status.md?card=card-t-y&v=33)),
+  qualified-star flatten and retained LIMIT/post-filter cases fail in `resolveNested`
+  (`resolve.ts:896`): declared-type construction sends an absent reduction to
+  `resolvedExpressionMetadata` before either legacy ordinal guard, even without
+  ORDER. No Program exists for the failures; invalid ordinal 7 also gets the
+  TypeError, not prepare code 1. Direct expansion gives six slots; explicit
+  AS-named controls reach both legacy guards but do not prove expanded-width
+  handling after repair. Their finalized Programs distinguish `k` key from `id`
+  payload and retained LIMIT from the saved outer filter. Keep the stale #6
+  spelling assertion's red and the separate #10/#13 reds; the 37/52, 13/36 and
+  19/22 agreement counts are from distinct UTF-8 panels, not pooled or UTF-16
+  credit. Unaliased binding, legacy `TRUE`, linked flatten admission and
+  comparator-affinity parity are separate qualifications, not passes.
+
+**Handback — [[card:card-t]] coordinates [[card:card-t-c]], resolver and physical
+ORDER owners.** On an unaffected, independently admitted Review16 base, with
+original fixtures/expectations and pinned oracle, preserve original reds and
+prove both paths independently on materially corrected bytes: clean prepare for
+valid cases, typed membership/rows and specified order, positional metadata,
+error phase/code and precedence, and reset/finalize/reuse across all encodings.
+For 145 retain the original outer WHERE/ORDER and slot/non-slot controls, inherited
+and explicit COLLATE, direction and NULL placement. For 146 carry expanded slot
+name/type/origin, affinity/collation and source identity into flatten and retained
+consumers. Cover star vs named/unaliased lists, no ORDER, valid 2/invalid 7, alias,
+`TRUE`/`2+0`, COLLATE, retained LIMIT-before-filter admit/reject and enclosing
+continuation, distinguishing the linked physical route. In finalized Programs
+check key versus payload, comparator, bounds and continuation where applicable;
+replace #6 with live assertions, not a regex update. Preserve the landed grouped
+ORDER correction. Do not fabricate reductions, default lost collation, rebind
+against parent width or narrow admission as closure.
+
+These share the resolved-slot contract with [A9 and ALL-02](#november-source-fidelity-findings)
+and [Review138's ordered compound width](record:///review.md?card=project&v=138),
+not their callers or evidence: Review138 reaches a lexical-width reject in
+ordered compound Output; Review146 does not reach either legacy guard. Neither
+closes named-CTE width, unordered ALL, CF03 or the retained-derived GROUP
+scalar/EXISTS refusal above. Reuse applicable controls without counting another
+width failure or crediting a single fix to both diagnoses.
+
+### Historical MATERIALIZED compound CTE findings (R1/R2/R7)
+
+Review171 settles the demonstrated descriptor lineage, arm-local WHERE and
+physical width-one/two reader witnesses below, not every fallback WHERE or
+reader topology. See [landed scope and residuals](#landed-select-scope-and-residuals)
+for current action; retain the original handback as evidence, not a replay queue.
+
+[Review166](record:///review.md?card=project&v=166) and [Review167](record:///review.md?card=project&v=167)
+confirm diagnoses only on detached Review16 (`300f7ce7b18cf7236a6c85fabf7a56bcb4ab2b9c`,
+tree `dbfe324d5b15486eaa8dff177d66991477092a46`). All witnesses used one view-free
+UTF-8 p4096 `storage-p4096.db` (SHA-256 `3cdc53b8de52dc3f0ca055d2b87f7c318df4cd58fe61cd6393c610d9132ff0ec`),
+public TS on Node 24.18.0 with fixture Fetch, and read-only pinned SQLite 3.53.4
+with `ENABLE_COLUMN_METADATA` ([input/oracle receipt](work:///cards/card-t-y/processes/proc-9dbaa5d55eff/stdout.log)).
+These are not UTF-16, HTTP, installed, or broad topology results. Capture success
+is not parity; profiles and finalized Programs are not per-PC execution counts.
+
+- **Public descriptor lineage — one release-blocking defect.** The literal-tail
+  witness (`SELECT x FROM c UNION ALL SELECT id FROM storage_values WHERE id=3
+  UNION ALL SELECT 8` inside `m`) prepares on both: TS publishes
+  `(x, INTEGER, main, storage_values, id)`, native `(x, NULL, NULL, NULL, NULL)`.
+  The two-position contrast keeps left names `display_a,display_b`; with source-free
+  middle `(7,9)` and terminal physical `id+5,k`, TS reports `INTEGER/main/storage_values/id`
+  twice, native four NULLs then `TEXT/main/storage_values/k`. Single-arm MATERIALIZED
+  `id+5,k` agrees on both descriptors and the sole typed row via the outer linked
+  producer, not outer fallback publication. The mixed witnesses agree on typed
+  rows in both cycles, DONE/reset/replay/finalize and zero TS cursors at DONE;
+  order is not guaranteed. The literal-tail helper initially exited 1 after
+  capturing the public tape because its raw compiler call skipped ordinary CTE
+  lowering; the corrected [Program readback](work:///cards/card-t-y/processes/proc-5cb8bade991f/stdout.log)
+  was not a public rerun and shows the represented fill/delivery chain, not a fill defect.
+  Fallback caches first-carrier `compoundArmColumns` at `vdbe.ts:7332` and publishes
+  by consumer slot at `7376`. Pinned `select.c:columnTypeImpl` follows the resolved
+  cursor to the attached producer's matching EList slot in its own SrcList.
+  Repair attached positional lineage, not names, affinity/collation or row type;
+  neither blanket nulling nor a global right-arm rule meets the contrast.
+- **Wrong-source terminal WHERE — separate prepare defect.** In the [nested original](work:///cards/card-t-y/processes/proc-569001b8514e/stdout.log),
+  left `c(a,b)` and terminal physical `WHERE id=3` are arm-local, but the compound
+  carrier combines left FROM/EList with terminal WHERE. `7332 → compoundArmColumns:6228 → resolveTransientArm:6293`
+  binds `id` against `c`: SQLite-category `1/1 no such column: id`, no handle,
+  metadata or fill. Replacing `id+5` with `8` still fails. Native prepares with
+  the expected descriptor pair and three typed pairs. Fix owning arm context and
+  preserve the predicate, clause ownership and prepare/error order; changing
+  published fields alone cannot correct binding.
+- **Width-two retained reader — separately reached admission gap.** The [bound-name diagnostic](work:///cards/card-t-y/processes/proc-d03929220d11/stdout.log)
+  exposes `c(id,b)`, bypasses the earlier lookup failure and reaches the nonaggregate
+  retained-reader guard (`vdbe.ts:7363 → 6260 → select-union-all.ts:149–151`):
+  prepare `unsupported`, null codes, `this compound CTE arm is not implemented`.
+  Native succeeds with the three typed pairs and descriptor pair. Correct the
+  represented width-two producer admission and prove live payload/destination
+  ownership; the original never reached this guard, the later width guard was
+  unexercised, and arbitrary widths are not qualified.
+- **R7 observer red, not product execution.** In [owner-boundary TAP #10](work:///cards/card-t-c/processes/proc-a9635b753864/stdout.log#L3228),
+  assertions 99–105 hold; line 106 searches the old `vdbe.ts` anchor moved with
+  `compileCteUnionAll`. Line 107 fails the positive physical-arm/ephemeral assertion
+  on an empty slice; 108's exclusion is masked and would be vacuous, and 109's
+  first/terminal-arm checks are masked (supported only by separate lexical inspection).
+  No SQL ran in this test. Original conformance owner to retain the red and document
+  a separate replacement testing resolution independently of finalized Program
+  ownership and behavior, not a moved regex or fixed PCs. Not scalar-child #10/#13.
+
+**Handback.** [[card:card-t]] coordinates [[card:card-t-c]] for fallback descriptor
+publication and live producer admission, with parser/resolver owners for arm-local
+binding. Environment owner must independently admit the unaffected original-author
+workspace, scratch, toolchain and execution paths outside Brief71/73; diagnosis and
+supplier custody confer no access or transfer. On exact corrected bytes require
+nonauthor checks of the original literal-tail, two-position, single-arm, nested
+(including constant-tail control) and width witnesses in all three encodings.
+Check all five fields per position before step, exact typed multisets unless
+ordered, applicable phase/code and reset/replay/finalize, plus explicit-name/position
+and affected enclosing/shared consumers. Separately verify finalized cursor,
+payload, destination and continuation relationships against public behavior.
+Preserve naming/disambiguation, affinity/collation and fill ownership. Wider or
+colliding names, repeated/empty fills and bind/limit variants are not covered here;
+assess affected scope. Update guide/map and ledger on corrected bytes; record
+applicable replacements, drift and combined seams against source, harness,
+fixture/oracle, options and environment. Do not replay merely to enroll.
+
+Review145's retained-filter ORDER comparator and Review146's pre-ordinal nested-star
+descriptor failure above remain distinct, as do A9 named-CTE width, unordered ALL
+(ALL-02), CF03 and Review138 ordered compound width. Shared contracts neither merge
+these witnesses nor imply shared closure. No SQLF, support or gate change.
+
+### Landed SELECT scope and residuals
+
+The reviews below bind the exact tested artifacts and input identities to
+bounded outcomes on the sole integration line. Original delivery is distinct
+from independent replay; do not re-land or rerun unchanged work to enroll it.
+
+| Landed increment | Scope and evidence boundary |
+|---|---|
+| [171](record:///review.md?card=project&v=171) C1055 `6562bffd` | MATERIALIZED CTE positional metadata, arm-local binding and physical width-one/two reader; positioned ordered ALL/VALUES; nested-star prepare, ORDER and outward binding. Y54 includes exact Y53 reuse. Keep the 30 ordered-ALL prepare differences (9 no-positioned-child, 15 retained scalar/EXISTS, six reverse `column1` lookups), original invocation failure and affected test reds. This is not D371 delivery. |
+| [172](record:///review.md?card=project&v=172) D375 `e40b5cc4`; [173](record:///review.md?card=project&v=173) C1064 `938c306e` | Direct resolved result slot and effective collation for physical ORDER versus forced sort; separately, retained projection/star payload ordinals and names (`+5,+3` corrected to `-5,-3`). The ORDER proof did not settle wrong projection. Named/repeated-view runtime 0/3 (step/finalize code 11) is not builder 4/4. |
+| [174](record:///review.md?card=project&v=174) C1072 `758a0046`; [175](record:///review.md?card=project&v=175) C1080 `603bce66` | Bounded joined-first ordered ALL and live MATERIALIZED fallback fill/duplicate-reader/destination construction moved to SELECT. Preserved behavior is not acceptance of an inherited algorithm as an adaptation or completion of VM separation. |
+| [176](record:///review.md?card=project&v=176) C1089 `1efc3db9`; [177](record:///review.md?card=project&v=177) `20c57e46` | Retained joined FROM installs on the caller's plan/builder/params/sorter instead of opening transient root 0. Keep historical step/finalize `11/11` and real storage errors distinct. Observer/docs follow-up proves reached producers use the enclosing destination, not that an unpublished prepare-validation child is spliced into it; it does not change runtime or settle native arm scheduling. |
+| [178](record:///review.md?card=project&v=178) C1104 `ebe75e41`; [179](record:///review.md?card=project&v=179) `b92fdd78` | Distinct fill definition, setup reuse (fill before OpenDup) and selected-reader pre-positioning guard. WHERE estimates, not textual order: ordinary JOIN with OFFSET skips overflow; CROSS or removing OFFSET can demand it. Review179 changes only two observer companions: eight complete typed pairs per unordered cycle, retaining duplicates, with independent finalized Program positioning assertions. JS 4/4; native only the selected block across three encodings, not a rerun of 39/39. |
+| [186](record:///review.md?card=project&v=186) `6e462ad0c7043e4c0acd3c4e72394596c1236ec9` / `4ce676398e0f1a314fa3e94f5c5506ac0f3159fd` | Combines the privately reviewed [ascending merge](record:///review.md?card=project&v=182) and [enclosing DESC and nested-fill observer](record:///review.md?card=project&v=183) on the landed WR parent. Separate arm demand and enclosing bounds qualify for the represented MATERIALIZED join, with affected WR and exact installed checks; no general physical DESC admission. The private inputs did not land separately. |
+| [187](record:///review.md?card=project&v=187) `1229455016dc803ad31da60ecd5b8d031aa4df4e` / `2c0ab8541d53af22a13a15584321d533d5b4542b` | `select-compound-merge.ts` owns live ordered ALL/non-ALL emission; reached Programs and sampled behavior preserved. The corrected observer distinguishes delivery from bookkeeping; the earlier observer red stands. Exact local installed evidence, not general compound fidelity. |
+| [188](record:///review.md?card=project&v=188) `096c08fa99ad7a57bb4378cde3047c18542606e3` / `e57ba050b9e1c5b1aab293d2f596794762e7b039` | Settles the represented ordinary MATERIALIZED `SRT_EphemTab` storage discrepancy, not all destinations. No-KeyInfo table, separate packed record and generated integer key, duplicates and independent readers; fill/re-entry, admission, refund and cleanup retain their reviewed boundaries. Affected merge/WR and exact local artifact evidence only. |
+
+**Bounded acceptance:** [Review189](record:///review.md?card=project&v=189) accepts
+exact landed [C1159 / T268](record:///status.md?card=card-t&v=268) on the Review188
+parent. Positioned result registers and snapshots move into `select-projection.ts`
+via `createSelectDelivery`; WHERE positioning, caller binding/setup and VM
+dispatch/state remain distinct. The 42 equal finalized Programs, six diagnostic
+refusals and exact local installed evidence qualify this extraction, not broader
+behavior, support or final gates. The paired WR 31/36 and adjacent 17/18 remain
+nonpasses: LEFT parser stops, UTF-16 HEX expectations and the stale synthetic
+reload-before-OFFSET observer. Masked and unrun tails are uncredited; correct the
+observer through its owner, not the emitter. The installed Verify wrapper's
+report-comparison nonpass also stands (same request multiset, not arrival order).
+
+**Still open with T and the producing/caller owners:** unqualified retained,
+legacy and alternative destinations and residual eager collectors outside the
+reviewed routes; fallback outer WHERE, compound LIMIT/alias, mixed/nested
+retained and aggregate/scalar/resolver differences; and substantial mapped compiler
+extraction with VM dispatch/state retained. Keep A9/ALL-02/CF03/138, the
+retained-filter comparator, linked flatten and unresolved width/reader routes
+separate. Carry forward original observer reds (including stale fallback #10,
+scalar #10/#13 and 28/29 lexical) and separate substantive/masked failures:
+paired WHERE 286/306 including missing native ORDER capture, author WHERE and
+compound/window, and the affected VALUES/RIGHT/compound/entry/scalar/VM suites
+at their reviewed identities. A passed replacement or equal reached failures
+neither tests masked tails nor clears other panels. Preserve original fixture,
+oracle, expectations and authorized-owner boundaries; no stored-view reroute.
+The inherited retained-derived GROUP inside scalar/EXISTS is not the landed
+nested-star route. Keep its separate prepare refusal open.
+
+### WITHOUT ROWID: prior private hold and bounded landed settlement
+
+[Review180](record:///review.md?card=project&v=180) approves ordinary primary and
+shown non-OR LEFT paths only, on private E+T tree
+`6f1ab43f08c3f88e7540935097e180495cf50739` replayed directly from `b92fdd78`
+with one 43-path carrier. Not author-commit authentication, partial landing or
+a new common base. Schema owns stored slots (key first, STORED has a slot,
+VIRTUAL does not); callers own actual supplying readers and fetch demand.
+Primary VIRTUAL reads the positioned primary; EXISTS needs no payload. LEFT's
+`IfNullRow` bypasses expression evaluation against the actually nulled reader.
+Public 30/30 and native 14 SQL/image combinations per encoding twice are
+bounded, not OR/RIGHT or general module evidence. Retain generated 45/45,
+joined 17/22 on both trees (three parser-limit masked LEFT, two UTF-16
+cancellation/reuse HEX mismatches), E 132/138, missing fixtures and WhereLevel
+golden disagreement. Private package 72 vs 74 is distinct from V's 68 vs 70;
+masked checks are not passes.
+
+**Historical admission hold.** S was held on R and F, not K
+([Status362](record:///status.md?card=project&v=362)); Review180 did not settle
+combined acceptance and did not authorize a bypass or partial delivery.
+
+**Combined semantics, then package clearance.** [Review184](record:///review.md?card=project&v=184)
+corrected the reached [Review98](#review98-applicability) and
+[Review100](record:///review.md?card=project&v=100) findings together on private
+E/S/T tree `aba31e783ed1641cdfc2dbabf869c74c074304cc`, but its independent
+package gate failed and landing was not approved then. That exact semantic tree
+appears at replay `eedd1d39`; [Review185](record:///review.md?card=project&v=185)
+accepts the landed package successor `3db0a2a0983123cb0c2a946745b879d3db366042`
+/ `6d796a236e8eab7cbd6833fe616ef09b83c5537c`. Only recipe and build controls
+differ from the semantic tree. Independent cold emit/install/serve evidence
+preserved all 72 reachable JS and 74 declarations, removing two unreachable
+markers. This clears that specific exception, not the historical failure,
+V-D's P-1, or final R6; the prior native/serial suites did not run on the new tar.
+
+Keep layout/inspection distinct from the caller's actual supplying cursor/slot
+or saved value, first matching PK slot versus collation-sensitive suffix, and
+seek width versus record width. Preserve covering versus true fetch and native
+KeyInfo demand/error order, NullRow before generated evaluation, OR remapping,
+and matched RIGHT membership/ORDER versus fresh unmatched drain. The reviewed
+cases do not close wider routes or whole-owner work.
 
 ## Structural support matrix
 
@@ -284,10 +791,10 @@ unknown and require honest admission boundaries, not a blanket compatibility cla
 |---|---|---|---|
 | Immutable physical rowid tables/indexes → ordinary SELECT/result/sorter | Parameters, filters, deterministic ORDER/LIMIT, joins/LEFT, grouping/HAVING, correlated EXISTS within represented shared owners | Available bounded routes; [API](api.md)/source map, not universal cross-product | Stable mandatory core after catalog/report native, metadata, lifecycle, indexed/scan and budget cases pass; A8/A9/A15/A16/A18–20 applicability still tracked below. |
 | Ordinary single-source physical SELECT → demanded bounded ORDER | Eligible non-DISTINCT, non-retained delivery evaluates keys (including result-owned key slots), then admits before evaluating remaining payload; only survivors commit. OFFSET precedes payload reload. Retained/table and DISTINCT delivery stay eager; unbounded or proof-elided ORDER is not this pruning path. | [Review93/94 applicability](#review93-94-applicability): losing payload skipped, retained open and bounds ordered, and local sorter cleanup observed. | Bounded correction only; no partial-ORDER early-out, tie-order, native packing/spill, quota or cancellation parity claim. |
-| Multisource positioned SELECT → direct/sorted destination | WHERE owns advance and the innermost DISTINCT rejection continuation. Eligible unsorted ALL can skip projection on OFFSET; publish before LIMIT/Mem/Exists stop. Sorted delivery stays eager, reloads before OFFSET, resumes at `SorterNext` and exits to caller cleanup. | [Review94](#review93-94-applicability) moves emission into `createSelectDelivery`, not ordinary key-first admission or VM execution. | Ownership-only extraction; no new positioned ORDER staging, payload or support acceptance. |
+| Multisource positioned SELECT → direct/sorted destination | WHERE owns advance and the innermost DISTINCT rejection continuation. Eligible unsorted ALL can skip projection on OFFSET; publish before LIMIT/Mem/Exists stop. Sorted delivery inserts eagerly without publishing, checks OFFSET before `SorterData` reloads the payload, resumes at `SorterNext` and exits to caller cleanup. | [Review94](#review93-94-applicability) moves emission into `createSelectDelivery`, not ordinary key-first admission or VM execution. | Ownership-only extraction; no new positioned ORDER staging, payload or support acceptance. |
 | Ordinary report CTEs / retained producers → ordinary WHERE/join/sort/final delivery | MATERIALIZED fence/Once/OpenDup; independent readers, affinity/collation, ON vs WHERE, ORDER before final LIMIT | Available bounded producers; A1/A6 shared consumer enrollment incorporated via G24, final qualification open | Stable **required report slice** after repair/combined tests. Cannot remove ordinary report CTEs to pass; other unsupported shapes remain explicit, not known wrong outputs. |
 | `sqlite_schema`/`sqlite_master`, supported metadata modules → inspection/report SELECT | Five catalog columns, physical rowid/NULL SQL, declared hidden fields; bounded module mixtures | Available bounded catalog/module consumers | Stable inspection slice after actual workload; not host graph-registration APIs, trigger execution, or general virtual-table support. |
-| WITHOUT ROWID / generated / STRICT → inspection and represented physical consumers | Composite PK layout, generated ownership and metadata/type rules; overflow TEXT/BLOB | Bounded routes coexist with [uncontained shifted-slot wrong results](#review98-applicability), including nonprojected ORDER and ON; inspection layout is a separate obligation | Stable mandatory inspection still requires qualification across encodings and legal page boundaries. Resolve the shared layout/read contract and verify affected roles; any interim refusal must precede wrong output and distinguish actual physical reads. No support promotion. |
+| WITHOUT ROWID / generated / STRICT → inspection and represented physical consumers | Composite PK layout, generated ownership and metadata/type rules; overflow TEXT/BLOB | Bounded [landed layout/read correction](#without-rowid-prior-private-hold-and-bounded-landed-settlement) on represented inspection, covering/fetch and join routes; [historical wrong results](#review98-applicability) retain their original scope | Stable mandatory inspection still requires qualification across encodings and legal page boundaries. Verify remaining physical read roles; any interim refusal must precede wrong output and distinguish actual physical reads. No support promotion. |
 | Known immutable physical B-tree root → internal exact entry count | Count table leaf cells (not separators) and both leaf and interior index entries, including index-form primary storage. Follow every child in order, including the final right child; no live cursor movement, key/record decode or overflow read. | [Review96](#review96-applicability): private stack, reached-page geometry/type and repeated-page/depth checks; checkpoints at page entry, child edges and batches of at most 64 cell pointers. Recheck owner after suspension; return a checked signed-range `bigint` only on completion. | Internal primitive only. No integrity claim for unread payload, SQL Count admission, root selection, VM dispatch, estimate or support promotion. |
 | Compound arms → Result/Mem/Exists/derived destinations | ALL vs ordered/set merge, leftmost metadata and arm-local production; expanded widths and key identity | [Review101](#review101-applicability) covers represented unordered retained/physical Mem/Exists. [Reviews102–106](#reviews102-106-applicability) distinguish unordered and ordered compiler moves, bounded aggregate Output/derived Yield admission and diagnostic order, and the retained ordered-arm positioning/bounds repair. [Reviews107–108](#reviews107-108-applicability) correct bounded retained joined-first descriptors/projection and the filtered retained LIMIT arm's merge and per-arm fill; residual collectors and peer combinations remain open. No general CF03/A9/A10 or caller migration closure | Stable only frozen required combinations after corrections; advanced rows experimental or temporary unsupported with tested structural gates. |
 | Window producers → direct/retained/nested consumers | Exact call identity, key identity/frame schedules, aggregate-before-window ordering | Available bounded routes; A7 incorporated via G25; A2's witnessed Window EXISTS defects and physical producer-order ownership corrected on b21 (review65); wider A2/frame, scheduling and consumer composition remain open. A11 retains bounded source acceptance, not combined qualification; earlier separate author output remains unadopted | Advanced experimental/temporary unsupported until corrected and qualified; promoted analytics need finite native/resource workload. No experimental known-wrong-result exception. |
@@ -361,12 +868,12 @@ unknown and require honest admission boundaries, not a blanket compatibility cla
 - **[Review107](record:///review.md?card=project&v=107): naming, provenance and outer projection.** The review accepts the U37 ledger separately from its sole child `fce5e6c28271ca5c86896bb5d78732227028f385` / tree `d48513fc4ce2a72b1a94f2632417eb74199a2a6d`. For the represented retained joined-first ordered ALL with source-free tail, names still come from the leftmost arm; public declaration/origin follow the retained SELECT's terminal EList in its own context. The literal tail now gives `[a,null,null,null,null]`, replacing `[a,INTEGER,main,t1,a]` despite previously matching rows. Renamed/reversed physical-terminal controls distinguish name from origin; execution affinity and collation remain separate. The parent `d.a+0 AS a` now reaches ordinary EList/SelectDest on the live positioned reader, not a projection-index gate or a new evaluator. Output and retained direct/computed controls actually reach merge and caller continuation; the materialized-reader alternative was not shown reached. The distinct Review106 filtered-arm route still reached a global collector without CompareJump on this input. [T-Y20](record:///status.md?card=card-t-y&v=20) records main 24/30 → 30/30 and expanded 24/33 → 33/33, separate provenance and admission negatives, and typed metadata, overflow/reset and reuse controls. This does not qualify joined outer WHERE admission or its affinity behavior.
 - **[Review108](record:///review.md?card=project&v=108): demand and capacity.** On Review107's sole child `c9739d5e93268453e1be6a0a826e8dee3754d7df` / tree `4f033d010df17883cb449a9f2fad6c41e8414115`, a structurally eligible filtered, singular retained physical LIMIT child and eligible peer now use arm-local ordering and shared coroutine merge in both tested orders. The root-2 reader still applies the child's LIMIT before the parent filter/EList. Source-free singleton yields without a sorter; merge demands A then B, advances the smaller key (A on ALL equality), drains the survivor, skips OFFSET before publication and debits compound LIMIT afterward. In the nonempty comparison witness, both arm orders reach comparisons before first publication; typed ties and empty-arm drains further distinguish this from Review107's eager collection even when sampled final rows agree. Reached normal and LIMIT exits clean up before enclosing continuation, including tested forward JSON/metadata peers; not all module orders or consumers qualify.
 - **Withheld intermediate is not the repair.** `8e5f248a82a39fdc3fdccb8da64933e52290d3a1` / tree `217d47daae8bcf0440dc8d064e193d3289d47eab` reached merge but omitted the ordinary physical peer's sorter fill capacity ([T-Y21](record:///status.md?card=card-t-y&v=21)). The accepted successor threads independent LIMIT or LIMIT+OFFSET registers through both arms' sorter destination into `SorterInsert.topN`/`insertBounded`; bounding drain alone cannot do this. With empty retained arm, LIMIT 1 publishes INTEGER 1 at entry budget 1 in either order; LIMIT 1 OFFSET 1 passes at 2 and fails on first step with saved reset error at 1. DISTINCT has a separate membership charge (pass at 3, fail at 2). Insertion attempts and native EXPLAIN are not occupancy, native runtime counts or allocator parity. [T-Y23](record:///status.md?card=card-t-y&v=23) records 93 matching case/encoding pairs and 261 cycles, focused 6/6 and adjacent scheduler 3/3, plus negatives (Review107 fails all six focused cases; withheld input fails only three capacity cases). Demand/overflow, LIMIT-zero and early stop, suspension, cancellation and reset/rebind evidence applies to these reached paths only. [v985](record:///status.md?card=card-t-c&v=985) recorded outstanding delivery, not a runtime red; only the accepted successor landed ([v986](record:///status.md?card=card-t-c&v=986)).
-- **Current handbacks to [[card:card-t]] / [[card:card-t-c]].** Grouped and VALUES peers still have residual collectors, not qualified merge routes. Three inherited VALUES names differ (`10` vs native `column1`); trace name ownership separately from collector selection, in both arm orders. Matching values clear neither obligation. Keep reverse module cases, joined outer WHERE admission/affinity, view/CTE carriers and ineligible retained shapes outside this qualification. Eighteen unchanged prepare exclusions (including three-/four-arm probes) are not passes. Continue source-algorithm alignment for residual collectors and keep semantic corrections separate from substantial compiler separation; shared merge emission remains in `vdbe.ts`. See [guide](TRANSLATION.md), [map](SQLITE_SOURCE_MAP.md#sort-compound-and-aggregates) and [audit](reviews/translation-fidelity-2026-09-14.md).
+- **Handbacks from Reviews107–108 to [[card:card-t]] / [[card:card-t-c]].** Grouped and VALUES peers had residual collectors outside those reviews. Three inherited VALUES names differed (`10` vs native `column1`); trace unresolved name ownership separately from collector selection, in both arm orders. Matching values clear neither obligation. Reverse module cases, joined outer WHERE admission/affinity, view/CTE carriers and ineligible retained shapes were outside that qualification. Eighteen unchanged prepare exclusions (including three-/four-arm probes) are not passes. Continue alignment for residual collectors outside the later [landed slices](#landed-select-scope-and-residuals); Review187 moved live ordered merge emission out of `vdbe.ts` without completing substantial compiler separation. See [guide](TRANSLATION.md), [map](SQLITE_SOURCE_MAP.md#sort-compound-and-aggregates) and [audit](reviews/translation-fidelity-2026-09-14.md).
 - **Inherited reds remain.** The same 19 first failures are not masked-tail passes. [Separate packed-IN replay](work:///cards/card-t-y/processes/proc-ca5912ad05ea/stdout.log) reaches ordered ALL → Set with matching typed rows and DONE/reset. It establishes that three nested RIGHT temporary-refusal assertions are stale, not that the checked-in suite passes. Replace them through the original owners with a reached positive contract and a genuine adjacent rejection, then reach the tails and lifetime checks; the other sixteen first failures need separate causal decisions. Keep BETWEEN and STAT4 separately assigned. No support-tier, SQLF or R1–R7 credit.
 
 <a id="review96-applicability"></a>
 
-**Review96 storage applicability.** [Root Review96](record:///review.md?card=project&v=96) accepts `3c604acf312aa606e940b06650fc32cd90ed45ce` / tree `239cf27736beaa694e9dfd3d645afd59da959317`. The [internal walk](TRANSLATION.md#immutable-storage-and-schema) follows pinned `sqlite3BtreeCount` using a private stack. Reached controls distinguish visitation (including interior index cells and the final subtree) from matching cardinality alone, and cover unread malformed payload, bad links, repeated pages/depth, interruption, close before completion and unchanged live row/borrow. Pinned SQLite 3.53.4 exact `OP_Count` (`P3=0`) returned 2,003 on roots 2 (table) and 3 (index) at 512 and 65,536 bytes; forced small-root index controls were scans, not exact Count. This is native reference and internal TS storage evidence, not a reached public TS opcode.
+**Review96 storage applicability (historical comparison below).** See [Reviews184–185](#without-rowid-prior-private-hold-and-bounded-landed-settlement) for the later bounded WR correction; it does not qualify public Count. [Root Review96](record:///review.md?card=project&v=96) accepts `3c604acf312aa606e940b06650fc32cd90ed45ce` / tree `239cf27736beaa694e9dfd3d645afd59da959317`. The [internal walk](TRANSLATION.md#immutable-storage-and-schema) follows pinned `sqlite3BtreeCount` using a private stack. Reached controls distinguish visitation (including interior index cells and the final subtree) from matching cardinality alone, and cover unread malformed payload, bad links, repeated pages/depth, interruption, close before completion and unchanged live row/borrow. Pinned SQLite 3.53.4 exact `OP_Count` (`P3=0`) returned 2,003 on roots 2 (table) and 3 (index) at 512 and 65,536 bytes; forced small-root index controls were scans, not exact Count. This is native reference and internal TS storage evidence, not a reached public TS opcode.
 
 - **Reached empty pages:** shared admission after geometry/kind validation covers positioned and forward table reads, index seek and movement, and count. Empty leaf roots and page 1's virtual interior root remain valid; an empty reached child or ordinary empty interior root is corruption, not EOF or separator fallback. Exact interior index hits need not read unrelated children. Same-byte controls observe table prefixes 0/9/0/0 and index prefixes 0/27/0/0 for first leaf, next leaf, first interior and root damage, with step corruption 11 retained by reset/finalize. This extends, not replaces, the revision-bound R3-DE-1 active-path Last evidence.
 - **Immutable residency:** common storage copies just the supplied byte view after validation, including offset Buffer and non-copying subtype inputs; not the whole backing buffer or a polymorphic `slice()`. Mutation of offset backing during suspended count still yielded 2,003. No public Fetch alias finding or acquisition policy change.
@@ -382,7 +889,7 @@ unknown and require honest admission boundaries, not a blanket compatibility cla
 
 <a id="review98-applicability"></a>
 
-**Review98: uncontained WITHOUT ROWID (WR) wrong results.** [Root Review98](record:///review.md?card=project&v=98) accepts the diagnosis and hold, not a fix or guard. On the [Review97 base](record:///review.md?card=project&v=97) (`8b8ab9ff9d31bbc10b114e33dbefdec1aa50932c`, tree `ddde60669ef83b95e45ca47ce35bd21a01e37ca1`; Review96 runtime), the primary field vector includes a nonexistent VIRTUAL payload slot and assigns BINARY to auxiliary fields. Pinned SQLite omits VIRTUAL from the physical vector and preserves declared stored-field collations. Logical `[v,a,b,s,c]` and physical `[a,b,s,c]` must stay distinct. [T-W v3](record:///status.md?card=card-t-w&v=3) records 57 paired comparisons, not 57 passes: pinned SQLite 3.53.4 versus public TS on the same fixture bytes in all three encodings, with typed rows, five metadata fields and drain/reset/finalize controls. Mocked Fetch is not installed qualification.
+**Review98: historical uncontained WITHOUT ROWID (WR) wrong results.** The bounded combined settlement is in [Reviews184–185](#without-rowid-prior-private-hold-and-bounded-landed-settlement); the original verdict below is unchanged. [Root Review98](record:///review.md?card=project&v=98) accepts the diagnosis and hold, not a fix or guard. On the [Review97 base](record:///review.md?card=project&v=97) (`8b8ab9ff9d31bbc10b114e33dbefdec1aa50932c`, tree `ddde60669ef83b95e45ca47ce35bd21a01e37ca1`; Review96 runtime), the primary field vector includes a nonexistent VIRTUAL payload slot and assigns BINARY to auxiliary fields. Pinned SQLite omits VIRTUAL from the physical vector and preserves declared stored-field collations. Logical `[v,a,b,s,c]` and physical `[a,b,s,c]` must stay distinct. [T-W v3](record:///status.md?card=card-t-w&v=3) records 57 paired comparisons, not 57 passes: pinned SQLite 3.53.4 versus public TS on the same fixture bytes in all three encodings, with typed rows, five metadata fields and drain/reset/finalize controls. Mocked Fetch is not installed qualification.
 
 - **Wrong values, order and matches.** Direct primary `v` is TEXT `z` instead of INTEGER `20`; stored `(a,b,s,c)` is `(2,40,3,NULL)` instead of `(2,'z',40,3)`. Affected reads include residuals, flattened/retained and scalar consumers. In the discriminating RIGHT JOIN forced through `dep_v`, DESC ORDER by either STORED `g.s` or VIRTUAL `g.v` returns PKs `2,6,5` instead of `6,5,2`, with only the PK projected. `ON … AND g.s=40` emits `(NULL,2)` instead of `(2,2)`; the other unmatched rows agree. TS reads primary slot 3 where native reads 2. The shared body serves matching and unmatched drain; the secondary in the drain supplies the PK for positioning, not necessarily payload. Six table seeks and zero index seeks are accounting, not a per-PC execution trace. The earlier agreeing sort did not distinguish the keys.
 - **Nearby controls.** PK and no-VIRTUAL STORED controls agree. Actual secondary-supplied `(s,a)` can agree even in OR arms that seek primary, while a true primary `b` read fails; mixed arms can reuse a cursor with different layouts. LEFT matched VIRTUAL reads differ, but null-extended values and discarded EXISTS projections agree. Forced index choice, a seek, nominal cursor identity and syntactic mention do not establish payload provenance. The aggregate probe was already unsupported; no aggregate or Bloom wrong-answer class was demonstrated. Metadata/PRAGMA layout remains separate.
@@ -440,6 +947,62 @@ because a newer commit exists.
 | CF06 | AggInfo module-position/count source enrollment | T/R/M: source-position/input/group contract through actual JSON/metadata/derived consumers; existing bounded fixes not generic completion. |
 | ALG/OWN | Submitted simplification/semantic-owner/algorithm concerns in translation-first and quality reports; compound materialization rationale | T and original semantic owners, root coordinates S/J/N/O as affected: reconcile submitted sections against current source/callers; retire superseded shape dispatch/walkers/manual relocation where replacement lands. Missing machinery is not platform necessity. Keep genuine upstream dispatch/queue/merge and legitimate representation adaptations; no metric quota/global rewrite. Record per-concern repair, duplicate, or candidate-bound legitimate-adaptation rationale. |
 
+## November source-fidelity findings
+
+**Open — mandatory owner reconciliation and repair before 1.0.** The November
+22–29 audit proposal (`d06ccfce4d9b473de58b12b59122dbb87c696539`) reports six
+behavioral findings from a first-parent review of `8dc6c607..fce5e6c2`, with
+witnesses on its parent `fce5e6c28271ca5c86896bb5d78732227028f385` against
+pinned SQLite 3.53.4. It also reports earlier UTF-8
+reproduction at `8dc6c607`, supporting the audit's inherited-behavior attribution,
+not a regression attributed to the intervening landings. The proposal is the
+historical source for the witness outcomes and controls below. Its Git identity
+and the retained diff are established; the individual execution records are
+not independently established by that evidence.
+
+ALL-02's unordered witness belongs to A9's existing unordered ALL site; the
+ordered witness belongs to the related ordered compound width work with T/J
+and the resolver owner. Use one expanded-width contract and reuse applicable
+witnesses rather than double-counting A9 or inventing a separate algorithm.
+A9's named-CTE width site remains a separate N obligation; compound evidence
+does not close it. No SQLF disposition or count changes.
+
+| ID / owner | Historical witness and reported difference | Source seam and required controls |
+|---|---|---|
+| **ALL-01 — T, unordered compound and scalar delivery** | `SELECT abs(-9223372036854775808) AS v UNION ALL SELECT count(*) FROM orders LIMIT 1 OFFSET 1`: native INTEGER `4`, TS step overflow. `SELECT x FROM (SELECT abs(-9223372036854775808) AS x UNION ALL SELECT 2 LIMIT 1 OFFSET 1)`: native INTEGER `2`, TS step overflow. | `select.c:selectInnerLoop` applies unsorted, non-DISTINCT OFFSET before projection. `select-union-all.ts` delegates the scalar arm to `compileScalarSelect` without a pre-projection skip; its callback applies paging after evaluation. Preserve Output and retained Yield witnesses and the already-correct ordinary all-scalar control. |
+| **ALL-02 — T/J with resolver owner, compound result width** | `SELECT * FROM orders UNION ALL SELECT 1,2,3,4 ORDER BY 1` and `SELECT * FROM orders UNION ALL SELECT count(*),2,3,4`: native prepares four columns and yields five rows; TS rejects at prepare with a width error. | SQLite expands the expression list in `select.c` before linked-width checks in `resolve.c`. `select-ordered-union-all.ts` checks raw result counts; `select-union-all.ts` falls back to raw counts without a linked plan. Check real width errors and left-arm metadata as well as both valid expansions. |
+| **EXPR-01 — I / expression IN collation** | `SELECT 'A' IN ('a' COLLATE NOCASE,'b') AS v`: native INTEGER `0`, TS `1`; putting `COLLATE NOCASE` on the left gives `1` on both. | `expr.c:sqlite3ExprCodeIN` uses the LHS collation once on the no-index list path; `expression-compiler.ts` chooses binary-comparison collation for each RHS item. Keep the two-item control separate from RHS representation. |
+| **EXPR-02 — I / expression IN RHS selection** | `SELECT 1 IN (1,2,abs(-9223372036854775808)) AS v`: native fails at step (code `1`), TS returns INTEGER `1`. Removing `2` returns `1` on both. | SQLite's `expr.c:sqlite3FindInIndex` and RHS generation select an ephemeral RHS here and evaluate it before probing; `expression-compiler.ts` short-circuits in the scalar-list fallback. Distinguish the constant three-item, two-item, and nonconstant three-item branches. |
+| **EXPR-03 — I/T / binary operand emission** | `SELECT NULL + (SELECT abs(-9223372036854775808)) AS v` and `SELECT (SELECT abs(-9223372036854775808)) = NULL`: native NULL, TS step overflow. `NULL IS (SELECT abs(-9223372036854775808))` fails at step on both. | `expr.c:exprComputeOperands` can check a nullable operand before starting the subquery. Outside dedicated Boolean handling, `expression-compiler.ts` eagerly emits both operands left to right. Verify both positions and preserve the `IS` exception. |
+| **EXPR-04 — I/T / simple CASE equality** | `SELECT CASE CAST('1' AS INTEGER) WHEN '1' THEN 7 ELSE 9 END AS v` and `SELECT CASE 'A' WHEN 'a' COLLATE NOCASE THEN 7 ELSE 9 END AS v`: native INTEGER `7`, TS `9`. `SELECT CASE (1,2) WHEN (1,2) THEN 7 ELSE 9 END AS v`: native `7`, TS prepare rejects with `row value misused`. | `expr.c`'s `TK_CASE` saves the base as a vector and uses the equality branch generator for each WHEN. `expression-compiler.ts` emits a scalar comparison with no comparison affinity and only base collation. Preserve single evaluation and searched-CASE behavior; correct vector admission through the corresponding owner if it rejects before emission. |
+
+The proposal attributes a rerun to the coordinator: 30 paired observations
+(10 SQL cases across the three tracked
+`test/fixtures/in-list/orders-{utf8,utf16le,utf16be}.db` images) on compiled
+`fce5e6c2` against the pinned native build. It reports typed results, five
+metadata fields on successful prepare and two execution/reset outcomes, with
+all ten differences reported on all three images, plus separate UTF-8
+reverse-operand and nearby controls. These run counts, outcomes,
+and earlier-snapshot reproduction are reported, not independently verified here.
+
+**Source corroboration, not execution credit.** In the exact private U45 parent
+of this enrollment, the ordered compiler still checks raw result counts and
+unordered ALL still has a raw-count fallback. The unordered scalar arm delegates
+projection to the scalar compiler with paging in its output callback. In the
+expression compiler, the scalar-list fallback has per-item binary collation and
+short-circuit emission, ordinary binary emission evaluates both operands, and
+simple CASE emits scalar equality with base collation and no comparison affinity.
+These observations support the listed mechanisms, not the precise reached
+branches or outcomes of the historical witnesses (including vector CASE's
+prepare rejection). Resolver, ordered ALL, SELECT program and VM changes since
+`fce5e6c2` prevent treating the historical panel as current qualification.
+
+Owners must repair applicable divergences, add durable focused differential
+controls, and establish candidate-bound closure or document evidence for an
+already-correct, duplicate or inapplicable disposition. Historical enrollment
+does not require recreating archived logs. No new reproduction, current defect
+attribution, or release qualification is claimed.
+
 ## Frozen SQL correctness packet (mandatory pre-1.0)
 
 Owner adoption adds the frozen stopped SQLancer packet without replacing any
@@ -487,6 +1050,29 @@ metadata/encoding regressions for confirmed corrections; R4/R7 retain actual
 resource, adapter and incomplete-run accounting. First useful bounded slices may
 proceed before whole-register research is complete. Details and provenance remain
 in the intake, not duplicated as a run diary here.
+
+### Exact U38 SQLF dispositions
+
+[Reviews119–121](record:///review.md?card=project&v=121) adjudicate nine original
+members, not nine register IDs. All are **already correct on U38**
+`3148e38149eb586047c486b1dc29f22fadfd9daa` / tree
+`9f869915c728a65877945059fdd1fed5cba28f5a`, with pinned SQLite 3.53.4 and original
+UTF-8/UTF-16le/UTF-16be inputs. The TSV retains the original representatives,
+keys, witness hashes and symptom classifications.
+
+| Entry / decision | Original report lines in encoding order | Historical TS vs native → exact U38 |
+|---|---|---|
+| SQLF-0107 / [119](record:///review.md?card=project&v=119) | q13, 14/34/54 | One vs nine NULL rows → nine, DISTINCT one, implicit nine; reset and five prepared metadata fields. Preserve failed Request stringification before prepare; corrected fixture Fetch only. |
+| SQLF-0008 / [120](record:///review.md?card=project&v=120) | q19, 20/40/60 | Two vs 17 rows → REAL bit-pattern multiplicities 16+1, DISTINCT 1+1, implicit 17; rowid/REAL control and metadata/reset. Preserve failed native device preflight. Narrow real loopback Fetch, not installed/browser. |
+| SQLF-0177 / [121](record:///review.md?card=project&v=121) | q5, 6/26/46 | Three vs 20 rows → 17 empty BLOBs, one TEXT, two NULLs; implicit 20, DISTINCT three. Full rowid/typed bag, metadata/replay, fixture Fetch. Preserve preview and device preflight failures. |
+
+The original reds at `363eaa5e4ad70b005ddb481e55bcbfacbb84f44b` stand. No
+isolated historical cause, new runtime fix, SQL order, neighboring-ID credit,
+structural promotion or fresh successor execution is claimed. **361 IDs / 351
+OPEN** (354→351: 350 current-adjudication and one partial). This is an inventory,
+not a defect count. SQLF-0011 remains OPEN, **24/81 verified, 57 unrun**.
+SQLF-0007 remains OPEN ([T178](record:///status.md?card=card-t&v=178)); the
+unmeasured SQLF-0156 q9 and SQLF-0305 receive no disposition change.
 
 ## Submitted algorithm/ownership subregister
 
@@ -565,11 +1151,11 @@ use isolated explicit tooling. No resource release or cleanup is asserted here.
 
 ## Handoff and continuing scope
 
-This usable draft identifies requirements and unfilled evidence; it is not the
-final frozen release receipt. G integrates exact reviewed documentation preserving
-shared updates (especially pending A1/A6 guide/API/map changes), then existing
-owners complete their rows and root freezes final candidate/evidence. Never replace
-newer shared guidance wholesale with this G23-based patch. No whole-document cleanup
-is a prerequisite. After finite gates and submitted corrections pass, prepare exact
-version1.0 handoff/quickstart/demo/limitations and residual ownership. Broader
-read-only scope and unsubmitted nonblocking optimization work continue afterward.
+This draft identifies requirements and unfilled evidence, not a frozen release
+receipt. Existing owners complete their rows and deliver independently verified
+updates under [PLAN checkout priority](PLAN.md#current-finite-jsqlite-10-delivery).
+Preserve newer shared guidance and historical receipts; no whole-document
+cleanup is a prerequisite. Root freezes the final candidate and evidence.
+After finite gates and submitted corrections pass, prepare the exact 1.0
+handoff, quickstart, demo, limitations and residual ownership. Broader read-only
+scope and unsubmitted nonblocking optimization work continue afterward.
