@@ -68,7 +68,21 @@ function declarations(directory) {
     writeFileSync(url, text);
   }
 }
-declarations(new URL('../../dist/', import.meta.url));
+try {
+  declarations(new URL('../../dist/', import.meta.url));
+  // These type contracts have required .d.ts consumers, but no runtime owner.
+  // Drop only their compiler-emitted module markers; refuse to hide new JS.
+  for (const name of ['program', 'result-types']) {
+    const marker = path.join(dist, 'internal', `${name}.js`);
+    if (readFileSync(marker, 'utf8') !== 'export {};\n') {
+      throw Error(`Expected a type-only module marker: ${marker}`);
+    }
+    rmSync(marker);
+  }
+} catch (error) {
+  rmSync(dist, { recursive: true, force: true });
+  throw error;
+}
 // Publish only a complete normalized successful build, atomically. Cache is
 // disposable and not shipped; damage triggers compilation, never stale reuse.
 const staging = `${cache}.${process.pid}`;
