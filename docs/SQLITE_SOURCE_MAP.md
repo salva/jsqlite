@@ -610,8 +610,10 @@ result registers and selected-source snapshots share column emission, with
 slots), expression binding and snapshot selection stay with the caller; WHERE
 retains continuation and rewrite ownership. Native `select.c:8347–8354,8926`
 closes WHERE before the sort tail. The distinct ordinary
-`compileTableSelectProducer` retains inline admission, scan delivery and drain,
-with an explicit sorter close at its producer exit. Both translated drains
+`compileTableSelectProducer` calls `select-physical-delivery.ts`'s
+`emitPhysicalScanRow` before WHERE end and `emitPhysicalSortTail` after it, with
+explicit sorter close at its producer exit and a caller-owned zero target.
+Both translated drains
 check OFFSET before payload reload. Native bounded
 ORDER uses an ephemeral index rather than this translated bounded sorter.
 `vdbeaux.c:637,871` label/fixup phases → `SelectProgramBuilder` and caller

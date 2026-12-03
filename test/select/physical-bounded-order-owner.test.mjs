@@ -32,12 +32,16 @@ for(const c of cases){
     assert.equal(accounting.chargedBytes,accounting.refundedBytes,c.name);
     if(capacity===null)causalChecks.push(()=>{
      const before=(a,b)=>assert.ok(ops.includes(a)&&ops.indexOf(a)<ops.indexOf(b),`${c.name}: ${a} < ${b}; ${ops.join(",")}`);
+     const tableFill=()=>{
+      assert.equal(ops.includes('EphemeralSort'),false,c.name);
+      before('NewRowid','Insert');before('Insert','AggReset');before('AggReset','AggStep');
+     };
      if(c.name==='retained-limit-child'){
       // A genuine child producer keeps its caller's already-open destination.
       before('OpenEphemeral','InitCoroutine');
       before('InitCoroutine','MustBeInt');
       if(values.includes('bad'))assert.equal(ops.includes('OpenRead'),false,c.name);
-      else {before('MustBeInt','OpenRead');before('OpenRead','EphemeralSort');}
+      else {before('MustBeInt','OpenRead');before('OpenRead','NewRowid');tableFill();}
       return;
      }
      if(c.name.startsWith('retained-')){
@@ -54,17 +58,18 @@ for(const c of cases){
        assert.equal(ops.includes('SorterSort'),false,c.name);
        assert.equal(ops.includes('OffsetLimit'),false,c.name);
        assert.equal(ops.includes('Rewind'),values[0]==='0',c.name);
-       if(values[0]==='0')before('EphemeralSort','Rewind'); // only the retained table is scanned
+       assert.equal(ops.includes('Insert'),false,c.name);
+       if(values[0]==='0')before('AggReset','Rewind'); // only the retained table is scanned
       }else if(c.name==='retained-scalar'){
        assert.equal(ops.includes('OpenRead'),false,c.name);
-       before('MustBeInt','EphemeralSort');
-       before('EphemeralSort','Rewind');
+       before('MustBeInt','IfPos');before('IfPos','AggReset');before('AggReset','Rewind');
+       assert.equal(ops.includes('Insert'),false,c.name); // OFFSET consumes the singleton
       }else{
        before('MustBeInt','OpenRead');before('OpenRead',position);
        if(eager){
         before(position,'Function');assert.equal(ops.includes('EphemeralSort'),false,c.name);
         assert.equal(accounting.sorterRows,4,c.name);
-       }else {before(position,'EphemeralSort');before('EphemeralSort','AggStep');}
+       }else {before(position,'NewRowid');if(demanded)before('SorterData','NewRowid');tableFill();}
       }
      }else if(['plain','rowid','index','partial'].includes(c.name)){
       assert.equal(ops.includes('SorterOpen'),false,c.name);

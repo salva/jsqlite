@@ -98,9 +98,24 @@ test('physical SELECT OFFSET and LIMIT targets distinguish ordered drain from un
   assert.equal(targets.find(x=>x.code==='IfPos')?.targetCode,'Next');
   assert.equal(targets.find(x=>x.code==='DecrJumpZero')?.targetCode,'Halt');
   const ordered=parseSql('SELECT x FROM t1 ORDER BY x LIMIT 1 OFFSET 1');assert.equal(ordered.statement?.kind,'select');
-  const orderedTargets=programControlTargets(compileTableSelect(ordered.statement,loadSchemaGraph(owner),btreeFromStorage(storage),100));
+  const orderedProgram=compileTableSelect(ordered.statement,loadSchemaGraph(owner),btreeFromStorage(storage),100);
+  const orderedTargets=programControlTargets(orderedProgram);
   assert.equal(orderedTargets.find(x=>x.code==='IfPos')?.targetCode,'SorterNext');
   assert.equal(orderedTargets.find(x=>x.code==='DecrJumpZero')?.targetCode,'PrivateCursorClose');
+  const {ops}=orderedProgram;
+  const at=code=>ops.findIndex(op=>op.code===code);
+  const admit=ops[at('SorterAdmit')],insert=ops[at('SorterInsert')],sort=ops[at('SorterSort')];
+  const skip=ops[at('IfPos')],data=ops[at('SorterData')],next=ops[at('SorterNext')];
+  const close=at('PrivateCursorClose');
+  assert.ok(at('SorterOpen')<at('MustBeInt')&&at('MustBeInt')<at('OpenRead'));
+  assert.equal(admit.jump,at('Next'));
+  assert.ok(at('SorterAdmit')<at('SorterInsert')&&at('SorterInsert')<admit.jump&&admit.jump<at('SorterSort'));
+  assert.equal(insert.admittedSlot,admit.slot);
+  assert.deepEqual([insert.p1,sort.p1,data.p1,next.p1,ops[close].p1],Array(5).fill(admit.p1));
+  assert.equal(sort.emptyJump,close);
+  assert.equal(skip.p2,at('SorterNext'));
+  assert.equal(next.p2,at('IfPos'));
+  assert.ok(at('IfPos')<at('SorterData')&&at('SorterData')<at('ResultRow')&&at('ResultRow')<at('DecrJumpZero'));
  }finally{storage.close()}
 });
 

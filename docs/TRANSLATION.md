@@ -618,12 +618,14 @@ payload, and advances with `SorterNext`. Inline local stops are reported for RIG
 interior validation; deferred compound stops are patched by the enclosing
 producer. The caller places the producer exit before its own cleanup or Halt.
 
-The inline ordinary physical `compileTableSelectProducer` block is distinct:
-its key-before-payload admission can reserve an `admittedSlot`, its covering
-rewrite runs before the drain, and the drain skips OFFSET before `SorterData`.
-Its empty, bounded and exhausted paths converge on the local sorter close.
-Do not route it through positioned delivery or move its WHERE/setup or execution
-state merely to share sorter opcodes.
+`select-physical-delivery.ts` owns ordinary physical scan-row emission and drain.
+`compileTableSelectProducer` still owns setup, bounds, residual tests and the
+zero-target fixup, supplies projection and destination emission, and places WHERE
+advance and covering rewrites between `emitPhysicalScanRow` and
+`emitPhysicalSortTail`. The row phase can reserve an `admittedSlot` before
+payload-only work. The drain skips OFFSET before `SorterData`; empty, zero,
+LIMIT and exhausted exits converge on local sorter close. Cancellation uses VM
+error cleanup. Keep the two delivery protocols distinct.
 
 Sorter/ephemeral keys retain full typed comparison and payload; DISTINCT is
 NULL/numeric-equal set membership. ORDER resolves aliases/ordinals and structural

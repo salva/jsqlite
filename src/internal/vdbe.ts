@@ -35,6 +35,7 @@ import {requireCollation} from './collation.ts';
 import { JSQLiteError } from "../index.ts";
 import { emitLimitRegisters, emitScalarLimitRegisters, type LimitRegisters, type SelectBoundsEmitter } from "./select-bounds.ts";
 import { createSelectDelivery } from "./select-delivery.ts";
+import {emitPhysicalScanRow,emitPhysicalSortTail} from "./select-physical-delivery.ts";
 import { createPositionedProjection } from "./select-projection.ts";
 import { SelectProgramBuilder, reachesOwningReturn, emitSelectDestination, openSelectTable, selectTableDestination, type SelectDest } from "./select-program.ts";
 import {castTypeAffinity, columnDeclaredAffinity} from './type-affinity.ts';
@@ -8537,44 +8538,13 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
     }
   }
   const loadResult=(x:typeof projected[number],i:number)=>{if(x.rowid)ops.push({code:"Rowid",p2:resultStart+i});else if(x.column===undefined){const expression=x.expression!,source=compileExpressionTree(expression,ops,()=>builder.register(),parameters,compileExpressionSubquery);ops.push({code:"Copy",p1:source,p2:resultStart+i})}else{const physicalField=readsOrdinaryPrimary?undefined:selectedPhysical?.fields.findIndex(field=>field.column===table.columns[x.column!]);if(selectedPhysical&&physicalField!==undefined&&physicalField>=0)ops.push({code:"Column",...columnDefault(table.columns[x.column!]),p1:physicalField,p2:resultStart+i,p3:accessCursor});else ops.push({code:"Column",...columnDefault(table.columns[x.column!]),p1:tableStorageColumn(x.column),p2:resultStart+i});if(x.realAffinity)ops.push({code:"RealAffinity",p1:resultStart+i});}};
-  const boundedLoad=sorterCursor!==undefined&&limit!==undefined&&!select.hasDistinct&&
-    (destination.kind==='output'||destination.kind==='coroutine'||destination.kind==='mem'||destination.kind==='set');
-  const keyStart=sorterCursor===undefined?undefined:builder.range(orderTerms.length);
-  const loadedResults=new Set<number>();
-  const loadOrder=()=>{
-    orderTerms.forEach((term,i)=>{
-      if(term.resultIndex!==undefined){
-        if(boundedLoad&&!loadedResults.has(term.resultIndex)){
-          loadResult(projected[term.resultIndex]!,term.resultIndex);
-          loadedResults.add(term.resultIndex);
-        }
-        ops.push({code:'Copy',p1:resultStart+term.resultIndex,p2:keyStart!+i});
-      }else{
-        const source=compileExpressionTree(term.expression,ops,()=>builder.register(),parameters,compileExpressionSubquery);
-        ops.push({code:'Copy',p1:source,p2:keyStart!+i});
-      }
-    });
-  };
-  let admittedSlot:number|undefined;
-  if(boundedLoad){
-    // select.c:pushOntoSorter tests keys before makeSorterRecord loads
-    // the rest of the row. Result expressions used by ORDER are loaded once.
-    loadOrder();
-    admittedSlot=builder.register();
-    builder.jump(scanNext,{code:'SorterAdmit',p1:sorterCursor!,keyStart:keyStart!,keyCount:orderTerms.length,capacity:limit.capacity,slot:admittedSlot,jump:0},(op,pc)=>({...op,jump:pc} as Op));
-  }
-  projected.forEach((x,i)=>{if(!loadedResults.has(i))loadResult(x,i);});
-  if(select.hasDistinct){builder.jump(scanNext,{code:"Found",p1:distinctCursor,keyStart:resultStart,keyCount:projected.length,jump:0},(op,pc)=>({...op,jump:pc} as Op));ops.push({code:"IdxInsert",p1:distinctCursor,keyStart:resultStart,keyCount:projected.length});}
-  if(sorterCursor!==undefined){
-    if(!boundedLoad)loadOrder();
-    ops.push({code:'SorterInsert',p1:sorterCursor,keyStart:keyStart!,keyCount:orderTerms.length,payload:resultStart,payloadCount:projected.length,
-      ...(admittedSlot!==undefined?{admittedSlot}:limit?{topN:limit.capacity}:{})});
-  }
-  if(!keyInfo){
-    if(limit?.offset!==undefined)builder.jump(scanNext,{code:"IfPos",p1:limit.offset,p2:0,p3:1},(op,pc)=>({...op,p2:pc} as Op));
-    emitSelectDestination(ops,destination,resultStart,projected.length);
-    if(limit)builder.jump(producerExit,{code:"DecrJumpZero",p1:limit.count,p2:0},(op,pc)=>({...op,p2:pc} as Op));
-  }
+  const delivery={sorterCursor,resultStart,count:projected.length,limit,producerExit,
+    publish:()=>emitSelectDestination(ops,destination,resultStart,projected.length)};
+  emitPhysicalScanRow(builder,delivery,{
+    scanNext,direct:!keyInfo,distinct:select.hasDistinct,distinctCursor,destinationKind:destination.kind,order:orderTerms,
+    loadResult:i=>loadResult(projected[i]!,i),
+    loadOrderExpression:expression=>compileExpressionTree(expression,ops,()=>builder.register(),parameters,compileExpressionSubquery),
+  });
   builder.mark(scanNext);
   // Every advance re-enters WHERE positioning/termination and deferred lookup,
   // even when no residual WHERE predicate exists (where.c sqlite3WhereEnd).
@@ -8583,20 +8553,8 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
     if(continuation.covering)rewriteCase5CommonReads(ops,commonBodyStart,table,0,{physical:continuation.covering,cursor:accessCursor});
     ops.push({code:'Return',p1:continuation.returnRegister});(ops[continuation.skipBody] as {p2:number}).p2=ops.length;
   }
-  if(sorterCursor!==undefined){
-    builder.mark(sortTail);
-    const drain=builder.label(),drainNext=builder.label();
-    builder.jump(producerExit,{code:"SorterSort",p1:sorterCursor,emptyJump:0},(op,pc)=>({...op,emptyJump:pc} as Op));
-    builder.mark(drain);
-    if(limit?.offset!==undefined)builder.jump(drainNext,{code:"IfPos",p1:limit.offset,p2:0,p3:1},(op,pc)=>({...op,p2:pc} as Op));
-    ops.push({code:"SorterData",p1:sorterCursor,p2:resultStart,count:projected.length});
-    emitSelectDestination(ops,destination,resultStart,projected.length);
-    if(limit)builder.jump(producerExit,{code:"DecrJumpZero",p1:limit.count,p2:0},(op,pc)=>({...op,p2:pc} as Op));
-    builder.mark(drainNext);builder.jump(drain,{code:"SorterNext",p1:sorterCursor,p2:0},(op,pc)=>({...op,p2:pc} as Op));
-  }
-  builder.mark(producerExit);
-  if(limit)(ops[limit.ifZero] as {p2:number}).p2=ops.length;
-  if(sorterCursor!==undefined)ops.push({code:"PrivateCursorClose",p1:sorterCursor});
+  const exit=emitPhysicalSortTail(builder,delivery,sortTail);
+  if(limit)(ops[limit.ifZero] as {p2:number}).p2=exit;
   const columns=expanded.result.map((x,i)=>{
     let descriptor=x.descriptor;
     const expression=projected[i]?.expression;
