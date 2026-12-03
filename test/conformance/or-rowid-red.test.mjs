@@ -373,19 +373,51 @@ for(const v of capture.variants){
 // enclosing OR remains live until the downstream source has a position.
 // expr.c IfTrue/IfFalse lowers the parent to control flow, not Binary OR.
 function assertUnreadyOrOwnership(ops,body,end) {
-  const prefix=ops.slice(0,body),downstream=ops.slice(body,end);
-  assert.ok(!prefix.some(op=>op.code==='Column'&&op.p3===1),'notReady later cursor cannot be read before downstream positioning');
-  const positioned=downstream.findIndex(op=>op.code==='SeekRowid'&&op.p1===1);
-  assert.ok(positioned>=0,'downstream source must be positioned');
-  for(const [cursor,column,value] of [[0,1,1n],[1,3,4n],[0,2,'beta'],[1,3,5n]]) {
-    const reads=downstream.filter(op=>op.code==='Column'&&op.p3===cursor&&op.p1===column);
-    assert.ok(reads.length>0&&reads.every(op=>downstream.indexOf(op)>positioned),'each parent arm reads its owned column after positioning');
-    const loads=downstream.filter(op=>(op.code==='Integer'||op.code==='String')&&op.p1===value);
-    assert.ok(loads.length>0,'each parent arm retains its comparison value');
-    const compare=downstream.find(op=>op.code==='Binary'&&op.op==='='&&reads.some(read=>op.p1===read.p2)&&loads.some(load=>op.p2===load.p2));
-    assert.ok(compare,'each parent arm retains its complete comparison');
-    assert.ok(downstream.some(op=>op.code==='IfNot'&&op.p1===compare.p3&&op.p2>=body&&op.p2<=end),'comparison feeds downstream branch control');
+  const calls=ops.slice(0,body).filter(op=>op.code==='Gosub');
+  assert.equal(calls.length,2,'two selected arms call the common body');
+  const ret=ops[end];
+  assert.equal(ret?.code,'Return');
+  assert.ok(calls.every(call=>call.p2===body&&call.p1===ret.p1),'both arms share the body and return register');
+
+  const readsLater=op=>(op.code==='Column'&&op.p3===1)||(op.code==='Rowid'&&op.p1===1);
+  const seek=ops[body+1];
+  assert.equal(seek?.code,'SeekRowid','position later before testing the parent');
+  assert.equal(seek.p1,1);
+  assert.ok(!ops.slice(0,body+1).some(readsLater),'notReady later cursor cannot be read before positioning');
+  assert.deepEqual(ops[body],{code:'Integer',p1:1n,p2:seek.key},'common-body entry supplies later.id seek key');
+
+  // This fixture emits each equality as a straight-line read/load/compare/
+  // branch chain. Observe the actual reaching definitions (no intervening
+  // writes or alternate entries), not an occurrence of beta elsewhere.
+  const first=body+8; // seek followed by later.id guard and its two Gotos
+  const beta=first+8, pass=beta+8, fail=pass+1, projection=fail+1;
+  const [id,key,eq,guard,guardPass,guardFail]=ops.slice(body+2,first);
+  assert.ok(id.code==='Rowid'&&id.p1===1&&key.code==='Integer'&&key.p1===1n);
+  assert.ok(eq.code==='Binary'&&eq.op==='='&&eq.p1===id.p2&&eq.p2===key.p2&&id.p2!==key.p2);
+  assert.ok(guard.code==='IfNot'&&guard.p1===eq.p3&&!guard.whenTrue&&guard.jumpIfNull&&guard.p2===first-1);
+  assert.ok(guardPass.code==='Goto'&&guardPass.p2===first&&guardFail.code==='Goto');
+
+  for(const [pc,cursor,column,value,target,whenTrue] of [
+    [first,0,1,1n,beta,false], [first+4,1,3,4n,pass,true],
+    [beta,0,2,'beta',fail,false], [beta+4,1,3,5n,fail,false],
+  ]) {
+    const [read,load,compare,branch]=ops.slice(pc,pc+4);
+    assert.ok(read?.code==='Column'&&read.p3===cursor&&read.p1===column,'positioned parent arm reads its owned column');
+    const literal=typeof value==='string'
+      ? load?.code==='String8'&&load.p3===undefined&&load.p1 instanceof Uint8Array&&Buffer.from(load.p1).equals(Buffer.from(value,'utf8'))
+      : load?.code==='Integer'&&load.p1===value;
+    assert.ok(literal,`parent arm loads ${value} as the emitted literal`);
+    assert.ok(compare?.code==='Binary'&&compare.op==='='&&compare.p1===read.p2&&compare.p2===load.p2&&read.p2!==load.p2,'owned column and literal feed the equality without overwrite');
+    assert.ok(branch?.code==='IfNot'&&branch.p1===compare.p3&&branch.whenTrue===whenTrue&&branch.jumpIfNull===!whenTrue&&branch.p2===target,'equality controls its true/false/NULL continuation');
   }
+  assert.equal(seek.p2,end,'positioning miss bypasses all downstream reads');
+  assert.ok(ops[pass].code==='Goto'&&ops[pass].p2===projection,'parent success enters result projection');
+  assert.ok(ops[fail].code==='Goto'&&ops[fail].p2===guardFail.p2,'parent and guard rejection bypass result projection');
+  const result=ops.slice(projection,guardFail.p2);
+  assert.ok(result.length>0&&result.at(-1).code==='SorterInsert'&&result.slice(0,-1).every(op=>op.code==='Rowid'||op.code==='Copy'),'success is the straight-line sorter input path');
+  const exit=ops[guardFail.p2];
+  assert.ok(guardFail.p2<end&&exit?.code==='Goto'&&exit.p2===end,'rejection rejoins at the common Return');
+  return beta+1; // the observed String8 supplier, for negative controls
 }
 for(const v of capture.variants){
  test(`${v.id}: selected OR unready residual ownership`,async()=>withDb(v,async db=>{
@@ -399,18 +431,33 @@ for(const v of capture.variants){
   const body=calls[0].p2;
   const laterOpen=program.ops.find(op=>op.code==='OpenRead'&&op.p2===1);
   assert.ok(laterOpen);
-  assert.ok(!program.ops.slice(0,body).some(op=>op.code==='Column'&&op.p3===1),'notReady later cursor cannot be read by an arm before downstream positioning');
   const end=program.ops.findIndex((op,i)=>i>=body&&op.code==='Return');
-  assertUnreadyOrOwnership(program.ops,body,end);
-  // Observer negatives: losing either later-source arm or moving a read
-  // ahead of positioning must not silently turn this into a row-only check.
-  for(const value of [4n,5n]) {
-    const damaged=program.ops.map(op=>op.code==='Integer'&&op.p1===value?{code:'Noop'}:op);
-    assert.throws(()=>assertUnreadyOrOwnership(damaged,body,end),assert.AssertionError);
+  const literal=assertUnreadyOrOwnership(program.ops,body,end);
+  // Mutate only observer inputs; the real public statement below is unchanged.
+  const load=program.ops[literal],compare=program.ops[literal+1],branch=program.ops[literal+2];
+  for(const [label,pc,op,message] of [
+   ['missing beta',literal,{code:'Noop'},/loads beta/],
+   ['wrong beta',literal,{...load,p1:Buffer.from('zeta')},/loads beta/],
+   ['misdirected beta',literal,{...load,p2:load.p2+100},/feed the equality/],
+   ['beta overwrites column',literal,{...load,p2:compare.p1},/feed the equality/],
+   ['wrong owned column',literal-1,{...program.ops[literal-1],p3:1},/owned column/],
+   ['wrong comparison operand',literal+1,{...compare,p2:compare.p1},/feed the equality/],
+   ['wrong branch register',literal+2,{...branch,p1:load.p2},/continuation/],
+   ['wrong branch destination',literal+2,{...branch,p2:literal+3},/continuation/],
+   ['wrong NULL branch',literal+2,{...branch,jumpIfNull:false},/continuation/],
+   ['early branch-arm read',0,{code:'Column',p1:3,p2:999,p3:1},/before positioning/],
+   ['early common-body read',body,{code:'Column',p1:3,p2:999,p3:1},/before positioning/],
+  ]) {
+   const damaged=program.ops.slice();damaged[pc]=op;
+   assert.throws(()=>assertUnreadyOrOwnership(damaged,body,end),{name:'AssertionError',message},label);
   }
-  const early=program.ops.map(op=>({...op}));
-  early[0]={code:'Column',p1:3,p2:999,p3:1};
-  assert.throws(()=>assertUnreadyOrOwnership(early,body,end),assert.AssertionError);
+  // Keep the correct String8 and comparison, but clobber the supplier between them.
+  const overwritten=program.ops.toSpliced(literal+1,0,{code:'Integer',p1:0n,p2:load.p2});
+  assert.throws(()=>assertUnreadyOrOwnership(overwritten,body,end+1),{name:'AssertionError',message:/feed the equality/},'beta overwritten before use');
+  for(const value of [4n,5n]) {
+   const damaged=program.ops.map(op=>op.code==='Integer'&&op.p1===value?{code:'Noop'}:op);
+   assert.throws(()=>assertUnreadyOrOwnership(damaged,body,end),{name:'AssertionError',message:new RegExp(`loads ${value}`)});
+  }
   assert.equal(program.ops.slice(0,body).filter(op=>op.code==='IfNot'&&op.residual).length,0,'ready exact access constraints consumed; full unready parent retained downstream');
   const st=db.prepare(captured.sql).statement;
   try{
