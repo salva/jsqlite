@@ -160,7 +160,11 @@ test('joined ALL installs the retained fill before the selected reader',()=>{
   assert.ok(ops.some(op=>op.code==='OpenRead'&&op.p1===2));
   assert.ok(!ops.some(op=>op.code==='OpenRead'&&(op.p1===0||op.p2===cursor)));
   assert.equal(ops.filter(op=>op.code==='Halt').length,entry==='shared'?0:1);
-  assert.equal(ops.find(op=>op.code==='SorterSort').emptyJump,entry==='shared'?ops.length:ops.length-1);
+  const sort=ops.find(op=>op.code==='SorterSort');
+  const arm=ops.findLast(op=>op.code==='InitCoroutine'&&op.p3<fill);
+  assert.ok(arm);
+  assert.equal(ops[sort.emptyJump].code,'EndCoroutine');
+  assert.equal(ops[sort.emptyJump].p1,arm.p1);
   if(entry==='shared'){
    assert.equal(ops,builder.ops);
    assert.ok(ops.some(op=>op.code==='Yield'&&op.p1===2));

@@ -103,9 +103,19 @@ export function lowerOrdinaryCtes(root:SelectNode,context=new CtePrepareContext(
       }):arm))});
     if(unavailable)return null;
     // Derived SELECTs are separate owners but inherit the lexical WITH frame.
-    if(current.from.derived){
-      const child=walk(current.from.derived.select,scope);if(!child)return null;
-      const tokens=current.from.tokens,from=Object.freeze(Object.assign([...tokens],{...current.from,items:current.from.items,tokens,derived:Object.freeze({...current.from.derived,select:child})})) as SourceList;
+    if(current.from.derived||current.from.derivedSources?.length){
+      // The primary occurrence can also appear in derivedSources. Lower it
+      // once so resolution and producer dispatch share the lexical CTE use.
+      const primary=current.from.derived;
+      const lowered=new Map<number,NonNullable<SourceList['derived']>>();
+      for(const source of [...(primary?[primary]:[]),...(current.from.derivedSources??[])]){
+        if(lowered.has(source.index))continue;
+        const child=walk(source.select,scope);if(!child)return null;
+        lowered.set(source.index,Object.freeze({...source,select:child}));
+      }
+      const tokens=current.from.tokens,from=Object.freeze(Object.assign([...tokens],{...current.from,
+        ...(primary?{derived:lowered.get(primary.index)!}:{}),
+        ...(current.from.derivedSources?{derivedSources:Object.freeze(current.from.derivedSources.map(source=>lowered.get(source.index)!))}:{})})) as SourceList;
       current=Object.freeze({...current,from});
     }
     if(current.from.flattenedDerived){

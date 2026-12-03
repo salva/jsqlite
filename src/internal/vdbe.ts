@@ -3,7 +3,7 @@ import {fromClauseTermCanBeCoroutine, precedingFromCoroutineBarrier} from './sel
 export {fromClauseTermCanBeCoroutine, precedingFromCoroutineBarrier, type FromSubqueryRouteFacts} from './select-from-route.ts';
 import {createJoinedUnionAllCompiler} from './select-joined-union-all.ts';
 import {legacyLiteralOrderOrdinal, legacyOrderPosition as legacyOrderPositionForReduction} from './select-order.ts';
-import {createOrderedUnionAllCompiler} from './select-ordered-union-all.ts';
+import {createOrderedUnionAllCompiler, supportsRetainedJoinedOrder} from './select-ordered-union-all.ts';
 import {createUnionAllCompiler} from './select-union-all.ts';
 import {createExpressionCompiler, simplifyBoolean, booleanRhsFirst, expressionVectorWidth, comparisonAffinity, expressionCollation, collation, explicitCollation, binaryCollation, functionArgumentCollation, derivedSemanticField, columnDefault, type Expression, type SubqueryExpression, type AggregateOrderTerm} from './expression-compiler.ts';
 import type {Op, ParameterBuilder, Program} from './program.ts';
@@ -6721,7 +6721,7 @@ function compileResolvedTableProducer(select:SelectNode,schema:SchemaGraph,datab
   const cte=select.from.cteDerived?.find(candidate=>candidate.index===source.index);
   const prior=cte?materializations.get(cte.use):undefined;
   if(prior){
-   // select.c tag-select-0486: invoke the shared fill before OpenDup. Each
+   // select.c tag-select-0484: invoke the shared fill before OpenDup. Each
    // SrcItem keeps an independently positioned reader of the same storage.
    const register=builder.register(),skip=ops.length;
    ops.push({code:'Goto',p2:0});const entry=ops.length;
@@ -6761,7 +6761,7 @@ function compileResolvedTableProducer(select:SelectNode,schema:SchemaGraph,datab
    if(cte)materializations.set(cte.use,{cursor,register,entry});
   }
  }
- const whereAccounting=compileInnerTableSelect(select,expanded,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{schema,builder,ops,parameters,destination,...(owner?.expressionBinding?{expressionBinding:owner.expressionBinding}:{}),cursorFor:source=>readers.get(source)!,retainedCursors:new Set(sources.map(source=>readers.get(expanded.sources[source.index]!)!)),sourceProducers,...(owner?.scalarPrepared?{scalarPrepared:true}:{}),...(owner?.sharedLimit?{sharedLimit:owner.sharedLimit}:{}),...(owner?.compoundLimit?{compoundLimit:owner.compoundLimit}:{}),...(owner?.projectedRow?{projectedRow:owner.projectedRow}:{})});
+ const whereAccounting=compileInnerTableSelect(select,expanded,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{schema,builder,ops,parameters,destination,closeScan:!!owner?.closeScan,...(owner?.expressionBinding?{expressionBinding:owner.expressionBinding}:{}),cursorFor:source=>readers.get(source)!,retainedCursors:new Set(sources.map(source=>readers.get(expanded.sources[source.index]!)!)),sourceProducers,...(owner?.scalarPrepared?{scalarPrepared:true}:{}),...(owner?.sharedLimit?{sharedLimit:owner.sharedLimit}:{}),...(owner?.compoundLimit?{compoundLimit:owner.compoundLimit}:{}),...(owner?.projectedRow?{projectedRow:owner.projectedRow}:{})});
  return Object.freeze({ops:owner?ops:builder.finish(),registers:builder.registers,encoding:database.encoding,columns:Object.freeze(expanded.result.map(result=>Object.freeze({name:result.name,declaredType:result.descriptor.declaredType,database:result.descriptor.database,table:result.descriptor.table,origin:result.descriptor.origin}))),parameters:Object.freeze(parameters.names.map(name=>Object.freeze({name}))),database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,whereAccounting});
 }
 
@@ -6886,6 +6886,12 @@ function compileDerivedProducer(select:SelectNode,schema:SchemaGraph,database:Bt
      positionedValuesAll(derived.select,schema))))
    return compileResolvedTableProducer(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,owner?{...owner,...(owner.linkedPlan?{plan:owner.linkedPlan}:{}),...(owner.emitRow?{projectedRow:owner.emitRow}:{})}:undefined);
  if(derived&&derived.index===0&&select.from.items.length===1&&!select.where&&!select.hasDistinct&&!select.hasGroupBy&&!select.hasHaving&&select.orderBy.length<=1){
+  // A qualified compound orders its resolved output slots in the existing
+  // merge, not by reversing a physical scan (select.c 0482, multiSelect).
+  const child=derived.select;
+  if(child.orderBy.some(term=>term.descending)&&!selectHasAggregate(select)&&!selectHasWindow(select)&&
+     supportsRetainedJoinedOrder(child,{expressionFromReduction,selectHasAggregate,selectHasWindow}))
+    return compileResolvedTableProducer(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,owner?{...owner,...(owner.linkedPlan?{plan:owner.linkedPlan}:{}),...(owner.emitRow?{projectedRow:owner.emitRow}:{})}:undefined);
   // The embedded table compiler currently admits scan directions and residual
   // predicates whose standalone lowering is not yet source-faithful. Do not
   // wrap those programs in a coroutine and publish their valid prefix as a

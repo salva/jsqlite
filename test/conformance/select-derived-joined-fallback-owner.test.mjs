@@ -8,6 +8,7 @@ import {lowerOrdinaryCtes} from '../../src/internal/cte.ts';
 import {parseSql} from '../../src/internal/parse.ts';
 import {loadSchemaGraph} from '../../src/internal/schema.ts';
 import {compileSelect} from '../../src/internal/select-compiler.ts';
+import {SorterCursor} from '../../src/internal/private-state.ts';
 import {ImmutableStorage,storageOwner} from '../../src/internal/storage.ts';
 import {openFixture} from './public-api-adapter.mjs';
 
@@ -48,6 +49,8 @@ test('admitted joined ordered ALL derived producer preserves public boundary',as
 });
 const boundSql=sql.replace('t1.a=t2.x','t1.a=t2.x AND 0').replace('SELECT 9','SELECT ?1').replace('LIMIT 2 OFFSET 1','LIMIT ?2 OFFSET ?3');
 const retainedSql='SELECT a FROM (WITH c(a) AS MATERIALIZED (VALUES(1),(3),(7)) SELECT x.a AS a FROM t1 x JOIN c ON c.a=x.a WHERE x.a<?1 UNION ALL SELECT ?2 ORDER BY 1) AS d LIMIT 2';
+const retainedBound=retainedSql.replace('LIMIT 2','LIMIT ?3 OFFSET ?4');
+const retainedEmptyB=retainedBound.replace('SELECT ?2 ORDER','SELECT ?2 WHERE ?5 ORDER');
 const current=JSON.parse(fs.readFileSync('test/fixtures/CURRENT.json','utf8'));
 const generation=`test/fixtures/generations/${current.generationId}`;
 const catalog=JSON.parse(fs.readFileSync(`${generation}/catalog.json`,'utf8'));
@@ -58,8 +61,14 @@ function fixture(encoding){
  assert.equal(createHash('sha256').update(body).digest('hex'),entry.sha256);
  return body;
 }
-function program(query){
- const storage=ImmutableStorage.open(fixture('utf8')),db=btreeFromStorage(storage);
+const descCases=JSON.parse(fs.readFileSync('test/conformance/select-derived-joined-desc-cases.json','utf8'));
+const descSql=descCases.witness;
+const descending=descCases.cases.map(([from,to,cycles])=>[
+ from?descSql.replace(from,to):descSql,'a',cycles.map(([bindings,rows])=>[bindings.map(integer),rows.map(integer)]),
+]);
+function integer(value){return typeof value==='number'?BigInt(value):value;}
+function program(query,encoding='utf8'){
+ const storage=ImmutableStorage.open(fixture(encoding)),db=btreeFromStorage(storage);
  return compileSelect(lowerOrdinaryCtes(parseSql(query).statement),loadSchemaGraph({[storageOwner]:storage}),db,db.encoding,100,10_000_000,1_000_000_000,{maxEntries:100,maxBytes:1_000_000,maxKeyBytes:1_000_000},false);
 }
 for(const encoding of ['utf8','utf16le','utf16be'])test(`ordered joined derived consumers: ${encoding}`,async()=>{
@@ -72,9 +81,14 @@ for(const encoding of ['utf8','utf16le','utf16be'])test(`ordered joined derived 
    [sql,'x',[[[],[1n,3n]],[[],[1n,3n]]]],
    [boundSql,'x',[[[12n,2n,0n],[12n]],[[12n,2n,1n],[]],[[null,2n,0n],[null]],[[12n,0n,0n],[]],[[12n,2n,0n],[12n]]]],
    [retainedSql,'a',[[[10n,2n],[1n,2n]],[[1n,2n],[2n]],[[10n,2n],[1n,2n]]]],
+   [retainedBound,'a',[[[10n,1n,4n,0n],[1n,1n,3n,7n]],[[10n,9n,2n,1n],[3n,7n]],[[10n,null,1n,0n],[null]],[[10n,2n,0n,0n],[]]]],
+   [retainedBound.replace('VALUES(1),(3),(7)','SELECT a FROM t1 WHERE 0'),'a',[[[10n,2n,3n,0n],[2n]]]],
+   [retainedEmptyB,'a',[[[10n,2n,3n,0n,0n],[1n,3n,7n]],[[1n,2n,3n,0n,0n],[]],[[10n,2n,3n,0n,1n],[1n,2n,3n]]]],
+   [retainedBound,'a',[[[4n,'b',3n,0n],[1n,3n,'b']]]],
+   ...descending,
    ['SELECT 99','99',[[[],[99n]]]],
   ]){
-   const stmt=db.prepare(query).statement;
+   const stmt=(()=>{try{return db.prepare(query).statement;}catch(error){throw new Error(query,{cause:error});}})();
    try{
     assert.deepEqual(stmt.columnMetadata(0),{name,declaredType:null,database:null,table:null,origin:null});
     for(const [bindings,expected] of runs){
@@ -82,12 +96,55 @@ for(const encoding of ['utf8','utf16le','utf16be'])test(`ordered joined derived 
      const rows=[];let rc;
      while((rc=await stmt.step())==='row')rows.push([stmt.columnType(0),stmt.column(0)]);
      assert.equal(rc,'done');
-     assert.deepEqual(rows,expected.map(value=>[value===null?'null':'integer',value]));
+     assert.deepEqual(rows,expected.map(value=>[value===null?'null':typeof value==='string'?'text':'integer',value]),query);
      stmt.reset();
     }
    }finally{stmt.finalize();}
    if(query===sql)assert.throws(()=>db.prepare(sql.replace('SELECT 9','SELECT missing')),error=>error.code===1&&error.message.includes('no such column: missing'));
   }
+  // Observe actual sorter admissions, not just emitted instructions. A's
+  // three rows must be sorted before the first result; B never enters it.
+  const insert=SorterCursor.prototype.insert;
+  let admissions=0;
+  SorterCursor.prototype.insert=function(...args){admissions++;return insert.apply(this,args);};
+  try{
+   const stmt=db.prepare(retainedBound).statement;
+   try{
+    for(const [bindings,expected] of [[[10n,2n,1n,0n],3],[[1n,2n,1n,0n],0],[[10n,2n,0n,0n],0],[[10n,2n,1n,0n],3]]){
+     admissions=0;
+     bindings.forEach((value,i)=>stmt.bind(`?${i+1}`,value));
+     assert.equal(await stmt.step(),bindings[2]===0n?'done':'row');
+     assert.equal(admissions,expected);
+     assert.equal(await stmt.step(),'done');
+     assert.equal(admissions,expected);
+     stmt.reset();
+    }
+   }finally{stmt.finalize();}
+  }finally{SorterCursor.prototype.insert=insert;}
+  const isOverflow=error=>error.code===1&&error.message.includes('integer overflow');
+  for(const query of [retainedBound,descSql]){
+  const overflow=query.replace('SELECT ?2','SELECT abs(?2)');
+  const stmt=db.prepare(overflow).statement;
+  try{
+   assert.deepEqual(stmt.columnMetadata(0),{name:'a',declaredType:null,database:null,table:null,origin:null});
+   for(const limit of [0n,1n,0n]){
+    [10n,-9223372036854775808n,limit,0n].forEach((value,i)=>stmt.bind(`?${i+1}`,value));
+    if(limit===0n)assert.equal(await stmt.step(),'done');
+    else await assert.rejects(stmt.step(),isOverflow);
+    if(limit===0n)stmt.reset();else assert.throws(()=>stmt.reset(),isOverflow);
+   }
+  }finally{stmt.finalize();}
+  }
+  assert.throws(()=>db.prepare(retainedSql.replace('SELECT ?2','SELECT missing').replace('LIMIT 2','LIMIT 0')),error=>error.code===1&&error.message.includes('no such column: missing'));
+  for(const [query,message] of [
+   [descSql.replace('SELECT ?2','SELECT missing').replace('LIMIT ?3','LIMIT 0'),'no such column: missing'],
+   [descSql.replace('1 DESC','1 COLLATE unavailable DESC'),'no such collation sequence: unavailable'],
+   [descSql.replace('1 DESC','2 DESC'),'ORDER BY term out of range'],
+   [descSql.replace('SELECT ?2','SELECT ?2, 0'),'do not have the same number of result columns'],
+  ])assert.throws(()=>db.prepare(query),error=>error.code===1&&error.message.includes(message));
+  assert.throws(()=>db.prepare('SELECT a FROM (SELECT a FROM t1 ORDER BY a DESC) d LIMIT 1'),error=>error.unsupportedClassification==='temporary'&&error.message.includes('derived table scan shape'));
+  const reuse=db.prepare('SELECT 99').statement;
+  try{assert.equal(await reuse.step(),'row');assert.equal(reuse.columnType(0),'integer');assert.equal(reuse.column(0),99n);assert.equal(await reuse.step(),'done');}finally{reuse.finalize();}
  }finally{db?.closeDeferred();await new Promise(resolve=>server.close(resolve));}
 });
 
@@ -163,35 +220,58 @@ test('physical joined ordered ALL merges arm rows into the enclosing coroutine',
  }
 });
 
-test('retained joined ordered ALL fallback fills its reader and drains to the parent',()=>{
- const {ops,parameters}=program(retainedSql),{outer,end,result}=consumer(ops);
+test('retained joined ordered ALL fills and positions inside A, alongside direct B',()=>{
+ for(const [query,encoding] of [[retainedSql,'utf8'],...['utf8','utf16le','utf16be'].map(encoding=>[descCases.witness,encoding])]){
+ const desc=query!==retainedSql;
+ const {ops,parameters}=program(query,encoding),{outer,end,result}=consumer(ops);
+ const [a,b]=ops.slice(outer.p3,end).filter(op=>op.code==='InitCoroutine');
+ assert.ok(a.p3<a.p2&&a.p2<b.p3&&b.p3<b.p2&&b.p2<end);
  const fill=ops.find(op=>op.code==='OpenEphemeral'),call=ops.find(op=>op.code==='Gosub');
  const fillPc=ops.indexOf(fill), callPc=ops.indexOf(call);
- assert.ok(fillPc<callPc&&callPc<end);
+ assert.ok(a.p3<fillPc&&fillPc<callPc&&callPc<a.p2);
  assert.equal(ops[call.p2].code,'Once');
  assert.equal(call.p2+1,fillPc);
- assert.deepEqual(ops[ops[call.p2].p2],{code:'Return',p1:call.p1});
- assert.equal(ops[outer.p3+1].code,'Goto');
- assert.ok(ops[outer.p3+1].p2>ops[call.p2].p2&&ops[outer.p3+1].p2<=callPc);
- assert.ok(ops.slice(fillPc,ops[call.p2].p2).some(op=>op.code==='IdxInsert'&&op.p1===fill.p1));
+ const ret=ops[call.p2].p2;
+ assert.deepEqual(ops[ret],{code:'Return',p1:call.p1});
+ assert.deepEqual(ops[call.p2-1],{code:'Goto',p2:ret+1});
+ assert.ok(ops.slice(fillPc,ret).some(op=>op.code==='IdxInsert'&&op.p1===fill.p1));
  const scan=ops[callPc+1];
  assert.equal(scan.code,'Rewind');assert.equal(scan.p1,fill.p1);
  assert.deepEqual(ops.filter(op=>op.code==='OpenRead').map(op=>op.p1),[2]);
  const seek=ops.find(op=>op.code==='SeekRowid');
  assert.ok(ops.slice(callPc+2,ops.indexOf(seek)).some(op=>op.code==='Column'&&op.p3===fill.p1&&op.p2===seek.key));
- assert.equal(ops[scan.p2].code,'Variable');assert.equal(ops[scan.p2].p1,2);
- assert.deepEqual(parameters.map(p=>p.name),['?1','?2']);
- const sorts=ops.filter(op=>op.code==='SorterOpen');
- assert.equal(sorts.length,1); // live eager collector, not native A/B arm scheduling
- const sort=sorts[0],inserts=ops.filter(op=>op.code==='SorterInsert'&&op.p1===sort.p1);
- assert.equal(inserts.length,2);
- assert.ok(ops.indexOf(inserts[0])<scan.p2&&ops.indexOf(inserts[1])>scan.p2);
- const [position,data,copy,yieldRow,next]=ops.slice(end-5,end);
- assert.deepEqual([position.code,position.p1,position.emptyJump],['SorterSort',sort.p1,end]);
+ assert.deepEqual(parameters.map(p=>p.name),desc?['?1','?2','?3','?4']:['?1','?2']);
+ const sorts=ops.filter(op=>op.code==='SorterOpen'),inserts=ops.filter(op=>op.code==='SorterInsert');
+ assert.equal(sorts.length,1);
+ assert.equal(inserts.length,1);
+ const sort=sorts[0],insert=inserts[0];
+ assert.equal(insert.p1,sort.p1);
+ assert.ok(ops.indexOf(seek)<ops.indexOf(insert)&&ops.indexOf(insert)<scan.p2);
+ const [position,data,yieldA,next,eofA]=ops.slice(a.p2-5,a.p2);
+ assert.deepEqual([position.code,position.p1,position.emptyJump],['SorterSort',sort.p1,a.p2-1]);
  assert.deepEqual([data.code,data.p1],['SorterData',sort.p1]);
- assert.deepEqual(copy,{code:'Copy',p1:data.p2,p2:result});
- assert.deepEqual([yieldRow.code,yieldRow.p1],['Yield',outer.p1]);
- assert.deepEqual([next.code,next.p1,next.p2],['SorterNext',sort.p1,end-4]);
+ assert.deepEqual([yieldA.code,yieldA.p1,next.code,next.p2,eofA.code,eofA.p1],['Yield',a.p1,'SorterNext',a.p2-4,'EndCoroutine',a.p1]);
+ const tail=ops.slice(b.p3,b.p2),variable=tail.find(op=>op.code==='Variable');
+ assert.equal(variable.p1,2);
+ const comparison=ops.find(op=>op.code==='CompareJump');
+ for(const key of [sort.keyInfo,comparison.keyInfo]){
+  assert.equal(key.encoding.replaceAll('-',''),encoding);
+  assert.equal(key.terms[0].desc,desc);
+ }
+ assert.equal(comparison.left,data.p2);
+ let slot=variable.p2;
+ for(const op of tail.slice(tail.indexOf(variable)+1))if((op.code==='Copy'||op.code==='SCopy')&&op.p1===slot)slot=op.p2;
+ assert.equal(slot,comparison.right,JSON.stringify(tail,(_,v)=>typeof v==='bigint'?String(v):v));
+ assert.ok(tail.some(op=>op.code==='Yield'&&op.p1===b.p1));
+ function publish(pc,row){
+  assert.deepEqual(ops[pc],{code:'Copy',p1:row,p2:result});
+  assert.equal(ops[pc+1].code,'Yield');assert.equal(ops[pc+1].p1,outer.p1);
+ }
+ publish(comparison.less,comparison.left);publish(comparison.equal,comparison.left);publish(comparison.greater,comparison.right);
+ const first=ops[b.p2],emptyLeft=ops[first.p2];
+ assert.deepEqual([first.code,first.p1,emptyLeft.code,emptyLeft.p1,emptyLeft.p2],['Yield',a.p1,'Yield',b.p1,end-1]);
+ assert.equal(ops[end-1].code,'PrivateCursorClose');assert.equal(ops[end-1].p1,sort.p1);
+ }
 });
 
 test('unordered mixed physical/scalar ALL derived owner consumes enclosing destination',()=>{

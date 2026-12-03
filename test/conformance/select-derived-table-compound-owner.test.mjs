@@ -295,7 +295,9 @@ test('specialized joined ordered ALL emits first scan into parent sorter destina
 test('live ordered ALL composer emits every VALUES row to its destination',()=>{
  const ordered=fs.readFileSync(new URL('../../src/internal/select-ordered-union-all.ts',import.meta.url),'utf8');
  const branch=ordered.slice(ordered.indexOf('function compileOrderedCteUnionAll('));
- assert.match(branch,/hasValues:arm.origin==='values'/);
+ const normalize=ordered.slice(ordered.indexOf('const orderedArm='),ordered.indexOf('export function supportsRetainedJoinedOrder('));
+ assert.match(normalize,/hasValues:arm.origin==='values'/);
+ assert.match(branch,/select.arms.map\(arm=>orderedArm\(select,arm\)\)/);
  assert.match(branch,/compileScalarSelect\(arm,database.encoding/);
  assert.match(branch,/emitSelectDestination\(ops,destination,first,count\)/);
 
@@ -304,7 +306,9 @@ test('live ordered ALL composer emits every VALUES row to its destination',()=>{
 test('ordered compound producers retain arm GROUP/HAVING and dispatch groups to aggregate owner',()=>{
  const ordered=fs.readFileSync(new URL('../../src/internal/select-ordered-union-all.ts',import.meta.url),'utf8');
  const branch=ordered.slice(ordered.indexOf('function compileOrderedCteUnionAll('));
- assert.match(branch,/groupBy:arm.groupBy\?\?Object.freeze\(\[\]\),having:arm.having\?\?null/);
+ const normalize=ordered.slice(ordered.indexOf('const orderedArm='),ordered.indexOf('export function supportsRetainedJoinedOrder('));
+ assert.match(normalize,/groupBy:arm.groupBy\?\?Object.freeze\(\[\]\),having:arm.having\?\?null/);
+ assert.match(branch,/select.arms.map\(arm=>orderedArm\(select,arm\)\)/);
  assert.match(branch,/if\(selectHasAggregate\(arm\)\|\|arm.hasGroupBy\)/);
  assert.match(branch,/compileAggregateSelect\(arm.*builder,ops,parameters,destination/);
  const source=fs.readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');

@@ -80,19 +80,32 @@ function assertFillGraph(ops,width,id){
  const insert=located('IdxInsert');
  for(const cursor of [owner,backing]){
   const opened=located('OpenEphemeral').find(({op})=>op.p1===cursor).pc;
-  const fill=located('Gosub').find(({pc})=>pc>opened);
-  // The outer Once can enclose the nested fill; select the guard local to the open.
-  const guard=located('Once').filter(({pc})=>pc<fill.pc).at(-1);
-  assert.ok(guard&&guard.pc<=opened+1,id);
-  const returned=located('Return').find(({op})=>op.p1===fill.op.p1);
-  assert.ok(fill.op.p2<returned.pc&&returned.pc<guard.op.p2,id);
-  assert.equal(ops[fill.pc+1].code,'Goto',id);
   const sort=located('EphemeralSort').find(({op})=>op.p1===cursor).pc;
-  assert.equal(ops[fill.pc+1].p2,sort,id);
-  assert.equal(guard.op.p2,cursor===owner?sort:sort+1,id);
   const writes=insert.filter(({op})=>op.p1===cursor);
   assert.equal(writes.length,cursor===backing?1:id==='literal'||id==='positional'?3:2,id);
-  for(const {op,pc} of writes){assert.ok(pc>=fill.op.p2&&pc<returned.pc,id);assert.equal(op.keyCount,width,id);}
+  // The consumer calls the outer fill just before positioning its cursor.
+  // The backing fill instead returns to a local jump into its own sort.
+  const rewind=located('EphemeralRewind').find(({op})=>op.p1===cursor);
+  const calls=located('Gosub').filter(({pc,op})=>cursor===owner
+   ? pc+1===rewind.pc&&op.p2<opened
+   : opened<pc&&pc<op.p2&&ops[pc+1].code==='Goto'&&ops[pc+1].p2===sort);
+  assert.equal(calls.length,1,id);
+  const [fill]=calls;
+  const returns=located('Return').filter(({op,pc})=>op.p1===fill.op.p1&&pc>=fill.op.p2);
+  assert.equal(returns.length,1,id);
+  const [returned]=returns;
+  if(cursor===owner){
+   assert.equal(ops[fill.op.p2].code,'Once',id);
+   assert.equal(ops[fill.op.p2].p2,returned.pc,id);
+   assert.ok(opened<sort&&sort<returned.pc&&returned.pc<fill.pc,id);
+   assert.equal(ops[fill.pc-1].code,'Once',id);
+   assert.equal(ops[fill.pc-1].p2,rewind.pc,id);
+  }else{
+   assert.equal(ops[opened-1].code,'Once',id);
+   assert.equal(ops[opened-1].p2,sort+1,id);
+   assert.ok(returned.pc<sort,id);
+  }
+  for(const {op,pc} of writes){assert.ok(pc>=fill.op.p2&&pc<returned.pc&&pc<sort,id);assert.equal(op.keyCount,width,id);}
  }
  for(const {op} of readers){
   const {op:data,pc}=located('EphemeralData').find(({op:d})=>d.p1===op.p1);

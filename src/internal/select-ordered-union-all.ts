@@ -9,6 +9,7 @@ import type {SchemaGraph} from './schema.ts';
 import type {BtreeDatabase} from './btree.ts';
 import type {Op, ParameterBuilder, Program} from './program.ts';
 import type {LimitRegisters} from './select-bounds.ts';
+import {legacyOrderPosition} from './select-order.ts';
 import type {PrivateStateLimits} from './private-state.ts';
 
 type DestinationOwner={builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest};
@@ -41,6 +42,28 @@ interface OrderedArmCompilers {
   compileScalarSelect(select:SelectNode,encoding:BtreeDatabase['encoding'],maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,owner:{builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;emitRow:RowEmitter}):unknown;
 }
 
+const orderedArm=(select:SelectNode,arm:SelectNode['arms'][number]):SelectNode=>({...select,result:arm.result,from:arm.from,where:arm.where,hasDistinct:arm.hasDistinct,hasGroupBy:arm.hasGroupBy,hasHaving:arm.hasHaving,groupBy:arm.groupBy??Object.freeze([]),having:arm.having??null,orderBy:Object.freeze([]),limit:null,offset:null,hasOrderBy:false,hasLimit:false,hasCompound:false,hasValues:arm.origin==='values',arms:Object.freeze([{...arm,operatorFromPrior:null,prior:null,next:null}])});
+
+// A joined MATERIALIZED input stays in the arm's WHERE plan. This gate
+// describes the existing merge capability, not a physical scan direction.
+export function supportsRetainedJoinedOrder(select:SelectNode,{expressionFromReduction,selectHasAggregate,selectHasWindow}:Pick<OrderedArmCompilers,'expressionFromReduction'|'selectHasAggregate'|'selectHasWindow'>):boolean {
+  // Leave ordinal range and later-arm width errors to the compound owner.
+  // Only the width-one, in-range case can proceed to live merge emission.
+  const ordinal=select.orderBy.length===1?legacyOrderPosition(select.orderBy[0]!.expr,true,expressionFromReduction):null;
+  const descending=select.orderBy[0]?.descending;
+  if(!select.hasCompound||select.arms.length<2||select.arms.slice(1).some(arm=>arm.operatorFromPrior!=='union-all')||
+    select.limit||select.offset||ordinal===null||(!descending&&ordinal!==1n)||select.arms[0]!.result.length!==1)return false;
+  const from=select.arms[0]!.from,cte=from.cteDerived?.[0];
+  if(!cte||from.cteDerived?.length!==1||cte.materialization!=='materialized'||cte.use.nUse!==1||from.derived?.index!==cte.index||
+    from.derivedSources?.some(source=>source.index!==cte.index)||from.items.length!==2)return false;
+  return select.arms.every((raw,index)=>{
+    const arm=orderedArm(select,raw);
+    const width=arm.result.length;
+    return (index===0||!arm.from.items.length)&&width>0&&(descending||width===1)&&arm.result.every(result=>!!result.reduction)&&!arm.hasValues&&!arm.hasDistinct&&
+      !arm.hasGroupBy&&!arm.hasHaving&&!selectHasAggregate(arm)&&!selectHasWindow(arm);
+  });
+}
+
 /** select.c:multiSelectByMerge. Compose arms and publication on the live
  * builder; adapters lower individual arms or supply shared merge mechanics. */
 export function createOrderedUnionAllCompiler({
@@ -54,12 +77,15 @@ export function createOrderedUnionAllCompiler({
   function compileOrderedCteUnionAll(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner:DestinationOwner): {columns:Program['columns']}|undefined;
   function compileOrderedCteUnionAll(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner?:DestinationOwner):Program|{columns:Program['columns']}|undefined {
     if(!select.orderBy.length||!select.hasCompound||select.arms.slice(1).some(arm=>arm.operatorFromPrior!=="union-all"))return undefined;
-    const arms=select.arms.map(arm=>({...select,result:arm.result,from:arm.from,where:arm.where,hasDistinct:arm.hasDistinct,hasGroupBy:arm.hasGroupBy,hasHaving:arm.hasHaving,groupBy:arm.groupBy??Object.freeze([]),having:arm.having??null,orderBy:Object.freeze([]),limit:null,offset:null,hasOrderBy:false,hasLimit:false,hasCompound:false,hasValues:arm.origin==='values',arms:Object.freeze([{...arm,operatorFromPrior:null,prior:null,next:null}])} as SelectNode));
+    const arms=select.arms.map(arm=>orderedArm(select,arm));
+    const retainedJoin=arms[0]!;
+    const mergeRetainedJoin=supportsRetainedJoinedOrder(select,{expressionFromReduction,selectHasAggregate,selectHasWindow});
+    const joined=(arm:SelectNode)=>mergeRetainedJoin&&arm.from===retainedJoin.from;
     // Keep the existing bounded single-use CTE flatten restriction carrier,
     // but substitute before merge admission/key resolution as sqlite3Select does.
     for(let index=0;index<arms.length;index++){
       const arm=arms[index]!,derived=arm.from.derived,cte=arm.from.cteDerived;
-      if(!derived)continue;
+      if(!derived||joined(arm))continue;
       if(!cte?.length){
         const lexicalColumns=arm.result.map(item=>{const tree=expressionFromReduction(item.reduction!);return {name:item.alias??(tree.kind==='column'?tree.name.split('.').at(-1)!:expressionName(item))};});
         const flattened=flattenOrdinaryDerived(arm,schema);
@@ -88,13 +114,13 @@ export function createOrderedUnionAllCompiler({
     };
     const valuesPeer=arms.some(arm=>arm.hasValues||wrappedValues(arm));
     const retained=(arm:SelectNode)=>positionedRetainedLimitArm(arm,schema,valuesPeer);
-    const positioned=arms.some(arm=>arm.where&&retained(arm));
-    const canMerge=(arm:SelectNode)=>positioned
+    const positioned=mergeRetainedJoin||arms.some(arm=>arm.where&&retained(arm));
+    const canMerge=(arm:SelectNode)=>joined(arm)||(positioned
       ? !arm.from.cteDerived?.length && (arm.from.derived
         ? retained(arm)||wrappedValues(arm)
         : !arm.from.derivedSources?.length&&!arm.hasGroupBy&&!arm.hasHaving&&!selectHasAggregate(arm)&&!selectHasWindow(arm))
       : (!arm.hasDistinct||arm.from.items.length>0||!arm.hasValues)&&
-        (!arm.from.derived||!arm.where&&!arm.hasDistinct&&!arm.hasGroupBy&&!arm.hasHaving&&!arm.from.derived.select.from.derived)&&!arm.from.cteDerived?.length;
+        (!arm.from.derived||!arm.where&&!arm.hasDistinct&&!arm.hasGroupBy&&!arm.hasHaving&&!arm.from.derived.select.from.derived)&&!arm.from.cteDerived?.length);
     // Positioned VALUES peers use the merge owner's per-arm NameContexts,
     // including the generated VALUES EList names. Preserve the old probe
     // for legacy dispatch (it only recognizes identity permutations).
@@ -127,10 +153,13 @@ export function createOrderedUnionAllCompiler({
     });
     if(!useMergeOrder&&(orderIndexes.length!==width||orderIndexes.some((value,index)=>value!==index)))return undefined;
     if(mergeable){
-      const builder=owner?.builder??new SelectProgramBuilder<Op>(),parameters=owner?.parameters??{maximum:0,names:[],named:new Map()};retainSelectParameters(select,parameters);
-      const columns=positioned&&(retained(arms[0]!)||wrappedValues(arms[0]!))?positionedArmColumns(arms[0]!,schema):compoundArmColumns(arms[0]!,schema);
+      const builder=owner?.builder??new SelectProgramBuilder<Op>(),parameters:ParameterBuilder=owner?.parameters??{maximum:0,names:[],named:new Map()};
+      if(!mergeRetainedJoin)retainSelectParameters(select,parameters);
+      // Resolve the retained projection before publishing parameter slots to its caller.
+      const columns=positioned&&(joined(arms[0]!)||retained(arms[0]!)||wrappedValues(arms[0]!))?positionedArmColumns(arms[0]!,schema):compoundArmColumns(arms[0]!,schema);
+      if(mergeRetainedJoin)retainSelectParameters(select,parameters);
       emitScalarCompoundMerge({...select,arms:Object.freeze(arms.map((arm,index)=>({...arm.arms[0]!,result:arm.result,from:arm.from,where:arm.where,operatorFromPrior:select.arms[index]!.operatorFromPrior})))},schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,builder,parameters,owner?.destination??{kind:'output'},(arm,emitRow,destination)=>{
-        if(positioned&&(retained(arm)||wrappedValues(arm))){
+        if(positioned&&(joined(arm)||retained(arm)||wrappedValues(arm))){
           compileResolvedTableProducer(arm,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,parameters,destination,closeScan:true});
           return;
         }

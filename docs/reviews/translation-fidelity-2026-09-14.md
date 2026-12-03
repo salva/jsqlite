@@ -190,16 +190,18 @@ original applicability; none is a fresh execution.
   arms and other retained shapes, are not evidence of merge fidelity. In the
   separate joined-first/scalar-tail fallback, admission, resolution and the
   eager drain are now in `select-joined-union-all.ts`, not VDBE dispatch.
-  The eager schedule is still not native merge. The row adapter now hands
-  the resolved left plan to the shared retained-source producer instead of
-  physically opening a transient descriptor. This repairs the code-11 joined
-  witness; the producer's ephemeral cursor is filled before the WHERE reader
-  positions it. The standalone mixed table/MATERIALIZED arm uses the same
-  producer, including SQL bounds. The original derived physical-join witness
-  is admitted by the earlier ordered A/B merge, not this collector. Finalized
-  Programs and paired public cases in `select-derived-joined-fallback-owner.test.mjs`
-  distinguish both live paths. Pinned EXPLAIN still shows an A/B merge for
-  the enclosing MATERIALIZED case; its scheduling divergence remains open.
+  The residual eager schedule is not native merge. The live row adapter uses
+  the shared retained-source producer instead of physically opening a transient
+  descriptor; its fill precedes WHERE positioning. The physical and bounded
+  MATERIALIZED joined witnesses now both reach the existing A/B merge. The
+  retained WHERE plan feeds only A's sorter; B yields directly. The enclosing
+  bounded ordinal DESC caller now distinguishes compound ordering from physical
+  scan direction. Lexical CTE lowering keeps the primary derived occurrence and
+  the indexed source list aligned, so descriptor resolution sees the same CTE
+  use as emission. Finalized
+  fill/reader, destination and branch relationships are checked separately from
+  sorter admissions at execution and typed native/public lifecycle controls.
+  This does not qualify the remaining collector shapes.
 
 - The separate bounded MATERIALIZED fallback now constructs the first fill,
   CteUse duplicate readers and outer delivery in `select-materialized-cte.ts`.

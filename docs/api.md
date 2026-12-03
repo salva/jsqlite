@@ -390,6 +390,12 @@ that arm's origin: declaration and origin follow the linked terminal expression
 by position. A direct physical column or a retained physical passthrough can
 still report physical origin. An explicit compound CTE column list names the
 columns visible to consumers, not aliases used in the body predicates.
+For retained joined UNION ALL with a MATERIALIZED input in the first arm and
+an expression-only tail, the exposed name still comes from the first arm;
+a tail parameter supplies no declared type or physical origin. The enclosing
+LIMIT/OFFSET applies to the merged rows, not independently to each arm. The
+bounded single-key ordinal shape supports ascending and descending compound
+order, including explicit collation and NULL placement.
 For the represented retained ordered UNION ALL, the exposed execution affinity
 follows the prepared arm ELists: a generated VALUES column can have BLOB
 affinity even when the declaration is `INTEGER`. For example, it need not
