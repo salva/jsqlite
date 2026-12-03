@@ -11,6 +11,7 @@ import { decodeSqliteText } from "./utf.ts";
 import { sqliteAsciiFold, sqliteIdentifierEqual } from "./sqlite-case.ts";
 import { Mem } from "./mem.ts";
 import { KeyInfo, type BuiltinCollation } from "./comparison.ts";
+import { JSQLiteError } from "./sqlite-error.ts";
 
 /** A malformed sqlite_schema row or declaration. */
 export class SchemaFormatError extends Error {
@@ -86,6 +87,8 @@ export interface IndexNode {
   readonly terms: readonly IndexTerm[];
   readonly unique: boolean;
   readonly onError:string;
+  /** Implicit WR secondary uniqueness is established before PK nullability promotion. */
+  readonly implicitUniqueNotNull?: boolean;
   readonly origin: "create" | "primary-key" | "unique";
   readonly partialWhere: ExprNode | null;
   /** Immutable packed-key identity, built exactly once with the schema. */
@@ -422,12 +425,12 @@ function declaredIntegerPrimaryKey(columns:readonly ColumnNode[],ddl:SchemaDdlNo
   return column?.declaredType?.toUpperCase()==="INTEGER"&&
     (ddl.primaryKey.length>0||!ddl.columns.find(c=>sqliteIdentifierEqual(c.name,column.name))?.primaryKeyDescending)?column:null;
 }
-function implicitIndexDefinitions(table:Pick<TableNode,"columns"|"name"|"integerPrimaryKey"|"withoutRowid">,ddl:SchemaDdlNode):{terms:readonly IndexTerm[];primary:boolean;onError:string;listPosition:number}[]{
+function implicitIndexDefinitions(table:Pick<TableNode,"columns"|"name"|"integerPrimaryKey"|"withoutRowid">,ddl:SchemaDdlNode,honorIndexDesc:boolean):{terms:readonly IndexTerm[];primary:boolean;onError:string;listPosition:number;uniqueNotNull:boolean}[]{
   const rowidAlias=table.integerPrimaryKey!==null&&!table.withoutRowid;
   // build.c sqlite3CreateIndex: grammar actions run in declaration
   // order; equal column/collation sequences merge ignoring direction.
   const linked:typeof implicit=[];
-  const implicit:{terms:readonly IndexTerm[];primary:boolean;onError:string;listPosition:number}[]=[];
+  const implicit:{terms:readonly IndexTerm[];primary:boolean;onError:string;listPosition:number;uniqueNotNull:boolean}[]=[];
   // build.c convertToWithoutRowidTable delays INTEGER rowid-alias PK
   // creation until after all grammar indexes, even for WITHOUT ROWID.
   const delayed=table.withoutRowid&&declaredIntegerPrimaryKey(table.columns,ddl)!==null;
@@ -438,7 +441,7 @@ function implicitIndexDefinitions(table:Pick<TableNode,"columns"|"name"|"integer
       const tokens=term.expr.tokens,simple=tokens.length===1?identifier(tokens[0]):null;
       const column=simple===null?undefined:table.columns.find(c=>sqliteIdentifierEqual(c.name,simple));
       if(!column)throw new SchemaUnsupportedError(`expression implicit index is not implemented: ${table.name}`);
-      return Object.freeze({column,expression:null,expressionSql:null,descending:term.descending,collation:term.collation??column.collation,nulls:term.nulls}) as IndexTerm;
+      return Object.freeze({column,expression:null,expressionSql:null,descending:honorIndexDesc&&term.descending,collation:term.collation??column.collation,nulls:term.nulls}) as IndexTerm;
     }));
     const prior=implicit.find(index=>index.terms.length===terms.length&&index.terms.every((term,i)=>term.column===terms[i]!.column&&sqliteIdentifierEqual(term.collation??"BINARY",terms[i]!.collation??"BINARY")));
     if(prior){
@@ -448,7 +451,13 @@ function implicitIndexDefinitions(table:Pick<TableNode,"columns"|"name"|"integer
       }
       if(constraint.primary)prior.primary=true;reorder();continue;
     }
-    const definition={terms,primary:constraint.primary,onError:constraint.onError,listPosition:0};
+    // build.c sqlite3CreateIndex reads column nullability at declaration;
+    // sqlite3AddNotNull also updates an earlier inline UNIQUE on that column.
+    // Table constraints follow column declarations. Neither path uses later
+    // STRICT/WR PK promotion to recompute an existing secondary's flag.
+    const uniqueNotNull=table.withoutRowid&&terms.every(term=>ddl.columns.some(
+      column=>column.notNull&&sqliteIdentifierEqual(column.name,term.column!.name)));
+    const definition={terms,primary:constraint.primary,onError:constraint.onError,listPosition:0,uniqueNotNull};
     implicit.push(definition);linked.unshift(definition);reorder();
   }
   function reorder():void {
@@ -708,36 +717,43 @@ export function physicalIndexLayout(index:IndexNode):PhysicalIndexLayout {
     const isPrimary=index.origin==="primary-key";
     let primaryKeyFields:readonly number[]=Object.freeze([]);
     if(isPrimary){
-      // build.c:convertToWithoutRowidTable makes the PK b-tree the table and
-      // appends every non-key column to its record in declared-column order.
-      for(const column of index.table.columns)if(!fields.some(field=>field.column===column))fields.push(Object.freeze({role:"stored-column",column,expression:null,collation:"binary",collationName:"BINARY",descending:false,nullsLarge:false}));
+      // build.c:convertToWithoutRowidTable appends non-key, non-VIRTUAL
+      // columns in declaration order, using sqlite3ColumnColl for azColl.
+      const keyColumns=new Set(index.terms.map(term=>term.column));
+      for(const column of index.table.columns){
+        if(column.generatedStorage==="virtual"||keyColumns.has(column))continue;
+        const collationName=column.collation??"BINARY";
+        fields.push(Object.freeze({role:"stored-column",column,expression:null,collation:sqliteAsciiFold(collationName),collationName,descending:false,nullsLarge:false}));
+      }
     }else{
       // build.c:isDupColumn/convertToWithoutRowidTable replace the rowid tail
       // with each PK term not already represented by the same column and
-      // collation. sqlite3CreateIndex copies that PK term's collation and sort
-      // direction into the physical suffix (not the bare column defaults).
+      // collation. Both paths copy the PK term's collation. Only
+      // sqlite3CreateIndex copies its direction (explicit indexes); conversion
+      // of an implicit UNIQUE index leaves the added sort flags zero (ASC),
+      // with bAscKeyBug recording the possible difference from the PK order.
       // Production schema graphs always publish primaryKeyTerms. Keep the
       // column-derived fallback for older compiler tests and transient schema
       // producers, which predate preservation of PK collation/direction. It is
       // deliberately unable to invent metadata absent from those producers;
       // persisted schemas take the exact terms above.
       const primaryKeyTerms=index.table.primaryKeyTerms??Object.freeze(index.table.primaryKey.map(column=>Object.freeze({column,expression:null,expressionSql:null,descending:false,collation:column.collation,nulls:null}) as IndexTerm));
+      const declaredFields=fields.slice();
       for(const term of primaryKeyTerms){
         const collationName=term.collation??term.column?.collation??"BINARY";
         const collation=sqliteAsciiFold(collationName);
         if(!term.column||term.expression||term.nulls!==null)throw new SchemaUnsupportedError("primary-key record fields are not represented");
-        if(fields.some(field=>field.column===term.column&&field.collation===collation))continue;
-        fields.push(Object.freeze({role:"primary-key-suffix",column:term.column,expression:null,collation,collationName,descending:term.descending,nullsLarge:false}));
+        if(declaredFields.some(field=>field.column===term.column&&field.collation===collation))continue;
+        fields.push(Object.freeze({role:"primary-key-suffix",column:term.column,expression:null,collation,collationName,descending:index.origin==="create"&&term.descending,nullsLarge:false}));
       }
-      // wherecode.c:2171-2185 maps every primary-key component from the
-      // selected secondary record. Declared and auxiliary fields need not be
-      // contiguous or ordered. Match collation too, so a different-collation
-      // declared copy cannot hide the appended physical PK copy.
+      // wherecode.c uses sqlite3TableColumnToIndex for each PK component:
+      // take the first physical occurrence of the column, regardless of its
+      // index collation. The destination primary KeyInfo owns comparison.
+      // This is separate from the collation-sensitive suffix construction.
       const mapped:number[]=[];
       for(const term of primaryKeyTerms){
-        const collation=sqliteAsciiFold(term.collation??term.column?.collation??"binary");
         if(!term.column)throw new SchemaUnsupportedError("primary-key record field missing");
-        const ordinal=fields.findIndex(field=>field.column===term.column&&field.collation===collation);
+        const ordinal=fields.findIndex(field=>field.column===term.column);
         if(ordinal<0)throw new SchemaUnsupportedError("primary-key record mapping missing");
         mapped.push(ordinal);
       }
@@ -749,13 +765,27 @@ export function physicalIndexLayout(index:IndexNode):PhysicalIndexLayout {
   return Object.freeze({index,fields:Object.freeze(fields),declaredFieldCount:index.terms.length,rowidField:index.terms.length,primaryKeyFields:Object.freeze([])});
 }
 
+/** build.c:sqlite3KeyInfoOfIndex visits all physical fields; the last
+ * unresolved CollSeq supplies the diagnostic, with declared spelling. */
+export function missingIndexCollation(index:IndexNode):string|undefined {
+ let missing:string|undefined;
+ for(const field of index.layout.fields)if(!builtinCollation(field.collation))missing=field.collationName??field.collation;
+ return missing;
+}
+
 export function physicalIndex(index:IndexNode,encoding:DatabaseEncoding):PhysicalIndex|null {
  const layout=index.layout??physicalIndexLayout(index);
  if(layout.fields.some(field=>!builtinCollation(field.collation)))return null;
  const fields=layout.fields as readonly PhysicalIndexField[];
  const allNotNull=index.unique&&index.terms.every(term=>term.column?.notNull===true);
- const keyFieldCount=index.table.withoutRowid?(index.origin==="primary-key"?index.terms.length:fields.length):(allNotNull?index.terms.length:fields.length);
- const keyInfo=new KeyInfo({encoding,totalFieldCount:fields.length,keyFieldCount,terms:fields.map(field=>Object.freeze({collation:field.collation,desc:field.descending,nullsLarge:false}))});
+ const wrSecondary=index.table.withoutRowid&&index.origin!=="primary-key";
+ const uniqueNotNull=index.table.withoutRowid
+   ? index.origin==="primary-key"||(index.origin==="unique"?index.implicitUniqueNotNull===true:allNotNull)
+   : allNotNull;
+ const keyFieldCount=uniqueNotNull?index.terms.length:fields.length;
+ // sqlite3KeyInfoOfIndex sizes nKeyField from uniqNotNull; OP_Seek*
+ // supplies its own nField and a secondary bound can consume a PK suffix.
+ const keyInfo=new KeyInfo({encoding,totalFieldCount:fields.length,keyFieldCount,seekFieldCount:wrSecondary?fields.length:keyFieldCount,terms:fields.map(field=>Object.freeze({collation:field.collation,desc:field.descending,nullsLarge:false}))});
  return Object.freeze({index,...layout,fields,keyInfo});
 }
 
@@ -840,6 +870,11 @@ export function loadSchemaGraph(connection: StorageOwnerCarrier, context: Schema
   let database;
   try { database = btreeFromConnection(connection); }
   catch (error) { if (error instanceof BtreeCursorStateError) throw new SchemaStateError(error.message); throw error; }
+  // prepare.c reads BTREE_FILE_FORMAT (btree.h: cookie 2 at byte 44)
+  // into Schema.file_format (u8); zero is the old default format 1.
+  const fileFormat = connection[storageOwner].read(44, 4)[3]! || 1;
+  if (fileFormat > 4) throw new JSQLiteError("sqlite", "unsupported file format", {code:1});
+  const honorIndexDesc = fileFormat >= 4;
   const rows: SchemaRow[] = [];
   try {
     const cursor = database.tableCursor(1);
@@ -860,7 +895,7 @@ export function loadSchemaGraph(connection: StorageOwnerCarrier, context: Schema
   const withoutRowidDefinitions = new Map<TableNode, ReturnType<typeof implicitIndexDefinitions>>();
   const attachmentDefinitions = (table:TableNode) => table.withoutRowid
     ? withoutRowidDefinitions.get(table)!
-    : implicitIndexDefinitions(table,parseDdl(table.sql,"create-table",table.name,limits));
+    : implicitIndexDefinitions(table,parseDdl(table.sql,"create-table",table.name,limits),honorIndexDesc);
   let triggerBytes=0;
   const names = new Set<string>();
   // prepare.c:sqlite3InitOne/build.c:sqlite3StartTable synthesize a Table at
@@ -906,7 +941,7 @@ export function loadSchemaGraph(connection: StorageOwnerCarrier, context: Schema
       // direction. The WR physical primary must consume that retained owner
       // before duplicate-key compaction and storage layout are constructed.
       const definitions=ddl.withoutRowid
-        ? implicitIndexDefinitions({columns,name:item.name,integerPrimaryKey:null,withoutRowid:true},ddl)
+        ? implicitIndexDefinitions({columns,name:item.name,integerPrimaryKey:null,withoutRowid:true},ddl,honorIndexDesc)
         : null;
       const effectivePrimaryKeyTerms=definitions
         ? definitions.find(index=>index.primary)?.terms??declaredPrimaryKeyTerms
@@ -989,7 +1024,7 @@ export function loadSchemaGraph(connection: StorageOwnerCarrier, context: Schema
         const implicit=attachmentDefinitions(table);
         const prefix=`sqlite_autoindex_${table.name}_`,ordinal=item.name.startsWith(prefix)?Number(item.name.slice(prefix.length)):NaN,definition=implicit[ordinal-1],terms=definition?.terms;
         if(!Number.isSafeInteger(ordinal)||ordinal<1||!terms)throw new SchemaUnsupportedError(`automatic index construction is not implemented: ${item.name}`);
-        const index = { kind: "index", name: item.name, tableName: item.tableName, rootPage: item.rootPage, sql: null, table, terms, unique: true, onError:definition!.onError,origin: definition!.primary ? "primary-key" : "unique", partialWhere:null, physical:null } as unknown as IndexNode;
+        const index = { kind: "index", name: item.name, tableName: item.tableName, rootPage: item.rootPage, sql: null, table, terms, unique: true, implicitUniqueNotNull:definition!.uniqueNotNull, onError:definition!.onError,origin: definition!.primary ? "primary-key" : "unique", partialWhere:null, physical:null } as unknown as IndexNode;
         (index as {layout:PhysicalIndexLayout}).layout=physicalIndexLayout(index);
         (index as {physical:PhysicalIndex|null}).physical=physicalIndex(index,database.encoding);
         linkIndex(table,index); indexes.set(folded, index);
@@ -1005,7 +1040,7 @@ export function loadSchemaGraph(connection: StorageOwnerCarrier, context: Schema
           const resolved=resolvedIndexExpressionCarrier(self,term.expr);
           if(resolved.column)column=table.columns[resolved.column.columnIndex]??null;
         }catch(error){if(error instanceof NameResolutionError)throw new SchemaFormatError(`malformed database schema (${item.name}) - ${error.message}`,{cause:error});throw error;}
-        return Object.freeze({ column, expression: column ? null : term.expr, expressionSql: column ? null : tokens.map(token => token.text).join(" "), descending: term.descending, collation: term.collation, nulls: term.nulls });
+        return Object.freeze({ column, expression: column ? null : term.expr, expressionSql: column ? null : tokens.map(token => token.text).join(" "), descending: honorIndexDesc && term.descending, collation: term.collation, nulls: term.nulls });
       }));
       const index = { kind: "index", name: item.name, tableName: item.tableName, rootPage: item.rootPage, sql: item.sql, table, terms, unique: ddl.indexUnique, onError:ddl.indexUnique?"abort":"none",origin: "create", partialWhere:ddl.indexWhere, physical:null } as unknown as IndexNode;
       (index as {layout:PhysicalIndexLayout}).layout=physicalIndexLayout(index);

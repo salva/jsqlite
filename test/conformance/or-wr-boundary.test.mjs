@@ -26,6 +26,15 @@ function authenticateCapture(){
   assert.equal(new Set(v.cases.map(c=>c.id)).size,v.cases.length);
  }
 }
+function assertArmIdentity(ops,identity,primary,start){
+ assert.equal(identity.length,primary.keyInfo.keyFieldCount);
+ // The arm's OpenIndex, not the table or shared-body cover, owns this read.
+ const reader=ops.slice(0,ops.indexOf(identity[0])).findLast(o=>o.code==='OpenIndex'&&o.orBranch);
+ assert.ok(reader);
+ const physical=reader.physical;
+ const slots=physical.index.origin==='primary-key'?identity.map((_,i)=>i):physical.primaryKeyFields;
+ assert.deepEqual(identity.map(o=>[o.p1,o.p2,o.p3??0]),identity.map((_,i)=>[slots[i],start+i,reader.p2]));
+}
 function assertTwoArmKeyControls(program,primary){
  const ops=program.ops,set=ops.find(o=>o.code==='OpenEphemeral'&&o.p4KeyInfo);assert.ok(set);
  const found=ops.filter(o=>o.code==='Found'&&o.p1===set.p1),insert=ops.filter(o=>o.code==='IdxInsert'&&o.p1===set.p1);
@@ -38,13 +47,9 @@ function assertTwoArmKeyControls(program,primary){
  const pair=ops.filter(o=>o.code==='Gosub'&&o.p1===second.p1&&o.p2===second.p2);assert.equal(pair.length,2);
  assert.ok(ops.indexOf(insert[0])<ops.indexOf(pair[0]));assert.ok(ops.indexOf(pair[0])<ops.indexOf(found[0]));
  assert.ok(ops.some(o=>o.code==='Return'&&o.p1===second.p1));
- let identityCursor;
  for(const boundary of [ops.indexOf(insert[0])-1,ops.indexOf(found[0])]){
   const identity=ops.slice(0,boundary).filter(o=>o.code==='Column'&&o.p2>=start&&o.p2<start+width).slice(-width);
-  assert.deepEqual(identity.map(o=>o.p2),Array.from({length:width},(_,i)=>start+i));
-  assert.deepEqual(identity.map(o=>o.p1),Array.from({length:width},(_,i)=>i),'PK storage aiColumn mapping, not logical declaration order');
-  identityCursor??=identity[0].p3??0;
-  assert.ok(identity.every(o=>(o.p3??0)===identityCursor),'both arms extract from the same positioned primary');
+  assertArmIdentity(ops,identity,primary,start);
   const keyOps=ops.slice(ops.indexOf(identity[0]),boundary);
   for(let i=0;i<width;i++){
    const affinities=keyOps.filter(o=>o.code==='RealAffinity'&&o.p1===start+i);
@@ -140,7 +145,7 @@ for(const v of capture.variants){
   for(let arm=0;arm<calls.length;arm++){
    const end=program.ops.indexOf(calls[arm]),begin=arm?program.ops.indexOf(calls[arm-1])+1:program.ops.indexOf(set)+1;
    const slice=program.ops.slice(begin,end),identity=slice.filter(o=>o.code==='Column'&&o.p2>=starts[0]&&o.p2<starts[0]+2);
-   assert.deepEqual(identity.map(o=>[o.p1,o.p2,o.p3??0]),[[0,starts[0],0],[1,starts[0]+1,0]]);
+   assertArmIdentity(program.ops,identity,primary,starts[0]);
    assert.equal(slice.filter(o=>o.code==='Found').length,arm===0?0:1);
    assert.equal(slice.filter(o=>o.code==='IdxInsert').length,arm===2?0:1);
    if(arm>0){const f=slice.find(o=>o.code==='Found');assert.equal(f.jump,end+1);}
@@ -220,15 +225,10 @@ test('WR nested correlated empty-arm unions retain independent invocation state'
   for(const o of found){assert.equal(o.keyStart,start);assert.equal(o.keyCount,width);assert.equal(ops.indexOf(ops[o.jump-1]),ops.indexOf(o)+ (o===found[0]?3:1));}
   for(const insert of inserts){const record=ops[ops.indexOf(insert)-1];assert.deepEqual([record.code,record.p1,record.p2,record.p3],['MakeRecord',start,width,insert.p2]);}
   assert.deepEqual(set.keyInfo.terms,primary.keyInfo.terms.slice(0,width));
-  let primaryCursor;
   // First arm identity precedes MakeRecord; middle/final precede Found.
   for(const boundary of [ops.indexOf(inserts[0])-1,...found.map(o=>ops.indexOf(o))]){
    const identity=ops.slice(0,boundary).filter(o=>o.code==='Column'&&o.p2>=start&&o.p2<start+width).slice(-width);
-   assert.equal(identity.length,width);
-   assert.deepEqual(identity.map(o=>o.p1),Array.from({length:width},(_,i)=>i));
-   assert.deepEqual(identity.map(o=>o.p2),Array.from({length:width},(_,i)=>start+i));
-   primaryCursor??=identity[0].p3??0;
-   assert.ok(identity.every(o=>(o.p3??0)===primaryCursor));
+   assertArmIdentity(ops,identity,primary,start);
   }
 
  }
@@ -378,6 +378,49 @@ test('WR INNER common-secondary covering shares body and per-outer continuation'
  const st=db.prepare(sql).statement;try{for(let run=0;run<2;run++){st.reset();const rows=[];while(await st.step()==='row')rows.push([st.column(0),st.column(1),st.column(2)]);assert.deepEqual(rows.map(serial).sort(),expected.map(serial).sort());}}finally{st.finalize()}
 }));
 
+// SQLite 3.53.4 mixed-arm capture on these exact fixtures: the covered n
+// residual and PK reads use the positioned secondary; v needs the primary.
+for(const v of capture.variants){
+ test(`${v.encoding}: WR Case5 arm residuals and shared payload have separate readers`,async()=>withDb(v,async db=>{
+  const schema=loadSchemaGraph(db),table=schema.findTable('w');
+  const primary=table.indexes.find(i=>i.origin==='primary-key').physical;
+  for(const [second,projectV,expectedN] of [
+   ['b=2 AND v>350',false,[1,20,39,370,393]],
+   ['a=2 AND n>350',false,[1,20,39,363,382]],
+   ['b=2 AND v>350',true,[1,20,39,370,393]],
+  ]){
+   const sql=`SELECT k,n${projectV?',v':''} FROM w WHERE (a=1 AND n<50) OR (${second})`;
+   const program=compileTableSelect(parseSql(sql).statement,schema,btreeFromConnection(db),Number.MAX_SAFE_INTEGER);
+   const ops=program.ops,common=second.startsWith('a=');
+   assertTwoArmKeyControls(program,primary);
+   const readers=ops.filter(o=>o.code==='OpenIndex'&&o.orBranch),calls=ops.filter(o=>o.code==='Gosub');
+   assert.deepEqual(readers.map(o=>o.physical.index.name),['wa',common?'wa':'wb']);
+   assert.equal(calls.length,2);
+   for(let i=0;i<2;i++){
+    const arm=ops.slice(ops.indexOf(readers[i]),ops.indexOf(calls[i]));
+    const position=arm.findIndex(o=>o.code==='NotFound');assert.ok(position>=0);
+    const residual=arm.slice(position+1).find(o=>o.code==='Column');assert.ok(residual);
+    assert.deepEqual([residual.p1,residual.p3??0],[2,i===0||common?readers[i].p2:0]);
+   }
+   const body=ops.slice(calls[0].p2);
+   assert.deepEqual(body.filter(o=>o.code==='Column').map(o=>[o.p1,o.p3??0]),common?[[1,readers[0].p2],[2,readers[0].p2]]:projectV?[[0,0],[1,0],[2,0]]:[[0,0],[1,0]]);
+   const st=db.prepare(sql).statement;
+   try{
+    assert.deepEqual(['k','n',...(projectV?['v']:[])].map((name,i)=>st.columnMetadata(i)),['k','n',...(projectV?['v']:[])].map((name,i)=>({name,origin:name,table:'w',database:'main',declaredType:['TEXT','INTEGER','REAL'][i]})));
+    const expected=expectedN.map(n=>[['Alpha','beta','Éclair','zeta'][n%4]+Math.floor(n/4),BigInt(n),...(projectV?[n]:[])]);
+    for(let i=0;i<2;i++){
+     st.reset();const rows=[];
+     while(await st.step()==='row'){
+      assert.deepEqual(expected[0].map((_,j)=>st.columnType(j)),projectV?['text','integer','real']:['text','integer']);
+      rows.push(expected[0].map((_,j)=>st.column(j)));
+     }
+     assert.deepEqual(rows.sort((a,b)=>Number(a[1]-b[1])),expected);
+    }
+   }finally{st.finalize();}
+  }
+ }));
+}
+
 // pCov excludes WR primary even when every arm selects that same physical tree.
 test('WR primary agreement never rewrites shared body as secondary covering',async()=>withDb(capture.variants[0],async db=>{
  const sql="SELECT k,n FROM w WHERE (k='beta0' AND n=1) OR (k='Éclair0' AND n=2)";
@@ -409,6 +452,14 @@ test('WR commuted factored arms retain independent residual before dedup',async(
 // Native AddOr admits LEFT; nullable ON terms are excluded from factoring,
 // not from Case5 admission. RIGHT/FULL remain a separate exclusion.
 test('WR nullable-side OR admits Case5 and preserves null extension',async()=>withDb(capture.variants[0],async db=>{
+ const mixed='SELECT u.x,w.k,w.n FROM u LEFT JOIN w ON w.n=u.x AND ((w.a=1 AND w.n<50) OR (w.b=2 AND w.v>350))';
+ const mixedOps=compileTableSelect(parseSql(mixed).statement,loadSchemaGraph(db),btreeFromConnection(db),Number.MAX_SAFE_INTEGER).ops;
+ const callers=mixedOps.filter(o=>o.code==='Gosub');assert.equal(callers.length,2);
+ const emit=mixedOps.findIndex(o=>o.code==='ResultRow');
+ const body=mixedOps.slice(callers[0].p2,emit);
+ assert.deepEqual(body.filter(o=>o.code==='Column').map(o=>[o.p3,o.p1]),[[1,1],[1,0],[1,1]],'independent ON still reads n before output; the tested OR does not replay');
+ const miss=mixedOps.findIndex(o=>o.code==='NullRow'&&o.p1===1);assert.ok(miss>emit);
+ const reentry=mixedOps.slice(miss).find(o=>o.code==='Goto');assert.ok(reentry.p2>callers[0].p2&&reentry.p2<emit);
  const sql='SELECT u.x,w.n FROM u LEFT JOIN w ON (w.a=1 OR w.b=2) AND w.n=u.x WHERE u.x<=40 ORDER BY u.x';
  const schema=loadSchemaGraph(db),resolved=expandAndResolveSelect(parseSql(sql).statement,schema);
  const plan=planWhere(resolved,{neededColumns:resolved.sources.map(s=>new Set(s.table.columns)),orderBy:[]});

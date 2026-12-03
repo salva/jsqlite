@@ -1,0 +1,8 @@
+{
+  "left": "SELECT l.a,p.v,p.s FROM l LEFT JOIN p ON l.a=p.a ORDER BY l.a",
+  "leftPredicate": "SELECT l.a FROM l LEFT JOIN p ON l.a=p.a AND p.v=40 WHERE p.v IS NULL ORDER BY l.a",
+  "leftSort": "SELECT l.a FROM l LEFT JOIN p ON l.a=p.a ORDER BY p.v,l.a",
+  "leftScalar": "SELECT l.a,(SELECT p.v) AS v FROM l LEFT JOIN p ON l.a=p.a ORDER BY l.a",
+  "scalarLeftSort": "SELECT (SELECT l.a FROM l LEFT JOIN p ON l.a=p.a ORDER BY p.v,l.a LIMIT 1) AS a",
+  "leftAliases": "SELECT l.a,x.v,y.v FROM l LEFT JOIN p x ON l.a=x.a LEFT JOIN p y ON l.a+5=y.a ORDER BY l.a"
+}

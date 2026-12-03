@@ -126,6 +126,21 @@ original applicability; none is a fresh execution.
 
 ## Current dispositions and open obligations
 
+- Private WR selected-reader correction separates KeyInfo demand, Case 4
+  primary positioning and per-use payload. All-encoding RIGHT controls now
+  exercise matched selected VIRTUAL supply on the bounded two-table RIGHT
+  route with WR RHS, including own ON before match tracking and a separate
+  fresh scan. Two WR tables now enter `where-plan.ts:boundedWrRight` and
+  the same barrier-ordered B-tree builder; `NOT INDEXED` retains canonical
+  supply. A composite witness checks NOCASE text plus integer PK identity
+  independently of primary positioning. Ordinary and joined
+  Case 5 share physical-slot translation and common WR guard rebinding.
+  Per-arm residuals and PK reads still use the positioned secondary where
+  available; mixed-arm common entry keeps primary SELF and payload.
+  Wider joined verification remains separate. See [WR caller mapping](../SQLITE_SOURCE_MAP.md)
+  and the [selected-reader](../../test/conformance/wr-selected-readers.test.mjs)
+  and [Case 5 controls](../../test/conformance/or-wr-boundary.test.mjs).
+
 - The private aggregate-window owner repair for `window4-4.1` consumes the
   ordinary GROUP sorter's certified output directly via the grouped coroutine.
   Previously the Window layer drained every surviving group into a second

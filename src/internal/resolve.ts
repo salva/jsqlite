@@ -1697,7 +1697,7 @@ export interface AggregateColumnOwner {
  readonly columns:Map<number,{iSorterColumn:number;accumulatorRegister:number}>;
 }
 export type ResolvedExpressionLocation =
- | {readonly kind:'cursor';readonly cursor:number;readonly payloadIndex?:number;readonly physicalColumnIndex?:number;readonly aggregateColumn?:{owner:AggregateColumnOwner;iAgg:number}}
+ | {readonly kind:'cursor';readonly cursor:number;readonly payloadIndex?:number;readonly physicalColumnIndex?:number;readonly indexedVirtual?:{cursor:number;slot:number};readonly aggregateColumn?:{owner:AggregateColumnOwner;iAgg:number}}
  | {readonly kind:'register';readonly register:number;readonly phase:'producer-row'|'source-row'};
 export interface ResolvedExpressionBinding {
  /** Sources positioned at this emission site, not merely lexically visible. */

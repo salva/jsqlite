@@ -1,0 +1,10 @@
+{
+  "v": "SELECT v FROM generated",
+  "stored": "SELECT a,b,s,c FROM generated",
+  "star": "SELECT * FROM generated",
+  "residual": "SELECT a FROM p WHERE v=40 ORDER BY a",
+  "sort": "SELECT a FROM p ORDER BY v DESC",
+  "scalar": "SELECT (SELECT p.v), (SELECT p.s) FROM p WHERE a=2",
+  "exists": "SELECT EXISTS(SELECT p.v FROM p WHERE a=2)",
+  "seek": "SELECT v,s FROM p WHERE a=2"
+}

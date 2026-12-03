@@ -17,7 +17,7 @@ export type Expression =
  | {kind:"variable";spelling:string;startByte?:number}
  | {kind:"mem";value:Mem;collation?:BuiltinCollation}
  | {kind:"literal";value:null|bigint|number|string|Uint8Array;integerTokenTruth?:boolean;booleanKeyword?:boolean; emptyListTruthFlag?:true}
- | {kind:"column";defaultColumn?:TableNode['columns'][number]|null|undefined;resolvedSource?:ResolvedSource;identifierTokens?:readonly {text:string}[];generated?:Expression;strictGenerated?:{table:string;column:string;type:string};index:number;name:string;cursor?:number;payloadIndex?:number;physicalColumnIndex?:number|undefined;aggregateColumn?:{owner:import("./resolve.ts").AggregateColumnOwner;iAgg:number};collation?:BuiltinCollation;affinity?:MemAffinity}
+ | {kind:"column";indexedVirtual?:{cursor:number;slot:number};defaultColumn?:TableNode['columns'][number]|null|undefined;resolvedSource?:ResolvedSource;identifierTokens?:readonly {text:string}[];generated?:Expression;strictGenerated?:{table:string;column:string;type:string};index:number;name:string;cursor?:number;payloadIndex?:number;physicalColumnIndex?:number|undefined;aggregateColumn?:{owner:import("./resolve.ts").AggregateColumnOwner;iAgg:number};collation?:BuiltinCollation;affinity?:MemAffinity}
  | {kind:"unary";op:string;value:Expression}
  | {kind:"binary";op:string;left:Expression;right:Expression}
  | {kind:"vector";fields:Expression[]}
@@ -264,10 +264,24 @@ export function createExpressionCompiler(expressionFromReduction:(node:LemonValu
        // otherwise code shared expression then STRICT read TypeCheck or affinity.
        const target=allocate(),jump=ops.length;
        ops.push({code:"IfNullRow",p1:expression.cursor??0,p2:0,p3:target});
+       const indexed=expression.indexedVirtual;
+       let coveredDone:number|undefined;
+       if(indexed){
+         // where.c indexed expression with bMaybeNullRow: the matched
+         // secondary can be absent on the RIGHT subroutine's fresh entry.
+         const fallback=ops.length;
+         ops.push({code:"IfNullRow",p1:indexed.cursor,p2:0,p3:target},
+           {code:"Column",p1:indexed.slot,p2:target,p3:indexed.cursor});
+         if(expression.affinity==='real')ops.push({code:'RealAffinity',p1:target});
+         coveredDone=ops.length;ops.push({code:'Goto',p2:0});
+         (ops[fallback] as {p2:number}).p2=ops.length;
+       }
        const value=emit(expression.generated);ops.push({code:"Copy",p1:value,p2:target});
        if(expression.strictGenerated)ops.push({code:"TypeCheck",p1:target,affinity:expression.affinity!,...expression.strictGenerated});
        else if(expression.affinity&&expression.affinity!=="blob")ops.push({code:"Affinity",p1:target,affinity:expression.affinity});
-       (ops[jump] as {p2:number}).p2=ops.length;return target;
+       (ops[jump] as {p2:number}).p2=ops.length;
+       if(coveredDone!==undefined)(ops[coveredDone] as {p2:number}).p2=ops.length;
+       return target;
      }
      const r=allocate();if(expression.index<0&&expression.physicalColumnIndex===undefined)ops.push({code:"Rowid",p1:expression.cursor??0,p2:r});else {ops.push({code:"Column",...columnDefault(expression.defaultColumn),p1:expression.physicalColumnIndex??expression.index,p2:r,...(expression.cursor===undefined?{}:{p3:expression.cursor})});if(expression.affinity==="real")ops.push({code:"RealAffinity",p1:r});}return r; }
    if(expression.kind==="collate") { ops.push({code:"CollSeq",collation:expression.collation});return emit(expression.value); }

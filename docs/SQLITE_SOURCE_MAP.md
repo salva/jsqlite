@@ -247,6 +247,48 @@ encoding, collation, direction and NULL order are consumer-owned.
 - `build.c` declaration/root/link construction → `schema.ts` load-local WR
   descriptors, separate raw/physical PK ordinals:
   [WR controls](../test/schema/wr-declaration-README.md).
+- `btree.h:BTREE_FILE_FORMAT`, `prepare.c:sqlite3InitOne` and
+  `build.c:sqlite3CreateIndex` → `schema.ts`: read the schema format cookie from
+  the immutable owner; mask index DESC below format 4 before layout construction
+  ([legacy sort controls](../test/schema/wr-legacy-sort.test.mjs)).
+- `build.c:convertToWithoutRowidTable` → `schema.ts:physicalIndexLayout`:
+  WR primary auxiliaries skip VIRTUAL, preserve stored-column order and carry
+  `sqlite3ColumnColl` spelling (or BINARY). The same field metadata feeds
+  `pragma.ts:indexMetadataRows`, size/STAT4 consumers and cursor construction.
+  `isDupColumn` matches by column and case-insensitive collation; implicit UNIQUE
+  conversion appends ASC suffixes, whereas `sqlite3CreateIndex` copies PK sort
+  flags into explicit secondary suffixes.
+  `wherecode.c` primary fetch → `build.c:sqlite3TableColumnToIndex` →
+  `schema.ts:PhysicalIndexLayout.primaryKeyFields`: first physical occurrence
+  by column identity in PK term order. Collation-sensitive suffix deduplication
+  determines field presence, not which duplicate supplies the lookup value.
+  `build.c:sqlite3CreateIndex`, `sqlite3AddNotNull`, `sqlite3KeyInfoOfIndex` →
+  `schema.ts:implicitIndexDefinitions`/`physicalIndex`: WR secondary uniqueness
+  width differs from field capacity. `vdbe.c:OP_Seek*` supplies the compared
+  prefix → `comparison.ts:compareRecordKey`, including represented suffix terms
+  for persistent WR secondary seeks.
+  `build.c:sqlite3KeyInfoOfIndex`/`callback.c:sqlite3LocateCollSeq` demand and
+  diagnostics belong to actual cursor opens, not layout publication.
+  `build.c:recomputeColumnsNotIndexed` before `convertToWithoutRowidTable` →
+  `where-plan.ts:coveringField` for implicit UNIQUE covering admission;
+  `where.c:sqlite3WhereEnd` → per-use supplying slot in `vdbe.ts` even
+  when the selected secondary needs a primary open and Case 4 positioning.
+  `wherecode.c:sqlite3WhereRightJoinLoop` and `expr.c` SELF/IfNullRow →
+  fresh scan identity, separate primary positioning, and shared generated reads
+  in `vdbe.ts` and `expression-compiler.ts`. [Affected controls](../test/conformance/wr-selected-readers.test.mjs)
+  verify bounded two-physical-table RIGHT matched index supply with WR RHS,
+  distinct fresh supply and a `NOT INDEXED` canonical control. `where.c`
+  `whereLoopAddAll` → `planWhereInvocation` retains LTORJ/RIGHT prerequisites;
+  `whereexpr.c:exprAnalyze` supplies the outer-ON owner and preceding bits.
+  The composite witness distinguishes primary positioning from typed match keys.
+- `wherecode.c` Case 5 and `where.c` `WHERE_OR_SUBCLAUSE`/`sqlite3WhereEnd`
+  → `vdbe.ts` arm-local residual binding and mapped full PK identity, separate
+  from primary positioning. Ordinary and joined SELECT share the common-body
+  rewrite: primary physical slot → logical column → agreed secondary slot;
+  uncovered inputs remain on the primary. `IfNullRow` uses the agreed common
+  WR reader, which LEFT reentry nulls along with the primary. Mixed arms retain
+  the primary guard. [Generated reader controls](../test/conformance/wr-selected-readers.test.mjs),
+  [Case 5 boundary controls](../test/conformance/or-wr-boundary.test.mjs).
 
 ## SELECT resolution and construction
 
@@ -288,6 +330,20 @@ and exact partial residual omission retain their semantic identities.
 
 ### Declared-column, seek and selected-loop primitives
 
+For ordinary single-source WITHOUT ROWID primary access, `expr.c:4447–4472`
+→ `vdbe.ts:compileTableSelectProducer` (`assignTableExpression`,
+`physicalScalarBinding`) separates generated SELF evaluation from stored-slot
+mapping. `expr.c:4393–4418` → `expression-compiler.ts:compileExpressionTree`
+emits `IfNullRow` on that reader before the dependency and affinity/STRICT
+read check. Unlike `where.c:sqlite3WhereEnd`'s selected-index rewrite, this
+route already owns the actual primary reader; no late slot or guard retargeting
+is needed. The joined `compileInnerTableSelect` uses the selected primary
+cursor for per-occurrence SELF and leaves stored dependencies to `columnAccess`.
+Its LEFT exit clears that same cursor (`where.c:sqlite3WhereEnd`, LEFT NullRow
+branch) before entering the synthetic body. This applies only where the
+selected primary is the supplier; OR arms, RIGHT continuations, and secondary
+readers do not inherit that proof. See [WR primary SELECT controls](../test/conformance/wr-generated-primary.test.mjs).
+
 `expr.c:sqlite3ExprCodeGetColumnOfTable` owns declared-REAL extraction;
 linked physical Column/RealAffinity is distinct from raw storage decoding. The
 generated/copied accessor extension remains a candidate pending independent review,
@@ -312,7 +368,7 @@ non-ON WHERE; later-source predicates wait; null extension/unmatched drain reuse
 the ready constraint body. Lexical source membership is not positioning.
 
 `planWhereInvocation` selects one RIGHT barrier with at most three physical rowid
-sources, or two-source rowid-LHS/WR-RHS, without source USING. Other RIGHT/FULL
+sources, or two physical tables with a WR RHS, without source USING. Other RIGHT/FULL
 layouts return null path/zero candidates from this invocation, not necessarily
 unsupported execution. Repeated barriers and mixed USING execution retain their
 bounded runtime evidence. `resolve.c` RIGHT USING resets earlier FULL merged-name

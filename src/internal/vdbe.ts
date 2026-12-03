@@ -24,7 +24,7 @@ import { VdbeHostAdmission } from "./vdbe-host-admission.ts";
 import {beginPrefixLoop,emitPrefixSeek,finishPrefixLoop,type PrefixLoop} from './where-prefix.ts';
 import { RowSet } from "./rowset.ts";
 import {resolveSubstitutionConsumer,resolvePostProducerPredicate,transferredColumnName,bindTransferredColumn,transferredColumnForSources,transferOrderTerm,transferredOrderColumn,orderIntegerOrdinal,effectiveOrderTerm,expressionStructurallyEqual,bindRecursiveCurrent,bindSchemaSourceProvenance,resolvedResultColumn,resolvedProducerProjection} from "./resolve.ts";
-import {findSchemaTable,integerPrimaryKeyColumn,freezeTransientTable,tableColumnToStorage,sqliteLogEst} from "./schema.ts";
+import {findSchemaTable,integerPrimaryKeyColumn,freezeTransientTable,tableColumnToStorage,sqliteLogEst,missingIndexCollation} from "./schema.ts";
 import {sameLinkedAggregateExpr,resolvedColumnCarrier,resolvedGeneratedExpressionCarrier,resolvedExpressionCarrier,type ResolvedExpressionCarrier,type ResolvedSource,type ResolvedExpressionBinding} from './resolve.ts';
 // First compiled no-FROM scalar SELECT slice. The instruction/register split
 // follows expr.c sqlite3ExprCode* and vdbe.c's opcode loop rather than evaluating
@@ -2326,6 +2326,14 @@ function isPostfixNullTest(signature:string|undefined):boolean {
   return signature==='expr ::= expr ISNULL|NOTNULL'||signature==='expr ::= expr NOT NULL';
 }
 
+function requireWrPrimary(table:TableNode):PhysicalIndex {
+  const index=table.indexes.find(index=>index.origin==='primary-key');
+  if(index?.physical)return index.physical;
+  const missing=index&&missingIndexCollation(index);
+  if(missing)throw new JSQLiteError('sqlite',`no such collation sequence: ${missing}`,{code:1});
+  throw new JSQLiteError('unsupported','WITHOUT ROWID primary layout is not represented',{unsupportedClassification:'temporary'});
+}
+
 function bindResolvedExpression(value:Expression,carrier:ResolvedExpressionCarrier,cursorFor:(source:ResolvedSource)=>number,preserveScalarLeaves=false,binding?:ResolvedExpressionBinding,generatedBusy=new Map<ResolvedSource,Set<number>>()):Expression {
       if(value.kind==='register')return value;
       // An alias carrier owns the substituted result reduction, not the ID.
@@ -2362,6 +2370,7 @@ function bindResolvedExpression(value:Expression,carrier:ResolvedExpressionCarri
           // not remove the semantic column affinity or inherited collation.
           if(location?.kind==='register')return {kind:'register',index:location.register,affinity:index<0?'integer':column!.affinity,collation:named};
           let generated:Expression|undefined;
+          if(location?.kind==='cursor'&&location.physicalColumnIndex!==undefined&&location.physicalColumnIndex>=0&&column?.generatedStorage==='virtual')return {...value,defaultColumn:column,resolvedSource:ref.source,index,cursor:location.cursor,physicalColumnIndex:location.physicalColumnIndex,affinity:column.affinity,collation:named};
           if(column?.generatedStorage==='virtual'){
             const busy=generatedBusy.get(ref.source)??new Set<number>();generatedBusy.set(ref.source,busy);
             if(busy.has(ref.columnIndex))throw new JSQLiteError('sqlite',`generated column loop on "${column.name}"`,{code:1});
@@ -2369,7 +2378,7 @@ function bindResolvedExpression(value:Expression,carrier:ResolvedExpressionCarri
             try{const dependency=resolvedGeneratedExpressionCarrier(ref.source,ref.columnIndex);generated=bindResolvedExpression(expressionFromReduction(dependency.reduction as Reduction),dependency,cursorFor,true,binding,generatedBusy);}
             finally{busy.delete(ref.columnIndex);}
           }
-          return {...value,defaultColumn:column,resolvedSource:ref.source,...(generated?{generated,...(ref.source.table.kind==='table'&&ref.source.table.strict?{strictGenerated:{table:ref.source.table.name,column:column!.name,type:column!.declaredType!.toUpperCase()}}:{})}:{}),...(location?.kind==='cursor'&&location.aggregateColumn?{aggregateColumn:location.aggregateColumn}:{}),...(location?.kind==='cursor'&&location.payloadIndex!==undefined?{payloadIndex:location.payloadIndex}:{}),physicalColumnIndex:location?.kind==='cursor'&&location.physicalColumnIndex!==undefined?location.physicalColumnIndex:index>=0&&ref.source.table.kind==='table'&&!ref.source.table.withoutRowid&&column?.generatedStorage!=='virtual'?tableColumnToStorage(ref.source.table,index):undefined,cursor:location?.kind==='cursor'?location.cursor:cursorFor(ref.source),index,affinity:index<0?'integer':column!.affinity,collation:named};
+          return {...value,defaultColumn:column,resolvedSource:ref.source,...(generated?{generated,...(ref.source.table.kind==='table'&&ref.source.table.strict?{strictGenerated:{table:ref.source.table.name,column:column!.name,type:column!.declaredType!.toUpperCase()}}:{})}:{}),...(location?.kind==='cursor'&&location.indexedVirtual?{indexedVirtual:location.indexedVirtual}:{}),...(location?.kind==='cursor'&&location.aggregateColumn?{aggregateColumn:location.aggregateColumn}:{}),...(location?.kind==='cursor'&&location.payloadIndex!==undefined?{payloadIndex:location.payloadIndex}:{}),physicalColumnIndex:location?.kind==='cursor'&&location.physicalColumnIndex!==undefined?location.physicalColumnIndex:index>=0&&ref.source.table.kind==='table'&&!ref.source.table.withoutRowid&&column?.generatedStorage!=='virtual'?tableColumnToStorage(ref.source.table,index):undefined,cursor:location?.kind==='cursor'?location.cursor:cursorFor(ref.source),index,affinity:index<0?'integer':column!.affinity,collation:named};
     }
 
         // resolve.c lookupName TK_FUNCTION/AFF_DEFER argument list, not the
@@ -4683,6 +4692,9 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
   const cursorFor=owner?.cursorFor??((source:ResolvedSource)=>source.cursorId);
   builder.reserveCursorsThrough(Math.max(-1,...expanded.sources.map(source=>cursorFor(source))));
   const moduleRows=new Map(expanded.sources.filter(source=>source.table.kind==='json-module'||source.table.kind==='metadata-module').map(source=>[source,{first:range(source.table.columns.length),rowid:allocate(),cursor:builder.cursor(),columns:jsonColumnDemand(expanded,source)}]));
+  // Scope the OR arm reader to this occurrence and to residual emission.
+  // Register owners above physical storage retain priority.
+  let case5Arm:{source:ResolvedSource;reader:Case5Secondary}|undefined;
   const sourceLocation=(source:ResolvedSource,columnIndex:number):ReturnType<ResolvedExpressionBinding['location']>=>{
     const positioned=owner?.positionedRows?.get(source);
     if(positioned){
@@ -4692,7 +4704,23 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
     const coroutine=owner?.sourceProducers?.get(source)?.coroutine;
     if(coroutine)return {kind:'register',register:coroutine.first+columnIndex,phase:'source-row'};
     const row=moduleRows.get(source);
-    return row?{kind:'register',register:columnIndex<0?row.rowid:row.first+columnIndex,phase:'source-row'}:{kind:'cursor',...columnAccess(source,columnIndex)};
+    if(row)return {kind:'register',register:columnIndex<0?row.rowid:row.first+columnIndex,phase:'source-row'};
+    const armRead=case5Arm?.source===source?case5SecondaryRead(case5Arm.reader,source.table.columns[columnIndex]):undefined;
+    if(armRead)return {kind:'cursor',...armRead};
+    const ordinal=expanded.sources.indexOf(source),cursor=indexCursors.get(ordinal);
+    if(source.table.kind==='table'&&source.table.withoutRowid&&source.table.columns[columnIndex]?.generatedStorage==='virtual'){
+      const physical=selectedBySource.get(ordinal)?.capability?.physicalIndex;
+      if(cursor!==undefined&&physical){
+        if(primarySelfSources.has(ordinal))return {kind:'cursor',cursor};
+        const slot=physical.fields.findIndex(field=>field.column===source.table.columns[columnIndex]);
+        if(slot>=0){
+          if(source.joinFromLeft.right)return {kind:'cursor',cursor:cursorFor(source),indexedVirtual:{cursor,slot}};
+          return {kind:'cursor',cursor,physicalColumnIndex:slot};
+        }
+      }
+      return {kind:'cursor',cursor:cursorFor(source)};
+    }
+    return {kind:'cursor',...columnAccess(source,columnIndex)};
   };
   // expr.c:sqlite3ExprCodeGetColumnOfTable and wherecode.c index substitution
   // preserve declared semantic columns while mapping the payload at the caller.
@@ -4702,11 +4730,7 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
     if(source.table.kind!=='table')throw new JSQLiteError('internal','module reached B-tree storage emitter');
     return source.table;
   };
-  const primaryFor=(source:ResolvedSource):PhysicalIndex=>{
-    const physical=physicalTable(source).indexes.find(index=>index.origin==='primary-key')?.physical;
-    if(!physical)throw new JSQLiteError('unsupported','WITHOUT ROWID primary layout is not represented',{unsupportedClassification:'temporary'});
-    return physical;
-  };
+  const primaryFor=(source:ResolvedSource):PhysicalIndex=>requireWrPrimary(physicalTable(source));
   let bloomBuildSource:ResolvedSource|undefined;
   const columnAccess=(source:ResolvedSource,columnIndex:number):{cursor:number;physicalColumnIndex?:number}=>{
     if(source===bloomBuildSource)return {cursor:cursorFor(source)};
@@ -4732,6 +4756,17 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
     }
     return {cursor:cursorFor(source)};
   };
+  // Drain Case 4 already positioned the borrowed primary if needed. Read
+  // identity at the fresh scan cursor, not the matched-pass cursor.
+  const drainIdentityAccess=(source:ResolvedSource,columnIndex:number)=>{
+    const ordinal=expanded.sources.indexOf(source),reader=indexCursors.get(ordinal);
+    const physical=selectedBySource.get(ordinal)?.capability?.physicalIndex;
+    if(reader!==undefined&&physical){
+      const slot=physical.fields.findIndex(field=>field.column===source.table.columns[columnIndex]);
+      if(slot>=0)return {cursor:reader,physicalColumnIndex:slot};
+    }
+    return columnAccess(source,columnIndex);
+  };
   const resolveTree=(tree:Expression,reduction?:Reduction):Expression=>{if(reduction)return bindResolvedExpression(tree,resolvedExpressionCarrier(expanded,reduction),cursorFor,true,{...(owner?.expressionBinding??{policy:'scalar' as const}),location:(ref,depth)=>expanded.sources.includes(ref.source)?sourceLocation(ref.source,ref.columnIndex):owner!.expressionBinding!.location(ref,depth)});const visit=(node:Expression,reduction?:Reduction):Expression=>{
     if(reduction)reduction=expressionIdentityReduction(reduction);
     const children=reduction?descendantExprs(reduction).filter((child):child is Reduction=>child.kind==='reduction'):[];
@@ -4744,14 +4779,8 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
       const use=reduction?expanded.columnUses.find(candidate=>candidate.expression===reduction):generated.length===1?generated[0]:undefined;
       if(!use){const alias=select.result.find(result=>result.alias&&sqliteIdentifierEqual(result.alias,sqlName(node.name)));if(alias?.reduction)return visit(expressionFromReduction(alias.reduction),alias.reduction as Reduction);throw new JSQLiteError('internal',`resolved join column lost identity: ${node.name}`);}
       const column=(ref:{source:typeof use.source;columnIndex:number}):Expression=>{
-        const index=ref.columnIndex<0||(ref.source.table.kind==='table'&&isIntegerPrimaryKeyAlias(ref.source.table,ref.columnIndex))?-1:ref.columnIndex;
-        const c=index<0?'binary':sqliteAsciiFold(ref.source.table.columns[index]!.collation??'binary');
-        if(c!=='binary'&&c!=='nocase'&&c!=='rtrim')throw new JSQLiteError('sqlite',`no such collation sequence: ${c}`,{code:1});
-        const coroutine=owner?.sourceProducers?.get(ref.source)?.coroutine;
-        if(coroutine)return {kind:'register',index:coroutine.first+ref.columnIndex,affinity:index<0?'integer':ref.source.table.columns[index]!.affinity,collation:c};
-        const row=moduleRows.get(ref.source);
-        if(row)return {kind:'register',index:ref.columnIndex<0?row.rowid:row.first+ref.columnIndex,affinity:index<0?'integer':ref.source.table.columns[index]!.affinity,collation:c};
-        return {...node,...columnAccess(ref.source,ref.columnIndex),index,affinity:index<0?'integer':ref.source.table.columns[index]!.affinity,collation:c};
+        const carrier=resolvedColumnCarrier(ref.source,ref.columnIndex);
+        return bindResolvedExpression(node,carrier,cursorFor,true,{policy:'scalar',location:ref=>sourceLocation(ref.source,ref.columnIndex)});
       };
       const merged='mergedSources' in use?use.mergedSources:undefined;
       return merged?{kind:'call',name:'coalesce',args:merged.map(column),deferredAffinity:true}:column(use);
@@ -4797,8 +4826,19 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
   const automaticEligible=!owner?.rightJoinDrain&&!owner?.expressionBinding&&!owner?.consumeRow&&(!owner?.sourceProducers||materializedAutomatic)
     &&(expanded.sources.length===2||materializedAutomatic)&&expanded.sources.every(source=>source.table.kind==='table'&&!source.table.withoutRowid
       &&!source.table.columns.some(column=>column.generatedExpr)&&!source.joinFromLeft.right);
+  // Keep the all-column contract for row snapshots and the synthetic drain
+  // (whose additional payload reads live in the enclosing continuation).
+  const neededColumns=expanded.sources.map(source=>{
+    if(source.table.kind!=='table'||!source.table.withoutRowid)return new Set([...source.table.columns,ROWID_NEEDED]);
+    if(owner?.sourceRow||owner?.rightJoinDrain)return new Set(source.table.columns);
+    const needed=new Set(source.table.columns.filter((_,index)=>
+      expanded.columnUses.some(use=>[use,...(use.mergedSources??[])].some(ref=>ref.source===source&&ref.columnIndex===index))||
+      (!exists&&expanded.result.some(ref=>ref.source===source&&ref.columnIndex===index))));
+    if([...needed].some(column=>column.generatedStorage))return new Set(source.table.columns);
+    return needed;
+  });
   try {
-    multiWhere=planWhere(expanded,{automaticIndexEphemeralSources:new Set(owner?.sourceProducers?.keys()),...(automaticEligible?{automaticIndex:{enabled:true,orOptimization:false,rightJoinDrain:false,orSubclause:false,correlated:false,recursive:false,ephemeral:false,costMultiplier:0n,sourcePrereq:0n}}:{}),neededColumns:expanded.sources.map(source=>new Set([...source.table.columns,...((source.table.kind==='table'&&source.table.withoutRowid)?[]:[ROWID_NEEDED])])),orderBy:multiOrder,externalAvailable:owner?.expressionBinding?.positionedSources??new Set(),planBudget:Object.assign(builder.wherePlanBudget,{reserveProbe:(bytes:number)=>database.reserveSchemaTemporary(bytes)})});
+    multiWhere=planWhere(expanded,{automaticIndexEphemeralSources:new Set(owner?.sourceProducers?.keys()),...(automaticEligible?{automaticIndex:{enabled:true,orOptimization:false,rightJoinDrain:false,orSubclause:false,correlated:false,recursive:false,ephemeral:false,costMultiplier:0n,sourcePrereq:0n}}:{}),neededColumns,orderBy:multiOrder,externalAvailable:owner?.expressionBinding?.positionedSources??new Set(),planBudget:Object.assign(builder.wherePlanBudget,{reserveProbe:(bytes:number)=>database.reserveSchemaTemporary(bytes)})});
   } catch(error) {
     // Shared scalar/CTE callers use this producer too. Preserve the same
     // public admission boundary as the singleton planner, without hiding
@@ -4850,7 +4890,27 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
     if(!loop)throw new JSQLiteError('unsupported','RIGHT JSON argument dependencies are not implemented',{unsupportedClassification:'temporary'});
     selectedBySource.set(ordinal,loop);
   });
-  const openSelectedIndexes=()=>{for(const [ordinal,loop] of selectedBySource){const physical=loop.capability?.physicalIndex;if(loop.kind==='index'&&physical){const cursor=builder.cursor();indexCursors.set(ordinal,cursor);trackScanCursor(cursor);ops.push({code:'OpenIndex',p1:physical.index.rootPage,p2:cursor,physical});}}};
+  // A selected WR primary owns both the record and SELF. This is per FROM
+  // occurrence, not per table/root: its seek/step positions this very cursor,
+  // and WhereEnd nulls it by iFrom before a LEFT body's synthetic entry.
+  // OR shared arms and RIGHT continuations do not carry that same proof.
+  const primarySelfSources=new Set<number>();
+  const openSelectedIndexes=()=>{for(const [ordinal,loop] of selectedBySource){const physical=loop.capability?.physicalIndex;if(loop.kind==='index'&&physical){const cursor=indexCursors.get(ordinal)??builder.cursor();indexCursors.set(ordinal,cursor);trackScanCursor(cursor);ops.push({code:'OpenIndex',p1:physical.index.rootPage,p2:cursor,physical});}}};
+  // Reserve selected readers before ORDER/ON bindings, but open at the
+  // original lifecycle boundary. Cursor identity is per source occurrence.
+  for(const [ordinal,loop] of selectedBySource){
+    const source=expanded.sources[ordinal]!;
+    if(loop.kind!=='index'||!loop.capability?.physicalIndex)continue;
+    const primary=loop.capability.physicalIndex.index.origin==='primary-key';
+    if(source.table.kind==='table'&&source.table.withoutRowid&&primary&&
+       (source.joinFromLeft.right||owner?.rightJoinDrain)){
+      indexCursors.set(ordinal,cursorFor(source));
+      primarySelfSources.add(ordinal);
+    }else{
+      indexCursors.set(ordinal,builder.cursor());
+      if(source.table.kind==='table'&&source.table.withoutRowid&&primary)primarySelfSources.add(ordinal);
+    }
+  }
   if(!ownsScalarScan)openSelectedIndexes();
   // Resolved result references are authoritative after projection. A null slot
   // means evaluate the linked expression, not reinterpret its ordinal spelling.
@@ -4861,7 +4921,7 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
     const physical=transferredOrderColumn(term,expanded);
     if(physical){
       const carrier=resolvedColumnCarrier(physical.source,physical.columnIndex);
-      const tree=bindResolvedExpression({kind:'column',name:physical.name,index:physical.columnIndex},carrier,cursorFor);
+      const tree=bindResolvedExpression({kind:'column',name:physical.name,index:physical.columnIndex},carrier,cursorFor,true,{policy:'scalar',location:ref=>sourceLocation(ref.source,ref.columnIndex)});
       const override=effectiveOrderTerm(expanded,index).override;
       return {tree,collation:override?requireCollation(sqliteAsciiFold(override)):collation(tree),resultIndex:-1,descending:term.descending,nullsLarge:term.nulls==='last'?!term.descending:term.nulls==='first'?term.descending:false};
     }
@@ -5055,7 +5115,19 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
     }
     openSelectedIndexes();
   }
-  expanded.sources.forEach(source=>{if(owner?.positionedRows?.has(source)||moduleRows.has(source)||owner?.retainedCursors?.has(cursorFor(source)))return;const storage=physicalTable(source);trackScanCursor(cursorFor(source));ops.push((source.table.kind==='table'&&source.table.withoutRowid)?{code:'OpenIndex',p1:storage.rootPage,p2:cursorFor(source),physical:primaryFor(source)}:{code:'OpenRead',p1:storage.rootPage,p2:cursorFor(source)});});
+  expanded.sources.forEach((source,ordinal)=>{
+    const cursor=cursorFor(source);
+    if(owner?.positionedRows?.has(source)||moduleRows.has(source)||owner?.retainedCursors?.has(cursor))return;
+    const storage=physicalTable(source),selected=selectedBySource.get(ordinal);
+    if(storage.withoutRowid&&selected?.kind==='index'){
+      // where.c table-open elision does not apply across a RIGHT barrier.
+      if(indexCursors.get(ordinal)===cursor)return; // selected primary owns it
+      if(!source.leftOfRightJoin&&!source.joinFromLeft.right&&!owner?.rightJoinDrain&&
+         (selected.capability?.covering||selected.capability?.physicalIndex?.index.origin==='primary-key'))return;
+    }
+    trackScanCursor(cursor);
+    ops.push(storage.withoutRowid?{code:'OpenIndex',p1:storage.rootPage,p2:cursor,physical:primaryFor(source)}:{code:'OpenRead',p1:storage.rootPage,p2:cursor});
+  });
   // wherecode.c opens and advances the selected secondary cursor, then leaves
   // table positioning deferred until an uncovered read.  Keep cursor identity
   // distinct from source, sorter and RIGHT-join cursors.
@@ -5096,7 +5168,7 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
       const candidates=btreeLoops(parent.source,parent.sourceOrdinal,clause,{forcedIndex:parent.source.indexedBy===null||parent.source.table.kind!=='table'?null:parent.source.table.indexes.find(index=>sqliteAsciiFold(index.name)===sqliteAsciiFold(parent.source.indexedBy!))??null,neededColumns:needed,orderBy:[],resolved:expanded,planBudget:Object.assign(builder.wherePlanBudget,{reserveProbe:(bytes:number)=>database.reserveSchemaTemporary(bytes)})});
       const branch=wherePathSolver([candidates],1,undefined,0,1,null,readyMask).loops[0]!;
       const consumed=branchConsumedTerms(branch,clause,available);
-      const consume=(tested=false):void=>{
+      const consume=(tested=false,reader?:Case5Secondary):void=>{
         // wherecode.c OR_SUBCLAUSE: test only terms whose prereqAll is
         // positioned. An AND arm owns individual terms; an OR atom must not
         // be partially tested. Untested parents remain in the enclosing
@@ -5106,10 +5178,14 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
         const terms=tested?[]:arm.info?.kind==='and'?arm.info.clause.terms:[arm];
         for(const term of terms){
           if(term.virtual||consumed.has(term)||(term.prereqAll&~ready)!==0n)continue;
-          const at=compileTermPredicate(term);
-          if(at!==undefined)residuals.push(at);
+          const saved=case5Arm;
+          if(reader)case5Arm={source:parent.source,reader};
+          try{
+            const at=compileTermPredicate(term);
+            if(at!==undefined)residuals.push(at);
+          }finally{case5Arm=saved;}
         }
-        const duplicate=emitCase5Identity(ops,primary,tableCursor,rowid,record,rowset,batch,batch===arms.length-1);
+        const duplicate=emitCase5Identity(ops,primary,tableCursor,rowid,record,rowset,batch,batch===arms.length-1,reader);
         calls.push(ops.length);ops.push({code:'Gosub',p1:returnRegister,p2:0});
         for(const at of residuals)(ops[at] as {p2:number}).p2=ops.length;
         patchCase5Duplicate(ops,duplicate,ops.length);
@@ -5173,7 +5249,8 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
         const end=rangeReverse?cap!.lower:cap!.upper;
         if(end){const endKey=key(end.term);if(!end.term.virtualNull){ops.push({code:'IsNull',p1:endKey,p2:0});ends.push(ops.length-1);}ops.push({code:'IndexRangeEnd',p1:indexCursor!,field:cap!.nEq,key:endKey,affinity:end.comparison.kind==='comparison'?end.comparison.affinity:'blob',collation:end.comparison.kind==='comparison'?end.comparison.collation:'binary',operator:end.operator as 'lt'|'le'|'gt'|'ge',p2:0});ends.push(ops.length-1);}
         const primaryMiss=primary?emitWrPrimaryPosition(ops,physical,primary,indexCursor!,tableCursor,allocate):undefined;
-        if(!primary)ops.push({code:'DeferredSeek',p1:indexCursor!,p2:tableCursor});consume();
+        if(!primary)ops.push({code:'DeferredSeek',p1:indexCursor!,p2:tableCursor});
+        consume(false,case5Secondary(primary,physical,indexCursor!));
         if(primaryMiss!==undefined)(ops[primaryMiss] as {jump:number}).jump=ops.length;
         ops.push({code:reverse?'IndexPrev':'IndexNext',p1:indexCursor!,p2:loopStart});
       }else{
@@ -5426,21 +5503,13 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
       const rangeEnd=end;
       if(rangeEnd&&rangeEnd.operator!=='in'&&(rangeEnd.term.prereqRight&~readyMask)===0n){const expression=expressionFromReduction(rangeEnd.term.expression.reduction!);if(expression.kind!=='binary')throw new JSQLiteError('internal','joined range bound lost binary expression');const bound=rangeEnd.term.originalIndexedOperand==='left'?expression.right:expression.left;const key=compileExpressionTree(resolveTree(bound),ops,allocate,parameters,compileJoinSubquery);if(!rangeEnd.term.virtualNull){loopEnds.push({at:ops.length,level});ops.push({code:'IsNull',p1:key,p2:0});}ops.push({code:'IndexRangeEnd',p1:indexCursor,field:rangeEnd.fieldOrdinal,key,affinity:rangeEnd.comparison.kind==='comparison'?rangeEnd.comparison.affinity:'blob',collation:rangeEnd.comparison.kind==='comparison'?rangeEnd.comparison.collation:'binary',operator:rangeEnd.operator as 'lt'|'le'|'gt'|'ge',p2:0});loopEnds.push({at:ops.length-1,level});}
     }
-    // wherecode.c Case 4: only a WITHOUT ROWID primary index is the
-    // table itself. A rowid table's declared PRIMARY KEY remains a secondary
-    // index and must position its table cursor before uncovered reads.
-    if(!(source.table.kind==='table'&&source.table.withoutRowid)||source.joinFromLeft.right||owner?.rightJoinDrain||(!capability.covering&&capability.physicalIndex!.index.origin!=='primary-key')){
-      if((source.table.kind==='table'&&source.table.withoutRowid)){
-        const primary=primaryFor(source),primaryKeyFields=capability.physicalIndex!.primaryKeyFields;
-        if(capability.physicalIndex!.index.origin!=='primary-key'&&primaryKeyFields.length!==primary.keyInfo.keyFieldCount)throw new JSQLiteError('unsupported','WITHOUT ROWID secondary primary-key mapping is not represented',{unsupportedClassification:'temporary'});
-        if(source.joinFromLeft.right||owner?.rightJoinDrain){
-          // wherecode.c2175: WHERE_RIGHT_JOIN retains the primary reader on
-          // both matched and fresh-drain invocations. Exact misses continue.
-          const miss=emitWrPrimaryPosition(ops,capability.physicalIndex!,primary,indexCursor,cursorFor(source),allocate);
-          if(miss!==undefined)rightPrimaryMisses.push({at:miss,level});
-        }else ops.push({code:'DeferredIndexSeek',p1:indexCursor,p2:cursorFor(source),primaryKeyFields,physical:primary});
-      }else ops.push({code:'DeferredSeek',p1:indexCursor,p2:cursorFor(source)});
-    }
+    // Case 4 positions WR primary by exact PK, with addrCont on miss.
+    if(source.table.kind==='table'&&source.table.withoutRowid){
+      if(capability.physicalIndex!.index.origin!=='primary-key'&&(source.joinFromLeft.right||owner?.rightJoinDrain||capability.needsTableLookup)){
+        const miss=emitWrPrimaryPosition(ops,capability.physicalIndex!,primaryFor(source),indexCursor,cursorFor(source),allocate);
+        if(miss!==undefined)rightPrimaryMisses.push({at:miss,level});
+      }
+    }else ops.push({code:'DeferredSeek',p1:indexCursor,p2:cursorFor(source)});
   }
   // wherecode.c Case 3 swaps pStart/pEnd for reverse traversal. The
   // operand is already bound with its owning reduction; do not resolve it again.
@@ -5464,6 +5533,12 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
     // is distinct from expr.c's operand ordering inside an unsplit predicate.
     for(const variableSelect of [false,true])for(const term of onTerms){
       if(!!term.variableSelect!==variableSelect)continue;
+      // A WR Case5 arm that tested the ready OR parent owns its truth.
+      // Keep other ON terms here, before marking the LEFT row matched.
+      if(source.table.kind==='table'&&source.table.withoutRowid&&selected?.kind==='multi-or'){
+        const identity=expressionStructuralIdentity(term.expression);
+        if(codedOrIdentities.has(identity)&&selected.terms.some(candidate=>expressionStructuralIdentity(candidate.expression)===identity))continue;
+      }
       const on=compileTermPredicate(term);if(on!==undefined)jumps.push({at:on,level});
     }
     // INNER keeps its existing lowering: where.c False-WHERE-Term-Bypass
@@ -5510,7 +5585,7 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
       // AggInfo snapshots all sources by default. Window explicitly snapshots
       // modules only; physical cursors stay positioned across Yield.
       if(owner.sourceRow)for(const source of expanded.sources.filter(source=>owner.sourceRowPolicy!=='modules'||moduleRows.has(source))){const first=range(source.table.columns.length),identity=allocate();for(let i=0;i<source.table.columns.length;i++){if(source.table.kind==='json-module'&&!moduleRows.get(source)!.columns.has(i))ops.push({code:'Null',p2:first+i});else emitResultColumn(source,i,first+i);}emitResultColumn(source,-1,identity);owner.sourceRow(source,first,identity);}
-      owner.consumeRow!(columnAccess);
+      owner.consumeRow!(owner.rightJoinDrain?drainIdentityAccess:columnAccess);
     }:owner?.projectedRow?()=>owner.projectedRow!(resultStart,expanded.result.length):undefined,
   },emitSelectDestination);
   const producerStops=delivery.producerStops;
@@ -5524,21 +5599,7 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
   levels[level]!.nextAt=ops.length;const nullPass=levels[level]!.nullPass;if(nullPass!==undefined){levels[level]!.nullContinue=ops.length;ops.push({code:'IfPos',p1:nullPass,p2:0,p3:0});}const right=levels[level]!.pRJ;if(right){right.body.continue=ops.length;ops.push({code:'Return',p1:right.returnRegister,fallthrough:true});}// Record the actual movement op: LEFT IfPos and RIGHT Return precede it.
   // Patching nextAt would overwrite the synthetic-null continuation guard.
   const cover=orCovering.get(level);
-  if(cover){
-    // where.c WhereEnd consumes this level's Case5 pCov/iCovCur.
-    for(let pc=cover.start;pc<ops.length;pc++){
-      const op=ops[pc]!;
-      if(op.code==='Column'&&(op.p3??0)===cover.tableCursor){
-        const table=physicalTable(expanded.sources[levels[level]!.iFrom]!);
-        // where.c:sqlite3WhereEnd maps WR primary storage through aiColumn
-        // before looking up the logical column in the agreed secondary.
-        const column=table.withoutRowid?primaryFor(expanded.sources[levels[level]!.iFrom]!).fields[op.p1]?.column:table.columns[op.p1];
-        const field=cover.physical.fields.findIndex(field=>column!==undefined&&(field.column===column||
-          (field.role==='rowid-tail'&&isIntegerPrimaryKeyAlias(expanded.sources[levels[level]!.iFrom]!.table,op.p1))));
-        if(field>=0)ops[pc]={...op,p1:field,p3:cover.cursor};
-      }else if(op.code==='Rowid'&&(op.p1??0)===cover.tableCursor)ops[pc]={...op,p1:cover.cursor};
-    }
-  }
+  if(cover)rewriteCase5CommonReads(ops,cover.start,physicalTable(expanded.sources[levels[level]!.iFrom]!),cover.tableCursor,cover);
   levels[level]!.advanceAt=ops.length;const automatic=automaticLevels.get(levels[level]!.iFrom!);const coroutine=owner?.sourceProducers?.get(expanded.sources[levels[level]!.iFrom]!)?.coroutine;
   if(automatic)ops.push({code:'IndexNext',p1:automatic.cursor,p2:levels[level]!.start!});else if(coroutine)ops.push({code:'Goto',p2:levels[level]!.rewind!});else if(moduleRows.has(expanded.sources[levels[level]!.iFrom]!)){
     const row=moduleRows.get(expanded.sources[levels[level]!.iFrom]!)!;ops.push({code:expanded.sources[levels[level]!.iFrom]!.table.kind==='metadata-module'?'MetadataNext':'JsonTableNext',p1:row.cursor,rowStart:row.first,rowIdentity:row.rowid,p2:levels[level]!.start!});
@@ -5557,7 +5618,7 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
     ops.push({code:'IfPos',p1:match,p2:0,p3:0},{code:'Integer',p1:1n,p2:match});
     const moduleRow=moduleRows.get(expanded.sources[levels[level]!.iFrom]!);
     if(moduleRow){for(let i=0;i<expanded.sources[levels[level]!.iFrom]!.table.columns.length;i++)ops.push({code:'Null',p2:moduleRow.first+i});ops.push({code:'Null',p2:moduleRow.rowid});}
-    else ops.push({code:'NullRow',p1:cursorFor(expanded.sources[level]!)});
+    else ops.push({code:'NullRow',p1:cursorFor(expanded.sources[levels[level]!.iFrom!]!)});
     // where.c:sqlite3WhereEnd nulls both the table and its selected index
     // before re-entering the LEFT body. Neither may expose a previous hit.
     // where.c7694: MULTI_OR pCoveringIdx is a separate cursor owner.
@@ -5631,20 +5692,11 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
       builder,ops,parameters,destination:{kind:'output'},expressionBinding:binding,rightJoinDrain:{borrowedCursor:cursorFor(original),scalarResources},
       ...(owner?.retainedCursors?{retainedCursors:owner.retainedCursors}:{}),
       cursorFor:ref=>ref===source?cursorFor(original):cursorFor(ref),consumeRow:access=>{
-        let primaryMiss:number|undefined;
-        if(right.primary){
-          emitPrimaryKeyRead(ops,right.primary,right.key,column=>access(source,source.table.columns.indexOf(column)));
-          // The shared interior reads the original primary cursor. The fresh
-          // drain can select a separate covering cursor; use its full PK to
-          // position that reader before invoking the shared continuation.
-          primaryMiss=ops.length;
-          ops.push({code:'NotFound',p1:cursorFor(original),keyStart:right.key,keyCount:right.count,jump:0});
-        }
+        if(right.primary)emitPrimaryKeyRead(ops,right.primary,right.key,column=>access(source,source.table.columns.indexOf(column)));
         else ops.push({code:'Rowid',p1:cursorFor(original),p2:right.key});
         const found=ops.length;ops.push({code:'Found',p1:right.matchCursor,keyStart:right.key,keyCount:right.count,jump:0});
         ops.push({code:'Gosub',p1:right.returnRegister,p2:right.body.entry});
         (ops[found] as {jump:number}).jump=ops.length;
-        if(primaryMiss!==undefined)(ops[primaryMiss] as {jump:number}).jump=ops.length;
       }});
     registers=builder.registers;
 
@@ -5722,19 +5774,59 @@ function case5KeyInfo(primary:PhysicalIndex):KeyInfo {
   const n=primary.keyInfo.keyFieldCount;
   return new KeyInfo({encoding:primary.keyInfo.encoding,totalFieldCount:n,keyFieldCount:n,terms:primary.keyInfo.terms.slice(0,n)});
 }
-function emitPrimaryKeyRead(ops:Op[],primary:PhysicalIndex,keyStart:number,access:(column:NonNullable<PhysicalIndex['fields'][number]['column']>)=>{cursor:number;physicalColumnIndex?:number}):void {
+function emitPrimaryKeyRead(ops:Op[],primary:PhysicalIndex,keyStart:number,access:(column:NonNullable<PhysicalIndex['fields'][number]['column']>,ordinal:number)=>{cursor:number;physicalColumnIndex?:number}):void {
   for(let i=0;i<primary.keyInfo.keyFieldCount;i++){
     const column=primary.fields[i]!.column;
     if(!column)throw new JSQLiteError('internal','WR PK has no logical column');
-    const at=access(column);
+    const at=access(column,i);
     ops.push({code:'Column',p1:at.physicalColumnIndex??i,p2:keyStart+i,p3:at.cursor});
     if(column.affinity==='real')ops.push({code:'RealAffinity',p1:keyStart+i});
   }
 }
-function emitCase5Identity(ops:Op[],primary:PhysicalIndex|null,tableCursor:number,keyStart:number,record:number,set:number,batch:number,last:boolean):number|undefined {
+function case5SecondaryRead(reader:Case5Secondary|undefined,column:PhysicalIndex['fields'][number]['column']|undefined) {
+  if(!reader||!column)return undefined;
+  const slot=reader.physical.fields.findIndex(field=>field.column===column);
+  return slot<0?undefined:{cursor:reader.cursor,physicalColumnIndex:slot};
+}
+
+type Case5Secondary={physical:PhysicalIndex;cursor:number};
+
+// where.c sqlite3WhereEnd: pCoveringIdx is the common arm reader, not
+// permission to replace every table read. Translate the emitted primary
+// slot through aiColumn (the immutable physical fields here); uncovered
+// dependencies still read the positioned primary. The nullable continuation
+// nulls both readers, so its SELF guard can use the common reader even when
+// some dependency payloads remain on the primary.
+function rewriteCase5CommonReads(ops:Op[],start:number,table:TableNode,tableCursor:number,reader:Case5Secondary):void {
+  const primary=table.withoutRowid?table.indexes.find(index=>index.origin==='primary-key')!.layout:undefined;
+  for(let pc=start;pc<ops.length;pc++){
+    const op=ops[pc]!;
+    if(op.code==='Column'&&(op.p3??0)===tableCursor){
+      const column=primary?primary.fields[op.p1]?.column:
+        table.columns.find((_,logical)=>tableColumnToStorage(table,logical)===op.p1);
+      const read=case5SecondaryRead(reader,column);
+      if(read)ops[pc]={...op,p1:read.physicalColumnIndex,p3:read.cursor};
+      else if(!primary&&column&&isIntegerPrimaryKeyAlias(table,table.columns.indexOf(column))){
+        const slot=reader.physical.fields.findIndex(field=>field.role==='rowid-tail');
+        if(slot>=0)ops[pc]={...op,p1:slot,p3:reader.cursor};
+      }
+    }else if(op.code==='Rowid'&&(op.p1??0)===tableCursor)ops[pc]={...op,p1:reader.cursor};
+    else if(primary&&op.code==='IfNullRow'&&op.p1===tableCursor)ops[pc]={...op,p1:reader.cursor};
+  }
+}
+
+function case5Secondary(primary:PhysicalIndex|null,physical:PhysicalIndex|null|undefined,cursor:number):Case5Secondary|undefined {
+  return primary&&physical&&physical.index.origin!=='primary-key'?{physical,cursor}:undefined;
+}
+
+function emitCase5Identity(ops:Op[],primary:PhysicalIndex|null,tableCursor:number,keyStart:number,record:number,set:number,batch:number,last:boolean,reader?:Case5Secondary):number|undefined {
   if(!primary){ops.push({code:'Rowid',p1:tableCursor,p2:keyStart});const at=ops.length;ops.push({code:'RowSetTest',p1:set,p2:0,p3:keyStart,p4:last?-1:batch});return at;}
   const n=primary.keyInfo.keyFieldCount;
-  emitPrimaryKeyRead(ops,primary,keyStart,()=>({cursor:tableCursor}));
+  emitPrimaryKeyRead(ops,primary,keyStart,(_column,ordinal)=>{
+    const slot=reader?.physical.primaryKeyFields[ordinal];
+    if(reader&&slot===undefined)throw new JSQLiteError('internal','WR secondary lost PK mapping');
+    return reader?{cursor:reader.cursor,physicalColumnIndex:slot!}:{cursor:tableCursor};
+  });
   let duplicate:number|undefined;
   if(batch){duplicate=ops.length;ops.push({code:'Found',p1:set,keyStart,keyCount:n,jump:0});}
   if(!last)ops.push({code:'MakeRecord',p1:keyStart,p2:n,p3:record},{code:'IdxInsert',p1:set,p2:record,keyStart,keyCount:n,useSeekResult:batch!==0});
@@ -8037,12 +8129,11 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
     throw new JSQLiteError("sqlite", `no such table: ${tableName}`, { code: 1 });
   }
 
-  // where.c/wherecode.c handoff: choose once from the already-resolved tree and
-  // retain the selected physical identity and table-lookup decision unchanged.
-  // This lowering slice traverses that persistent index for unsorted
-  // single-source plans; covering reads stay on it and non-covering reads use
-  // its rowid tail for DeferredSeek. Other selected shapes continue through
-  // the existing table path until their seek opcodes are available.
+  // where.c/wherecode.c handoff: keep the selected physical identity. A
+  // selected WITHOUT ROWID primary is the table reader; absence of a logical
+  // VIRTUAL value from its record is not a request for secondary positioning.
+  // Selected secondary lookup remains owned by the access path (rowid tail
+  // for rowid tables, mapped primary-key fields for WITHOUT ROWID tables).
 
   let selectedOr:WhereLoop|null=null,selectedOrClause:import("./where-plan.ts").WhereClause|null=null;
   let selectedPhysical:PhysicalIndex|null=null,selectedNeedsTableLookup=false,selectedEqualities:readonly IndexConstraintAdmission[]=Object.freeze([]),selectedIndexLower:IndexConstraintAdmission|null=null,selectedIndexUpper:IndexConstraintAdmission|null=null,selectedIndexReverse=false,selectedNSkip=0,selectedNEq=0,selectedInSeekScan=false,selectedClauseTerms:readonly WhereTerm[]=Object.freeze([]),whereAccounting:Program["whereAccounting"],rowidEquality:WhereTerm|null=null,rowidLower:WhereTerm|null=null,rowidUpper:WhereTerm|null=null,rowidReverse=false,rowidOrderConsumed=false,indexOrderConsumed=false;
@@ -8055,6 +8146,8 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
       ...expanded.result.flatMap(result=>result.source===expanded.sources[0]&&result.columnIndex!==null&&result.columnIndex>=0?[table.columns[result.columnIndex]!]:[]),
       ...select.orderBy.flatMap(term=>{const tokens=term.expr.tokens,name=tokens.length===1?sqlName(tokens[0]!.text):tokens.length===3&&tokens[1]!.text==="."?sqlName(tokens[2]!.text):null;const column=name===null?undefined:table.columns.find(candidate=>sqliteIdentifierEqual(candidate.name,name));return column?[column]:[];}),
     ]);
+    // resolve.c:sqlite3ExprColUsed marks generated references as all columns.
+    if(table.withoutRowid&&[...needed].some(column=>column.generatedStorage))for(const column of table.columns)needed.add(column);
     if(expanded.result.some(result=>result.source===expanded.sources[0]&&result.columnIndex===-1))needed.add(ROWID_NEEDED as never);
     const orderBy=resolvedWhereOrder(expanded);
     const selection=planWhere(expanded,{likePrefixes:true,neededColumns:[needed],orderBy,planBudget:Object.assign(builder.wherePlanBudget,{reserveProbe:(bytes:number)=>database.reserveSchemaTemporary(bytes)})}),loop=selection.path?.loops[0];
@@ -8064,16 +8157,28 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
     if(loop?.kind==="rowid"&&loop.capability){rowidEquality=loop.capability.rowidEquality?.term??null;rowidLower=loop.capability.rowidLower?.term??null;rowidUpper=loop.capability.rowidUpper?.term??null;rowidReverse=loop.capability.reverse;rowidOrderConsumed=selection.orderSatisfiedByRowidShortcut===true||(select.orderBy.length>0&&loop.capability.orderTermsSatisfied===select.orderBy.length);}
     if(loop?.kind==="index"&&loop.capability){selectedPhysical=loop.capability.physicalIndex;selectedNeedsTableLookup=loop.capability.needsTableLookup;selectedEqualities=loop.capability.equalitySlots.filter((slot):slot is IndexConstraintAdmission=>slot!==null);selectedNSkip=loop.capability.nSkip;selectedNEq=loop.capability.nEq;selectedInSeekScan=!!loop.capability.inSeekScan;selectedIndexLower=loop.capability.lower;selectedIndexUpper=loop.capability.upper;selectedIndexReverse=loop.capability.reverse;indexOrderConsumed=select.orderBy.length>0&&!loop.capability.equalitySlots.some(admission=>admission?.operator==="in")&&loop.capability.orderTermsSatisfied===select.orderBy.length;}
   } catch(error) { if(error instanceof WherePlanningUnsupportedError)throw new JSQLiteError("unsupported",error.message,{unsupportedClassification:"temporary"});throw error; }
-  // expr.c sqlite3ExprCodeGetColumnOfTable maps table columns through the
-  // primary index for WITHOUT ROWID, not through declared column ordinals.
+  const wrPrimary=table.withoutRowid&&(!selectedPhysical||selectedNeedsTableLookup||selectedPhysical.index.origin==='primary-key')?requireWrPrimary(table):undefined;
+  // A logical VIRTUAL read missing from this primary record is not a
+  // secondary fetch. This predicate classifies storage; the selected index
+  // positioning below establishes the live reader before the row body.
+  const readsOrdinaryPrimary=!selectedOr&&!!wrPrimary&&(!selectedPhysical||selectedPhysical===wrPrimary);
+  if(readsOrdinaryPrimary)selectedNeedsTableLookup=false;
+  // expr.c sqlite3ExprCodeGetColumnOfTable maps stored table columns through
+  // the primary index for WITHOUT ROWID, not through declared ordinals.
   const tableStorageColumn=(column:number):number=>{
     if(!table.withoutRowid)return tableColumnToStorage(table,column);
-    const primary=table.indexes.find(index=>index.origin==="primary-key")?.physical;
-    const at=primary?.fields.findIndex(field=>field.column===table.columns[column]);
+    const at=wrPrimary?.fields.findIndex(field=>field.column===table.columns[column]);
     if(at===undefined||at<0)throw new JSQLiteError("unsupported","WITHOUT ROWID table column layout is not represented",{unsupportedClassification:"temporary"});
     return at;
   };
   const storageColumn=(column:number):number=>{if(!selectedPhysical)return column;const wanted=table.columns[column]!;const at=selectedPhysical.fields.findIndex(field=>field.column===wanted||(field.role==="rowid-tail"&&isIntegerPrimaryKeyAlias(table,column)));return at<0?column:at;};
+  // where.c sqlite3WhereEnd substitutes covered reads even on a true fetch.
+  const ordinarySecondaryRead=(column:number)=>{
+    if(selectedOr||!table.withoutRowid||!selectedPhysical||readsOrdinaryPrimary)return undefined;
+    const slot=selectedPhysical.fields.findIndex(field=>field.column===table.columns[column]);
+    return slot<0?undefined:{cursor:selectedNeedsTableLookup?3:0,physicalColumnIndex:slot};
+  };
+  const readStoredColumn=(column:number):number=>selectedPhysical&&!selectedNeedsTableLookup&&!readsOrdinaryPrimary?storageColumn(column):tableStorageColumn(column);
   const resolve = (tokens: readonly { text: string }[]): number => {
     let name: string;
     if (tokens.length === 1) name = sqlName(tokens[0]!.text);
@@ -8086,7 +8191,7 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
     return at;
   };
   const generatedBusy=new Set<number>();
-  const assignTableExpression=(input:Expression,allowAlias=true):Expression=>{
+  const assignTableExpression=(input:Expression,allowAlias=true,armReader?:Case5Secondary):Expression=>{
     const assign=(e:Expression):Expression=>{
       if(e.kind==="column"){
         try{
@@ -8095,15 +8200,17 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
           // terminal sequence so quoted dots/escapes remain one component.
           e.index=resolve(e.identifierTokens??[{text:e.name}]);e.cursor=0;
         }
-        catch(error){const identifierTokens=e.identifierTokens??[{text:e.name}],unqualified=identifierTokens.length===1,name=unqualified?sqlName(identifierTokens[0]!.text):e.name;const aliases=allowAlias&&unqualified?select.result.filter(item=>item.alias&&sqliteIdentifierEqual(item.alias,name)):[];if(aliases[0])return resolveExpression(aliases[0],false);/* resolve.c tries identifier resolution first, then rewrites unresolved TRUE/FALSE to TK_TRUEFALSE. */const truth=sqliteAsciiFold(name);if(unqualified&&(truth==="true"||truth==="false"))return{kind:"literal",value:truth==="true"?1n:0n,booleanKeyword:true};throw error;}
+        catch(error){const identifierTokens=e.identifierTokens??[{text:e.name}],unqualified=identifierTokens.length===1,name=unqualified?sqlName(identifierTokens[0]!.text):e.name;const aliases=allowAlias&&unqualified?select.result.filter(item=>item.alias&&sqliteIdentifierEqual(item.alias,name)):[];if(aliases[0])return resolveExpression(aliases[0],false,armReader);/* resolve.c tries identifier resolution first, then rewrites unresolved TRUE/FALSE to TK_TRUEFALSE. */const truth=sqliteAsciiFold(name);if(unqualified&&(truth==="true"||truth==="false"))return{kind:"literal",value:truth==="true"?1n:0n,booleanKeyword:true};throw error;}
         if(e.index<0){e.affinity='integer';e.collation='binary';return e;}
         const name=sqliteAsciiFold(table.columns[e.index]!.collation??"binary");if(name!=="binary"&&name!=="nocase"&&name!=="rtrim")throw new JSQLiteError("sqlite",`no such collation sequence: ${table.columns[e.index]!.collation}`,{code:1});e.collation=name;e.affinity=table.columns[e.index]!.affinity;
         const column=table.columns[e.index]!;e.defaultColumn=column;
         if(column.generatedStorage==="virtual"){
+          const secondary=case5SecondaryRead(armReader,column)??ordinarySecondaryRead(e.index);
+          if(secondary)return {...e,...secondary};
           // where.c indexed VIRTUAL-column substitution: selected covering
           // payloads contain logical values, not table dependency ordinals.
           // Declared affinity/collation remain those established above.
-          if(selectedPhysical&&!selectedNeedsTableLookup){
+          if(!readsOrdinaryPrimary&&selectedPhysical&&!selectedNeedsTableLookup){
             const field=selectedPhysical.fields.findIndex(field=>field.column===column);
             if(field>=0)return {...e,physicalColumnIndex:field,cursor:0};
             throw new JSQLiteError("internal","covering generated column is absent from selected index");
@@ -8115,7 +8222,9 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
           try{e.generated=assign(expressionFromReduction(column.generatedExpr.reduction));if(table.strict)e.strictGenerated={table:table.name,column:column.name,type:column.declaredType!.toUpperCase()};}finally{generatedBusy.delete(logical);}
           return e;
         }
-        e.index=selectedPhysical&&!selectedNeedsTableLookup?storageColumn(e.index):tableStorageColumn(e.index);e.cursor=0;return e;
+        const secondary=case5SecondaryRead(armReader,column)??ordinarySecondaryRead(e.index);
+        if(secondary)return {...e,...secondary};
+        e.index=readStoredColumn(e.index);e.cursor=0;return e;
       }
       if(e.kind==="vector")e.fields=e.fields.map(assign);else if(e.kind==="unary"||e.kind==="cast"||e.kind==="collate")e.value=assign(e.value);else if(e.kind==="binary"){e.left=assign(e.left);e.right=assign(e.right)}else if(e.kind==="in-subquery")e.left=assign(e.left);else if(e.kind==="in-list"){e.left=assign(e.left);e.values=e.values.map(assign)}else if(e.kind==="between"){e.value=assign(e.value);e.lower=assign(e.lower);e.upper=assign(e.upper)}else if(e.kind==="call"||e.kind==="aggregate"){if(e.kind==="call"&&generatedBusy.size)e.pureContext='generated';e.args=e.args.map(assign);}else if(e.kind==="case"){if(e.operand)e.operand=assign(e.operand);e.pairs=e.pairs.map(x=>[assign(x[0]),assign(x[1])]);if(e.otherwise)e.otherwise=assign(e.otherwise)}return e;
     };
@@ -8124,8 +8233,8 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
   // Keep the physical column remap, but attach prepared VALUES semantics at
   // expression construction, before comparisons under CASE/functions/vectors.
   const valuesPlans=new Map(expanded.nested.filter(plan=>plan.valuesResultPlan).map(plan=>[plan.source,plan] as const));
-  const resolveExpression=(expression:SelectNode["result"][number],allowAlias=true):Expression=>
-    assignTableExpression(expressionWithTerminals(expression.reduction!,undefined,valuesPlans),allowAlias);
+  const resolveExpression=(expression:SelectNode["result"][number],allowAlias=true,armReader?:Case5Secondary):Expression=>
+    assignTableExpression(expressionWithTerminals(expression.reduction!,undefined,valuesPlans),allowAlias,armReader);
   // Resolve functions (including arity failures) before rejecting later planning
   // features, as resolve.c does during SELECT preparation.
   select.result.filter(x=>x.reduction&&!expanded.result.some(item=>item.expression===x&&item.columnIndex!==null)).forEach(x=>resolveExpression(x));
@@ -8366,18 +8475,25 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
         const candidates=btreeLoops(parent.source,0,clause,{forcedIndex:parent.source.indexedBy===null||parent.source.table.kind!=='table'?null:parent.source.table.indexes.find(index=>sqliteAsciiFold(index.name)===sqliteAsciiFold(parent.source.indexedBy!))??null,neededColumns:needed,orderBy:[],resolved:expanded,planBudget:Object.assign(builder.wherePlanBudget,{reserveProbe:(bytes:number)=>database.reserveSchemaTemporary(bytes)})});
         const branch=wherePathSolver([candidates],1).loops[0]!;
         const consumed=branchConsumedTerms(branch,clause,1n<<BigInt(branch.sourceOrdinal));
-        const emitArm=(tested=false):void=>{
+        const emitArm=(tested=false,reader?:Case5Secondary):void=>{
           const residuals:number[]=[];
           if(!tested)for(const term of arm.info?.kind==='and'?arm.info.clause.terms:[arm]){
             if(term.virtual||consumed.has(term))continue;
-            const predicate=resolveExpression(term.expression);
+            const predicate=resolveExpression(term.expression,true,reader);
             // Case5 residual IN retains the full vector parent. Use the same
             // linked subquery producer as ordinary positioned expressions.
-            const compileArmSubquery=resolvedScalarSubqueryEmitter(expanded,builder,parameters,{database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits},{policy:'scalar',positionedSources:new Set([expanded.sources[0]!]),location:ref=>({kind:'cursor',cursor:ref.source===expanded.sources[0]?0:nestedReadCursors.get(ref.source)??ref.source.cursorId,...(ref.source===expanded.sources[0]&&ref.columnIndex>=0?{physicalColumnIndex:selectedPhysical&&!selectedNeedsTableLookup?storageColumn(ref.columnIndex):tableStorageColumn(ref.columnIndex)}:{})})},schema);
+            const compileArmSubquery=resolvedScalarSubqueryEmitter(expanded,builder,parameters,{database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits},{policy:'scalar',positionedSources:new Set([expanded.sources[0]!]),location:ref=>{
+              if(ref.source!==expanded.sources[0])return {kind:'cursor',cursor:nestedReadCursors.get(ref.source)??ref.source.cursorId};
+              const column=table.columns[ref.columnIndex];
+              const secondary=case5SecondaryRead(reader,column);
+              if(secondary)return {kind:'cursor',...secondary};
+              if(!column||column.generatedStorage==='virtual')return {kind:'cursor',cursor:0};
+              return {kind:'cursor',cursor:0,physicalColumnIndex:tableStorageColumn(ref.columnIndex)};
+            }},schema);
             const truth=compileExpressionTree(predicate,ops,()=>builder.register(),parameters,compileArmSubquery,'false-or-null');
             residuals.push(ops.length);ops.push({code:'IfNot',p1:truth,p2:0,residual:true});
           }
-          const test=emitCase5Identity(ops,primary,0,rowid,record,rowset,ordinal,ordinal===arms.length-1);
+          const test=emitCase5Identity(ops,primary,0,rowid,record,rowset,ordinal,ordinal===arms.length-1,reader);
           calls.push(ops.length);ops.push({code:'Gosub',p1:returnRegister,p2:0});
           const next=ops.length;for(const residual of residuals)(ops[residual] as {p2:number}).p2=next;patchCase5Duplicate(ops,test,next);
         };
@@ -8394,7 +8510,7 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
           const positionCursor=primary&&selectedPhysical?.index.origin==='primary-key'?0:accessCursor;
           if(selectedPhysical)ops.push({code:'OpenIndex',p1:selectedPhysical.index.rootPage,p2:positionCursor,physical:selectedPhysical,orBranch:true});
           const scan=emitPosition(positionCursor);
-          emitArm();
+          emitArm(false,case5Secondary(primary,selectedPhysical,positionCursor));
           sqlite3WhereEnd(ops,scan,scan.loopStart);
         }
       }
@@ -8413,19 +8529,24 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
   // remain reserved; no child publishes or finishes a separate Program.
   // resolve.c pNext references consume the positioned enclosing table row.
   // Linked singleton production must not inherit the child SrcList cursor.
-  const physicalScalarBinding:ResolvedExpressionBinding={policy:'scalar',positionedSources:new Set([expanded.sources[0]!]),location:ref=>({
-    kind:'cursor',
-    cursor:ref.source===expanded.sources[0]?0:nestedReadCursors.get(ref.source)??ref.source.cursorId,
-    // where.c:sqlite3WhereEnd remaps every enclosing Column use, including
-    // correlated child code, from logical table columns to the chosen index.
-    // This producer binds that location before emission rather than rewriting
-    // the completed opcode interval. Non-covering scans retain table storage.
-    ...(ref.source===expanded.sources[0]&&ref.columnIndex>=0?{
-      physicalColumnIndex:selectedPhysical&&!selectedNeedsTableLookup?storageColumn(ref.columnIndex):tableStorageColumn(ref.columnIndex)
-    }:ref.source.table.kind==='table'&&ref.source.table.withoutRowid&&ref.columnIndex>=0?{
-      physicalColumnIndex:ref.source.table.indexes.find(i=>i.origin==='primary-key')!.physical!.fields.findIndex(f=>f.column===ref.source.table.columns[ref.columnIndex])
-    }:{})
-  })};
+  const physicalScalarBinding:ResolvedExpressionBinding={policy:'scalar',positionedSources:new Set([expanded.sources[0]!]),location:ref=>{
+    const outer=ref.source===expanded.sources[0];
+    const cursor=outer?0:nestedReadCursors.get(ref.source)??ref.source.cursorId;
+    if(ref.columnIndex<0)return {kind:'cursor',cursor};
+    // The positioned primary supplies SELF for VIRTUAL, not a payload slot.
+    // The recursive binder requests slots for the stored dependencies.
+    if(outer){
+      const secondary=ordinarySecondaryRead(ref.columnIndex);
+      if(secondary)return {kind:'cursor',...secondary};
+      if(table.columns[ref.columnIndex]?.generatedStorage==='virtual')return {kind:'cursor',cursor};
+      return {kind:'cursor',cursor,physicalColumnIndex:readStoredColumn(ref.columnIndex)};
+    }
+    if(ref.source.table.kind==='table'&&ref.source.table.withoutRowid){
+      const physicalColumnIndex=ref.source.table.indexes.find(i=>i.origin==='primary-key')!.physical!.fields.findIndex(f=>f.column===ref.source.table.columns[ref.columnIndex]);
+      return {kind:'cursor',cursor,physicalColumnIndex};
+    }
+    return {kind:'cursor',cursor};
+  }};
   const sharedPhysicalScalar=resolvedScalarSubqueryEmitter(expanded,builder,parameters,{database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits},physicalScalarBinding,schema);
   const compileExpressionSubquery=(expression:SubqueryExpression):number=>{
     if(expression.select.from.derived?.select.hasLimit&&
@@ -8558,7 +8679,7 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
       builder.jump(scanNext,{code:"IfNot",p1:output,p2:0,residual:true},(op,pc)=>({...op,p2:pc} as Op));
     }
   }
-  const loadResult=(x:typeof projected[number],i:number)=>{if(x.rowid)ops.push({code:"Rowid",p2:resultStart+i});else if(x.column===undefined){const expression=x.expression!,source=compileExpressionTree(expression,ops,()=>builder.register(),parameters,compileExpressionSubquery);ops.push({code:"Copy",p1:source,p2:resultStart+i})}else{const physicalField=selectedPhysical?.fields.findIndex(field=>field.column===table.columns[x.column!]);if(selectedPhysical&&physicalField!==undefined&&physicalField>=0)ops.push({code:"Column",...columnDefault(table.columns[x.column!]),p1:physicalField,p2:resultStart+i,p3:accessCursor});else ops.push({code:"Column",...columnDefault(table.columns[x.column!]),p1:tableStorageColumn(x.column),p2:resultStart+i});if(x.realAffinity)ops.push({code:"RealAffinity",p1:resultStart+i});}};
+  const loadResult=(x:typeof projected[number],i:number)=>{if(x.rowid)ops.push({code:"Rowid",p2:resultStart+i});else if(x.column===undefined){const expression=x.expression!,source=compileExpressionTree(expression,ops,()=>builder.register(),parameters,compileExpressionSubquery);ops.push({code:"Copy",p1:source,p2:resultStart+i})}else{const physicalField=readsOrdinaryPrimary?undefined:selectedPhysical?.fields.findIndex(field=>field.column===table.columns[x.column!]);if(selectedPhysical&&physicalField!==undefined&&physicalField>=0)ops.push({code:"Column",...columnDefault(table.columns[x.column!]),p1:physicalField,p2:resultStart+i,p3:accessCursor});else ops.push({code:"Column",...columnDefault(table.columns[x.column!]),p1:tableStorageColumn(x.column),p2:resultStart+i});if(x.realAffinity)ops.push({code:"RealAffinity",p1:resultStart+i});}};
   const boundedLoad=sorterCursor!==undefined&&limit!==undefined&&!select.hasDistinct&&
     (destination.kind==='output'||destination.kind==='coroutine'||destination.kind==='mem'||destination.kind==='set');
   const keyStart=sorterCursor===undefined?undefined:builder.range(orderTerms.length);
@@ -8602,25 +8723,7 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
   // even when no residual WHERE predicate exists (where.c sqlite3WhereEnd).
   if(continuation.kind==='ordinary')sqlite3WhereEnd(ops,continuation.scan,continuation.scan.loopStart);
   else {
-    // sqlite3WhereEnd's covering rewrite uses actual common arm identity,
-    // not parent cost slots. Uncovered fields retain deferred table access.
-    // Limit the rewrite to this source's common body, never child cursors.
-    if(continuation.covering){
-      const physical=continuation.covering;
-      for(let pc=commonBodyStart;pc<ops.length;pc++){
-        const op=ops[pc]!;
-        if(op.code==='Column'&&(op.p3??0)===0){
-          const column=table.columns.find((_,index)=>tableStorageColumn(index)===op.p1);
-          const field=physical.fields.findIndex(field=>field.column===column||
-            (field.role==='rowid-tail'&&column!==undefined&&isIntegerPrimaryKeyAlias(table,table.columns.indexOf(column))));
-          if(field>=0)ops[pc]={...op,p1:field,p3:accessCursor};
-        }else if(op.code==='Rowid'&&(op.p1??0)===0){
-          // where.c OP_Rowid -> OP_IdxRowid. Our cursor Rowid consumes
-          // the integer tail cached by #loadIndexRecord for an index cursor.
-          ops[pc]={...op,p1:accessCursor};
-        }
-      }
-    }
+    if(continuation.covering)rewriteCase5CommonReads(ops,commonBodyStart,table,0,{physical:continuation.covering,cursor:accessCursor});
     ops.push({code:'Return',p1:continuation.returnRegister});(ops[continuation.skipBody] as {p2:number}).p2=ops.length;
   }
   if(sorterCursor!==undefined){

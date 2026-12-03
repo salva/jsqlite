@@ -32,7 +32,7 @@ for(const v of capture.variants)test(`${v.id}: branch constraint operand/overflo
 
 test('R1 actual branch consumers receive invocation-local consumed terms',()=>{
  const s=fs.readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');
- const start=s.indexOf('const emitArm=(tested=false)');const arm=s.slice(start,start+2400);
+ const start=s.indexOf('const emitArm=(tested=false,');assert.notEqual(start,-1);const arm=s.slice(start,start+2400);
  assert.ok(!arm.includes('resolveExpression(arm.expression)'),'R1 whole-arm replay after selected positioning');
  assert.ok(arm.includes('consumed.has(term)'));
  assert.ok(s.includes('term.virtual||consumed.has(term)||(term.prereqAll&~ready)!==0n'));

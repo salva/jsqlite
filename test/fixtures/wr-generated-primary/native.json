@@ -1,0 +1,259 @@
+{
+  "v": {
+    "rows": [
+      [
+        {
+          "type": "integer",
+          "value": "20"
+        }
+      ]
+    ],
+    "meta": [
+      {
+        "name": "v",
+        "declaredType": null,
+        "database": "main",
+        "table": "generated",
+        "origin": "v"
+      }
+    ]
+  },
+  "stored": {
+    "rows": [
+      [
+        {
+          "type": "integer",
+          "value": "2"
+        },
+        {
+          "type": "text",
+          "utf8Hex": "7a"
+        },
+        {
+          "type": "integer",
+          "value": "40"
+        },
+        {
+          "type": "integer",
+          "value": "3"
+        }
+      ]
+    ],
+    "meta": [
+      {
+        "name": "a",
+        "declaredType": null,
+        "database": "main",
+        "table": "generated",
+        "origin": "a"
+      },
+      {
+        "name": "b",
+        "declaredType": null,
+        "database": "main",
+        "table": "generated",
+        "origin": "b"
+      },
+      {
+        "name": "s",
+        "declaredType": null,
+        "database": "main",
+        "table": "generated",
+        "origin": "s"
+      },
+      {
+        "name": "c",
+        "declaredType": null,
+        "database": "main",
+        "table": "generated",
+        "origin": "c"
+      }
+    ]
+  },
+  "star": {
+    "rows": [
+      [
+        {
+          "type": "integer",
+          "value": "20"
+        },
+        {
+          "type": "integer",
+          "value": "2"
+        },
+        {
+          "type": "text",
+          "utf8Hex": "7a"
+        },
+        {
+          "type": "integer",
+          "value": "40"
+        },
+        {
+          "type": "integer",
+          "value": "3"
+        }
+      ]
+    ],
+    "meta": [
+      {
+        "name": "v",
+        "declaredType": null,
+        "database": "main",
+        "table": "generated",
+        "origin": "v"
+      },
+      {
+        "name": "a",
+        "declaredType": null,
+        "database": "main",
+        "table": "generated",
+        "origin": "a"
+      },
+      {
+        "name": "b",
+        "declaredType": null,
+        "database": "main",
+        "table": "generated",
+        "origin": "b"
+      },
+      {
+        "name": "s",
+        "declaredType": null,
+        "database": "main",
+        "table": "generated",
+        "origin": "s"
+      },
+      {
+        "name": "c",
+        "declaredType": null,
+        "database": "main",
+        "table": "generated",
+        "origin": "c"
+      }
+    ]
+  },
+  "residual": {
+    "rows": [
+      [
+        {
+          "type": "integer",
+          "value": "2"
+        }
+      ]
+    ],
+    "meta": [
+      {
+        "name": "a",
+        "declaredType": "INTEGER",
+        "database": "main",
+        "table": "p",
+        "origin": "a"
+      }
+    ]
+  },
+  "sort": {
+    "rows": [
+      [
+        {
+          "type": "integer",
+          "value": "7"
+        }
+      ],
+      [
+        {
+          "type": "integer",
+          "value": "2"
+        }
+      ]
+    ],
+    "meta": [
+      {
+        "name": "a",
+        "declaredType": "INTEGER",
+        "database": "main",
+        "table": "p",
+        "origin": "a"
+      }
+    ]
+  },
+  "scalar": {
+    "rows": [
+      [
+        {
+          "type": "integer",
+          "value": "40"
+        },
+        {
+          "type": "integer",
+          "value": "40"
+        }
+      ]
+    ],
+    "meta": [
+      {
+        "name": "(SELECT p.v)",
+        "declaredType": "INTEGER",
+        "database": "main",
+        "table": "p",
+        "origin": "v"
+      },
+      {
+        "name": "(SELECT p.s)",
+        "declaredType": "INTEGER",
+        "database": "main",
+        "table": "p",
+        "origin": "s"
+      }
+    ]
+  },
+  "exists": {
+    "rows": [
+      [
+        {
+          "type": "integer",
+          "value": "1"
+        }
+      ]
+    ],
+    "meta": [
+      {
+        "name": "EXISTS(SELECT p.v FROM p WHERE a=2)",
+        "declaredType": null,
+        "database": null,
+        "table": null,
+        "origin": null
+      }
+    ]
+  },
+  "seek": {
+    "rows": [
+      [
+        {
+          "type": "integer",
+          "value": "40"
+        },
+        {
+          "type": "integer",
+          "value": "40"
+        }
+      ]
+    ],
+    "meta": [
+      {
+        "name": "v",
+        "declaredType": "INTEGER",
+        "database": "main",
+        "table": "p",
+        "origin": "v"
+      },
+      {
+        "name": "s",
+        "declaredType": "INTEGER",
+        "database": "main",
+        "table": "p",
+        "origin": "s"
+      }
+    ]
+  }
+}

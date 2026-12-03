@@ -1,0 +1,210 @@
+{
+  "left": {
+    "meta": [
+      {
+        "name": "a",
+        "declaredType": "INTEGER",
+        "database": "main",
+        "table": "l",
+        "origin": "a"
+      },
+      {
+        "name": "v",
+        "declaredType": "INTEGER",
+        "database": "main",
+        "table": "p",
+        "origin": "v"
+      },
+      {
+        "name": "s",
+        "declaredType": "INTEGER",
+        "database": "main",
+        "table": "p",
+        "origin": "s"
+      }
+    ],
+    "rows": [
+      [
+        {
+          "type": "integer",
+          "value": "2"
+        },
+        {
+          "type": "integer",
+          "value": "40"
+        },
+        {
+          "type": "integer",
+          "value": "40"
+        }
+      ],
+      [
+        {
+          "type": "integer",
+          "value": "3"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    ]
+  },
+  "leftPredicate": {
+    "meta": [
+      {
+        "name": "a",
+        "declaredType": "INTEGER",
+        "database": "main",
+        "table": "l",
+        "origin": "a"
+      }
+    ],
+    "rows": [
+      [
+        {
+          "type": "integer",
+          "value": "3"
+        }
+      ]
+    ]
+  },
+  "leftSort": {
+    "meta": [
+      {
+        "name": "a",
+        "declaredType": "INTEGER",
+        "database": "main",
+        "table": "l",
+        "origin": "a"
+      }
+    ],
+    "rows": [
+      [
+        {
+          "type": "integer",
+          "value": "3"
+        }
+      ],
+      [
+        {
+          "type": "integer",
+          "value": "2"
+        }
+      ]
+    ]
+  },
+  "leftScalar": {
+    "meta": [
+      {
+        "name": "a",
+        "declaredType": "INTEGER",
+        "database": "main",
+        "table": "l",
+        "origin": "a"
+      },
+      {
+        "name": "v",
+        "declaredType": "INTEGER",
+        "database": "main",
+        "table": "p",
+        "origin": "v"
+      }
+    ],
+    "rows": [
+      [
+        {
+          "type": "integer",
+          "value": "2"
+        },
+        {
+          "type": "integer",
+          "value": "40"
+        }
+      ],
+      [
+        {
+          "type": "integer",
+          "value": "3"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    ]
+  },
+  "scalarLeftSort": {
+    "meta": [
+      {
+        "name": "a",
+        "declaredType": "INTEGER",
+        "database": "main",
+        "table": "l",
+        "origin": "a"
+      }
+    ],
+    "rows": [
+      [
+        {
+          "type": "integer",
+          "value": "3"
+        }
+      ]
+    ]
+  },
+  "leftAliases": {
+    "meta": [
+      {
+        "name": "a",
+        "declaredType": "INTEGER",
+        "database": "main",
+        "table": "l",
+        "origin": "a"
+      },
+      {
+        "name": "v",
+        "declaredType": "INTEGER",
+        "database": "main",
+        "table": "p",
+        "origin": "v"
+      },
+      {
+        "name": "v",
+        "declaredType": "INTEGER",
+        "database": "main",
+        "table": "p",
+        "origin": "v"
+      }
+    ],
+    "rows": [
+      [
+        {
+          "type": "integer",
+          "value": "2"
+        },
+        {
+          "type": "integer",
+          "value": "40"
+        },
+        {
+          "type": "integer",
+          "value": "140"
+        }
+      ],
+      [
+        {
+          "type": "integer",
+          "value": "3"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    ]
+  }
+}

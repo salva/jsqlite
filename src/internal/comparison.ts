@@ -22,6 +22,8 @@ export interface KeyInfoInput {
   readonly encoding: DatabaseEncoding;
   readonly totalFieldCount: number;
   readonly keyFieldCount: number;
+  /** Persistent secondary scan prefixes may include fields beyond the uniqueness key. */
+  readonly seekFieldCount?: number;
   readonly terms: readonly KeyTerm[];
 }
 /** Immutable, identity-bearing counterpart of SQLite KeyInfo. */
@@ -29,19 +31,24 @@ export class KeyInfo {
   readonly encoding: DatabaseEncoding;
   readonly totalFieldCount: number;
   readonly keyFieldCount: number;
+  readonly #seekFieldCount: number;
+  get seekFieldCount(): number { return this.#seekFieldCount; }
   readonly terms: readonly Readonly<KeyTerm>[];
   constructor(input: KeyInfoInput) {
     checkedCount(input.totalFieldCount, "totalFieldCount");
     checkedCount(input.keyFieldCount, "keyFieldCount");
+    const seekWidth = input.seekFieldCount ?? input.keyFieldCount;
+    checkedCount(seekWidth, "seekFieldCount");
     if (input.encoding !== "utf-8" && input.encoding !== "utf-16le" && input.encoding !== "utf-16be") {
       throw new ComparisonError("internal", "invalid KeyInfo encoding");
     }
-    if (input.keyFieldCount > input.totalFieldCount || input.terms.length < input.keyFieldCount) {
+    if (seekWidth < input.keyFieldCount || seekWidth > input.totalFieldCount || input.terms.length < seekWidth) {
       throw new ComparisonError("internal", "inconsistent KeyInfo field counts");
     }
     this.encoding = input.encoding;
     this.totalFieldCount = input.totalFieldCount;
     this.keyFieldCount = input.keyFieldCount;
+    this.#seekFieldCount = seekWidth;
     this.terms = Object.freeze(input.terms.map((term): Readonly<KeyTerm> => {
       if (term.desc !== undefined && typeof term.desc !== "boolean") throw new ComparisonError("internal", "invalid KeyInfo DESC flag");
       if (term.nullsLarge !== undefined && typeof term.nullsLarge !== "boolean") throw new ComparisonError("internal", "invalid KeyInfo BIGNULL flag");
@@ -232,8 +239,8 @@ export function unpackRecordKey(
   try {
     const decoded = decodeRecord(packed, keyInfo.encoding);
     if (decoded.values.length > keyInfo.totalFieldCount) throw new ComparisonError("corrupt", "packed key has more fields than KeyInfo permits");
-    if (caller === "seek" && (decoded.values.length === 0 || decoded.values.length > keyInfo.keyFieldCount)) {
-      throw new ComparisonError("internal", "seek key requires between one and keyFieldCount fields");
+    if (caller === "seek" && (decoded.values.length === 0 || decoded.values.length > keyInfo.seekFieldCount)) {
+      throw new ComparisonError("internal", "seek key requires between one and seekFieldCount (default keyFieldCount) fields");
     }
     if (limits.maxFields !== undefined && decoded.values.length > limits.maxFields) throw new ComparisonError("limit", "packed key exceeds configured field limit");
     if (limits.maxWorkUnits !== undefined && packed.byteLength + decoded.values.length > limits.maxWorkUnits) {
@@ -263,7 +270,7 @@ export function compareRecordKey(packed: Uint8Array, unpacked: UnpackedRecordKey
   if (unpacked.caller === "record" && unpacked.values.length < keyInfo.keyFieldCount) {
     throw new ComparisonError("internal", "ordinary comparison key has fewer than keyFieldCount fields");
   }
-  if (unpacked.caller === "seek" && (unpacked.values.length === 0 || unpacked.values.length > keyInfo.keyFieldCount)) {
+  if (unpacked.caller === "seek" && (unpacked.values.length === 0 || unpacked.values.length > keyInfo.seekFieldCount)) {
     throw new ComparisonError("internal", "invalid seek comparison field count");
   }
   if (limits.maxBytes !== undefined && packed.byteLength > limits.maxBytes) throw new ComparisonError("limit", "packed key exceeds configured byte limit");
@@ -273,7 +280,7 @@ export function compareRecordKey(packed: Uint8Array, unpacked: UnpackedRecordKey
   const lifetime = new BorrowLifetime();
   try {
     const reader = new RawRecordReader(packed, keyInfo.encoding);
-    const count = Math.min(keyInfo.keyFieldCount, unpacked.values.length);
+    const count = unpacked.caller === "seek" ? unpacked.values.length : keyInfo.keyFieldCount;
     let comparedFields = 0;
     for (let i = 0; i < count; i++) {
       if (limits.maxFields !== undefined && comparedFields >= limits.maxFields) {

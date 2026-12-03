@@ -1,0 +1,106 @@
+{
+ "case5_common_generated_order": [
+  "wr-selected-readers/{enc}.db",
+  "SELECT a,v FROM dep INDEXED BY dep_v WHERE v<50 OR v>110 ORDER BY v+0 DESC"
+ ],
+ "case5_common_pk_only": [
+  "wr-selected-readers/{enc}.db",
+  "SELECT a FROM dep INDEXED BY dep_v WHERE v<50 OR v>110 ORDER BY a DESC"
+ ],
+ "case5_left_common_generated_order": [
+  "wr-selected-readers/{enc}.db",
+  "SELECT p.a,g.a,g.v FROM dep p LEFT JOIN dep g INDEXED BY dep_v ON (g.v<50 OR g.v>110) AND p.a<5 ORDER BY g.v+0 DESC,p.a,g.a"
+ ],
+ "case5_left_mixed_generated_order": [
+  "wr-selected-readers/{enc}.db",
+  "SELECT p.a,g.a,g.v FROM dep p LEFT JOIN dep g ON ((g.v=41 AND g.s=40) OR (g.c=50 AND g.v>110)) AND p.a<5 ORDER BY g.v+0 DESC,p.a,g.a"
+ ],
+ "forced_cover": [
+  "wr-selected-readers/{enc}.db",
+  "SELECT c,a FROM generated INDEXED BY gen_c"
+ ],
+ "forced_fetch": [
+  "wr-selected-readers/{enc}.db",
+  "SELECT c,b,s FROM generated INDEXED BY gen_c"
+ ],
+ "forced_index_v": [
+  "wr-selected-readers/{enc}.db",
+  "SELECT v,a FROM generated INDEXED BY gen_v"
+ ],
+ "two_wr_primary_fallback_virtual": [
+  "wr-selected-readers/{enc}.db",
+  "SELECT g.v FROM plain AS p RIGHT JOIN dep AS g INDEXED BY dep_v ON p.a=g.a ORDER BY g.a"
+ ],
+ "two_wr_primary_fallback_order_virtual": [
+  "wr-selected-readers/{enc}.db",
+  "SELECT p.a,g.a FROM plain p RIGHT JOIN dep g INDEXED BY dep_v ON p.a=g.a ORDER BY g.v DESC"
+ ],
+ "two_wr_primary_fallback_order_stored": [
+  "wr-selected-readers/{enc}.db",
+  "SELECT g.a FROM plain p RIGHT JOIN dep g INDEXED BY dep_v ON p.a=g.a ORDER BY g.s DESC"
+ ],
+ "two_wr_primary_fallback_own_on": [
+  "wr-selected-readers/{enc}.db",
+  "SELECT p.a,g.a FROM plain p RIGHT JOIN dep g INDEXED BY dep_v ON p.a=g.a AND g.s=40 ORDER BY g.a"
+ ],
+ "rowid_lhs_matched_virtual": [
+  "wr-selected-readers/rowid-lhs-{enc}.db",
+  "SELECT p.a,g.a,g.v FROM row_lhs p RIGHT JOIN dep g INDEXED BY dep_v ON p.a=g.a ORDER BY g.v DESC"
+ ],
+ "rowid_lhs_matched_own_on": [
+  "wr-selected-readers/rowid-lhs-{enc}.db",
+  "SELECT p.a,g.a,g.v FROM row_lhs p RIGHT JOIN dep g INDEXED BY dep_v ON p.a=g.a AND g.s=40 ORDER BY g.v DESC"
+ ],
+ "rowid_lhs_matched_indexed_on": [
+  "wr-selected-readers/rowid-lhs-{enc}.db",
+  "SELECT p.a,g.a,g.v FROM row_lhs p RIGHT JOIN dep g INDEXED BY dep_v ON p.a=g.a AND g.v+p.a=43 ORDER BY g.v DESC"
+ ],
+ "left_null_v": [
+  "wr-selected-readers/{enc}.db",
+  "SELECT p.a,g.v FROM dep p LEFT JOIN dep g INDEXED BY dep_v ON g.a=p.a+3 ORDER BY p.a"
+ ],
+ "probe_cover": [
+  "wr-primary-layout/probe-{enc}.db",
+  "SELECT a FROM wr INDEXED BY wr_c"
+ ],
+ "probe_fetch": [
+  "wr-primary-layout/probe-{enc}.db",
+  "SELECT b FROM wr INDEXED BY wr_c"
+ ],
+ "two_wr_canonical": [
+  "wr-selected-readers/{enc}.db",
+  "SELECT p.a,g.a,g.v FROM plain p RIGHT JOIN dep g NOT INDEXED ON p.a=g.a AND g.s=40 ORDER BY g.v DESC"
+ ],
+ "two_wr_composite": [
+  "../conformance/fixtures/advanced-index-{shortenc}.db",
+  "SELECT p.a,p.b,g.a,g.b FROM wr_map p RIGHT JOIN wr g INDEXED BY wr_c ON p.c=g.c AND g.b=2 ORDER BY g.a,g.b"
+ ],
+ "joined_probe_cover": [
+  "wr-primary-layout/probe-{enc}.db",
+  "SELECT w.a FROM wr AS w INDEXED BY wr_c CROSS JOIN wr AS one INDEXED BY wr_c"
+ ],
+ "joined_probe_fetch": [
+  "wr-primary-layout/probe-{enc}.db",
+  "SELECT w.b FROM wr AS w INDEXED BY wr_c CROSS JOIN wr AS one INDEXED BY wr_c"
+ ],
+ "suffix_fetch": [
+  "wr-primary-layout/suffix-{enc}.db",
+  "SELECT a,b,c FROM t INDEXED BY sqlite_autoindex_t_2 ORDER BY b"
+ ],
+ "suffix_prefix": [
+  "wr-primary-layout/suffix-{enc}.db",
+  "SELECT a,b,c FROM t WHERE a='A' AND b='y'"
+ ],
+ "suffix_prefix_past_end": [
+  "wr-primary-layout/suffix-{enc}.db",
+  "SELECT a,b,c FROM t WHERE a='zzz' AND b='zzz'"
+ ],
+ "exact_cover": [
+  "wr-index-metadata/{enc}.db",
+  "SELECT a FROM g INDEXED BY gx"
+ ],
+ "exact_fetch": [
+  "wr-index-metadata/{enc}.db",
+  "SELECT s FROM g INDEXED BY gx"
+ ]
+}

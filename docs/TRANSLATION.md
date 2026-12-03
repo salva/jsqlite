@@ -162,6 +162,35 @@ rowid and WITHOUT ROWID PK identity are separate. WR implicit declarations remai
 load-local through root/link attachment, with raw and compacted PK terms sharing
 column identity. Preserve corruptSchema context and error ordering.
 [WR declaration controls](../test/schema/wr-declaration-README.md).
+In a WR primary record, key terms precede non-key stored columns in declaration
+order. VIRTUAL columns remain in the logical graph, not in the primary payload.
+Schema initialization reads the `BTREE_FILE_FORMAT` cookie from the existing
+immutable owner. As in `sqlite3CreateIndex`, formats below 4 mask DESC when
+constructing index terms, before publishing any layout or comparator. Stored
+SQL/grammar are not changed; explicit WR suffixes copy the effective PK direction.
+Physical fields retain declared collation spelling separately from the folded
+identity used for comparator lookup. A secondary suffix copies PK collations;
+explicit indexes copy PK directions, while implicit UNIQUE suffixes are ASC.
+Suffix deduplication matches column and collation against the declared secondary
+key; the secondary-to-primary lookup instead reads each PK column from its
+first physical occurrence in the secondary record, even if that occurrence uses
+a different collation. The
+primary KeyInfo supplies the comparison for that lookup.
+WR secondary KeyInfo keeps uniqueness width separate from the full record
+width. Implicit UNIQUE uses declaration nullability (including inline NOT NULL
+after UNIQUE), not later PK promotion. Explicit UNIQUE sees the completed table.
+A persistent secondary seek still compares its supplied prefix, including any
+PK suffix fields in the bound.
+Physical layout alone does not determine executable cursor demand: a covering
+secondary scan need not open the primary, while a primary fetch does.
+Review97's caller findings apply to the historical layout-only input. In the
+represented paired controls (UTF-8, UTF-16le and UTF-16be),
+`SELECT a FROM wr INDEXED BY wr_c` returns INTEGER `1` without requiring primary
+KeyInfo; `SELECT b FROM wr INDEXED BY wr_c` needs a primary fetch and fails at
+prepare (SQLite code 1), with `LastMissing` taking precedence over
+`FirstMissing`.
+Omitting a VIRTUAL slot does not by itself enable VIRTUAL expression evaluation.
+See the [layout control](../test/schema/wr-primary-layout.test.mjs).
 Ordinary public main.sqlite_schema/sqlite_master SELECT uses physical root page1
 and the same SELECT pipeline, not host graph introspection.
 
@@ -169,7 +198,34 @@ Generated STORED/VIRTUAL definitions resolve in SELF TABLE before publication
 (`build.c:sqlite3EndTable`, `resolve.c:sqlite3ResolveSelfReference`). Binding selects
 physical STORED layout or expands VIRTUAL dependencies with per-source BUSY/finally
 ownership. NullRow and aggregate/saved-register phase precede expansion; covering
-reads use logical index fields. STRICT validates PK before declared type; STRICT
+reads use logical index fields. In an ordinary single-source WITHOUT ROWID scan,
+the producer identifies the primary reader by schema descriptor, not by whether
+all logical values occur in its record. VIRTUAL evaluation uses that positioned
+reader for SELF (including correlated reads); only stored dependencies request
+primary slots. A joined non-OR primary loop can provide the same SELF contract
+for its own FROM occurrence: selected seek/scan positions that cursor, and LEFT
+synthetic entry nulls it before re-entering the body. Register-backed sources
+still take precedence. At a selected secondary read site, bind a covered
+logical column to the positioned reader even if another use requires the
+primary. Covering admission is separate: an implicit WR UNIQUE index's
+pre-conversion mask does not include subsequently appended PK fields. A
+non-covering WR loop positions the primary by the full fetch map, not by
+suffix identity. The bounded two-table RIGHT plan with a WR RHS (rowid or WR
+LHS) can read indexed VIRTUAL from its matched secondary after canonical and
+secondary NullRow guards. Fresh entry nulls that matched reader, uses a
+separate scan for identity and primary positioning, and enters the shared body
+without ON; the body then expands VIRTUAL from canonical SELF. The `dep_v`
+controls check both positioned readers, and `NOT INDEXED` exercises canonical
+primary supply in both phases. Covering admission remains separate from the
+shared RIGHT continuation's primary positioning.
+Case 5 binds residuals and full PK identity to each positioned secondary
+where the slot exists. Primary positioning is separate. Ordinary and joined
+SELECT translate emitted WR primary slots back through the physical fields
+before looking them up in the agreed common secondary. Uncovered generated
+inputs retain the primary slot. The common reader may guard VIRTUAL evaluation
+before its dependencies are read: compatible arms position both readers, and
+LEFT reentry nulls both. Mixed arms retain the primary guard and body payload.
+STRICT validates PK before declared type; STRICT
 ANY has BLOB affinity, unlike ordinary ANY. VIRTUAL reads use TypeCheck, not write
 enforcement. Retained triggers do not authorize writes. Full walker/lazy-schema
 and generic expression-index parity is unclaimed.
@@ -448,13 +504,13 @@ for positioning. Levels left of a later RIGHT retain suppression. Ordinary
 execution admission is distinct from selected planner access.
 
 Current `planWhereInvocation` admits one RIGHT barrier with at most three physical
-rowid sources, or a two-source rowid-LHS/WR-RHS pair, without source USING. Other
+rowid sources, or two physical tables with a WR RHS, without source USING. Other
 RIGHT/FULL layouts return null path and zero candidates/paths from that invocation;
 this is an optimization boundary, **not** a blanket execution prohibition.
 Repeated rowid barriers and represented mixed USING/NATURAL execution retain
 their independently qualified evidence. WR RIGHT/FULL uses complete typed physical
-PK match keys and independent drain readers; WR-LHS/multiple-WR selected layouts
-retain fallback. Broader shapes remain bounded. RIGHT USING resets the earlier FULL coalesce
+PK match keys and independent drain readers. Broader shapes, including WR-LHS
+with a rowid RHS, retain fallback. RIGHT USING resets the earlier FULL coalesce
 identity as pinned resolve.c does.
 
 Selected rowid OR uses shared RowSetTest/Gosub/Return and full residual truth;

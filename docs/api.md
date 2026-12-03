@@ -100,6 +100,14 @@ remaining acceptance gates: [mixed Window correction](research/mixed-json-window
 
 ## Read-only metadata PRAGMA (bounded consumers)
 
+`index_xinfo` lists physical fields of a WITHOUT ROWID index. For the primary
+index this omits VIRTUAL columns and includes non-key stored columns in
+declaration order. `table_xinfo` still describes logical columns, including
+VIRTUAL columns. `index_xinfo` preserves collation spelling and reports suffix
+directions from the physical layout, not from the logical PK alone. Legacy
+schema formats below 4 do not honor index DESC declarations. This does not
+guarantee that a query using the index is executable.
+
 The seven admitted metadata modules expose independent cursor `rowid`, `_rowid_`
 and `oid` aliases (first row 1), not visible cid/seq. Real physical columns retain
 name-resolution precedence. Singleton, linked scalar, representative joins,
@@ -605,8 +613,16 @@ and [source map](SQLITE_SOURCE_MAP.md) describe semantic owners and limitations;
 compatibility credit.
 
 - No-FROM expressions, structured VALUES, ordinary rowid-table projections,
-  filters and selected index/WITHOUT ROWID access execute. Multi-source comma,
-  CROSS, INNER and LEFT joins are present. Ordinary rowid RIGHT/FULL barriers,
+  filters and selected index/WITHOUT ROWID access execute. The ordinary
+  single-source WITHOUT ROWID primary reader supports STORED and VIRTUAL
+  values in projection, retained predicates, sort keys, and positioned scalar
+  correlation. Joined selected-primary LEFT access also supports those reads
+  on matched and null-extended rows. Selected WITHOUT ROWID Case 5 controls
+  cover common-reader and mixed-arm generated projection and ORDER, including
+  LEFT null extension. The bounded two-physical-table RIGHT path with a
+  WITHOUT ROWID RHS has separate matched and fresh generated readers. A
+  `NOT INDEXED` RHS retains canonical primary supply in both phases.
+  Multi-source comma, CROSS, INNER and LEFT joins are present. Ordinary rowid RIGHT/FULL barriers,
   including repeated/mixed barriers, downstream ordinary joins and represented
   USING/NATURAL metadata, execute through per-level match/continuation owners.
   Up to three physical rowid tables with exactly one RIGHT/FULL barrier without USING/NATURAL
@@ -630,12 +646,14 @@ compatibility credit.
   secondary access. Represented persistent WITHOUT ROWID selected OR uses typed
   primary-key dedup in shared ordinary/INNER/simple scalar producers; represented
   LEFT nullable-side OR also retains selected execution and null extension.
+  Arm residuals and identity use their positioned readers; mixed secondary arms
+  retain a canonical primary shared body.
   Nullable ON/USING factoring exclusions do not prohibit LEFT admission; forced and
   NOT INDEXED guards remain unchanged. This does not expand aggregate admission
   or promise optimizer parity. WITHOUT ROWID RIGHT/FULL uses complete typed primary
   keys for per-barrier match tracking and unmatched output; built-in PK collation,
-  sort order and database encoding are retained. Two-source rowid-LHS/WR-RHS
-  RIGHT/FULL also supports represented selected matched index access with complete
+  sort order and database encoding are retained. Two-physical-table RIGHT/FULL
+  with a WITHOUT ROWID RHS also supports represented selected matched index access with complete
   physical PK extraction and independently positioned selected/primary/drain
   cursors; the shared primary-reader contract is retained on matched and fresh-drain
   scans. Missing secondary PK references continue rather than exposing a neighbouring

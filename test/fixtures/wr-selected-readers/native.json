@@ -1,0 +1,3848 @@
+{
+ "UTF-8": {
+  "case5_common_generated_order": {
+   "rows": [
+    [
+     {
+      "type": "integer",
+      "value": "6"
+     },
+     {
+      "type": "integer",
+      "value": "121"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "integer",
+      "value": "41"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "a"
+    },
+    {
+     "name": "v",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "v"
+    }
+   ],
+   "opens": [
+    9
+   ]
+  },
+  "case5_common_pk_only": {
+   "rows": [
+    [
+     {
+      "type": "integer",
+      "value": "6"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "2"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "a"
+    }
+   ],
+   "opens": [
+    9
+   ]
+  },
+  "case5_left_common_generated_order": {
+   "rows": [
+    [
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "integer",
+      "value": "6"
+     },
+     {
+      "type": "integer",
+      "value": "121"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "integer",
+      "value": "41"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "5"
+     },
+     {
+      "type": "null"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "6"
+     },
+     {
+      "type": "null"
+     },
+     {
+      "type": "null"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "a"
+    },
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "a"
+    },
+    {
+     "name": "v",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "v"
+    }
+   ],
+   "opens": [
+    11,
+    9
+   ]
+  },
+  "case5_left_mixed_generated_order": {
+   "rows": [
+    [
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "integer",
+      "value": "6"
+     },
+     {
+      "type": "integer",
+      "value": "121"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "integer",
+      "value": "41"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "5"
+     },
+     {
+      "type": "null"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "6"
+     },
+     {
+      "type": "null"
+     },
+     {
+      "type": "null"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "a"
+    },
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "a"
+    },
+    {
+     "name": "v",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "v"
+    }
+   ],
+   "opens": [
+    11,
+    9
+   ]
+  },
+  "forced_cover": {
+   "rows": [
+    [
+     {
+      "type": "integer",
+      "value": "3"
+     },
+     {
+      "type": "integer",
+      "value": "2"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "8"
+     },
+     {
+      "type": "integer",
+      "value": "5"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "9"
+     },
+     {
+      "type": "integer",
+      "value": "6"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "c",
+     "declaredType": null,
+     "database": "main",
+     "table": "generated",
+     "origin": "c"
+    },
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "generated",
+     "origin": "a"
+    }
+   ],
+   "opens": [
+    6
+   ]
+  },
+  "forced_fetch": {
+   "rows": [
+    [
+     {
+      "type": "integer",
+      "value": "3"
+     },
+     {
+      "type": "text",
+      "utf8Hex": "7a"
+     },
+     {
+      "type": "integer",
+      "value": "40"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "8"
+     },
+     {
+      "type": "text",
+      "utf8Hex": "79"
+     },
+     {
+      "type": "integer",
+      "value": "100"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "9"
+     },
+     {
+      "type": "text",
+      "utf8Hex": "78"
+     },
+     {
+      "type": "integer",
+      "value": "120"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "c",
+     "declaredType": null,
+     "database": "main",
+     "table": "generated",
+     "origin": "c"
+    },
+    {
+     "name": "b",
+     "declaredType": null,
+     "database": "main",
+     "table": "generated",
+     "origin": "b"
+    },
+    {
+     "name": "s",
+     "declaredType": null,
+     "database": "main",
+     "table": "generated",
+     "origin": "s"
+    }
+   ],
+   "opens": [
+    2,
+    6
+   ]
+  },
+  "forced_index_v": {
+   "rows": [
+    [
+     {
+      "type": "integer",
+      "value": "20"
+     },
+     {
+      "type": "integer",
+      "value": "2"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "50"
+     },
+     {
+      "type": "integer",
+      "value": "5"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "60"
+     },
+     {
+      "type": "integer",
+      "value": "6"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "v",
+     "declaredType": null,
+     "database": "main",
+     "table": "generated",
+     "origin": "v"
+    },
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "generated",
+     "origin": "a"
+    }
+   ],
+   "opens": [
+    2,
+    8
+   ]
+  },
+  "two_wr_primary_fallback_virtual": {
+   "rows": [
+    [
+     {
+      "type": "integer",
+      "value": "41"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "101"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "121"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "v",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "v"
+    }
+   ],
+   "opens": [
+    4,
+    4,
+    9,
+    10,
+    9,
+    10
+   ]
+  },
+  "two_wr_primary_fallback_order_virtual": {
+   "rows": [
+    [
+     {
+      "type": "null"
+     },
+     {
+      "type": "integer",
+      "value": "6"
+     }
+    ],
+    [
+     {
+      "type": "null"
+     },
+     {
+      "type": "integer",
+      "value": "5"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "integer",
+      "value": "2"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "plain",
+     "origin": "a"
+    },
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "a"
+    }
+   ],
+   "opens": [
+    4,
+    4,
+    9,
+    10,
+    9,
+    10
+   ]
+  },
+  "two_wr_primary_fallback_order_stored": {
+   "rows": [
+    [
+     {
+      "type": "integer",
+      "value": "6"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "5"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "2"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "a"
+    }
+   ],
+   "opens": [
+    4,
+    4,
+    9,
+    10,
+    9,
+    10
+   ]
+  },
+  "two_wr_primary_fallback_own_on": {
+   "rows": [
+    [
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "integer",
+      "value": "2"
+     }
+    ],
+    [
+     {
+      "type": "null"
+     },
+     {
+      "type": "integer",
+      "value": "5"
+     }
+    ],
+    [
+     {
+      "type": "null"
+     },
+     {
+      "type": "integer",
+      "value": "6"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "plain",
+     "origin": "a"
+    },
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "a"
+    }
+   ],
+   "opens": [
+    4,
+    4,
+    9,
+    10,
+    9,
+    10
+   ]
+  },
+  "rowid_lhs_matched_virtual": {
+   "rows": [
+    [
+     {
+      "type": "null"
+     },
+     {
+      "type": "integer",
+      "value": "6"
+     },
+     {
+      "type": "integer",
+      "value": "121"
+     }
+    ],
+    [
+     {
+      "type": "null"
+     },
+     {
+      "type": "integer",
+      "value": "5"
+     },
+     {
+      "type": "integer",
+      "value": "101"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "integer",
+      "value": "41"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": "INTEGER",
+     "database": "main",
+     "table": "row_lhs",
+     "origin": "a"
+    },
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "a"
+    },
+    {
+     "name": "v",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "v"
+    }
+   ],
+   "opens": [
+    12,
+    9,
+    10,
+    9,
+    10
+   ]
+  },
+  "rowid_lhs_matched_own_on": {
+   "rows": [
+    [
+     {
+      "type": "null"
+     },
+     {
+      "type": "integer",
+      "value": "6"
+     },
+     {
+      "type": "integer",
+      "value": "121"
+     }
+    ],
+    [
+     {
+      "type": "null"
+     },
+     {
+      "type": "integer",
+      "value": "5"
+     },
+     {
+      "type": "integer",
+      "value": "101"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "integer",
+      "value": "41"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": "INTEGER",
+     "database": "main",
+     "table": "row_lhs",
+     "origin": "a"
+    },
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "a"
+    },
+    {
+     "name": "v",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "v"
+    }
+   ],
+   "opens": [
+    12,
+    9,
+    10,
+    9,
+    10
+   ]
+  },
+  "rowid_lhs_matched_indexed_on": {
+   "rows": [
+    [
+     {
+      "type": "null"
+     },
+     {
+      "type": "integer",
+      "value": "6"
+     },
+     {
+      "type": "integer",
+      "value": "121"
+     }
+    ],
+    [
+     {
+      "type": "null"
+     },
+     {
+      "type": "integer",
+      "value": "5"
+     },
+     {
+      "type": "integer",
+      "value": "101"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "integer",
+      "value": "41"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": "INTEGER",
+     "database": "main",
+     "table": "row_lhs",
+     "origin": "a"
+    },
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "a"
+    },
+    {
+     "name": "v",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "v"
+    }
+   ],
+   "opens": [
+    12,
+    9,
+    10,
+    9,
+    10
+   ]
+  },
+  "left_null_v": {
+   "rows": [
+    [
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "integer",
+      "value": "101"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "5"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "6"
+     },
+     {
+      "type": "null"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "a"
+    },
+    {
+     "name": "v",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "v"
+    }
+   ],
+   "opens": [
+    9,
+    9,
+    10
+   ]
+  },
+  "probe_cover": {
+   "rows": [
+    [
+     {
+      "type": "integer",
+      "value": "1"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "wr",
+     "origin": "a"
+    }
+   ],
+   "opens": [
+    5
+   ]
+  },
+  "probe_fetch": {
+   "phase": "prepare",
+   "code": 1,
+   "message": "no such collation sequence: LastMissing"
+  },
+  "two_wr_canonical": {
+   "rows": [
+    [
+     {
+      "type": "null"
+     },
+     {
+      "type": "integer",
+      "value": "6"
+     },
+     {
+      "type": "integer",
+      "value": "121"
+     }
+    ],
+    [
+     {
+      "type": "null"
+     },
+     {
+      "type": "integer",
+      "value": "5"
+     },
+     {
+      "type": "integer",
+      "value": "101"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "integer",
+      "value": "41"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "plain",
+     "origin": "a"
+    },
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "a"
+    },
+    {
+     "name": "v",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "v"
+    }
+   ],
+   "opens": [
+    4,
+    4,
+    9,
+    9,
+    9
+   ]
+  },
+  "two_wr_composite": {
+   "rows": [
+    [
+     {
+      "type": "null"
+     },
+     {
+      "type": "null"
+     },
+     {
+      "type": "text",
+      "utf8Hex": "416c706861"
+     },
+     {
+      "type": "integer",
+      "value": "1"
+     }
+    ],
+    [
+     {
+      "type": "text",
+      "utf8Hex": "616c706861"
+     },
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "text",
+      "utf8Hex": "616c706861"
+     },
+     {
+      "type": "integer",
+      "value": "2"
+     }
+    ],
+    [
+     {
+      "type": "null"
+     },
+     {
+      "type": "null"
+     },
+     {
+      "type": "text",
+      "utf8Hex": "62657461"
+     },
+     {
+      "type": "integer",
+      "value": "1"
+     }
+    ],
+    [
+     {
+      "type": "text",
+      "utf8Hex": "67616d6d61"
+     },
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "text",
+      "utf8Hex": "67616d6d61"
+     },
+     {
+      "type": "integer",
+      "value": "2"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": "TEXT",
+     "database": "main",
+     "table": "wr_map",
+     "origin": "a"
+    },
+    {
+     "name": "b",
+     "declaredType": "INTEGER",
+     "database": "main",
+     "table": "wr_map",
+     "origin": "b"
+    },
+    {
+     "name": "a",
+     "declaredType": "TEXT",
+     "database": "main",
+     "table": "wr",
+     "origin": "a"
+    },
+    {
+     "name": "b",
+     "declaredType": "INTEGER",
+     "database": "main",
+     "table": "wr",
+     "origin": "b"
+    }
+   ],
+   "opens": [
+    4,
+    8,
+    2,
+    3,
+    2,
+    3
+   ]
+  },
+  "joined_probe_cover": {
+   "rows": [
+    [
+     {
+      "type": "integer",
+      "value": "1"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "wr",
+     "origin": "a"
+    }
+   ],
+   "opens": [
+    5,
+    5
+   ]
+  },
+  "joined_probe_fetch": {
+   "phase": "prepare",
+   "code": 1,
+   "message": "no such collation sequence: LastMissing"
+  },
+  "suffix_fetch": {
+   "rows": [
+    [
+     {
+      "type": "text",
+      "utf8Hex": "41"
+     },
+     {
+      "type": "text",
+      "utf8Hex": "79"
+     },
+     {
+      "type": "text",
+      "utf8Hex": "64"
+     }
+    ],
+    [
+     {
+      "type": "text",
+      "utf8Hex": "61"
+     },
+     {
+      "type": "text",
+      "utf8Hex": "7a"
+     },
+     {
+      "type": "text",
+      "utf8Hex": "64"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": "TEXT",
+     "database": "main",
+     "table": "t",
+     "origin": "a"
+    },
+    {
+     "name": "b",
+     "declaredType": "TEXT",
+     "database": "main",
+     "table": "t",
+     "origin": "b"
+    },
+    {
+     "name": "c",
+     "declaredType": "TEXT",
+     "database": "main",
+     "table": "t",
+     "origin": "c"
+    }
+   ],
+   "opens": [
+    2,
+    3
+   ]
+  },
+  "suffix_prefix": {
+   "rows": [
+    [
+     {
+      "type": "text",
+      "utf8Hex": "41"
+     },
+     {
+      "type": "text",
+      "utf8Hex": "79"
+     },
+     {
+      "type": "text",
+      "utf8Hex": "64"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": "TEXT",
+     "database": "main",
+     "table": "t",
+     "origin": "a"
+    },
+    {
+     "name": "b",
+     "declaredType": "TEXT",
+     "database": "main",
+     "table": "t",
+     "origin": "b"
+    },
+    {
+     "name": "c",
+     "declaredType": "TEXT",
+     "database": "main",
+     "table": "t",
+     "origin": "c"
+    }
+   ],
+   "opens": [
+    2
+   ]
+  },
+  "suffix_prefix_past_end": {
+   "rows": [],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": "TEXT",
+     "database": "main",
+     "table": "t",
+     "origin": "a"
+    },
+    {
+     "name": "b",
+     "declaredType": "TEXT",
+     "database": "main",
+     "table": "t",
+     "origin": "b"
+    },
+    {
+     "name": "c",
+     "declaredType": "TEXT",
+     "database": "main",
+     "table": "t",
+     "origin": "c"
+    }
+   ],
+   "opens": [
+    2
+   ]
+  },
+  "exact_cover": {
+   "rows": [
+    [
+     {
+      "type": "integer",
+      "value": "2"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": "INTEGER",
+     "database": "main",
+     "table": "g",
+     "origin": "a"
+    }
+   ],
+   "opens": [
+    4
+   ]
+  },
+  "exact_fetch": {
+   "phase": "prepare",
+   "code": 1,
+   "message": "no such collation sequence: MissingExact"
+  }
+ },
+ "UTF-16le": {
+  "case5_common_generated_order": {
+   "rows": [
+    [
+     {
+      "type": "integer",
+      "value": "6"
+     },
+     {
+      "type": "integer",
+      "value": "121"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "integer",
+      "value": "41"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "a"
+    },
+    {
+     "name": "v",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "v"
+    }
+   ],
+   "opens": [
+    9
+   ]
+  },
+  "case5_common_pk_only": {
+   "rows": [
+    [
+     {
+      "type": "integer",
+      "value": "6"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "2"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "a"
+    }
+   ],
+   "opens": [
+    9
+   ]
+  },
+  "case5_left_common_generated_order": {
+   "rows": [
+    [
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "integer",
+      "value": "6"
+     },
+     {
+      "type": "integer",
+      "value": "121"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "integer",
+      "value": "41"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "5"
+     },
+     {
+      "type": "null"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "6"
+     },
+     {
+      "type": "null"
+     },
+     {
+      "type": "null"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "a"
+    },
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "a"
+    },
+    {
+     "name": "v",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "v"
+    }
+   ],
+   "opens": [
+    11,
+    9
+   ]
+  },
+  "case5_left_mixed_generated_order": {
+   "rows": [
+    [
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "integer",
+      "value": "6"
+     },
+     {
+      "type": "integer",
+      "value": "121"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "integer",
+      "value": "41"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "5"
+     },
+     {
+      "type": "null"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "6"
+     },
+     {
+      "type": "null"
+     },
+     {
+      "type": "null"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "a"
+    },
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "a"
+    },
+    {
+     "name": "v",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "v"
+    }
+   ],
+   "opens": [
+    11,
+    9
+   ]
+  },
+  "forced_cover": {
+   "rows": [
+    [
+     {
+      "type": "integer",
+      "value": "3"
+     },
+     {
+      "type": "integer",
+      "value": "2"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "8"
+     },
+     {
+      "type": "integer",
+      "value": "5"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "9"
+     },
+     {
+      "type": "integer",
+      "value": "6"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "c",
+     "declaredType": null,
+     "database": "main",
+     "table": "generated",
+     "origin": "c"
+    },
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "generated",
+     "origin": "a"
+    }
+   ],
+   "opens": [
+    6
+   ]
+  },
+  "forced_fetch": {
+   "rows": [
+    [
+     {
+      "type": "integer",
+      "value": "3"
+     },
+     {
+      "type": "text",
+      "utf8Hex": "7a"
+     },
+     {
+      "type": "integer",
+      "value": "40"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "8"
+     },
+     {
+      "type": "text",
+      "utf8Hex": "79"
+     },
+     {
+      "type": "integer",
+      "value": "100"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "9"
+     },
+     {
+      "type": "text",
+      "utf8Hex": "78"
+     },
+     {
+      "type": "integer",
+      "value": "120"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "c",
+     "declaredType": null,
+     "database": "main",
+     "table": "generated",
+     "origin": "c"
+    },
+    {
+     "name": "b",
+     "declaredType": null,
+     "database": "main",
+     "table": "generated",
+     "origin": "b"
+    },
+    {
+     "name": "s",
+     "declaredType": null,
+     "database": "main",
+     "table": "generated",
+     "origin": "s"
+    }
+   ],
+   "opens": [
+    2,
+    6
+   ]
+  },
+  "forced_index_v": {
+   "rows": [
+    [
+     {
+      "type": "integer",
+      "value": "20"
+     },
+     {
+      "type": "integer",
+      "value": "2"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "50"
+     },
+     {
+      "type": "integer",
+      "value": "5"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "60"
+     },
+     {
+      "type": "integer",
+      "value": "6"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "v",
+     "declaredType": null,
+     "database": "main",
+     "table": "generated",
+     "origin": "v"
+    },
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "generated",
+     "origin": "a"
+    }
+   ],
+   "opens": [
+    2,
+    8
+   ]
+  },
+  "two_wr_primary_fallback_virtual": {
+   "rows": [
+    [
+     {
+      "type": "integer",
+      "value": "41"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "101"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "121"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "v",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "v"
+    }
+   ],
+   "opens": [
+    4,
+    4,
+    9,
+    10,
+    9,
+    10
+   ]
+  },
+  "two_wr_primary_fallback_order_virtual": {
+   "rows": [
+    [
+     {
+      "type": "null"
+     },
+     {
+      "type": "integer",
+      "value": "6"
+     }
+    ],
+    [
+     {
+      "type": "null"
+     },
+     {
+      "type": "integer",
+      "value": "5"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "integer",
+      "value": "2"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "plain",
+     "origin": "a"
+    },
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "a"
+    }
+   ],
+   "opens": [
+    4,
+    4,
+    9,
+    10,
+    9,
+    10
+   ]
+  },
+  "two_wr_primary_fallback_order_stored": {
+   "rows": [
+    [
+     {
+      "type": "integer",
+      "value": "6"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "5"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "2"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "a"
+    }
+   ],
+   "opens": [
+    4,
+    4,
+    9,
+    10,
+    9,
+    10
+   ]
+  },
+  "two_wr_primary_fallback_own_on": {
+   "rows": [
+    [
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "integer",
+      "value": "2"
+     }
+    ],
+    [
+     {
+      "type": "null"
+     },
+     {
+      "type": "integer",
+      "value": "5"
+     }
+    ],
+    [
+     {
+      "type": "null"
+     },
+     {
+      "type": "integer",
+      "value": "6"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "plain",
+     "origin": "a"
+    },
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "a"
+    }
+   ],
+   "opens": [
+    4,
+    4,
+    9,
+    10,
+    9,
+    10
+   ]
+  },
+  "rowid_lhs_matched_virtual": {
+   "rows": [
+    [
+     {
+      "type": "null"
+     },
+     {
+      "type": "integer",
+      "value": "6"
+     },
+     {
+      "type": "integer",
+      "value": "121"
+     }
+    ],
+    [
+     {
+      "type": "null"
+     },
+     {
+      "type": "integer",
+      "value": "5"
+     },
+     {
+      "type": "integer",
+      "value": "101"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "integer",
+      "value": "41"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": "INTEGER",
+     "database": "main",
+     "table": "row_lhs",
+     "origin": "a"
+    },
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "a"
+    },
+    {
+     "name": "v",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "v"
+    }
+   ],
+   "opens": [
+    12,
+    9,
+    10,
+    9,
+    10
+   ]
+  },
+  "rowid_lhs_matched_own_on": {
+   "rows": [
+    [
+     {
+      "type": "null"
+     },
+     {
+      "type": "integer",
+      "value": "6"
+     },
+     {
+      "type": "integer",
+      "value": "121"
+     }
+    ],
+    [
+     {
+      "type": "null"
+     },
+     {
+      "type": "integer",
+      "value": "5"
+     },
+     {
+      "type": "integer",
+      "value": "101"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "integer",
+      "value": "41"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": "INTEGER",
+     "database": "main",
+     "table": "row_lhs",
+     "origin": "a"
+    },
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "a"
+    },
+    {
+     "name": "v",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "v"
+    }
+   ],
+   "opens": [
+    12,
+    9,
+    10,
+    9,
+    10
+   ]
+  },
+  "rowid_lhs_matched_indexed_on": {
+   "rows": [
+    [
+     {
+      "type": "null"
+     },
+     {
+      "type": "integer",
+      "value": "6"
+     },
+     {
+      "type": "integer",
+      "value": "121"
+     }
+    ],
+    [
+     {
+      "type": "null"
+     },
+     {
+      "type": "integer",
+      "value": "5"
+     },
+     {
+      "type": "integer",
+      "value": "101"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "integer",
+      "value": "41"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": "INTEGER",
+     "database": "main",
+     "table": "row_lhs",
+     "origin": "a"
+    },
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "a"
+    },
+    {
+     "name": "v",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "v"
+    }
+   ],
+   "opens": [
+    12,
+    9,
+    10,
+    9,
+    10
+   ]
+  },
+  "left_null_v": {
+   "rows": [
+    [
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "integer",
+      "value": "101"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "5"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "6"
+     },
+     {
+      "type": "null"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "a"
+    },
+    {
+     "name": "v",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "v"
+    }
+   ],
+   "opens": [
+    9,
+    9,
+    10
+   ]
+  },
+  "probe_cover": {
+   "rows": [
+    [
+     {
+      "type": "integer",
+      "value": "1"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "wr",
+     "origin": "a"
+    }
+   ],
+   "opens": [
+    5
+   ]
+  },
+  "probe_fetch": {
+   "phase": "prepare",
+   "code": 1,
+   "message": "no such collation sequence: LastMissing"
+  },
+  "two_wr_canonical": {
+   "rows": [
+    [
+     {
+      "type": "null"
+     },
+     {
+      "type": "integer",
+      "value": "6"
+     },
+     {
+      "type": "integer",
+      "value": "121"
+     }
+    ],
+    [
+     {
+      "type": "null"
+     },
+     {
+      "type": "integer",
+      "value": "5"
+     },
+     {
+      "type": "integer",
+      "value": "101"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "integer",
+      "value": "41"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "plain",
+     "origin": "a"
+    },
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "a"
+    },
+    {
+     "name": "v",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "v"
+    }
+   ],
+   "opens": [
+    4,
+    4,
+    9,
+    9,
+    9
+   ]
+  },
+  "two_wr_composite": {
+   "rows": [
+    [
+     {
+      "type": "null"
+     },
+     {
+      "type": "null"
+     },
+     {
+      "type": "text",
+      "utf8Hex": "416c706861"
+     },
+     {
+      "type": "integer",
+      "value": "1"
+     }
+    ],
+    [
+     {
+      "type": "text",
+      "utf8Hex": "616c706861"
+     },
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "text",
+      "utf8Hex": "616c706861"
+     },
+     {
+      "type": "integer",
+      "value": "2"
+     }
+    ],
+    [
+     {
+      "type": "null"
+     },
+     {
+      "type": "null"
+     },
+     {
+      "type": "text",
+      "utf8Hex": "62657461"
+     },
+     {
+      "type": "integer",
+      "value": "1"
+     }
+    ],
+    [
+     {
+      "type": "text",
+      "utf8Hex": "67616d6d61"
+     },
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "text",
+      "utf8Hex": "67616d6d61"
+     },
+     {
+      "type": "integer",
+      "value": "2"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": "TEXT",
+     "database": "main",
+     "table": "wr_map",
+     "origin": "a"
+    },
+    {
+     "name": "b",
+     "declaredType": "INTEGER",
+     "database": "main",
+     "table": "wr_map",
+     "origin": "b"
+    },
+    {
+     "name": "a",
+     "declaredType": "TEXT",
+     "database": "main",
+     "table": "wr",
+     "origin": "a"
+    },
+    {
+     "name": "b",
+     "declaredType": "INTEGER",
+     "database": "main",
+     "table": "wr",
+     "origin": "b"
+    }
+   ],
+   "opens": [
+    4,
+    10,
+    2,
+    3,
+    2,
+    3
+   ]
+  },
+  "joined_probe_cover": {
+   "rows": [
+    [
+     {
+      "type": "integer",
+      "value": "1"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "wr",
+     "origin": "a"
+    }
+   ],
+   "opens": [
+    5,
+    5
+   ]
+  },
+  "joined_probe_fetch": {
+   "phase": "prepare",
+   "code": 1,
+   "message": "no such collation sequence: LastMissing"
+  },
+  "suffix_fetch": {
+   "rows": [
+    [
+     {
+      "type": "text",
+      "utf8Hex": "41"
+     },
+     {
+      "type": "text",
+      "utf8Hex": "79"
+     },
+     {
+      "type": "text",
+      "utf8Hex": "64"
+     }
+    ],
+    [
+     {
+      "type": "text",
+      "utf8Hex": "61"
+     },
+     {
+      "type": "text",
+      "utf8Hex": "7a"
+     },
+     {
+      "type": "text",
+      "utf8Hex": "64"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": "TEXT",
+     "database": "main",
+     "table": "t",
+     "origin": "a"
+    },
+    {
+     "name": "b",
+     "declaredType": "TEXT",
+     "database": "main",
+     "table": "t",
+     "origin": "b"
+    },
+    {
+     "name": "c",
+     "declaredType": "TEXT",
+     "database": "main",
+     "table": "t",
+     "origin": "c"
+    }
+   ],
+   "opens": [
+    2,
+    3
+   ]
+  },
+  "suffix_prefix": {
+   "rows": [
+    [
+     {
+      "type": "text",
+      "utf8Hex": "41"
+     },
+     {
+      "type": "text",
+      "utf8Hex": "79"
+     },
+     {
+      "type": "text",
+      "utf8Hex": "64"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": "TEXT",
+     "database": "main",
+     "table": "t",
+     "origin": "a"
+    },
+    {
+     "name": "b",
+     "declaredType": "TEXT",
+     "database": "main",
+     "table": "t",
+     "origin": "b"
+    },
+    {
+     "name": "c",
+     "declaredType": "TEXT",
+     "database": "main",
+     "table": "t",
+     "origin": "c"
+    }
+   ],
+   "opens": [
+    2
+   ]
+  },
+  "suffix_prefix_past_end": {
+   "rows": [],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": "TEXT",
+     "database": "main",
+     "table": "t",
+     "origin": "a"
+    },
+    {
+     "name": "b",
+     "declaredType": "TEXT",
+     "database": "main",
+     "table": "t",
+     "origin": "b"
+    },
+    {
+     "name": "c",
+     "declaredType": "TEXT",
+     "database": "main",
+     "table": "t",
+     "origin": "c"
+    }
+   ],
+   "opens": [
+    2
+   ]
+  },
+  "exact_cover": {
+   "rows": [
+    [
+     {
+      "type": "integer",
+      "value": "2"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": "INTEGER",
+     "database": "main",
+     "table": "g",
+     "origin": "a"
+    }
+   ],
+   "opens": [
+    4
+   ]
+  },
+  "exact_fetch": {
+   "phase": "prepare",
+   "code": 1,
+   "message": "no such collation sequence: MissingExact"
+  }
+ },
+ "UTF-16be": {
+  "case5_common_generated_order": {
+   "rows": [
+    [
+     {
+      "type": "integer",
+      "value": "6"
+     },
+     {
+      "type": "integer",
+      "value": "121"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "integer",
+      "value": "41"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "a"
+    },
+    {
+     "name": "v",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "v"
+    }
+   ],
+   "opens": [
+    9
+   ]
+  },
+  "case5_common_pk_only": {
+   "rows": [
+    [
+     {
+      "type": "integer",
+      "value": "6"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "2"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "a"
+    }
+   ],
+   "opens": [
+    9
+   ]
+  },
+  "case5_left_common_generated_order": {
+   "rows": [
+    [
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "integer",
+      "value": "6"
+     },
+     {
+      "type": "integer",
+      "value": "121"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "integer",
+      "value": "41"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "5"
+     },
+     {
+      "type": "null"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "6"
+     },
+     {
+      "type": "null"
+     },
+     {
+      "type": "null"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "a"
+    },
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "a"
+    },
+    {
+     "name": "v",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "v"
+    }
+   ],
+   "opens": [
+    11,
+    9
+   ]
+  },
+  "case5_left_mixed_generated_order": {
+   "rows": [
+    [
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "integer",
+      "value": "6"
+     },
+     {
+      "type": "integer",
+      "value": "121"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "integer",
+      "value": "41"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "5"
+     },
+     {
+      "type": "null"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "6"
+     },
+     {
+      "type": "null"
+     },
+     {
+      "type": "null"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "a"
+    },
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "a"
+    },
+    {
+     "name": "v",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "v"
+    }
+   ],
+   "opens": [
+    11,
+    9
+   ]
+  },
+  "forced_cover": {
+   "rows": [
+    [
+     {
+      "type": "integer",
+      "value": "3"
+     },
+     {
+      "type": "integer",
+      "value": "2"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "8"
+     },
+     {
+      "type": "integer",
+      "value": "5"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "9"
+     },
+     {
+      "type": "integer",
+      "value": "6"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "c",
+     "declaredType": null,
+     "database": "main",
+     "table": "generated",
+     "origin": "c"
+    },
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "generated",
+     "origin": "a"
+    }
+   ],
+   "opens": [
+    6
+   ]
+  },
+  "forced_fetch": {
+   "rows": [
+    [
+     {
+      "type": "integer",
+      "value": "3"
+     },
+     {
+      "type": "text",
+      "utf8Hex": "7a"
+     },
+     {
+      "type": "integer",
+      "value": "40"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "8"
+     },
+     {
+      "type": "text",
+      "utf8Hex": "79"
+     },
+     {
+      "type": "integer",
+      "value": "100"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "9"
+     },
+     {
+      "type": "text",
+      "utf8Hex": "78"
+     },
+     {
+      "type": "integer",
+      "value": "120"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "c",
+     "declaredType": null,
+     "database": "main",
+     "table": "generated",
+     "origin": "c"
+    },
+    {
+     "name": "b",
+     "declaredType": null,
+     "database": "main",
+     "table": "generated",
+     "origin": "b"
+    },
+    {
+     "name": "s",
+     "declaredType": null,
+     "database": "main",
+     "table": "generated",
+     "origin": "s"
+    }
+   ],
+   "opens": [
+    2,
+    6
+   ]
+  },
+  "forced_index_v": {
+   "rows": [
+    [
+     {
+      "type": "integer",
+      "value": "20"
+     },
+     {
+      "type": "integer",
+      "value": "2"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "50"
+     },
+     {
+      "type": "integer",
+      "value": "5"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "60"
+     },
+     {
+      "type": "integer",
+      "value": "6"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "v",
+     "declaredType": null,
+     "database": "main",
+     "table": "generated",
+     "origin": "v"
+    },
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "generated",
+     "origin": "a"
+    }
+   ],
+   "opens": [
+    2,
+    8
+   ]
+  },
+  "two_wr_primary_fallback_virtual": {
+   "rows": [
+    [
+     {
+      "type": "integer",
+      "value": "41"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "101"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "121"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "v",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "v"
+    }
+   ],
+   "opens": [
+    4,
+    4,
+    9,
+    10,
+    9,
+    10
+   ]
+  },
+  "two_wr_primary_fallback_order_virtual": {
+   "rows": [
+    [
+     {
+      "type": "null"
+     },
+     {
+      "type": "integer",
+      "value": "6"
+     }
+    ],
+    [
+     {
+      "type": "null"
+     },
+     {
+      "type": "integer",
+      "value": "5"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "integer",
+      "value": "2"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "plain",
+     "origin": "a"
+    },
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "a"
+    }
+   ],
+   "opens": [
+    4,
+    4,
+    9,
+    10,
+    9,
+    10
+   ]
+  },
+  "two_wr_primary_fallback_order_stored": {
+   "rows": [
+    [
+     {
+      "type": "integer",
+      "value": "6"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "5"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "2"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "a"
+    }
+   ],
+   "opens": [
+    4,
+    4,
+    9,
+    10,
+    9,
+    10
+   ]
+  },
+  "two_wr_primary_fallback_own_on": {
+   "rows": [
+    [
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "integer",
+      "value": "2"
+     }
+    ],
+    [
+     {
+      "type": "null"
+     },
+     {
+      "type": "integer",
+      "value": "5"
+     }
+    ],
+    [
+     {
+      "type": "null"
+     },
+     {
+      "type": "integer",
+      "value": "6"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "plain",
+     "origin": "a"
+    },
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "a"
+    }
+   ],
+   "opens": [
+    4,
+    4,
+    9,
+    10,
+    9,
+    10
+   ]
+  },
+  "rowid_lhs_matched_virtual": {
+   "rows": [
+    [
+     {
+      "type": "null"
+     },
+     {
+      "type": "integer",
+      "value": "6"
+     },
+     {
+      "type": "integer",
+      "value": "121"
+     }
+    ],
+    [
+     {
+      "type": "null"
+     },
+     {
+      "type": "integer",
+      "value": "5"
+     },
+     {
+      "type": "integer",
+      "value": "101"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "integer",
+      "value": "41"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": "INTEGER",
+     "database": "main",
+     "table": "row_lhs",
+     "origin": "a"
+    },
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "a"
+    },
+    {
+     "name": "v",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "v"
+    }
+   ],
+   "opens": [
+    12,
+    9,
+    10,
+    9,
+    10
+   ]
+  },
+  "rowid_lhs_matched_own_on": {
+   "rows": [
+    [
+     {
+      "type": "null"
+     },
+     {
+      "type": "integer",
+      "value": "6"
+     },
+     {
+      "type": "integer",
+      "value": "121"
+     }
+    ],
+    [
+     {
+      "type": "null"
+     },
+     {
+      "type": "integer",
+      "value": "5"
+     },
+     {
+      "type": "integer",
+      "value": "101"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "integer",
+      "value": "41"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": "INTEGER",
+     "database": "main",
+     "table": "row_lhs",
+     "origin": "a"
+    },
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "a"
+    },
+    {
+     "name": "v",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "v"
+    }
+   ],
+   "opens": [
+    12,
+    9,
+    10,
+    9,
+    10
+   ]
+  },
+  "rowid_lhs_matched_indexed_on": {
+   "rows": [
+    [
+     {
+      "type": "null"
+     },
+     {
+      "type": "integer",
+      "value": "6"
+     },
+     {
+      "type": "integer",
+      "value": "121"
+     }
+    ],
+    [
+     {
+      "type": "null"
+     },
+     {
+      "type": "integer",
+      "value": "5"
+     },
+     {
+      "type": "integer",
+      "value": "101"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "integer",
+      "value": "41"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": "INTEGER",
+     "database": "main",
+     "table": "row_lhs",
+     "origin": "a"
+    },
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "a"
+    },
+    {
+     "name": "v",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "v"
+    }
+   ],
+   "opens": [
+    12,
+    9,
+    10,
+    9,
+    10
+   ]
+  },
+  "left_null_v": {
+   "rows": [
+    [
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "integer",
+      "value": "101"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "5"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "6"
+     },
+     {
+      "type": "null"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "a"
+    },
+    {
+     "name": "v",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "v"
+    }
+   ],
+   "opens": [
+    9,
+    9,
+    10
+   ]
+  },
+  "probe_cover": {
+   "rows": [
+    [
+     {
+      "type": "integer",
+      "value": "1"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "wr",
+     "origin": "a"
+    }
+   ],
+   "opens": [
+    5
+   ]
+  },
+  "probe_fetch": {
+   "phase": "prepare",
+   "code": 1,
+   "message": "no such collation sequence: LastMissing"
+  },
+  "two_wr_canonical": {
+   "rows": [
+    [
+     {
+      "type": "null"
+     },
+     {
+      "type": "integer",
+      "value": "6"
+     },
+     {
+      "type": "integer",
+      "value": "121"
+     }
+    ],
+    [
+     {
+      "type": "null"
+     },
+     {
+      "type": "integer",
+      "value": "5"
+     },
+     {
+      "type": "integer",
+      "value": "101"
+     }
+    ],
+    [
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "integer",
+      "value": "41"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "plain",
+     "origin": "a"
+    },
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "a"
+    },
+    {
+     "name": "v",
+     "declaredType": null,
+     "database": "main",
+     "table": "dep",
+     "origin": "v"
+    }
+   ],
+   "opens": [
+    4,
+    4,
+    9,
+    9,
+    9
+   ]
+  },
+  "two_wr_composite": {
+   "rows": [
+    [
+     {
+      "type": "null"
+     },
+     {
+      "type": "null"
+     },
+     {
+      "type": "text",
+      "utf8Hex": "416c706861"
+     },
+     {
+      "type": "integer",
+      "value": "1"
+     }
+    ],
+    [
+     {
+      "type": "text",
+      "utf8Hex": "616c706861"
+     },
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "text",
+      "utf8Hex": "616c706861"
+     },
+     {
+      "type": "integer",
+      "value": "2"
+     }
+    ],
+    [
+     {
+      "type": "null"
+     },
+     {
+      "type": "null"
+     },
+     {
+      "type": "text",
+      "utf8Hex": "62657461"
+     },
+     {
+      "type": "integer",
+      "value": "1"
+     }
+    ],
+    [
+     {
+      "type": "text",
+      "utf8Hex": "67616d6d61"
+     },
+     {
+      "type": "integer",
+      "value": "2"
+     },
+     {
+      "type": "text",
+      "utf8Hex": "67616d6d61"
+     },
+     {
+      "type": "integer",
+      "value": "2"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": "TEXT",
+     "database": "main",
+     "table": "wr_map",
+     "origin": "a"
+    },
+    {
+     "name": "b",
+     "declaredType": "INTEGER",
+     "database": "main",
+     "table": "wr_map",
+     "origin": "b"
+    },
+    {
+     "name": "a",
+     "declaredType": "TEXT",
+     "database": "main",
+     "table": "wr",
+     "origin": "a"
+    },
+    {
+     "name": "b",
+     "declaredType": "INTEGER",
+     "database": "main",
+     "table": "wr",
+     "origin": "b"
+    }
+   ],
+   "opens": [
+    4,
+    10,
+    2,
+    3,
+    2,
+    3
+   ]
+  },
+  "joined_probe_cover": {
+   "rows": [
+    [
+     {
+      "type": "integer",
+      "value": "1"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": null,
+     "database": "main",
+     "table": "wr",
+     "origin": "a"
+    }
+   ],
+   "opens": [
+    5,
+    5
+   ]
+  },
+  "joined_probe_fetch": {
+   "phase": "prepare",
+   "code": 1,
+   "message": "no such collation sequence: LastMissing"
+  },
+  "suffix_fetch": {
+   "rows": [
+    [
+     {
+      "type": "text",
+      "utf8Hex": "41"
+     },
+     {
+      "type": "text",
+      "utf8Hex": "79"
+     },
+     {
+      "type": "text",
+      "utf8Hex": "64"
+     }
+    ],
+    [
+     {
+      "type": "text",
+      "utf8Hex": "61"
+     },
+     {
+      "type": "text",
+      "utf8Hex": "7a"
+     },
+     {
+      "type": "text",
+      "utf8Hex": "64"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": "TEXT",
+     "database": "main",
+     "table": "t",
+     "origin": "a"
+    },
+    {
+     "name": "b",
+     "declaredType": "TEXT",
+     "database": "main",
+     "table": "t",
+     "origin": "b"
+    },
+    {
+     "name": "c",
+     "declaredType": "TEXT",
+     "database": "main",
+     "table": "t",
+     "origin": "c"
+    }
+   ],
+   "opens": [
+    2,
+    3
+   ]
+  },
+  "suffix_prefix": {
+   "rows": [
+    [
+     {
+      "type": "text",
+      "utf8Hex": "41"
+     },
+     {
+      "type": "text",
+      "utf8Hex": "79"
+     },
+     {
+      "type": "text",
+      "utf8Hex": "64"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": "TEXT",
+     "database": "main",
+     "table": "t",
+     "origin": "a"
+    },
+    {
+     "name": "b",
+     "declaredType": "TEXT",
+     "database": "main",
+     "table": "t",
+     "origin": "b"
+    },
+    {
+     "name": "c",
+     "declaredType": "TEXT",
+     "database": "main",
+     "table": "t",
+     "origin": "c"
+    }
+   ],
+   "opens": [
+    2
+   ]
+  },
+  "suffix_prefix_past_end": {
+   "rows": [],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": "TEXT",
+     "database": "main",
+     "table": "t",
+     "origin": "a"
+    },
+    {
+     "name": "b",
+     "declaredType": "TEXT",
+     "database": "main",
+     "table": "t",
+     "origin": "b"
+    },
+    {
+     "name": "c",
+     "declaredType": "TEXT",
+     "database": "main",
+     "table": "t",
+     "origin": "c"
+    }
+   ],
+   "opens": [
+    2
+   ]
+  },
+  "exact_cover": {
+   "rows": [
+    [
+     {
+      "type": "integer",
+      "value": "2"
+     }
+    ]
+   ],
+   "meta": [
+    {
+     "name": "a",
+     "declaredType": "INTEGER",
+     "database": "main",
+     "table": "g",
+     "origin": "a"
+    }
+   ],
+   "opens": [
+    4
+   ]
+  },
+  "exact_fetch": {
+   "phase": "prepare",
+   "code": 1,
+   "message": "no such collation sequence: MissingExact"
+  }
+ }
+}

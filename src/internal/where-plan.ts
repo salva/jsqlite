@@ -13,7 +13,7 @@ import type {LemonValue} from "./lemon-runtime.ts";
 import type {SqlToken} from "./tokenize.ts";
 import {sqliteAsciiFold} from "./sqlite-case.ts";
 import type {ColumnNode,IndexNode,PhysicalIndexField,PhysicalIndex} from "./schema.ts";
-import {statisticsForIndex,sqliteLogEst,integerPrimaryKeyColumn} from "./schema.ts";
+import {statisticsForIndex,sqliteLogEst,integerPrimaryKeyColumn,missingIndexCollation} from "./schema.ts";
 import {Stat4Probe} from "./stat4-probe.ts";
 import {whereKeyStats} from "./stat4-estimate.ts";
 import {stat4SkipScanRange} from "./stat4-skipscan.ts";
@@ -309,7 +309,15 @@ function orderContribution(physical:PhysicalIndex,equality:readonly (IndexConstr
  for(;requested<relevant.length;requested++,fieldOrdinal++){const field=physical.fields[fieldOrdinal],wanted=relevant[requested]!;if(!field||!fieldMatchesColumn(physical,field,wanted.column)||field.collation!==wanted.collation)break;const reverse=field.descending!==wanted.descending;if(direction!==null&&direction!==reverse)break;direction=reverse;count++;}return {count,reverse:direction??false};
 }
 function admissionOrder(a:IndexConstraintAdmission,b:IndexConstraintAdmission):number {const ap=a.term.prereqRight,bp=b.term.prereqRight;if(ap!==bp)return ap<bp?-1:1;return a.bound.localeCompare(b.bound)||a.term.id-b.term.id;}
-function makeCapability(index:IndexNode,physical:PhysicalIndex,equality:readonly (IndexConstraintAdmission|null)[],lower:IndexConstraintAdmission|null,upper:IndexConstraintAdmission|null,ordinal:number,needed:ReadonlySet<NeededColumn>,order:readonly OrderRequirement[]):BtreeCapability {const nSkip=equality.filter(a=>a===null).length,constrained=equality.length-nSkip+(lower||upper?1:0),ordering=orderContribution(physical,equality,order,ordinal),hasRowidTail=physical.fields.some(field=>field.role==="rowid-tail"),rowidAlias=index.table.primaryKey.length===1&&isIntegerPrimaryKeyAlias(index.table,index.table.primaryKey[0]!),covering=[...needed].every(need=>need===ROWID_NEEDED?hasRowidTail:physical.fields.some(field=>field.column===need)||(!index.table.withoutRowid&&rowidAlias&&index.table.primaryKey.includes(need as ColumnNode)));return freeze({inSeekScan:equality.some(slot=>slot?.inSeekScan),index,physicalIndex:physical,nEq:equality.length,nSkip,equalitySlots:Object.freeze([...equality]),lower,upper,constrainedFields:constrained,orderTermsSatisfied:ordering.count,reverse:ordering.reverse,covering,needsTableLookup:!covering,rowidEquality:null,rowidLower:null,rowidUpper:null});}
+// build.c recomputes colNotIdxed when creating the implicit UNIQUE index,
+// before convertToWithoutRowidTable appends its PK suffix. Those fields are
+// readable by the final where.c rewrite, but do not establish IDX_ONLY.
+function coveringField(index:IndexNode,physical:PhysicalIndex,need:NeededColumn):boolean {
+ if(need===ROWID_NEEDED)return physical.fields.some(field=>field.role==='rowid-tail');
+ if(index.table.withoutRowid&&index.origin==='unique')return index.terms.some(term=>term.column===need&&need.generatedStorage!=='virtual');
+ return physical.fields.some(field=>field.column===need);
+}
+function makeCapability(index:IndexNode,physical:PhysicalIndex,equality:readonly (IndexConstraintAdmission|null)[],lower:IndexConstraintAdmission|null,upper:IndexConstraintAdmission|null,ordinal:number,needed:ReadonlySet<NeededColumn>,order:readonly OrderRequirement[]):BtreeCapability {const nSkip=equality.filter(a=>a===null).length,constrained=equality.length-nSkip+(lower||upper?1:0),ordering=orderContribution(physical,equality,order,ordinal),rowidAlias=index.table.primaryKey.length===1&&isIntegerPrimaryKeyAlias(index.table,index.table.primaryKey[0]!),covering=[...needed].every(need=>coveringField(index,physical,need)||(!index.table.withoutRowid&&rowidAlias&&index.table.primaryKey.includes(need as ColumnNode)));return freeze({inSeekScan:equality.some(slot=>slot?.inSeekScan),index,physicalIndex:physical,nEq:equality.length,nSkip,equalitySlots:Object.freeze([...equality]),lower,upper,constrainedFields:constrained,orderTermsSatisfied:ordering.count,reverse:ordering.reverse,covering,needsTableLookup:!covering,rowidEquality:null,rowidLower:null,rowidUpper:null});}
 /** whereLoopAddBtreeIndex proposes alternatives rather than choosing the first
  * term. Each equality chain and each applicable lower/upper pair retains its
  * own exact admissions and prerequisite mask for whereLoopInsert/path solving. */
@@ -639,14 +647,11 @@ export function btreeLoops(source:ResolvedSource,sourceOrdinal:number,clause:Whe
  if(options.forcedIndex&&options.forcedIndex.table!==source.table)throw new WherePlanningUnsupportedError("forced index does not belong to source table");
  // build.c:sqlite3KeyInfoOfIndex deactivates unknown-CollSeq indexes;
  // where.c:wherePathSolver reports no query solution for forced use.
- const missingCollation=(index:IndexNode):string|undefined=>index.layout?.fields.find(field=>!["binary","nocase","rtrim"].includes(field.collation))?.collation;
  if(options.forcedIndex&&!options.forcedIndex.physical){
-   if(missingCollation(options.forcedIndex))throw new SqlParseError("no query solution");
+   if(missingIndexCollation(options.forcedIndex))throw new SqlParseError("no query solution");
    throw new WherePlanningUnsupportedError(`unsupported physical index layout: ${options.forcedIndex.name}`);
  }
- // WITHOUT ROWID's primary index is storage, not an optional access path.
  const primary=source.table.withoutRowid?source.table.indexes.find(index=>index.origin==="primary-key"):undefined;
- if(primary&&!primary.physical){const collation=missingCollation(primary);if(collation)throw new SqlParseError(`no such collation sequence: ${collation}`);}
  const completion=options.completion??{done:false};completion.done=false;
  const sourcePrereq=options.sourcePrereq??0n;
  const scanOrder=options.orderBy.find(term=>term.sourceOrdinal===sourceOrdinal&&isIntegerPrimaryKeyAlias(table,term.column)&&!(term.nulls!=null&&term.nulls!==(term.descending?"last":"first")))??null;
@@ -744,7 +749,11 @@ export function btreeLoops(source:ResolvedSource,sourceOrdinal:number,clause:Whe
    if(!options.orSet&&budget.remaining===0n)break;
   }
  }
- if(!options.orSet&&options.forcedIndex&&!loops.some(loop=>loop.kind==="index"||loop.kind==="multi-or"))throw new WherePlanningUnsupportedError(`forced index is unusable: ${options.forcedIndex.name}`);return Object.freeze(loops);
+ if(!options.orSet&&options.forcedIndex&&!loops.some(loop=>loop.kind==="index"||loop.kind==="multi-or"))throw new WherePlanningUnsupportedError(`forced index is unusable: ${options.forcedIndex.name}`);
+ // No executable scan can supply this source. Do not demand the primary
+ // descriptor when a secondary path is available; WhereBegin owns that open.
+ if(!options.orSet&&!loops.length&&primary&&!primary.physical){const missing=missingIndexCollation(primary);if(missing)throw new SqlParseError(`no such collation sequence: ${missing}`);}
+ return Object.freeze(loops);
 }
 /** where.c:whereLoopAddOr arm dispatch. Native tempWC carries one matching
  * stored orientation. This bounded immutable representation groups an original
@@ -1886,21 +1895,30 @@ function planWhereInvocation(resolved:ResolvedSelect,request:WherePlanRequest):W
  const initialLimit=planBudget.constructionLimit??20000n;planBudget.remaining=initialLimit;planBudget.truth={high:new Set(),heuristic:new Set(),secondPass:false};
  // whereLoopAddAll's LTORJ/RIGHT prerequisites retain the physical order
  // across one barrier with up to three physical rowid sources, or a
- // two-source rowid LHS / WITHOUT ROWID RHS pair. Wider
- // layouts keep fallback; repeated RIGHT barriers are not admitted here.
+ // two-table pair with a WITHOUT ROWID RHS. Neither mPrior nor the B-tree
+ // builder's mPrereq depends on the LHS record layout. Wider layouts keep
+ // fallback; repeated RIGHT barriers are not admitted here.
  const hasRightFull=resolved.sources.some(source=>source.joinFromLeft.right||source.joinFromLeft.outer||source.leftOfRightJoin);
- const boundedWrRight=resolved.sources.length===2&&resolved.sources[0]!.table.kind==='table'&&!resolved.sources[0]!.table.withoutRowid&&resolved.sources[1]!.table.kind==='table'&&resolved.sources[1]!.table.withoutRowid&&resolved.sources[1]!.joinFromLeft.right;
- const rowidRight=hasRightFull&&resolved.sources.length<=3&&resolved.sources.filter(source=>source.joinFromLeft.right).length===1&&(resolved.sources.every(source=>source.table.kind==='table'&&!source.table.withoutRowid)||boundedWrRight)&&!resolved.sources.some(source=>source.using);
- if(hasRightFull&&!rowidRight){const analysis=analyzeWhere(resolved);return freeze({analysis,truth:publishTruth(planBudget.truth),path:null,plannerCandidates:0,plannerPaths:0});}
+ const boundedWrRight=resolved.sources.length===2&&resolved.sources[0]!.table.kind==='table'&&resolved.sources[1]!.table.kind==='table'&&resolved.sources[1]!.table.withoutRowid&&resolved.sources[1]!.joinFromLeft.right;
+ const matchedRight=hasRightFull&&resolved.sources.length<=3&&resolved.sources.filter(source=>source.joinFromLeft.right).length===1&&(resolved.sources.every(source=>source.table.kind==='table'&&!source.table.withoutRowid)||boundedWrRight)&&!resolved.sources.some(source=>source.using);
+ if(hasRightFull&&!matchedRight){const analysis=analyzeWhere(resolved);return freeze({analysis,truth:publishTruth(planBudget.truth),path:null,plannerCandidates:0,plannerPaths:0});}
  // Represented WITHOUT ROWID layouts participate through their synthetic
  // primary-index owner and physical secondary descriptors.
- const rawAnalysis=analyzeWhere(resolved,rowidRight,request.likePrefixes===true,planBudget.reprepare);
+ const rawAnalysis=analyzeWhere(resolved,matchedRight,request.likePrefixes===true,planBudget.reprepare);
  // whereScanNext/termCanDriveIndex: outer ON drives only its RHS. The
  // bounded path keeps WHERE post-extension (no non-null WHERE proofs).
- const analysis=rowidRight?freeze({...rawAnalysis,clause:whereClause(rawAnalysis.clause.terms.map(term=>freeze({...term,outerJoinSafe:freeze({mayDrive:term.outerJoinSafe.mayDrive&&term.joinOwner!==null&&term.joinOwner!==undefined&&term.left?.sourceOrdinal===term.joinOwner,mayOmitResidual:false})})))}):rawAnalysis;
+ const analysis=matchedRight?freeze({...rawAnalysis,clause:whereClause(rawAnalysis.clause.terms.map(term=>{
+  const owner=term.joinOwner;
+  // whereexpr.c: EP_OuterON supplies the owner bit and the earlier-source
+  // mask, including on commuted terms. The latter is not a loop-order proof.
+  const outerMask=term.outerOn&&owner!=null?sourceBit(owner):0n;
+  return freeze({...term,prereqAll:term.prereqAll|outerMask,
+   prereqRight:term.prereqRight|(outerMask===0n?0n:outerMask-1n),
+   outerJoinSafe:freeze({mayDrive:term.outerJoinSafe.mayDrive&&owner!=null&&term.left?.sourceOrdinal===owner,mayOmitResidual:false})});
+ }))}):rawAnalysis;
 
  const buildAll=()=>{const ordinaryLoops:WhereLoop[]=[];
- let joinBarrier=0n,firstPastRight=false,hasRightCross=false;return resolved.sources.map((source,ordinal)=>{planBudget.remaining+=1000n;const prefix=(1n<<BigInt(ordinal))-1n;if(rowidRight){
+ let joinBarrier=0n,firstPastRight=false,hasRightCross=false;return resolved.sources.map((source,ordinal)=>{planBudget.remaining+=1000n;const prefix=(1n<<BigInt(ordinal))-1n;if(matchedRight){
  // whereLoopAddAll: mPrereq/mPrior and bFirstPastRJ retain the
  // semantic RIGHT operand and LTORJ/CROSS ordering restrictions.
  if(firstPastRight||source.joinFromLeft.left||source.joinFromLeft.right||source.joinFromLeft.cross||source.leftOfRightJoin){
