@@ -9,14 +9,16 @@ const audit = read('reviews/translation-fidelity-2026-09-14.md');
 test('bounded STAT4 documentation maps current production and caller ownership', () => {
   const section = map.split('## Bounded STAT4 sample consumers')[1]?.split('\n## ')[0];
   assert.ok(section, 'current bounded STAT4 source mapping required');
-  for (const owner of ['loadStat4', 'sqlite3Stat4ProbeSetValue', 'whereKeyStats',
+  assert.match(section, /`sqlite3AnalysisLoad` → `loadStat4` → `loadStatTbl`/);
+  for (const owner of ['loadStat4Samples', 'sqlite3Stat4ProbeSetValue', 'whereKeyStats',
     'sampleEquality', 'sampleRange', 'HIGHTRUTH/HEURTRUTH', 'buildAll']) {
     assert.ok(section.includes(owner), `missing semantic owner ${owner}`);
   }
-  assert.match(section, /vector\/function\/subquery probes.*remain gaps/);
-  assert.match(section, /not independent histograms or arbitrary native plan\/cost parity/);
-  assert.match(guide, /###? Optional STAT4 loading and selectivity consumers/);
-  assert.match(guide, /Immutable schema loading retains represented sqlite_stat4 samples/);
+  assert.match(section, /vector\/function\/subquery (?:estimates|probes) remain gaps/i);
+  assert.match(section, /not independent histograms; they do not\s+establish arbitrary native plan\/cost parity/);
+  const guideSection = guide.split('### Optional STAT4 loading and selectivity consumers')[1]?.split('\n##')[0];
+  assert.ok(guideSection, 'current optional STAT4 guide section required');
+  assert.match(guideSection, /Index-owned optional raw samples\/counts\s+feed represented scalar literal equality/);
   const source = name => fs.readFileSync(new URL(`../../src/internal/${name}.ts`, import.meta.url), 'utf8');
   assert.match(source('schema'), /sampleStates=loadStat4Samples\(stat4Rows/);
   assert.match(source('stat4-estimate'), /export function whereKeyStats/);

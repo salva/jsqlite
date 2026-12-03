@@ -571,11 +571,28 @@ Source-based controls: `where-in-producer.test.mjs`, `where-in-loop.test.mjs`,
 
 ## Bounded STAT4 sample consumers
 
-`analyze.c`/`where.c` scalar sample consumers, Index-owned samples and
-`vdbeaux.c` record decoding → schema/statistics owners and `stat4-skipscan.ts` lazy
-field decode/sample count → builder-local costing and reprepare. Reservations
-include all-field metadata and conservative extraction high water; all slots
-release on failure. Vector/function/subquery estimates remain gaps.
+- `analyze.c`: `sqlite3AnalysisLoad` → `loadStat4` → `loadStatTbl` (count/group,
+  then acquire Index samples) → [`schema.ts`](../src/internal/schema.ts):
+  the schema analysis loader calls `loadStat4Samples` with `stat4Rows` and the
+  index/WR primary-key alias resolver, then publishes frozen Index sample state.
+- `vdbemem.c:sqlite3Stat4ProbeSetValue` → [`stat4-probe.ts`](../src/internal/stat4-probe.ts)
+  for represented probe values and prefix cleanup. `vdbeaux.c` record decoding
+  → `stat4-skipscan.ts` lazy field decode/sample count.
+- `where.c:whereKeyStats` → [`stat4-estimate.ts`](../src/internal/stat4-estimate.ts);
+  `whereEqualScanEst`/`whereInScanEst` and `whereRangeScanEst` →
+  [`where-plan.ts`](../src/internal/where-plan.ts) `sampleEquality` (including
+  literal-list IN) and `sampleRange`. HIGHTRUTH/HEURTRUTH second pass resets the
+  construction frontier and reruns the whole `buildAll` before path solving.
+
+Reservations include all-field metadata and conservative extraction high water;
+all slots release on failure. Costing remains builder-local, with bounded
+reprepare tracking. Vector/function/subquery estimates remain gaps. These
+consumers use retained SQLite samples, not independent histograms; they do not
+establish arbitrary native plan/cost parity.
+
+Focused checks: [loader](../test/conformance/stat4-loader-primitive.test.mjs),
+[probe](../test/conformance/stat4-probe-primitive.test.mjs), and
+[KeyStats and planner consumers](../test/conformance/stat4-keystats.test.mjs).
 [Archived attribution](research/merge-provenance/g56-doc-layers.md) is not replacement validation: the former `card-s-h/CONSUMER_SKIPRANGE.md` target is absent from this exact export.
 [skipscan coverage](research/card-s-g/COVERAGE.md#current-bounded-contract-and-review).
 
