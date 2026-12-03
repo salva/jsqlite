@@ -35,6 +35,7 @@ import {requireCollation} from './collation.ts';
 import { JSQLiteError } from "../index.ts";
 import { emitLimitRegisters, emitScalarLimitRegisters, type LimitRegisters, type SelectBoundsEmitter } from "./select-bounds.ts";
 import { createSelectDelivery } from "./select-delivery.ts";
+import { createPositionedProjection } from "./select-projection.ts";
 import { SelectProgramBuilder, reachesOwningReturn, emitSelectDestination, openSelectTable, selectTableDestination, type SelectDest } from "./select-program.ts";
 import {castTypeAffinity, columnDeclaredAffinity} from './type-affinity.ts';
 import { BorrowLifetime, Mem, type MemAffinity, memFromPublic, memFromRawRecord, memToPublicInitial } from "./mem.ts";
@@ -5549,27 +5550,16 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
   // Delayed inner-join ON clauses can reference a source positioned later in
   // the chosen path. Their residual is evaluated only at the complete row.
   for(const {iFrom:ordinal} of levels){const source=expanded.sources[ordinal]!;if(!source.on?.reduction||source.joinFromLeft.left)continue;const terms=multiWhere.analysis.clause.terms.filter(term=>term.origin.kind==='join-on'&&term.origin.rightSource===ordinal&&!term.virtual);const at=levels.findIndex(state=>state.iFrom===ordinal),ready=levels.slice(0,at+1).map(state=>state.iFrom).reduce((mask,source)=>mask|(1n<<BigInt(source)),0n);if(terms.some(term=>(term.prereqAll&~ready)!==0n)){const predicate=compilePredicate(source.on,source.joinFromLeft.left||source.joinFromLeft.right);if(predicate!==undefined)jumps.push({at:predicate,level:expanded.sources.length-1});}}
-  // selectInnerLoop codes the result expression list before SRT_Mem. A
-  // phase-aware caller may bind even a direct column to an outer payload
-  // register, so its resolved result must not take the physical-column shortcut.
-  // expr.c sqlite3ExprCodeGetColumnOfTable / update.c sqlite3ColumnDefault:
-  // Column reads storage, then logical REAL affinity re-expands compact integers.
-  // Keep this outside Column itself: rowid and non-REAL reads retain their type,
-  // and WhereEnd covering rewrites may change the cursor but not this affinity.
-  const emitResultColumn=(source:typeof expanded.sources[number],column:number,target:number)=>{
-    const carrier=resolvedColumnCarrier(source,column);
-    const expression=bindResolvedExpression({kind:'column',name:column<0?'rowid':source.table.columns[column]!.name,index:column},carrier,cursorFor,true,{policy:'scalar',location:ref=>(sourceLocation(ref.source,ref.columnIndex))});
-    // select.c:selectInnerLoop -> expr.c:sqlite3ExprCodeExprList codes a
-    // plain TK_COLUMN into iSdst directly. Keep resolved physical access and
-    // REAL affinity, but do not materialize a temporary and copy it twice.
-    // Generated/aggregate/register carriers retain their shared emitter.
-    if(expression.kind==='column'&&!expression.generated&&!expression.aggregateColumn){
-      if(expression.index<0&&expression.physicalColumnIndex===undefined)ops.push({code:'Rowid',p1:expression.cursor??0,p2:target});
-      else {ops.push({code:'Column',...columnDefault(expression.defaultColumn),p1:expression.physicalColumnIndex??expression.index,p2:target,p3:expression.cursor??0});if(expression.affinity==='real')ops.push({code:'RealAffinity',p1:target});}
-    }else {const value=compileExpressionTree(expression,ops,allocate,parameters);ops.push({code:'Copy',p1:value,p2:target});}
-  };
   for(const term of whereTerms)if(!termIsCoded(term)){const where=compileTermPredicate(term);if(where!==undefined){jumps.push({at:where,level:expanded.sources.length-1});codedWhere.add(term.id);}}
-  const emitProjection=()=>expanded.result.forEach((result,index)=>{if(owner?.expressionBinding&&result.expression.reduction){if(!result.expression.reduction)throw new JSQLiteError('internal','resolved expression has no tree');const value=compileExpressionTree(resolveTree(expressionFromReduction(result.expression.reduction),result.expression.reduction as Reduction),ops,allocate,parameters,compileJoinSubquery);ops.push({code:'Copy',p1:value,p2:resultStart+index});}else if(result.resolution==='coalesce'&&result.mergedSources!.every(ref=>ref.columnIndex>=0)){const refs=result.mergedSources!;const ends:number[]=[];for(const ref of refs){const value=allocate();emitResultColumn(ref.source,ref.columnIndex,value);const at=ops.length;ops.push({code:'NotNull',p1:value,p2:resultStart+index,jump:0});ends.push(at);}ops.push({code:'Null',p2:resultStart+index});for(const at of ends)(ops[at] as {jump:number}).jump=ops.length;}else if(result.source&&result.columnIndex!==null){emitResultColumn(result.source,result.columnIndex,resultStart+index);}else{if(!result.expression.reduction)throw new JSQLiteError('internal','resolved expression has no tree');const value=compileExpressionTree(resolveTree(expressionFromReduction(result.expression.reduction),result.expression.reduction as Reduction),ops,allocate,parameters,compileJoinSubquery);ops.push({code:'Copy',p1:value,p2:resultStart+index});}});
+  const projection=createPositionedProjection({
+    ops,allocate,range,
+    bindColumn:(source,column)=>bindResolvedExpression(
+      {kind:'column',name:column<0?'rowid':source.table.columns[column]!.name,index:column},
+      resolvedColumnCarrier(source,column),cursorFor,true,{policy:'scalar',location:ref=>sourceLocation(ref.source,ref.columnIndex)}),
+    compileColumn:expression=>compileExpressionTree(expression,ops,allocate,parameters),
+    compileResult:reduction=>compileExpressionTree(resolveTree(expressionFromReduction(reduction),reduction as Reduction),ops,allocate,parameters,compileJoinSubquery),
+    missingResultTree:()=>{throw new JSQLiteError('internal','resolved expression has no tree');},
+  });
   // selectInnerLoop's LIMIT break belongs to this producer, including the
   // unmatched RIGHT invocation below. Resolve producer exits together; a zero
   // address must never escape into the enclosing scalar/compound program.
@@ -5581,11 +5571,15 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
       orderTerms.forEach((term,index)=>{if(term.tree===null||term.resultIndex>=0)ops.push({code:'Copy',p1:resultStart+term.resultIndex,p2:keyStart+index});else{const value=compileExpressionTree(term.tree,ops,allocate,parameters,compileJoinSubquery);ops.push({code:'Copy',p1:value,p2:keyStart+index});}});
       return keyStart;
     }}:undefined,
-    emitProjection:!owner?.consumeRow&&owner?.destination?.kind!=='exists'?emitProjection:undefined,
+    emitProjection:!owner?.consumeRow&&owner?.destination?.kind!=='exists'?()=>projection.emitProjection(expanded.result,resultStart,!!owner?.expressionBinding):undefined,
     emitPositionedRow:owner?.consumeRow?()=>{
       // AggInfo snapshots all sources by default. Window explicitly snapshots
       // modules only; physical cursors stay positioned across Yield.
-      if(owner.sourceRow)for(const source of expanded.sources.filter(source=>owner.sourceRowPolicy!=='modules'||moduleRows.has(source))){const first=range(source.table.columns.length),identity=allocate();for(let i=0;i<source.table.columns.length;i++){if(source.table.kind==='json-module'&&!moduleRows.get(source)!.columns.has(i))ops.push({code:'Null',p2:first+i});else emitResultColumn(source,i,first+i);}emitResultColumn(source,-1,identity);owner.sourceRow(source,first,identity);}
+      if(owner.sourceRow)projection.emitSnapshots(
+        expanded.sources.filter(source=>owner.sourceRowPolicy!=='modules'||moduleRows.has(source)),
+        (source,column)=>source.table.kind!=='json-module'||moduleRows.get(source)!.columns.has(column),
+        (source,first,identity)=>owner.sourceRow!(source,first,identity),
+      );
       owner.consumeRow!(owner.rightJoinDrain?drainIdentityAccess:columnAccess);
     }:owner?.projectedRow?()=>owner.projectedRow!(resultStart,expanded.result.length):undefined,
   },emitSelectDestination);

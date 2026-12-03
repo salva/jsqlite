@@ -603,11 +603,16 @@ Pinned `select.c:1139` `selectInnerLoop`, `:730` `pushOntoSorter`, and `:1673`
 `generateSortTail` → positioned `select-delivery.ts:createSelectDelivery` and
 `select-program.ts:emitSelectDestination`; `vdbe.ts:compileInnerTableSelect`
 places these phases around WHERE positioning/advance and patches continuations
-and the caller-owned zero target. Native `select.c:8904,8926` closes WHERE before
-the sort tail. The distinct ordinary `compileTableSelectProducer` still emits
-its inline admission, scan delivery and drain around `sqlite3WhereEnd`, with
-OFFSET before payload reload and explicit sorter close at its producer exit.
-The positioned drain retains payload reload before OFFSET. Native bounded
+and the caller-owned zero target. `select.c:688,1285` `innerLoopLoadRow` and
+`expr.c:4426,5973` column/ExprList emission map to `select-projection.ts`:
+result registers and selected-source snapshots share column emission, with
+`update.c:61` defaults/REAL affinity. Resolved locations (including covering
+slots), expression binding and snapshot selection stay with the caller; WHERE
+retains continuation and rewrite ownership. Native `select.c:8347–8354,8926`
+closes WHERE before the sort tail. The distinct ordinary
+`compileTableSelectProducer` retains inline admission, scan delivery and drain,
+with an explicit sorter close at its producer exit. Both translated drains
+check OFFSET before payload reload. Native bounded
 ORDER uses an ephemeral index rather than this translated bounded sorter.
 `vdbeaux.c:637,871` label/fixup phases → `SelectProgramBuilder` and caller
 patches; `vdbe.c` executes publication/sorter/counter operations in

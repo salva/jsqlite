@@ -604,13 +604,17 @@ branch/counter execution. Literal LIMIT still uses the translated
 `select-delivery.ts:createSelectDelivery` emits positioned multi-source SELECT
 row delivery on `SelectProgramBuilder` and the caller's shared
 `emitSelectDestination` callback (no new runtime cycle through the public
-error class). The
-`compileInnerTableSelect` caller still positions rows, builds projections and
-sort keys, owns cursor setup, picks local/shared/prepared bounds, and supplies
-WHERE's continuation and compound stop sites. Unsorted ALL can skip projection
+error class). The `compileInnerTableSelect` caller positions rows, builds sort
+keys, owns cursor setup, picks local/shared/prepared bounds, and supplies WHERE's
+continuation and compound stop sites. `select-projection.ts` emits the positioned
+result range and selected-source snapshots using caller-bound column locations,
+expression compilation, and the same allocation state. It owns direct
+Rowid/Column (including defaults and separate REAL affinity), merged-column
+branches and expression fallback. The caller still selects which sources and
+fields to snapshot and when to consume the row. Unsorted ALL can skip projection
 on OFFSET; DISTINCT rejects duplicates into the caller's actual WHERE advance.
-Sorted delivery inserts without publishing, reloads the payload before OFFSET,
-and advances with `SorterNext`. Inline local stops are reported for RIGHT
+Sorted delivery inserts without publishing, checks OFFSET before reloading the
+payload, and advances with `SorterNext`. Inline local stops are reported for RIGHT
 interior validation; deferred compound stops are patched by the enclosing
 producer. The caller places the producer exit before its own cleanup or Halt.
 
