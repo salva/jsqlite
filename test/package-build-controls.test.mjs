@@ -34,7 +34,7 @@ assert(!fs.existsSync(path.join(root,'dist/stale.js')));
 assert.deepEqual(fs.readFileSync(path.join(root,'dist/index.js')),original);
 const cache=path.join(root,'build/package-cache');
 const snapshots = fs.readdirSync(cache);
-put('src/internal/program.ts','export const unexpected = 1;');
+put('src/internal/program.ts','export type Contract = number; export const unexpected = 1;');
 assert.match(run(false,false).stderr,/Expected a type-only module marker/);
 assert(!fs.existsSync(path.join(root,'dist')),'failed selection must remove partial output');
 assert.deepEqual(fs.readdirSync(cache),snapshots,'failed selection must not cache output');
