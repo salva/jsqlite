@@ -54,6 +54,16 @@ make ordinary engineering decisions autonomously without routine owner sign-off.
 Independent verification, actual dependency and safety gates, explicit owner
 scope decisions and operator-controlled publication remain distinct.
 
+**Keep delivery linear, including docs-only changes.** When a candidate is
+selected for verification and expected-tip delivery, keep its integration parent
+stable until it lands or the Planner explicitly defers it. Queue independent
+plan, ledger and documentation updates behind that delivery, then refresh them
+against the newly accepted tip. If a docs-only change is a prerequisite for the
+candidate, land it before selecting the candidate's verification base. Private
+preparation can continue without moving the shared tip. If a concrete priority
+requires changing the order, state the reason and recheck only the affected
+overlap and evidence before delivery.
+
 1. Existing semantic owners reconcile/correct the finite submitted A1–A21,
    CF01–CF06, algorithm/ownership inventory and owner-adopted
    [frozen SQLF packet](research/sqlf-intake.md). Triage/reduce SQLF candidates
