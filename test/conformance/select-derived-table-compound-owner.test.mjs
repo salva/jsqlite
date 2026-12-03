@@ -41,32 +41,48 @@ function commonBreakOwners(source,create=createSelectDelivery){
 // Syntax-owned merge: adjacent retained FULL replay (select.c 0488) is
 // independent. Audit direct edges, including nested closures and callbacks,
 // so new helper delegation cannot silently escape the ownership gate.
-function mergeOwner(source){
- const parsed=ts.createSourceFile('vdbe.ts',source,ts.ScriptTarget.Latest,true);
- const node=parsed.statements.find(node=>ts.isFunctionDeclaration(node)&&node.name?.text==='emitScalarCompoundMerge');
+const mergeSource=fs.readFileSync(new URL('../../src/internal/select-compound-merge.ts',import.meta.url),'utf8');
+function functionOwner(source,file,name,expectedCalls){
+ const parsed=ts.createSourceFile(file,source,ts.ScriptTarget.Latest,true);
+ const node=parsed.statements.find(node=>ts.isFunctionDeclaration(node)&&node.name?.text===name);
  assert.ok(node?.body);
+ if(!expectedCalls)return node.getText(parsed);
  const calls=new Set();
  const visit=node=>{if(ts.isCallExpression(node))calls.add(node.expression.getText(parsed));ts.forEachChild(node,visit);};
  visit(node);
- assert.deepEqual([...calls].sort(),[
+ assert.deepEqual([...calls].sort(),expectedCalls.sort());
+ return node.getText(parsed);
+}
+function mergeOwner(source){
+ const adapter=functionOwner(source,'vdbe.ts','emitScalarCompoundMerge',[
+  'Array.from','Object.freeze','builder.register','child.arms.map','child.arms.some',
+  'compileScalarSelect','compoundOrderRequiresSubquery','computeLimitRegisters','emitCompoundMerge',
+  'emitScalarCompoundMerge','expandAndResolveSelect','resolveCompoundMergeOrder','resolveTransientArm',
+  'resolvedCompoundCollation','selectHasAggregate','selectHasWindow','sqliteAsciiFold','terms.map',
+ ]);
+ assert.match(source,/import \{emitCompoundMerge, type CompoundArmEmitter\} from '\.\/select-compound-merge\.ts'/);
+ assert.match(adapter,/emitCompoundMerge\(child,builder,destination,/);
+ assert.doesNotMatch(adapter,/ops.push|CompareJump|SorterOpen|InitCoroutine|PrivateCursorClose/);
+ assert.doesNotMatch(mergeSource,/from .*vdbe\.ts/);
+ const merge=functionOwner(mergeSource,'select-compound-merge.ts','emitCompoundMerge',[
   'Array.from','Math.ceil','Object.assign','Object.freeze','[0,1].map',
   'builder.cursor','builder.range','builder.register','child.arms.every',
-  'child.arms.map','child.arms.reduce','child.arms.slice','child.arms.slice(1).some',
-  'child.orderBy.some','compileScalarSelect','computeLimitRegisters',
-  'emitArm','emitMerge','emitScalarCompoundMerge','emitSelectDestination',
-  'ends.push','expandAndResolveSelect','explicitCollation','expressionFromReduction',
-  'mergeOrder.forEach','mergeOrder.map','mergeOrder.push','mergeOrder.some',
-  'ops.push','order.forEach','output','resolveCompoundMergeOrder',
-  'resolveTransientArm','resolvedCompoundCollation','sqliteAsciiFold','tailEnds.push','terms.map'
- ].sort());
+  'child.arms.reduce','child.arms.slice','child.arms.slice(1).some',
+  'emitArm','emitArm!','emitBounds','emitMerge','emitScalarArm','emitSelectDestination','emitUnordered',
+  'ends.push','isSingletonProducer','mergeOrder.map','mergeOrder.push','mergeOrder.some',
+  'ops.push','order.forEach','output','ownedSorters.push','tailEnds.push',
+ ]);
  const forbidden=/OpenEphemeral|SetDelete|SetRetainIntersection|child\.ops|relocateControlTargets/;
- // These reachable helpers produce binding/key/LIMIT state, not set graphs.
- // Scan complete syntax bodies as well as the caller and recursive merge.
+ // Follow bounds, destination and wrapper ownership, not incidental neighboring code.
  assertBoundsOwner(source,forbidden);
+ const wrapper=functionOwner(source,'vdbe.ts','compoundOrderRequiresSubquery');
+ assert.match(wrapper,/child.arms.slice\(1\).some\(arm=>arm.operatorFromPrior!=='union-all'\)/);
+ assert.match(wrapper,/explicitCollation\(expressionFromReduction\(term.expr.reduction!\)\)/);
+ assert.doesNotMatch(adapter+wrapper+merge,forbidden);
  const destinations=fs.readFileSync(new URL('../../src/internal/select-program.ts',import.meta.url),'utf8');
  assert.doesNotMatch(destinations,forbidden);
  assert.match(destinations,/if\(dest.kind==="coroutine"\)\{[\s\S]*?code:"Copy"[\s\S]*?code:"Yield"/);
- return node.getText(parsed);
+ return adapter+wrapper+merge;
 }
 
 function assertBoundsOwner(source,forbidden){
@@ -121,10 +137,19 @@ test('table compound derived producer emits into enclosing coroutine destination
  assert.match(lowering,/p2:row\+index/);
 });
 
+function derivedMergeBranch(source){
+ const producer=functionOwner(source,'vdbe.ts','compileDerivedProducer');
+ const start=producer.indexOf('  }else if(setProducer||mixedProducer||ordered){');
+ const end=producer.indexOf('  }else if(unionProducer||tableAggregateAllProducer){',start);
+ assert.ok(start>=0&&end>start);
+ const branch=producer.slice(start,end);
+ assert.match(branch,/emitScalarCompoundMerge\([^\n]*builder,parameters,\{kind:'coroutine'/);
+ return branch+mergeOwner(source);
+}
+
 test('ordered scalar compound derived producer owns wide rows and multiple keys',()=>{
  const source=fs.readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');
- const start=source.indexOf('  }else if(setProducer||mixedProducer||ordered){',source.indexOf('function compileDerivedProducer('));
- const branch=source.slice(start,source.indexOf('  }else if(unionProducer||groupedAllProducer)',start))+mergeOwner(source);
+ const branch=derivedMergeBranch(source);
  assert.match(branch,/builder.range\(width\)/);
  // ORDER identity is resolved once by the shared per-arm alias/expression owner.
  assert.match(branch,/resolveCompoundMergeOrder\(child,/);
@@ -136,18 +161,20 @@ test('ordered scalar compound derived producer owns wide rows and multiple keys'
 
 test('ordered and streaming compound VALUES arms emit every row in parent',()=>{
  const source=fs.readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');
- for(const [begin,end] of [['  }else if(setProducer||mixedProducer||ordered){','  }else if(unionProducer||groupedAllProducer)'],['  }else if(unionProducer||groupedAllProducer){','  }else if(scalarProducer)']]){
-  const start=source.indexOf(begin,source.indexOf('function compileDerivedProducer('));
-  const branch=source.slice(start,source.indexOf(end,start))+(begin.includes("mixedProducer")?source.slice(source.indexOf("function emitScalarCompoundMerge("),source.indexOf("function compileDerivedProducer(")):"");
-  assert.match(branch,/for\(const expressions of arm.valuesRows\?\?\[arm.result\]\)/);
-  assert.doesNotMatch(branch,/child\.ops|relocateControlTargets/);
- }
+ const branch=derivedMergeBranch(source);
+ assert.match(branch,/for\(const expressions of arm.valuesRows\?\?\[arm.result\]\)/);
+ const producer=functionOwner(source,'vdbe.ts','compileDerivedProducer');
+ assert.match(producer,/\}else if\(unionProducer\|\|tableAggregateAllProducer\)\{\s*emitDerivedUnionAll\(/);
+ assert.match(source,/\{compileCteUnionAll, emitDerivedUnionAll\} = createUnionAllCompiler\(/);
+ const all=fs.readFileSync(new URL('../../src/internal/select-union-all.ts',import.meta.url),'utf8');
+ const tail=all.slice(all.indexOf('function emitDerivedUnionAll('));
+ assert.match(tail,/for\(const expressions of arm.valuesRows\?\?\[arm.result\]\)/);
+ assert.doesNotMatch(branch+tail,/child\.ops|relocateControlTargets/);
 });
 
 test('set and mixed VALUES arms finish intersection after the complete right arm',()=>{
  const source=fs.readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');
- const start=source.indexOf('  }else if(setProducer||mixedProducer||ordered)',source.indexOf('function compileDerivedProducer('));
- const branch=source.slice(start,source.indexOf('  }else if(unionProducer||groupedAllProducer)',start))+mergeOwner(source);
+ const branch=derivedMergeBranch(source);
  assert.match(branch,/for\(const expressions of arm.valuesRows\?\?\[arm.result\]\)/);
  assert.match(branch,/operator==='intersect'\|\|operator==='union-all'/);
  assert.match(branch,/explicitCollation/);
@@ -156,8 +183,7 @@ test('set and mixed VALUES arms finish intersection after the complete right arm
 
 test('set derived producer compares and yields complete multi-column keys',()=>{
  const source=fs.readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');
- const start=source.indexOf('  }else if(setProducer||mixedProducer||ordered)',source.indexOf('function compileDerivedProducer('));
- const branch=source.slice(start,source.indexOf('  }else if(unionProducer||groupedAllProducer)',start))+mergeOwner(source);
+ const branch=derivedMergeBranch(source);
  assert.match(branch,/keyFieldCount:width/);
  assert.match(branch,/builder.range\(width\)/);
  assert.match(branch,/code:'CompareJump'/);
@@ -166,8 +192,7 @@ test('set derived producer compares and yields complete multi-column keys',()=>{
 
 test('represented ordered sets sort prefix and ALL tail before shared limits',()=>{
  const source=fs.readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');
- const start=source.indexOf('  }else if(setProducer||mixedProducer||ordered)',source.indexOf('function compileDerivedProducer('));
- const branch=source.slice(start,source.indexOf('  }else if(unionProducer||groupedAllProducer)',start))+mergeOwner(source);
+ const branch=derivedMergeBranch(source);
  assert.match(branch,/root&&limit\?\.offset/);
  assert.match(branch,/keyInfo:mergeKeyInfo/);
  assert.match(branch,/child.hasOrderBy\?child.arms.length-1/);
@@ -370,9 +395,7 @@ test('direct and ordinary physical DISTINCT share resolved expression KeyInfo te
 
 test('unordered retained sets recursively compose source merge coroutine graph',()=>{
  const source=fs.readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');
- const start=source.indexOf('  }else if(setProducer||mixedProducer||ordered){');
- assert.ok(start>=0);
- const branch=source.slice(start,source.indexOf('  }else if(unionProducer||groupedAllProducer)',start))+mergeOwner(source);
+ const branch=derivedMergeBranch(source);
  // select.c BalancedMerge recursively splits identical UNION/ALL suffixes;
  // mixed prefixes remain left-associated, with immutable first/count ranges.
  assert.match(branch,/operator==='union'\|\|operator==='union-all'/);
@@ -391,8 +414,7 @@ test('ordered physical DISTINCT arms compose shared merge and retain arm DISTINC
  assert.match(branch,/!arm.hasDistinct\|\|arm.from.items.length>0/);
  assert.match(branch,/emitScalarCompoundMerge\(\{\.\.\.select,arms:Object.freeze/);
  assert.match(branch,/compileInnerTableSelect\(arm,expanded/);
- const source=fs.readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');
- const merge=source.slice(source.indexOf('function emitScalarCompoundMerge('));
+ const merge=functionOwner(mergeSource,'select-compound-merge.ts','emitCompoundMerge');
  assert.match(merge,/hasDistinct:arm.hasDistinct/);
 });
 test('general transient table uses columnType producer and shared affinity normalization',()=>{

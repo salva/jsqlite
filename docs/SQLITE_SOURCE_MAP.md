@@ -292,6 +292,17 @@ encoding, collation, direction and NULL order are consumer-owned.
 
 ## SELECT resolution and construction
 
+`select-compound-merge.ts:emitCompoundMerge` maps `select.c:multiSelectByMerge`
+and `generateOutputSubroutine`: recursive arm setup, key permutation, ordered
+competition, initial-empty vs positioned EOF, publication and continuation. The
+live `vdbe.ts:emitScalarCompoundMerge` adapter binds resolver/collation state,
+leaf producers and `select-bounds.ts` to one builder. Ordered ALL's retained
+adapter and admitted non-ALL Output/Set/Mem/Exists/Coroutine routes use this
+entry; unordered sequential ALL and legacy one-sorter routes remain separate.
+See `test/conformance/select-compound-merge.test.mjs` and the retained joined
+fallback-owner native panel. VM dispatch and resource lifetimes remain in
+`vdbe.ts`.
+
 Exact ALL versus DISTINCT semantic production and its physical-source/output
 callers have [SQLF-0004 original-three regression mapping](research/sqlf0004-all.md).
 

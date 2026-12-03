@@ -64,7 +64,9 @@ expressions before advancing to the preceding arm; child column resolution still
 follows the owning name-resolution context. This does not admit arbitrary
 grouped, DISTINCT, ordered or derived-source compound arms.
 The separate finite ordered ALL producer shares a live builder for standalone
-rows and admitted retained coroutine rows. This ownership does not widen ORDER
+rows and admitted retained coroutine rows. It binds its leaf producers to the
+same SELECT merge emitter used by admitted UNION, EXCEPT and INTERSECT callers.
+This ownership does not widen ORDER
 resolution or general retained projection admission. For the filtered
 retained LIMIT case, a direct VALUES peer has ordinal `columnN` names if
 leftmost. A SELECT over VALUES can be the right peer; bare RHS VALUES

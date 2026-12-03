@@ -886,8 +886,16 @@ window. A narrow scalar saved-predicate adapter remains separate: when it
 cannot substitute an admitted uncorrelated retained row, the positioned parent
 reads the yielded slots before writing its scalar destination.
 For the singular physical LIMIT child with a parent filter, the ordered ALL
-adapter now feeds those rows to the shared `multiSelectByMerge` graph: a
-retained arm orders locally, and a singleton source-free SELECT needs no
+adapter feeds those rows through `vdbe.ts:emitScalarCompoundMerge` to
+`select-compound-merge.ts:emitCompoundMerge`, the shared `multiSelectByMerge`
+instruction generator. Public compound output, linked and prepared expression
+subqueries (Set, Mem and Exists), and retained coroutine callers use the same
+adapter where admitted. The adapter binds ORDER and equality collations, leaf
+producers and their diagnostics, and bounds to the enclosing parameter namespace.
+The SELECT generator owns arm coroutines and sorter handoff, comparison/key
+permutation, duplicate suppression, advance/EOF targets, sorter-close emission,
+and the wrapper and sequential-tail continuations. Runtime opcode dispatch and
+cursor/Mem cleanup remain in `vdbe.ts`. A retained arm orders locally, and a singleton source-free SELECT needs no
 sorter. As in `select.c:multiSelectByMerge` and `pushOntoSorter`, a bounded
 merge gives each sorted arm its own copy of LIMIT (or LIMIT+OFFSET). Retained
 and ordinary peers (including direct VALUES and SELECT over VALUES) deliver
