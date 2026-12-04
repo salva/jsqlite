@@ -57,7 +57,7 @@ import type { LemonValue } from "./lemon-runtime.ts";
 import type { SqlToken } from "./tokenize.ts";
 import { tokenIds } from "../generated/parser-tables.ts";
 import {jsonWhereLoops} from './where-json-loops.ts';
-import {termCoveredByIndex, branchConsumedTerms, physicalPreLoopTerms, whereConjuncts, analyzeWhere, btreeLoops, orRuntimeArmClause, wherePathSolver, type WhereLoop, type WhereClause, rightJoinResidual, planWhere, resolvedWhereOrder, ROWID_NEEDED, type NeededColumn, WherePlanningUnsupportedError, expressionStructuralIdentity, exprInteger32, type IndexConstraintAdmission, type WhereTerm } from "./where-plan.ts";
+import {sameWherePredicate, rowValueIsSliceSignature, termCoveredByIndex, branchConsumedTerms, physicalPreLoopTerms, whereConjuncts, analyzeWhere, btreeLoops, orRuntimeArmClause, wherePathSolver, type WhereLoop, type WhereClause, rightJoinResidual, planWhere, resolvedWhereOrder, ROWID_NEEDED, type NeededColumn, WherePlanningUnsupportedError, expressionStructuralIdentity, exprInteger32, type IndexConstraintAdmission, type WhereTerm } from "./where-plan.ts";
 import { builtinFunction, builtinFunctionAccepts } from "./functions.ts";
 import { SQLITE_COMPILE_OPTIONS, SQLITE_SOURCE_ID, SQLITE_VERSION, asText, asUtf8, decodeUnistr, firstCodePoint, quoteValue, scalarText, secureRandom, utf8Length } from "./ordinary-scalars.ts";
 import {sqliteFormat,sqliteRound} from "./printf.ts";
@@ -2549,6 +2549,7 @@ function expressionWithTerminals(n:LemonValue<SqlToken>,terminals?:ReadonlyMap<L
   const definition=resolveBuiltinFunction(name,args.length),call:Expression={kind:"call",name:definition.name,args};
   return negated?{kind:"unary",op:"NOT",value:call}:call;
  }
+ if(sig===rowValueIsSliceSignature)return {kind:'binary',op:'IS',left:expressionFromReduction(all[0]!),right:expressionFromReduction(all[1]!),resolvedIsComparison:true};
  if(all.length===2&&sig.startsWith("expr ::= expr ")){
   // Select the operator from the reduction itself, not from flattened leaves:
   // a child comparison may otherwise be mistaken for the outer AND/OR.
@@ -4687,6 +4688,9 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
   let multiWhere:ReturnType<typeof planWhere>,whereAccounting:Readonly<{plannerCandidates:number;plannerPaths:number}>;
   const builder=owner?.builder??new SelectProgramBuilder<Op>();
   const ops:Op[]=owner?.ops??builder.ops,parameters:ParameterBuilder=owner?.parameters??{maximum:0,names:[],named:new Map()};
+  // Selected keys and ready residuals can be emitted in either order. Retain
+  // lexical slots before a seek emits a later occurrence or omits a predicate.
+  retainSelectParameters(select,parameters);
   const resultStart=owner?owner.builder.range(Math.max(1,expanded.result.length)):1;
   let registers=owner?.builder.registers??expanded.result.length;
   builder.registers=Math.max(builder.registers,registers);
@@ -4898,7 +4902,19 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
   // and WhereEnd nulls it by iFrom before a LEFT body's synthetic entry.
   // OR shared arms and RIGHT continuations do not carry that same proof.
   const primarySelfSources=new Set<number>();
-  const openSelectedIndexes=()=>{for(const [ordinal,loop] of selectedBySource){const physical=loop.capability?.physicalIndex;if(loop.kind==='index'&&physical){const cursor=indexCursors.get(ordinal)??builder.cursor();indexCursors.set(ordinal,cursor);trackScanCursor(cursor);ops.push({code:'OpenIndex',p1:physical.index.rootPage,p2:cursor,physical});}}};
+  const borrowedDrainCursor=owner?.rightJoinDrain?.borrowedCursor;
+  const schedulePreLoop=ownsScalarScan||owner?.rightJoinDrain!==undefined;
+  const openSelectedIndexes=()=>{
+    for(const [ordinal,loop] of selectedBySource){
+      const physical=loop.capability?.physicalIndex;
+      if(loop.kind!=='index'||!physical)continue;
+      const cursor=indexCursors.get(ordinal)??builder.cursor();
+      indexCursors.set(ordinal,cursor);
+      if(cursor===borrowedDrainCursor)continue;
+      trackScanCursor(cursor);
+      ops.push({code:'OpenIndex',p1:physical.index.rootPage,p2:cursor,physical});
+    }
+  };
   // Reserve selected readers before ORDER/ON bindings, but open at the
   // original lifecycle boundary. Cursor identity is per source occurrence.
   for(const [ordinal,loop] of selectedBySource){
@@ -4914,7 +4930,7 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
       if(source.table.kind==='table'&&source.table.withoutRowid&&primary)primarySelfSources.add(ordinal);
     }
   }
-  if(!ownsScalarScan)openSelectedIndexes();
+  if(!schedulePreLoop)openSelectedIndexes();
   // Resolved result references are authoritative after projection. A null slot
   // means evaluate the linked expression, not reinterpret its ordinal spelling.
   // select.c tag-select-0100 drops irrelevant ORDER BY for SRT_Exists.
@@ -5062,6 +5078,7 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
   const whereTerms=constraintClause.terms.filter(term=>!term.virtual&&term.origin.kind==='where');
   const codedWhere=new Set<number>();
   // disableTerm is invocation-owned; planner ids belong to another analysis.
+  const codedOn=new Set<number>();
   // Use the full ON origin: WhereTerm.outerOn currently serves LEFT planning.
   const compileTermPredicate=(term:WhereTerm)=>
     compilePredicate(term.expression,term.origin.kind==='join-on'&&term.origin.join!=='inner');
@@ -5073,20 +5090,25 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
       if(selected.origin.kind==='join-on'){
         // disableTerm permits EP_OuterON at its own LEFT level. Keep every
         // other ON conjunct and the match/null-extension ordering intact.
-        if(selected.origin.rightSource===expanded.sources.indexOf(source)&&selected.expression.reduction)
-          omittedSelectedConstraints.add(selected.expression.reduction as Reduction);
+        if(selected.origin.rightSource===expanded.sources.indexOf(source)){
+          const term=constraintClause.terms.find(term=>sameWherePredicate(selected,term));
+          if(term){
+            codedOn.add(term.id);
+            // Raw INNER/deferred ON does not contain reconstructed slices.
+            if(term.predicate?.field===null&&term.expression.reduction)
+              omittedSelectedConstraints.add(term.expression.reduction as Reduction);
+          }
+        }
         continue;
       }
       if(source.joinFromLeft.left||selected.origin.kind!=='where'||!selected.outerJoinSafe.mayOmitResidual)continue;
-      const identity=expressionStructuralIdentity(selected.expression);
-      for(const term of whereTerms)if(expressionStructuralIdentity(term.expression)===identity)codedWhere.add(term.id);
+      for(const term of whereTerms)if(sameWherePredicate(selected,term))codedWhere.add(term.id);
     }
   };
-  const codedOrIdentities=new Set<string>();
-  // Case5 disableTerm is invocation-owned and applies to ordinary final
-  // residuals as well as outer-join constraints. Untested parents are never
-  // published here, so their complete truth survives to its ready frontier.
-  const termIsCoded=(term:WhereTerm):boolean=>codedWhere.has(term.id)||codedOrIdentities.has(expressionStructuralIdentity(term.expression));
+  const codedOrTerms=new Set<WhereTerm>();
+  // Case5 owns only the matching enclosing predicate; a recursively tested
+  // arm cannot disable a separate conjunct with the same expression shape.
+  const termIsCoded=(term:WhereTerm):boolean=>codedWhere.has(term.id)||codedOrTerms.has(term);
   // wherecode.c tests every ripe base term at each ordinary loop, not only
   // at LEFT/RIGHT null-extension boundaries. Deferring an outer-only WHERE
   // term until the innermost row repeats scans and correlated RHS production.
@@ -5108,10 +5130,12 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
       if(at!==undefined){jumps.push({at,level});codedWhere.add(term.id);}
     }
   };
-  // where.c: test deterministic prerequisite-free WHERE terms before
-  // positioning access cursors. False still enters the demanded empty tail.
+  // where.c: test deterministic prerequisite-free base terms on each
+  // invocation, before opening selected readers or positioning access. A
+  // copied RIGHT singleton enters here after NullRow even though its table
+  // cursor belongs to the enclosing scan. False takes this invocation's tail.
   const preScanGuards:number[]=[];
-  if(ownsScalarScan){
+  if(schedulePreLoop){
     for(const term of physicalPreLoopTerms(whereTerms,expanded)){
       const at=compileTermPredicate(term);
       if(at!==undefined){preScanGuards.push(at);codedWhere.add(term.id);}
@@ -5120,7 +5144,7 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
   }
   expanded.sources.forEach((source,ordinal)=>{
     const cursor=cursorFor(source);
-    if(owner?.positionedRows?.has(source)||moduleRows.has(source)||owner?.retainedCursors?.has(cursor))return;
+    if(cursor===borrowedDrainCursor||owner?.positionedRows?.has(source)||moduleRows.has(source)||owner?.retainedCursors?.has(cursor))return;
     const storage=physicalTable(source),selected=selectedBySource.get(ordinal);
     if(storage.withoutRowid&&selected?.kind==='index'){
       // where.c table-open elision does not apply across a RIGHT barrier.
@@ -5161,7 +5185,9 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
     // Native untestedTerms leaves parent residual enabled if recursive
     // WhereBegin cannot test an arm at this ready frontier.
     if(arms.every(arm=>(arm.prereqAll&~available)===0n)){
-      for(const term of parent.terms)codedOrIdentities.add(expressionStructuralIdentity(term.expression));
+      for(const term of constraintClause.terms){
+        if(parent.terms.some(candidate=>sameWherePredicate(candidate,term)))codedOrTerms.add(term);
+      }
     }
     const commonIndexCursor=builder.cursor();let covering:PhysicalIndex|null=null;
     const needed=new Set(parent.source.table.columns);needed.add(ROWID_NEEDED as never);
@@ -5207,8 +5233,12 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
       const key=(term:WhereTerm):number=>compileExpressionTree(rhs(term),ops,allocate,parameters,compileJoinSubquery);
       let rewind:number,single=false,prefixLoop:PrefixLoop|undefined;
       if(physical){
-        trackScanCursor(indexCursor!);
-        ops.push({code:'OpenIndex',p1:physical.index.rootPage,p2:indexCursor!,physical,orBranch:true});
+        // where.c OR-subclause PK uses iTabCur. In a RIGHT drain that
+        // canonical reader is already owned by the enclosing scan.
+        if(indexCursor!==borrowedDrainCursor){
+          trackScanCursor(indexCursor!);
+          ops.push({code:'OpenIndex',p1:physical.index.rootPage,p2:indexCursor!,physical,orBranch:true});
+        }
         const equalities=cap!.equalitySlots.filter((slot):slot is IndexConstraintAdmission=>slot!==null);
         const reverse=cap!.reverse,rangeReverse=reverse!==!!physical.fields[cap!.nEq]?.descending;
         const start=rangeReverse?cap!.upper:cap!.lower;
@@ -5538,10 +5568,7 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
       if(!!term.variableSelect!==variableSelect)continue;
       // A WR Case5 arm that tested the ready OR parent owns its truth.
       // Keep other ON terms here, before marking the LEFT row matched.
-      if(source.table.kind==='table'&&source.table.withoutRowid&&selected?.kind==='multi-or'){
-        const identity=expressionStructuralIdentity(term.expression);
-        if(codedOrIdentities.has(identity)&&selected.terms.some(candidate=>expressionStructuralIdentity(candidate.expression)===identity))continue;
-      }
+      if(codedOn.has(term.id)||(source.table.kind==='table'&&source.table.withoutRowid&&selected?.kind==='multi-or'&&codedOrTerms.has(term)))continue;
       const on=compileTermPredicate(term);if(on!==undefined)jumps.push({at:on,level});
     }
     // INNER keeps its existing lowering: where.c False-WHERE-Term-Bypass

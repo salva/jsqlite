@@ -150,6 +150,17 @@ original applicability; none is a fresh execution.
   Wider joined verification remains separate. See [WR caller mapping](../SQLITE_SOURCE_MAP.md)
   and the [selected-reader](../../test/conformance/wr-selected-readers.test.mjs)
   and [Case 5 controls](../../test/conformance/or-wr-boundary.test.mjs).
+  On the Review195 private row-value draft, a represented tuple `IS` makes the
+  fresh singleton seek the complete physical PK, with the same typed result as
+  the base. The draft also verifies OR-derived term insertion relative to
+  tuple slices in both original orders. The corrected draft distinguishes
+  independently bound joined conjuncts from selected slices and retains lexical
+  parameter slots across seeks and residuals. The combined SELECT repair runs
+  copied-singleton guards after prior NULL extension but before fresh access,
+  without reopening the borrowed RHS reader, including when a fresh Case 5
+  primary arm positions that reader. Secondary arms still acquire a separate
+  reader. Mixed SELECT field representation remains a separate producer gap;
+  see the [fresh WHERE mapping](../SQLITE_SOURCE_MAP.md).
 
 - The private aggregate-window owner repair for `window4-4.1` consumes the
   ordinary GROUP sorter's certified output directly via the grouped coroutine.

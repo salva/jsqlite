@@ -42,7 +42,15 @@ export interface SelectInLoopRhs {
  readonly unique:true;
  readonly skipNull:true;
 }
-export interface WhereTerm {readonly likePrefix?:{readonly range:LikePrefixRange;readonly edge:'lower'|'upper'};readonly variableSelect?:boolean;readonly inField?:number|undefined;readonly inSelectRhs?:SelectInLoopRhs|undefined;readonly id:number;readonly expression:ExprNode;readonly origin:TermOrigin;readonly operator:WhereOperator|null;readonly equivalence?:boolean;readonly virtualNull?:boolean;readonly outerOn?:boolean;readonly joinOwner?:number|null;readonly info?:WhereTermInfo;readonly left:ColumnBinding|null;readonly rightAffinity:ColumnNode["affinity"]|null;readonly effectiveCollation:BuiltinCollation|null;readonly indexedIdentity?:string|undefined;readonly originalIndexedOperand:"left"|"right";readonly prereqRight:SourceMask;readonly prereqAll:SourceMask;readonly parentId:number|null;readonly childIds:readonly number[];readonly virtual:boolean;readonly outerJoinSafe:{readonly mayDrive:boolean;readonly mayOmitResidual:boolean}}
+// Identity between analyses of the same resolved WHERE input. The original
+// conjunct anchors the occurrence; a reconstructed scalar slice adds its field
+// ordinal. Neither printed expression shape nor an appended term ID is stable.
+export function sameWherePredicate(a:WhereTerm,b:WhereTerm):boolean {
+ const x=a.predicate,y=b.predicate;
+ return !!x&&!!y&&x.conjunct===y.conjunct&&x.field===y.field&&a.origin.kind===b.origin.kind&&
+  (a.origin.kind!=='join-on'||(b.origin.kind==='join-on'&&a.origin.rightSource===b.origin.rightSource&&a.origin.join===b.origin.join));
+}
+export interface WhereTerm {readonly predicate?:{readonly conjunct:ExprReduction;readonly field:number|null};readonly rowValueRole?:'whole'|'slice';readonly likePrefix?:{readonly range:LikePrefixRange;readonly edge:'lower'|'upper'};readonly variableSelect?:boolean;readonly inField?:number|undefined;readonly inSelectRhs?:SelectInLoopRhs|undefined;readonly id:number;readonly expression:ExprNode;readonly origin:TermOrigin;readonly operator:WhereOperator|null;readonly equivalence?:boolean;readonly virtualNull?:boolean;readonly outerOn?:boolean;readonly joinOwner?:number|null;readonly info?:WhereTermInfo;readonly left:ColumnBinding|null;readonly rightAffinity:ColumnNode["affinity"]|null;readonly effectiveCollation:BuiltinCollation|null;readonly indexedIdentity?:string|undefined;readonly originalIndexedOperand:"left"|"right";readonly prereqRight:SourceMask;readonly prereqAll:SourceMask;readonly parentId:number|null;readonly childIds:readonly number[];readonly virtual:boolean;readonly outerJoinSafe:{readonly mayDrive:boolean;readonly mayOmitResidual:boolean}}
 export type WhereTermInfo={readonly kind:"or";readonly parentTerm:WhereTerm;readonly clause:WhereClause;readonly indexable:SourceMask}|{readonly kind:"and";readonly clause:WhereClause};
 export interface WhereClause {readonly split:"and"|"or";readonly terms:readonly WhereTerm[];readonly outer:WhereClause|null}
 export type SeekComparisonMode={readonly kind:"comparison";readonly affinity:ColumnNode["affinity"];readonly collation:BuiltinCollation}|{readonly kind:"is-null"};
@@ -884,8 +892,8 @@ export function orArmClause(arm:WhereTerm,sourceOrdinal:number,outer:WhereClause
 }
 /** wherecode.c Case 5 constructs xN AND w, distinct from whereLoopAddOr's
  * cost exploration. Only original indexable enclosing terms enter w. The
- * original parent predicate remains owned by the common body. Represented
- * terms have no TERM_CODED/TERM_SLICE state (row vectors are not admitted).
+ * original parent predicate remains owned by the common body. Row-value
+ * slices cannot be factored into an arm's enclosing constraints.
  * Do not borrow pOuter unfiltered: EP_Subquery must never be an arm key. */
 export function orRuntimeArmClause(arm:WhereTerm,sourceOrdinal:number,outer:WhereClause,owned?:WhereClause):WhereClause|null {
  const hasSubquery=(value:LemonValue<SqlToken>):boolean=>value.kind==='reduction'&&
@@ -893,7 +901,7 @@ export function orRuntimeArmClause(arm:WhereTerm,sourceOrdinal:number,outer:Wher
  const factored:WhereTerm[]=[];
  if(!arm.outerOn){
   for(const term of outer.terms){
-   if(term.virtual||term.outerOn||term.operator===null)continue;
+   if(term.virtual||term.rowValueRole==='slice'||term.outerOn||term.operator===null)continue;
    if(term.expression.reduction&&hasSubquery(term.expression.reduction))continue;
    factored.push(term);
   }
@@ -1549,7 +1557,8 @@ function singletonInProduction(n:ExprReduction,produce:(v:ExprReduction)=>ExprRe
        const eq:ExprReduction={kind:"reduction",rule:0,signature:"expr ::= expr EQ|NE expr",children:[lhs,token("=","punct"),plus]};
        return op.signature.includes("NOT")?{kind:"reduction",rule:0,signature:"expr ::= NOT expr",children:[token("NOT","keyword"),eq]}:eq;
 }
-function comparisonOperator(node:ExprReduction,resolved:ResolvedSelect):WhereOperator|null {const text=node.children.filter(x=>x.kind==="terminal").map(x=>x.kind==="terminal"?sqliteAsciiFold(x.value.text):"").join(" ");if(node.signature.startsWith("expr ::= expr EQ|NE expr"))return text.includes("!=")||text.includes("<>")?null:"eq";if(node.signature.startsWith("expr ::= expr LT|GT|GE|LE expr"))return text.includes(">=")?"ge":text.includes("<=")?"le":text.includes(">")?"gt":"lt";if(node.signature==="expr ::= expr in_op LP select RP"){const rhs=selectInLoopRhs(resolved,node,rhsPrereq(resolved,node,'left','in'));return rhs?.scalar?'in':null;}if(node.signature==="expr ::= expr in_op LP exprlist RP")return node.children.some(x=>x.kind==="reduction"&&x.signature==="in_op ::= NOT IN")?null:"in";if(node.signature==="expr ::= expr IS expr"){const rhs=exprChildren(node)[1];
+export const rowValueIsSliceSignature='expr ::= expr semantic IS slice expr';
+function comparisonOperator(node:ExprReduction,resolved:ResolvedSelect):WhereOperator|null {const text=node.children.filter(x=>x.kind==="terminal").map(x=>x.kind==="terminal"?sqliteAsciiFold(x.value.text):"").join(" ");if(node.signature.startsWith("expr ::= expr EQ|NE expr"))return text.includes("!=")||text.includes("<>")?null:"eq";if(node.signature.startsWith("expr ::= expr LT|GT|GE|LE expr"))return text.includes(">=")?"ge":text.includes("<=")?"le":text.includes(">")?"gt":"lt";if(node.signature==="expr ::= expr in_op LP select RP"){const rhs=selectInLoopRhs(resolved,node,rhsPrereq(resolved,node,'left','in'));return rhs?.scalar?'in':null;}if(node.signature==="expr ::= expr in_op LP exprlist RP")return node.children.some(x=>x.kind==="reduction"&&x.signature==="in_op ::= NOT IN")?null:"in";if(node.signature===rowValueIsSliceSignature)return 'is';if(node.signature==="expr ::= expr IS expr"){const rhs=exprChildren(node)[1];
  // resolve.c TK_IS resolves a skipped ID/TRUEFALSE RHS to TK_TRUTH.
  if(rhs){const truth=skipCollateAndLikely(rhs,resolved),tokens=asExpr(truth).tokens;
   if(truth.signature===constructedTruthSignature||truth.signature==="expr ::= ID|INDEXED|JOIN_KW"&&tokens.length===1&&/^(true|false)$/i.test(tokens[0]!.text)&&!binding(resolved,truth))return null;
@@ -1571,12 +1580,37 @@ function analyzeClause(resolved:ResolvedSelect,includeRightTerms:boolean,input?:
  const specs:{node:ExprReduction;origin:TermOrigin}[]=[];for(const node of whereConjuncts(resolved))specs.push({node,origin:{kind:"where"}});
  resolved.sources.forEach((source,index)=>{if(source.on?.reduction?.kind!=="reduction")return;const parts:ExprReduction[]=[];splitAnd(source.on.reduction as ExprReduction,parts,resolved);for(const node of parts)specs.push({node,origin:{kind:"join-on",rightSource:index,join:source.joinFromLeft.left||source.joinFromLeft.right?"left":"inner"}});});
  if(input){specs.length=0;specs.push(...input);}
- type Draft={likePrefix?:WhereTerm['likePrefix'];inField?:number;inRhs?:SelectInLoopRhs;virtualNull?:boolean;node:ExprReduction;origin:TermOrigin;operator:WhereOperator|null;left:ColumnBinding|null;rightNode:ExprReduction;orientation:"left"|"right";prereqAll:SourceMask;prereqRight:SourceMask;collation:BuiltinCollation|null;parentId:number|null;childIds:number[];virtual:boolean;outerJoinSafe:{mayDrive:boolean;mayOmitResidual:boolean}};
- const drafts:Draft[]=[];
- for(const spec of specs){const node=skipCollateAndLikely(spec.node,resolved),origin=spec.origin;let op=comparisonOperator(node,resolved);const children=exprChildren(node),originalLeftNode=children[0]??node,originalRightNode=children[1]??node,originalLeft=indexedBinding(resolved,originalLeftNode),originalRight=indexedBinding(resolved,originalRightNode),all=prereq(resolved,node);let leftNode=originalLeftNode,rightNode=originalRightNode,left=originalLeft,orientation:"left"|"right"="left";
+ type Draft={predicate?:NonNullable<WhereTerm['predicate']>;rowValueRole?:WhereTerm['rowValueRole'];likePrefix?:WhereTerm['likePrefix'];inField?:number;inRhs?:SelectInLoopRhs;virtualNull?:boolean;node:ExprReduction;origin:TermOrigin;operator:WhereOperator|null;left:ColumnBinding|null;rightNode:ExprReduction;orientation:"left"|"right";prereqAll:SourceMask;prereqRight:SourceMask;collation:BuiltinCollation|null;parentId:number|null;childIds:number[];virtual:boolean;outerJoinSafe:{mayDrive:boolean;mayOmitResidual:boolean}};
+ const fields=(value:ExprReduction):readonly ExprReduction[]|null=>{
+  while(value.signature==='expr ::= LP expr RP'||resolved.aliasUses?.has(value))
+   value=resolved.aliasUses?.get(value)??exprChildren(value)[0]!;
+  return value.signature==='expr ::= LP nexprlist COMMA expr RP'?directExprReductions(value):null;
+ };
+ // whereexpr.c:1457–1489. Reuse resolved field reductions, including
+ // parameter occurrences. Mixed vector/SELECT needs shared field bindings.
+ const rowOperands=(node:ExprReduction,op:WhereOperator|null)=>{
+  if(split!=='and'||(op!=='eq'&&op!=='is'))return null;
+  const [left,right]=exprChildren(node);
+  if(!left||!right)return null;
+  const lhs=fields(left),rhs=fields(right);
+  return lhs&&rhs&&lhs.length>1&&lhs.length===rhs.length?{lhs,rhs}:null;
+ };
+ const drafts:Draft[]=new Array(specs.length);
+ const analyze=(spec:{node:ExprReduction;origin:TermOrigin},slot?:number,slice?:NonNullable<WhereTerm['predicate']>):void=>{const node=skipCollateAndLikely(spec.node,resolved),origin=spec.origin;let op=comparisonOperator(node,resolved);const children=exprChildren(node),originalLeftNode=children[0]??node,originalRightNode=children[1]??node,originalLeft=indexedBinding(resolved,originalLeftNode),originalRight=indexedBinding(resolved,originalRightNode),all=prereq(resolved,node);let leftNode=originalLeftNode,rightNode=originalRightNode,left=originalLeft,orientation:"left"|"right"="left";
   if(!left&&originalRight&&op&&op!=="in"){orientation="right";op=reverseOperator(op);leftNode=originalRightNode;rightNode=originalLeftNode;left=originalRight;}
-  const rightUse=rhsPrereq(resolved,node,orientation,op),leftUse=prereq(resolved,leftNode);const isLeft=origin.kind==="join-on"&&origin.join==="left",mayDrive=op!==null&&!!left&&(rightUse&leftUse)===0n&&!(rightUse&sourceBit(left.sourceOrdinal))&&!(isLeft&&left.sourceOrdinal<origin.rightSource),coll=op==="is-null"?null:effectiveCollation(originalLeftNode,originalRightNode,resolved),parentId=drafts.length;
-  const parent:Draft={node,origin,operator:op,left,rightNode,orientation,prereqAll:all,prereqRight:rightUse,collation:coll,parentId:null,childIds:[],virtual:false,outerJoinSafe:{mayDrive,mayOmitResidual:!isLeft}};drafts.push(parent);
+  const rightUse=rhsPrereq(resolved,node,orientation,op),leftUse=prereq(resolved,leftNode);const isLeft=origin.kind==="join-on"&&origin.join==="left",mayDrive=op!==null&&!!left&&(rightUse&leftUse)===0n&&!(rightUse&sourceBit(left.sourceOrdinal))&&!(isLeft&&left.sourceOrdinal<origin.rightSource),coll=op==="is-null"?null:effectiveCollation(originalLeftNode,originalRightNode,resolved),parentId=slot??drafts.length;
+  const operands=rowOperands(node,op);
+  const whole=operands!==null;
+  const parent:Draft={node,origin,predicate:slice??freeze({conjunct:spec.node,field:null}),operator:whole?null:op,left:whole?null:left,rightNode,orientation,prereqAll:all,prereqRight:rightUse,collation:coll,parentId:null,childIds:[],virtual:whole,outerJoinSafe:{mayDrive:!whole&&mayDrive,mayOmitResidual:!isLeft},...(whole?{rowValueRole:'whole' as const}:slice?{rowValueRole:'slice' as const}:{})};
+  if(slot===undefined)drafts.push(parent);else drafts[slot]=parent;
+  if(whole){
+   const operator=node.children.find(child=>child.kind==='terminal')!;
+   // These comparisons are constructed after name resolution. In particular
+   // a TK_IS slice with a TRUEFALSE operand is not a parsed TK_TRUTH test.
+   const signature=op==='is'?rowValueIsSliceSignature:node.signature;
+   operands.lhs.forEach((field,i)=>analyze({node:{kind:'reduction',rule:0,signature,children:[field,operator,operands.rhs[i]!]},origin},undefined,freeze({conjunct:spec.node,field:i})));
+   return;
+  }
   // whereexpr.c1494: TERM_SLICE retains the original IN expression and
   // resolved SELECT identity. Only the field binding is scalarized.
   const vectorRhs=selectInLoopRhs(resolved,node,rhsPrereq(resolved,node,'left','in'));
@@ -1654,20 +1688,16 @@ function analyzeClause(resolved:ResolvedSelect,includeRightTerms:boolean,input?:
   // residual test, not a prohibition on disableTerm propagation. LEFT ON stays
   // conservative, and the carrier separately gates full prerequisite readiness.
   if(originalLeft&&originalRight&&op&&op!=="in"){const childId=drafts.length,childOp=reverseOperator(op),childLeft=orientation==="left"?originalRight:originalLeft,childRightNode=orientation==="left"?originalLeftNode:originalRightNode,childRightUse=prereq(resolved,childRightNode),childLeftUse=prereq(resolved,orientation==="left"?originalRightNode:originalLeftNode),childMayDrive=(childRightUse&childLeftUse)===0n&&(childRightUse&sourceBit(childLeft.sourceOrdinal))===0n&&!(isLeft&&childLeft.sourceOrdinal<origin.rightSource);parent.childIds.push(childId);drafts.push({node,origin:{kind:"derived",parentTerm:parentId,reason:"commuted"},operator:childOp,left:childLeft,rightNode:childRightNode,orientation:orientation==="left"?"right":"left",prereqAll:all,prereqRight:childRightUse,collation:coll,parentId,childIds:[],virtual:true,outerJoinSafe:{mayDrive:childMayDrive,mayOmitResidual:!isLeft&&childMayDrive}});}
- }
- // whereexpr.c splits all base terms before exprAnalyze appends virtual
- // children. Preserve that boundary (RightJoinLoop stops there), remapping
- // parent/child IDs rather than exposing interleaved construction order.
- const ordered=[...drafts.filter(draft=>!draft.virtual),...drafts.filter(draft=>draft.virtual)];
- const ids=new Map(ordered.map((draft,id)=>[drafts.indexOf(draft),id]));
+ };
  const outerOn=(draft:Draft):boolean=>draft.parentId!==null?outerOn(drafts[draft.parentId]!):draft.origin.kind==="join-on"&&draft.origin.join==="left";
  const joinOwner=(draft:Draft):number|null=>draft.parentId!==null?joinOwner(drafts[draft.parentId]!):draft.origin.kind==="join-on"?draft.origin.rightSource:null;
- const terms:WhereTerm[]=ordered.map((draft,id)=>({...(draft.likePrefix?{likePrefix:draft.likePrefix}:{}),variableSelect:termHasCorrelatedSelect(resolved,draft.node),id,inField:draft.inField,inSelectRhs:draft.inRhs??(draft.node.signature==='expr ::= expr in_op LP select RP'?selectInLoopRhs(resolved,draft.node,rhsPrereq(resolved,draft.node,'left','in')):undefined),expression:asExpr(draft.node),origin:draft.origin.kind==='derived'?{...draft.origin,parentTerm:ids.get(draft.origin.parentTerm)!}:draft.origin,operator:draft.operator,virtualNull:!!draft.virtualNull,outerOn:outerOn(draft),joinOwner:joinOwner(draft),equivalence:termEquivalence(resolved,draft.parentId!==null?{...draft,origin:drafts[draft.parentId]!.origin}:draft),left:draft.left,rightAffinity:resolvedExpressionAffinity(draft.rightNode,draft.inRhs?.resolved??resolved)??null,effectiveCollation:draft.collation,originalIndexedOperand:draft.orientation,indexedIdentity:draft.left?.columnIndex===-2?indexedExpressionIdentity(resolved,exprChildren(draft.node)[draft.orientation==='left'?0:1]!,draft.left.source):undefined,prereqRight:draft.prereqRight,prereqAll:draft.prereqAll,parentId:draft.parentId===null?null:ids.get(draft.parentId)!,childIds:Object.freeze(draft.childIds.map(child=>ids.get(child)!)),virtual:draft.virtual,outerJoinSafe:freeze(draft.outerJoinSafe)}));
+ const ids=new Map<number,number>();
+ const publish=(draft:Draft,id:number):WhereTerm=>({...(draft.predicate?{predicate:draft.predicate}:{}),...(draft.rowValueRole?{rowValueRole:draft.rowValueRole}:{}),...(draft.likePrefix?{likePrefix:draft.likePrefix}:{}),variableSelect:termHasCorrelatedSelect(resolved,draft.node),id,inField:draft.inField,inSelectRhs:draft.inRhs??(draft.node.signature==='expr ::= expr in_op LP select RP'?selectInLoopRhs(resolved,draft.node,rhsPrereq(resolved,draft.node,'left','in')):undefined),expression:asExpr(draft.node),origin:draft.origin.kind==='derived'?{...draft.origin,parentTerm:ids.get(draft.origin.parentTerm)!}:draft.origin,operator:draft.operator,virtualNull:!!draft.virtualNull,outerOn:outerOn(draft),joinOwner:joinOwner(draft),equivalence:termEquivalence(resolved,draft.parentId!==null?{...draft,origin:drafts[draft.parentId]!.origin}:draft),left:draft.left,rightAffinity:resolvedExpressionAffinity(draft.rightNode,draft.inRhs?.resolved??resolved)??null,effectiveCollation:draft.collation,originalIndexedOperand:draft.orientation,indexedIdentity:draft.left?.columnIndex===-2?indexedExpressionIdentity(resolved,exprChildren(draft.node)[draft.orientation==='left'?0:1]!,draft.left.source):undefined,prereqRight:draft.prereqRight,prereqAll:draft.prereqAll,parentId:draft.parentId===null?null:ids.get(draft.parentId)!,childIds:Object.freeze(draft.childIds.map(child=>ids.get(child)!)),virtual:draft.virtual,outerJoinSafe:freeze(draft.outerJoinSafe)});
+ const terms:WhereTerm[]=new Array(specs.length);
  const clause:WhereClause={split,terms,outer};
- const combined:WhereTerm[]=[];
  let orIndexable=(1n<<BigInt(resolved.sources.length))-1n;
- for(const term of terms){
-  const node=unwrap(ordered[term.id]!.node),origin=ordered[term.id]!.origin;
+ const finish=(term:WhereTerm,node:ExprReduction,origin:TermOrigin)=>{
+  node=unwrap(node);
   if(node.signature==="expr ::= expr OR expr"){
    const parts:ExprReduction[]=[];
    const collect=(n:ExprReduction):void=>{const u=skipCollateAndLikely(n,resolved);if(u.signature==="expr ::= expr OR expr")for(const child of exprChildren(u))collect(child);else parts.push(n);};collect(node);
@@ -1887,8 +1917,8 @@ function analyzeClause(resolved:ResolvedSelect,includeRightTerms:boolean,input?:
      const op=(one.originalIndexedOperand==="right"?reverseOperator(normalized):normalized) as "eq"|"lt"|"le"|"gt"|"ge",text={eq:"=",lt:"<",le:"<=",gt:">",ge:">="}[op];
      const node:ExprReduction={...a,signature:op==="eq"?"expr ::= expr EQ|NE expr":"expr ::= expr LT|GT|GE|LE expr",children:a.children.map(x=>x.kind==="terminal"?{...x,value:{...x.value,text}}:x)};
      const analyzed=analyzeClause(resolved,includeRightTerms,[{node,origin}]).clause;
-     const base=terms.length+combined.length;
-     for(const derived of analyzed.terms)combined.push(freeze({...derived,id:base+derived.id,virtual:true,parentId:derived.parentId===null?null:base+derived.parentId,childIds:Object.freeze(derived.childIds.map(id=>base+id))}));
+     const base=terms.length;
+     for(const derived of analyzed.terms)terms.push(freeze({...derived,id:base+derived.id,virtual:true,parentId:derived.parentId===null?null:base+derived.parentId,childIds:Object.freeze(derived.childIds.map(id=>base+id))}));
     }
    }
 
@@ -1936,8 +1966,8 @@ function analyzeClause(resolved:ResolvedSelect,includeRightTerms:boolean,input?:
     for(const entry of chosen.slice(1))list={kind:"reduction",rule:0,signature:"nexprlist ::= nexprlist COMMA expr",children:[list,punct(","),operands(entry)[entry.originalIndexedOperand==="right"?0:1]!]};
     const inNode:ExprReduction={kind:"reduction",rule:0,signature:"expr ::= expr in_op LP exprlist RP",children:[lhs,{kind:"reduction",rule:0,signature:"in_op ::= IN",children:[{kind:"terminal",tokenId:0,value:{...seed,kind:"keyword",text:"IN"}}]},punct("("),{kind:"reduction",rule:0,signature:"exprlist ::= nexprlist",children:[list]},punct(")")]};
     const derived=analyzeClause(resolved,includeRightTerms,[{node:inNode,origin}]).clause.terms[0]!;
-    const id=terms.length+combined.length;
-    combined.push(freeze({...derived,id,virtual:true,parentId:term.id}));
+    const id=terms.length;
+    terms.push(freeze({...derived,id,virtual:true,parentId:term.id}));
     Object.assign(term,{childIds:Object.freeze([...term.childIds,id])});
     break;
    }
@@ -1961,20 +1991,39 @@ function analyzeClause(resolved:ResolvedSelect,includeRightTerms:boolean,input?:
    }
   }
   freeze(term);
+ };
+ // Reserve original slots, then analyze and publish each original's
+ // derivatives before visiting the preceding original (whereexpr.c:1321,1890).
+ // OR-arm mask folding visits the completed child clause in stored order.
+ for(let i=specs.length-1;i>=0;i--){
+  const start=drafts.length;
+  analyze(specs[i]!,i);
+  const end=drafts.length,base=terms.length;
+  ids.set(i,i);
+  for(let j=start;j<end;j++)ids.set(j,base+j-start);
+  terms[i]=publish(drafts[i]!,i);
+  for(let j=start;j<end;j++)terms.push(publish(drafts[j]!,base+j-start));
+  if(split==='and'){
+   finish(terms[i]!,drafts[i]!.node,drafts[i]!.origin);
+   for(let j=start;j<end;j++)finish(terms[base+j-start]!,drafts[j]!.node,drafts[j]!.origin);
+  }
  }
- terms.push(...combined);Object.freeze(terms);
+ if(split==='or'){
+  const ordered=[...ids].sort((a,b)=>a[1]-b[1]);
+  for(const [draftId,id] of ordered)finish(terms[id]!,drafts[draftId]!.node,drafts[draftId]!.origin);
+ }
+ Object.freeze(terms);
  return freeze({clause:freeze(clause),plannerEligible:true,fallback:null});
 }
 
-/** wherecode.c:sqlite3WhereRightJoinLoop pSubWhere. Our analyzer represents
- * virtual commutations but no TERM_SLICE/WO_ROWVAL terms (row values are not
- * admitted). Stop at the first virtual term, not merely skip it. ON/USING
- * ownership never becomes an unmatched residual. */
+/** wherecode.c:sqlite3WhereRightJoinLoop pSubWhere. Stop before filtering
+ * at the first virtual term or slice, except for the exact ROWVAL whole.
+ * ON/USING ownership never becomes an unmatched residual. */
 export function rightJoinResidual(resolved:ResolvedSelect,ordinal:number):readonly WhereTerm[] {
  if(resolved.sources[ordinal]!.leftOfRightJoin)return Object.freeze([]);
  const ready=(1n<<BigInt(ordinal+1))-1n,out:WhereTerm[]=[];
  for(const term of analyzeWhere(resolved,true,false).clause.terms){
-  if(term.virtual)break;
+  if((term.virtual||term.rowValueRole==='slice')&&term.rowValueRole!=='whole')break;
   if((term.prereqAll&~ready)!==0n)continue;
   if(term.origin.kind!=="where")continue;
   out.push(term);

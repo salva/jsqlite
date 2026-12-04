@@ -19,7 +19,7 @@ export type Expression =
  | {kind:"literal";value:null|bigint|number|string|Uint8Array;integerTokenTruth?:boolean;booleanKeyword?:boolean; emptyListTruthFlag?:true}
  | {kind:"column";indexedVirtual?:{cursor:number;slot:number};defaultColumn?:TableNode['columns'][number]|null|undefined;resolvedSource?:ResolvedSource;identifierTokens?:readonly {text:string}[];generated?:Expression;strictGenerated?:{table:string;column:string;type:string};index:number;name:string;cursor?:number;payloadIndex?:number;physicalColumnIndex?:number|undefined;aggregateColumn?:{owner:import("./resolve.ts").AggregateColumnOwner;iAgg:number};collation?:BuiltinCollation;affinity?:MemAffinity}
  | {kind:"unary";op:string;value:Expression}
- | {kind:"binary";op:string;left:Expression;right:Expression}
+ | {kind:"binary";op:string;left:Expression;right:Expression;resolvedIsComparison?:true}
  | {kind:"vector";fields:Expression[]}
  | {kind:"collate";value:Expression;collation:BuiltinCollation}
  | {kind:"cast";value:Expression;affinity:MemAffinity}
@@ -343,7 +343,7 @@ export function createExpressionCompiler(expressionFromReduction:(node:LemonValu
      // resolve.c TK_TRUTH: COLLATE is transparent only when classifying the RHS.
      let truthOperand=expression.right;
      while(truthOperand.kind==='collate')truthOperand=truthOperand.value;
-     if((expression.op==='IS'||expression.op==='IS NOT')&&truthOperand.kind==='literal'&&truthOperand.booleanKeyword){
+     if(!expression.resolvedIsComparison&&(expression.op==='IS'||expression.op==='IS NOT')&&truthOperand.kind==='literal'&&truthOperand.booleanKeyword){
        // ExprIfTrue/False branch through TK_TRUTH with its own NULL policy.
        const context=truthOperand.value===1n?'true-only':'false-only';
        const left=emit(expression.left,predicateContext?context:false);

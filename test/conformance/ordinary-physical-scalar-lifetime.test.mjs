@@ -60,8 +60,7 @@ test('physical scalar special-access producer exits',async t=>{
      const [secondary]=program.filter(op=>op.code==='OpenIndex'&&op.p1===4);
      assert.ok(secondary,'planner selected the physical secondary');
      const rhs=program.filter(op=>op.code==='OpenRead'&&op.p1===3);
-     assert.equal(rhs.length,2,'join and drain open the same RHS alias');
-     assert.equal(rhs[0].p2,rhs[1].p2);
+     assert.equal(rhs.length,1,'joined scan owns the RHS reader; the drain borrows it');
      assert.notEqual(rhs[0].p2,secondary.p2);
      const closes=program.filter(op=>op.code==='ScanCursorClose');
      assert.equal(closes.filter(op=>op.p1===rhs[0].p2).length,1,'RHS alias closed by parent only');

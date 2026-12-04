@@ -77,7 +77,9 @@ function checkMatchedRight(ops,expected,ownOn,indexedOn,virtual=true){
   assert.equal(drain.filter(op=>op.code==='NotFound').length,1);
   const {p1:primary,keyStart,keyCount,jump}=drain[position];
   assert.equal(keyCount,1);
-  assert.ok(drain.some(op=>op.code==='OpenIndex'&&op.p2===primary&&op.physical.index.origin==='primary-key'&&op.physical.index.table.name==='dep'));
+  const canonicalOp=op=>op.code==='OpenIndex'&&op.p2===primary&&op.physical.index.origin==='primary-key'&&op.physical.index.table.name==='dep';
+  assert.equal(ops.filter(canonicalOp).length,1,'canonical reader is acquired only by the matched pass');
+  assert.ok(ops.slice(0,fresh).some(canonicalOp));
   assert.ok(column(drain[position-1],reader,1));
   assert.equal(drain[position-1].p2,keyStart);
   const [identity,found]=drain.slice(position+1);

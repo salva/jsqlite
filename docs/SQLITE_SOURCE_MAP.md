@@ -283,6 +283,40 @@ encoding, collation, direction and NULL order are consumer-owned.
   WITHOUT ROWID retains it. Ordinary ordered covering/lookup and forced-sort
   controls are in `wr-selected-readers.test.mjs`; `wr-matched-index.test.mjs`
   checks a qualified WR RHS that actually seeks `wr_c` in the matched phase.
+  `wherecode.c:2888–2900` → `rightJoinResidual`: suppress left-of-RIGHT,
+  stop at the first virtual or slice term except exact `WO_ROWVAL`, then filter
+  readiness and WHERE ownership. `whereexpr.c:1457–1489` → `analyzeClause`:
+  for represented tuple/tuple comparisons, keep the disabled whole in its
+  original slot and append scalar slices in reverse original-analysis order
+  (`whereexpr.c:1885–1892`). A slice can have its own commuted child; it is not
+  linked for disabling the whole comparison. `vdbe.ts:expressionFromReduction`
+  preserves post-resolution field `IS`, rather than treating Boolean RHS as a
+  scalar truth-test. Mixed vector/SELECT comparisons use shared `TK_SELECT_COLUMN`
+  references (`expr.c:576–605,5490–5503`): a field reads the common result
+  register range plus its ordinal, with reuse bounded by RIGHT-subroutine
+  depth. `expression-compiler.ts:compileExpressionTree` currently obtains a
+  wide SELECT's result range inside the whole-vector comparison. Independent
+  WHERE slices need an equivalent shared producer and invocation boundary;
+  copying SELECT projections or reusing the SELECT-IN ordinals is not that.
+  Two SELECT operands stay whole. Vector SELECT-IN fields are a different role
+  (`whereexpr.c:1491–1521`). OR analysis publishes virtual derivations during
+  the originating term's reverse-analysis visit (`whereexpr.c:1321,1890`),
+  before any slices belonging to earlier originals. `wherecode.c:disableTerm`
+  marks the selected slot, not equivalent-looking siblings. In the joined
+  caller, `sameWherePredicate` pairs the original conjunct and slice ordinal
+  across analyses of one resolved input; `codeSelectedTerms` and Case 5 keep
+  coded state local. `parse.y:1208` / `expr.c:sqlite3ExprAssignVarNumber` →
+  existing `retainSelectParameters` before joined key and residual emission.
+  See the joined parameter controls in `wr-fresh-where.test.mjs`.
+  The copied singleton rebuilds native slices and enters the shared pre-loop
+  scheduler (`where.c:7022–7037`) after preceding `NullRow` operations. Its
+  deterministic prerequisite-free base guards branch to the local tail before
+  fresh acquisition or positioning. Guard activation does not own the borrowed
+  canonical reader, including the Case 5 primary arm (`where.c:7327–7333`,
+  OR-subclause `iTabCur`). Native may emit a fresh singleton `OpenRead` in
+  `sqlite3WhereBegin`; the TS drain borrows the parent's already acquired
+  canonical reader. The secondary arm still acquires its separate reader.
+  See `wr-fresh-guard.test.mjs` for fault, skip, LIMIT and mixed-reader controls.
   `wherecode.c:2912–2920` → singleton `planWhere` fresh request (copied RHS
   `colUsed`, no SELECT/ORDER, only eligible SQL residuals). `where.c:4189–4277`
   → `btreeLoops`/`indexCandidate`: WR scan admission is structural and

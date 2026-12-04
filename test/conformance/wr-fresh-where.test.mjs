@@ -2,11 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
+import {open} from '../../src/index.ts';
+import {btreeFromConnection} from '../../src/internal/btree.ts';
+import {compileTableSelect} from '../../src/internal/vdbe.ts';
 import {ImmutableStorage,storageOwner} from '../../src/internal/storage.ts';
 import {loadSchemaGraph} from '../../src/internal/schema.ts';
 import {parseSql} from '../../src/internal/parse.ts';
 import {expandAndResolveSelect} from '../../src/internal/resolve.ts';
-import {analyzeWhere,btreeLoops,planWhere,whereLoopInsertCandidates} from '../../src/internal/where-plan.ts';
+import {analyzeWhere,btreeLoops,planWhere,rightJoinResidual,whereLoopInsertCandidates} from '../../src/internal/where-plan.ts';
 
 const native=JSON.parse(readFileSync(new URL('../../docs/research/wr-matched-native.json',import.meta.url)));
 const resolve=(sql,schema)=>expandAndResolveSelect(parseSql(sql).statement,schema);
@@ -32,6 +35,141 @@ for(const enc of ['utf8','utf16le','utf16be']){
    fn({resolved,source,demand,schema});
   }finally{storage.close();}
  };
+
+ test(`fresh WR copies whole row comparison before first slice (${enc})`,()=>withFresh(({schema})=>{
+  const query=resolve("SELECT r.a FROM m RIGHT JOIN wr r ON 0 WHERE (r.a,r.b) IS ('Alpha',1) AND r.b>0",schema);
+  const terms=analyzeWhere(query,true,false).clause.terms;
+  assert.deepEqual(terms.map(t=>[t.id,t.rowValueRole??null,t.virtual,t.operator,t.left?.column?.name??null]),[
+   [0,'whole',true,null,null],[1,null,false,'gt','b'],[2,null,false,null,null],
+   [3,'slice',false,'is','a'],[4,'slice',false,'is','b'],
+  ]);
+  // Exact original slots make readiness and ON filtering independent of
+  // the position of the first appended boundary term.
+  const filtered=resolve("SELECT r.a FROM m RIGHT JOIN wr r ON (r.c,r.b) IS (m.b,1) CROSS JOIN m later ON m.id>0 WHERE r.c IS NOT NULL AND (r.a,later.id)=('Alpha',1) AND r.b>0",schema);
+  const all=analyzeWhere(filtered,true,false).clause.terms;
+  assert.equal(all[1].rowValueRole,'whole');
+  assert.equal(all[1].prereqAll,6n);
+  assert.equal(all[3].rowValueRole,'whole');
+  assert.equal(all[3].origin.kind,'join-on');
+  assert.deepEqual(rightJoinResidual(filtered,1).map(t=>t.id),[0,2]);
+  assert.deepEqual(rightJoinResidual(filtered,0),[]);
+  const ordinary=resolve("SELECT r.a FROM m RIGHT JOIN wr r ON 0 WHERE r.c IS NOT NULL AND r.b>0",schema);
+  assert.equal(analyzeWhere(ordinary,true,false).clause.terms[3].virtual,true);
+  assert.deepEqual(rightJoinResidual(ordinary,1).map(t=>t.id),[0,1]);
+  const vectorIn=resolve('SELECT r.a FROM m RIGHT JOIN wr r ON r.c=m.b WHERE (r.a,r.b) IN (SELECT w.a,w.b FROM wr w) AND r.b>0',schema);
+  const inTerms=analyzeWhere(vectorIn,true,false).clause.terms;
+  const inFields=inTerms.filter(t=>t.inField!==undefined);
+  assert.deepEqual(inFields.map(t=>[t.operator,t.virtual,t.inField,t.parentId,t.rowValueRole]),[['in',true,0,0,undefined],['in',true,1,0,undefined]]);
+  assert.deepEqual(inTerms[0].childIds,inFields.map(t=>t.id));
+  assert.deepEqual(rightJoinResidual(vectorIn,1).map(t=>t.id),[0,1]);
+ }));
+
+ test(`fresh WR publishes OR and row slices in reverse analysis order (${enc})`,()=>withFresh(({schema})=>{
+  const tuple="(r.a,r.b) IS ('Alpha',1)", or="(r.c='x' OR r.c='y')";
+  const orders=[];
+  for(const [where,parent] of [[`${tuple} AND ${or}`,1],[`${or} AND ${tuple}`,0]]){
+   const query=resolve(`SELECT r.a FROM m RIGHT JOIN wr r ON 0 WHERE ${where}`,schema);
+   const terms=analyzeWhere(query,true,false).clause.terms;
+   const derived=terms.find(t=>t.operator==='in');
+   assert.equal(derived?.parentId,parent);
+   assert.ok(terms[parent].childIds.includes(derived.id));
+   assert.deepEqual(rightJoinResidual(query,1).map(t=>t.id),[0,1]);
+   orders.push(terms.slice(3).map(t=>t.rowValueRole??t.operator));
+  }
+  // whereexpr.c analyzes original slots in reverse and appends each
+  // original's derivatives immediately, before analyzing the previous slot.
+  assert.deepEqual(orders,[['in','slice','slice'],['slice','slice','in']]);
+ }));
+
+ test(`fresh WR tuple selects the complete physical PK (${enc})`,async()=>{
+  const fetch=globalThis.fetch;
+  globalThis.fetch=async()=>new Response(bytes);
+  let db;
+  try{
+   db=await open('https://fixture.invalid/fresh.db');
+   const sql="SELECT r.a FROM m RIGHT JOIN wr r ON 0 WHERE (r.a,r.b) IS ('Alpha',1) AND r.b>0";
+   const {ops}=compileTableSelect(parseSql(sql).statement,loadSchemaGraph(db),btreeFromConnection(db),Number.MAX_SAFE_INTEGER);
+   const nullLeft=ops.findIndex(op=>op.code==='NullRow');
+   assert.ok(nullLeft>=0);
+   const fresh=ops.slice(nullLeft);
+   const primary=ops.slice(0,nullLeft).find(op=>op.code==='OpenIndex'&&op.p1===2);
+   assert.ok(primary,'matched pass owns the canonical reader');
+   assert.ok(!fresh.some(op=>op.code==='OpenIndex'&&op.p2===primary.p2),'fresh pass borrows the canonical reader');
+   assert.ok(fresh.some(op=>op.code==='IndexSeekPrefix'&&op.p1===primary.p2),'fresh range positions the canonical reader');
+   assert.equal(fresh.some(op=>op.code==='IndexRewind'),false);
+   const stmt=db.prepare(sql).statement;
+   try{
+    for(let cycle=0;cycle<2;cycle++){
+     assert.equal(await stmt.step(),'row');
+     assert.deepEqual([stmt.column(0),stmt.columnType(0)],['Alpha','text']);
+     assert.equal(await stmt.step(),'done');stmt.reset();
+    }
+   }finally{stmt.finalize();}
+  }finally{db?.close();globalThis.fetch=fetch;}
+ });
+
+ test(`joined WR slice keeps independent parameter predicates (${enc})`,async()=>{
+  const fetch=globalThis.fetch;
+  globalThis.fetch=async()=>new Response(bytes);
+  let db;
+  try{
+   db=await open('https://fixture.invalid/fresh.db');
+   const from='SELECT l.id,r.a,r.b FROM m l';
+   const rows=Array.from({length:5},(_,i)=>[BigInt(i+1),'Alpha',1n]);
+   const check=async(sql,names,cycles,seekSlot)=>{
+    const stmt=db.prepare(`${from} ${sql} ORDER BY 1,2,3`).statement;
+    try{
+     for(const [bindings,expected] of cycles){
+      for(const [slot,value] of bindings)stmt.bind(slot,value);
+      const actual=[];let rc;
+      while((rc=await stmt.step())==='row')actual.push([stmt.column(0),stmt.column(1),stmt.column(2)]);
+      assert.equal(rc,'done');assert.deepEqual(actual,expected,sql);stmt.reset();
+     }
+     assert.equal(stmt.parameterCount,names.length,sql);
+     for(const [i,name] of names.entries())assert.equal(stmt.parameterName(i+1),name,sql);
+    }finally{stmt.finalize();}
+    if(seekSlot!==undefined){
+     const {ops}=compileTableSelect(parseSql(`${from} ${sql} ORDER BY 1,2,3`).statement,loadSchemaGraph(db),btreeFromConnection(db),Number.MAX_SAFE_INTEGER);
+     assert.ok(ops.some(op=>op.code==='OpenIndex'&&op.physical.index.rootPage===2));
+     assert.ok(ops.some(op=>op.code==='IndexSeekPrefix'));
+     // Once for the seek, once for the independent residual; not a replay
+     // of the selected slice in the ready body.
+     const variables=ops.map((op,i)=>({op,i})).filter(({op})=>op.code==='Variable');
+     assert.deepEqual(variables.map(({op})=>op.p1).sort(),[1,2]);
+     const seek=ops.findIndex(op=>op.code==='IndexSeekPrefix');
+     assert.ok(variables[0].i<seek&&seek<variables[1].i);
+     assert.equal(variables[0].op.p1,seekSlot);
+    }
+   };
+   await check("CROSS JOIN wr r WHERE (r.a,r.b)=('Alpha',?) AND r.b=?",[null,null],[[[[1,1n]],[]],[[],[]],[[[2,2n]],[]],[[[2,1n]],rows]],2);
+   await check("CROSS JOIN wr r WHERE (r.a,r.b)=('Alpha',?) AND +r.b=?",[null,null],[[[[1,1n]],[]],[[[2,2n]],[]],[[[2,1n]],rows]],1);
+   await check("CROSS JOIN wr r WHERE (r.a,r.b)=('Alpha',:key) AND r.b=?2",[':key','?2'],[[[[':key',1n],['?2',2n]],[]],[[['?2',1n]],rows]]);
+   const nullRows=rows.map(([id])=>[id,null,null]);
+   await check("LEFT JOIN wr r ON (r.a,r.b)=('Alpha',?) AND r.b=?",[null,null],[[[[1,1n]],nullRows],[[[2,2n]],nullRows],[[[2,1n]],rows]]);
+   await check("CROSS JOIN wr r WHERE (r.c>0 AND (r.a,r.b)=('Alpha',?) AND r.b=?) OR (r.a,r.b)=('beta',1)",[null,null],[[[[1,1n],[2,2n]],rows.map(([id])=>[id,'beta',1n])],[[[2,1n]],rows.flatMap(row=>[row,[row[0],'beta',1n]])]]);
+  }finally{db?.close();globalThis.fetch=fetch;}
+ });
+
+ test(`resolved row IS fields compare Boolean values, not truthiness (${enc})`,async()=>{
+  const fetch=globalThis.fetch;
+  globalThis.fetch=async()=>new Response(bytes);
+  let db;
+  try{
+   db=await open('https://fixture.invalid/fresh.db');
+   for(const from of ['wr r','m RIGHT JOIN wr r ON 0'])for(const [predicate,expected] of [
+    ['(r.b+1,r.b) IS (true,1)',[]],['r.b+1 IS true AND r.b IS 1',[['Alpha','text'],['beta','text']]],
+   ]){
+    const stmt=db.prepare(`SELECT r.a FROM ${from} WHERE ${predicate} ORDER BY r.a`).statement;
+    try{
+     for(let cycle=0;cycle<2;cycle++){
+      const rows=[];let rc;
+      while((rc=await stmt.step())==='row')rows.push([stmt.column(0),stmt.columnType(0)]);
+      assert.equal(rc,'done');assert.deepEqual(rows,expected);stmt.reset();
+     }
+    }finally{stmt.finalize();}
+   }
+  }finally{db?.close();globalThis.fetch=fetch;}
+ });
 
  test(`fresh WR WHERE zero missing-column cost still requires primary supply (${enc})`,()=>withFresh(({resolved,demand})=>{
   const options={neededColumns:[demand],orderBy:[]};

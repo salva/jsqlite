@@ -375,7 +375,10 @@ reported as `kind: "sqlite"`, code/extendedCode `SQLITE_CORRUPT` (11); configure
 b-tree depth and overflow-page ceilings are `kind: "limit"`. Unrelated internal
 `RangeError` is not treated as a resource ceiling. The row is invalidated. The statement remains owned and
 must be reset or finalized; `reset()` performs cleanup and then rethrows the saved
-execution error. Since checks occur only at bounded checkpoints, deadlines are not
+execution error. For a represented RIGHT/FULL fresh scan, an eligible WHERE
+entry guard can fail after matched rows have been delivered but before fresh
+positioning. An earlier LIMIT exit can leave that entry unevaluated. Since checks
+occur only at bounded checkpoints, deadlines are not
 hard real-time deadlines. Asynchronous `step` allows same-agent abort delivery;
 synchronous methods can observe only a signal/deadline already visible during
 their bounded synchronous call.

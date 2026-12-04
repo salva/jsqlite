@@ -521,6 +521,35 @@ body. Later-source dependencies, including nested scalar/EXISTS children, wait
 for positioning. Levels left of a later RIGHT retain suppression. Ordinary
 execution admission is distinct from selected planner access.
 
+Fresh RHS predicate collection stops at the first virtual or scalar-slice term
+unless it is the exact whole-row exception. It then skips unready and ON terms.
+For represented equal-width tuple `=`/`IS` tuple, the private translation keeps
+the disabled whole in its original slot (`WO_ROWVAL`) and appends independently
+analyzed scalar WHERE slices. The copied singleton rebuilds its own slices.
+Vector SELECT-IN fields are separate virtual constraints, not that exception. A
+mixed comparison requires field references to one SELECT result range per
+evaluation, not independent SELECTs. Pinned prepare traces confirm the revised
+commutation order for ordinary OR-to-IN and first-ready automatic-index collation.
+OR-derived terms are published during their original's reverse-analysis visit:
+with tuple then OR, the derived IN precedes the slices; swapping the originals
+puts the slices first. Both stop terms preserve the same copied originals.
+Joined code generation matches selected predicates across analyses by original
+conjunct occurrence and slice field, with ON ownership and readiness preserved.
+Expression shape is not proof that a sibling predicate was tested. The joined
+caller retains lexical parameter slots before either the seek or the residual
+emits its variables, so physical selection order cannot change binding identity.
+
+For `ON 0` with `(r.a,r.b) IS ('Alpha',1) AND r.b>0`, the reviewed base reaches
+`wr_c` with canonical lookups, while the private singleton selects and positions
+on the complete physical PK, matching native EXPLAIN's access shape. Typed rows
+agree in all three encodings. After nulling the preceding readers, the copied singleton evaluates its eligible
+pre-loop guards on each entry, before opening fresh selected readers or
+positioning. False or NULL takes the singleton's empty tail. The borrowed RHS
+reader is used without reopening or closing it, including when a fresh OR arm
+positions on the canonical primary key. Secondary OR arms still acquire their
+own reader. Earlier LIMIT exits do not activate the drain; matched ON and
+membership remain separate.
+
 Current `planWhereInvocation` admits one RIGHT barrier with at most three physical
 rowid sources, or two physical tables with a WR RHS, without source USING. Other
 RIGHT/FULL layouts return null path and zero candidates/paths from that invocation;

@@ -79,7 +79,9 @@ test('automatic conflicting collations follow first ready term through commutati
   const context={enabled:true,orOptimization:false,rightJoinDrain:false,orSubclause:false,correlated:false,recursive:false,ephemeral:false,costMultiplier:0n,sourcePrereq:0n};
   const candidates=wherePlanning.automaticIndexCandidates(source,1,clause,context);
   const ready=candidates.find(c=>(c.prereq&sourceBit(2))===0n);assert.ok(ready);
-  for(const [notReady,expected] of [[sourceBit(2),'nocase'],[0n,'rtrim']]){
+  // Native WHERE analysis appends commutations in reverse original order;
+  // the first ready u.b term wins when both inputs are ready.
+  for(const [notReady,expected] of [[sourceBit(2),'nocase'],[0n,reversed?'nocase':'rtrim']]){
    const d=wherePlanning.automaticIndexDescriptor(ready,clause,notReady,new Set(),encoding,plan);
    assert.equal(d.keys.length,1);assert.equal(d.keys[0].collation,expected);
    assert.equal(d.keyInfo.terms[0].collation,expected);
@@ -1685,7 +1687,7 @@ test('OR-IN retry chooses second cursor and publishes marked RHS in clause order
  const child=c.terms.find(t=>t.virtual&&t.operator==='in');assert.ok(child);
  assert.equal(child.left.sourceOrdinal,1);assert.equal(child.left.columnIndex,1);
  assert.equal(child.prereqRight,sourceBit(0));
- assert.equal(child.expression.tokens.map(t=>t.text).join(' '),'u . a IN ( t . a , t . b )');
+ assert.equal(child.expression.tokens.map(t=>t.text).join(' '),'u . a IN ( t . b , t . a )');
 });
 test('OR-IN three-arm retry preserves RHS order through commuted permutations',()=>{
  // whereexpr.c exprAnalyzeOrTerm clears TERM_OK on retry, selects one
@@ -1702,9 +1704,9 @@ test('OR-IN three-arm retry preserves RHS order through commuted permutations',(
    assert.equal(children.length,1,predicate);const child=children[0];
    assert.equal(child.left.sourceOrdinal,1);assert.equal(child.left.columnIndex,1);
    assert.equal(child.prereqRight,sourceBit(0));
-   // Base terms precede appended commutations: the already-oriented u.a
-   // base comes first, followed by copied RHSs in original base-term order.
-   const storedOrder=[...order.filter(i=>i===1),...order.filter(i=>i!==1)];
+   // Native term storage keeps original arms first, then appends copies as
+   // the original arms are analyzed in reverse (whereexpr.c:719–723).
+   const storedOrder=[...order.filter(i=>i===1),...order.filter(i=>i!==1).reverse()];
    assert.equal(child.expression.tokens.map(t=>t.text).join(' '),`u . a IN ( ${storedOrder.map(i=>atoms[i][1]).join(' , ')} )`,predicate);
    assert.ok(parent.childIds.includes(child.id));
    // Original arms and copied orientations survive production; the virtual
