@@ -277,7 +277,13 @@ encoding, collation, direction and NULL order are consumer-owned.
   fresh scan identity, separate primary positioning, and shared generated reads
   in `vdbe.ts` and `expression-compiler.ts`. [Affected controls](../test/conformance/wr-selected-readers.test.mjs)
   verify bounded two-physical-table RIGHT matched index supply with WR RHS,
-  distinct fresh supply and a `NOT INDEXED` canonical control. `where.c`
+  distinct fresh supply and a fixture where canonical supply wins despite
+  `NOT INDEXED`. `where.c:whereLoopAddBtree` (4031–4061, 4119–4145) →
+  `where-plan.ts:btreeLoops`: rowid `NOT INDEXED` omits the real index list;
+  WITHOUT ROWID retains it. Ordinary ordered covering/lookup and forced-sort
+  controls are in `wr-selected-readers.test.mjs`; `wr-matched-index.test.mjs`
+  checks a qualified WR RHS that actually seeks `wr_c` in the matched phase.
+  `where.c`
   `whereLoopAddAll` → `planWhereInvocation` retains LTORJ/RIGHT prerequisites;
   `whereexpr.c:exprAnalyze` supplies the outer-ON owner and preceding bits.
   The composite witness distinguishes primary positioning from typed match keys.

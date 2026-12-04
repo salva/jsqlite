@@ -628,8 +628,11 @@ compatibility credit.
   on matched and null-extended rows. Selected WITHOUT ROWID Case 5 controls
   cover common-reader and mixed-arm generated projection and ORDER, including
   LEFT null extension. The bounded two-physical-table RIGHT path with a
-  WITHOUT ROWID RHS has separate matched and fresh generated readers. A
-  `NOT INDEXED` RHS retains canonical primary supply in both phases.
+  WITHOUT ROWID RHS has separate matched and fresh generated readers.
+  For persistent B-tree access, `NOT INDEXED` excludes ordinary indexes on
+  rowid tables; it does not force the primary reader on WITHOUT ROWID tables.
+  `INDEXED BY` requires the named index. The selected path can cover the
+  required reads or use the complete primary key to fetch from primary storage.
   Multi-source comma, CROSS, INNER and LEFT joins are present. Ordinary rowid RIGHT/FULL barriers,
   including repeated/mixed barriers, downstream ordinary joins and represented
   USING/NATURAL metadata, execute through per-level match/continuation owners.
@@ -656,9 +659,9 @@ compatibility credit.
   LEFT nullable-side OR also retains selected execution and null extension.
   Arm residuals and identity use their positioned readers; mixed secondary arms
   retain a canonical primary shared body.
-  Nullable ON/USING factoring exclusions do not prohibit LEFT admission; forced and
-  NOT INDEXED guards remain unchanged. This does not expand aggregate admission
-  or promise optimizer parity. WITHOUT ROWID RIGHT/FULL uses complete typed primary
+  Nullable ON/USING factoring exclusions do not prohibit LEFT admission. This
+  Case 5 slice does not change forced or `NOT INDEXED` OR-arm admission,
+  expand aggregate admission, or promise optimizer parity. WITHOUT ROWID RIGHT/FULL uses complete typed primary
   keys for per-barrier match tracking and unmatched output; built-in PK collation,
   sort order and database encoding are retained. Two-physical-table RIGHT/FULL
   with a WITHOUT ROWID RHS also supports represented selected matched index access with complete

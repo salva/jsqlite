@@ -215,9 +215,16 @@ LHS) can read indexed VIRTUAL from its matched secondary after canonical and
 secondary NullRow guards. Fresh entry nulls that matched reader, uses a
 separate scan for identity and primary positioning, and enters the shared body
 without ON; the body then expands VIRTUAL from canonical SELF. The `dep_v`
-controls check both positioned readers, and `NOT INDEXED` exercises canonical
-primary supply in both phases. Covering admission remains separate from the
-shared RIGHT continuation's primary positioning.
+controls check both positioned readers. The `dep` control ordered by `g.v`
+with `g.s=40` chooses canonical primary supply in both phases; this is a
+plan choice, not a guarantee of `NOT INDEXED`. In `whereLoopAddBtree`,
+`NOT INDEXED` disconnects the real index list from the synthetic rowid
+candidate. WITHOUT ROWID starts at the real primary and keeps the list;
+`INDEXED BY` instead restricts the probe to the named index. Eligibility and
+costing still decide among admitted candidates. The `generated` controls
+separate ordered secondary covering, ordered secondary with exact primary
+lookup, and canonical primary order. Covering admission remains separate from
+the shared RIGHT continuation's primary positioning.
 Case 5 binds residuals and full PK identity to each positioned secondary
 where the slot exists. Primary positioning is separate. Ordinary and joined
 SELECT translate emitted WR primary slots back through the physical fields

@@ -131,8 +131,12 @@ original applicability; none is a fresh execution.
   exercise matched selected VIRTUAL supply on the bounded two-table RIGHT
   route with WR RHS, including own ON before match tracking and a separate
   fresh scan. Two WR tables now enter `where-plan.ts:boundedWrRight` and
-  the same barrier-ordered B-tree builder; `NOT INDEXED` retains canonical
-  supply. A composite witness checks NOCASE text plus integer PK identity
+  the same barrier-ordered B-tree builder. WR `NOT INDEXED` retains persistent
+  secondary candidates; a canonical fixture still chooses the primary in both
+  phases. In a separate qualified `wr_c` RIGHT/FULL control the matched phase
+  now selects the secondary, while the independent fresh plan still selects
+  the primary (native selects `wr_c` in both); fresh access costing remains a
+  separate obligation. A composite witness checks NOCASE text plus integer PK identity
   independently of primary positioning. Ordinary and joined
   Case 5 share physical-slot translation and common WR guard rebinding.
   Per-arm residuals and PK reads still use the positioned secondary where

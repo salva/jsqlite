@@ -101,6 +101,29 @@ for enc, encoding_id in (('UTF-8',1),('UTF-16le',2),('UTF-16be',3)):
         if 'rows' in r:
             explain = run(db,'EXPLAIN '+sql)['rows']
             r['opens'] = [int(row[3]['value']) for row in explain if row[1].get('utf8Hex') == '4f70656e52656164']
+            if key.startswith('not_indexed_'):
+                ops = [(bytes.fromhex(row[1]['utf8Hex']).decode(),
+                        *(int(cell['value']) for cell in row[2:5])) for row in explain]
+                by_root = {page: cursor for op,cursor,page,_ in ops if op == 'OpenRead'}
+                rowid_root = 15 if enc == 'UTF-8' else 18
+                roots, scan, fetch, sort = {
+                    'not_indexed_wr_fetch': ([2,6], 6, True, False),
+                    'not_indexed_wr_cover': ([6], 6, False, False),
+                    'not_indexed_wr_primary': ([2], 2, False, False),
+                    'not_indexed_wr_forced_sort': ([2,6], 6, True, True),
+                    'not_indexed_rowid_sort': ([rowid_root], rowid_root, False, True),
+                }[key]
+                assert sorted(r['opens']) == roots, (enc, key, r['opens'])
+                assert any(op == 'Rewind' and cursor == by_root[scan] for op,cursor,_,_ in ops), key
+                assert any(op == 'SorterOpen' for op, *_ in ops) == sort, key
+                misses = [(i,cursor,reg) for i,(op,cursor,_,reg) in enumerate(ops) if op == 'NotFound']
+                assert len(misses) == int(fetch), key
+                if fetch:
+                    (i,cursor,reg), = misses
+                    assert cursor == by_root[2] and ops[i-1] == ('Column',by_root[6],1,reg), key
+                r['scan'] = scan
+                r['primaryFetch'] = fetch
+                r['sort'] = sort
             if key.startswith('two_wr_'):
                 root = 3 if key == 'two_wr_composite' else 10
                 assert r['opens'].count(root) == (0 if key == 'two_wr_canonical' else 2), key

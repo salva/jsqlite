@@ -2,12 +2,13 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {open} from '../../src/index.ts';
-import {btreeFromConnection} from '../../src/internal/btree.ts';
+import {BtreeDatabase,btreeFromConnection} from '../../src/internal/btree.ts';
 import {parseSql} from '../../src/internal/parse.ts';
 import {loadSchemaGraph} from '../../src/internal/schema.ts';
 import {compileTableSelect} from '../../src/internal/vdbe.ts';
 import {expandAndResolveSelect} from '../../src/internal/resolve.ts';
 import {planWhere} from '../../src/internal/where-plan.ts';
+import {ImmutableStorage} from '../../src/internal/storage.ts';
 
 const fixture=name=>readFileSync(new URL('../fixtures/'+name,import.meta.url));
 const cases=JSON.parse(fixture('wr-selected-readers/cases.json'));
@@ -168,12 +169,35 @@ function checkCompositeRight(ops,expected){
   assert.equal(ops[track+2].keyCount,2);
 }
 
+function checkNotIndexed(ops,expected){
+  const opens=ops.filter(op=>op.code==='OpenIndex'||op.code==='OpenRead');
+  assert.deepEqual(opens.map(op=>op.p1).sort((a,b)=>a-b),[...expected.opens].sort((a,b)=>a-b));
+  const reader=opens.find(op=>op.p1===expected.scan).p2;
+  assert.ok(ops.some(op=>['Rewind','IndexRewind'].includes(op.code)&&(op.p1??0)===reader),'actual scan cursor');
+  assert.equal(ops.some(op=>op.code==='SorterOpen'),expected.sort);
+  const misses=ops.filter(op=>op.code==='NotFound');
+  assert.equal(misses.length,Number(expected.primaryFetch));
+  if(expected.primaryFetch){
+    const [seek]=misses, at=ops.indexOf(seek);
+    const primary=opens.find(op=>op.p1===2).p2;
+    assert.equal(seek.p1,primary);
+    assert.equal(seek.keyCount,1);
+    assert.ok(column(ops[at-1],reader,1));
+    assert.equal(ops[at-1].p2,seek.keyStart);
+    assert.ok(ops.slice(at+1).some(op=>column(op,reader,0)),'ordered c from secondary');
+    assert.ok(ops.slice(at+1).some(op=>op.code==='Column'&&(op.p3??0)===primary&&op.p1===2),'uncovered STORED value from primary');
+  }else if(expected.scan===6){
+    for(const slot of [0,1])assert.ok(ops.some(op=>column(op,reader,slot)));
+  }
+}
+
 for(const [encoding, suite] of Object.entries(native))test(encoding,async t=>{
   let image;
   t.mock.method(globalThis,'fetch',async()=>new Response(image));
-  for(const [name,[file,sql]] of Object.entries(cases))await t.test(name.replace('two_wr_primary_fallback_','two_wr_matched_'),async()=>{
+  for(const [name,[file,sql]] of Object.entries(cases))await t.test(name.replace('two_wr_primary_fallback_','two_wr_matched_'),async accessTest=>{
     image=fixture(file.replace('{enc}',encoding).replace('{shortenc}',encoding.toLowerCase().replaceAll('-','')));
     const db=await open('https://fixture.invalid/wr.db');
+    const btree=btreeFromConnection(db);
     let stmt;
     try{
       const expected=suite[name];
@@ -230,8 +254,32 @@ for(const [encoding, suite] of Object.entries(native))test(encoding,async t=>{
         assert.ok(!ops.some(op=>op.code==='NotFound'&&op.p1===primary),'primary never seeks itself');
       }
       if(name==='two_wr_composite')checkCompositeRight(ops,expected);
+      const accessControl=name.startsWith('not_indexed_');
+      if(accessControl)checkNotIndexed(ops,expected);
+      let boundaries,seeks;
+      const pages=new Set();
+      if(accessControl&&name!=='not_indexed_rowid_sort'){
+        const read=ImmutableStorage.prototype.read;
+        accessTest.mock.method(ImmutableStorage.prototype,'read',function(offset,length){
+          if(length===this.pageSize&&offset%length===0)pages.add(offset/length+1);
+          return read.call(this,offset,length);
+        });
+        const {indexBoundary,indexSeek}=BtreeDatabase.prototype;
+        boundaries=accessTest.mock.method(BtreeDatabase.prototype,'indexBoundary',function(...args){return indexBoundary.apply(this,args);});
+        seeks=accessTest.mock.method(BtreeDatabase.prototype,'indexSeek',function(...args){return indexSeek.apply(this,args);});
+      }
       stmt=db.prepare(sql).statement;assert.ok(stmt);
+      const limitError={kind:'limit',message:'statement exceeds maxWorkUnits'};
+      if(accessControl){
+        assert.ok(expected.opens.every(root=>!pages.has(root)),'no selected page read during prepare');
+        assert.equal(boundaries?.mock.callCount()??0,0);
+        assert.equal(seeks?.mock.callCount()??0,0);
+        assert.equal(await stmt.step(),'row');
+        await assert.rejects(stmt.step({maxWorkUnits:0}),limitError);
+        assert.throws(()=>stmt.reset(),limitError);
+      }
       for(let run=0;run<2;run++){
+        boundaries?.mock.resetCalls();seeks?.mock.resetCalls();pages.clear();
         assert.deepEqual(Array.from({length:stmt.columnCount},(_,i)=>stmt.columnMetadata(i)),expected.meta);
         const rows=[];let rc;
         while((rc=await stmt.step())==='row')rows.push(Array.from({length:stmt.columnCount},(_,i)=>{
@@ -241,8 +289,15 @@ for(const [encoding, suite] of Object.entries(native))test(encoding,async t=>{
           assert.equal(type,'null');assert.equal(value,null);return {type};
         }));
         assert.equal(rc,'done');assert.deepEqual(rows,expected.rows);
+        if(boundaries){
+          assert.deepEqual([...pages].sort((a,b)=>a-b),[...expected.opens].sort((a,b)=>a-b));
+          assert.deepEqual(boundaries.mock.calls.map(({arguments:[root]})=>root),[expected.scan]);
+          assert.deepEqual(seeks.mock.calls.map(({arguments:args})=>[args[0],args[4]]),
+            expected.primaryFetch?expected.rows.map(()=>[2,true]):[]);
+        }
         if(!run)stmt.reset();
       }
     }finally{stmt?.finalize();db.close();}
+    if(name.startsWith('not_indexed_'))assert.throws(()=>btree.assertOpen());
   });
 });

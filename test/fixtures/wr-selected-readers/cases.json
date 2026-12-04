@@ -102,5 +102,25 @@
  "exact_fetch": [
   "wr-index-metadata/{enc}.db",
   "SELECT s FROM g INDEXED BY gx"
+ ],
+ "not_indexed_wr_fetch": [
+  "wr-selected-readers/{enc}.db",
+  "SELECT c,b,s FROM generated NOT INDEXED ORDER BY c"
+ ],
+ "not_indexed_wr_cover": [
+  "wr-selected-readers/{enc}.db",
+  "SELECT c,a FROM generated NOT INDEXED ORDER BY c"
+ ],
+ "not_indexed_wr_primary": [
+  "wr-selected-readers/{enc}.db",
+  "SELECT c,b,s FROM generated NOT INDEXED ORDER BY a"
+ ],
+ "not_indexed_wr_forced_sort": [
+  "wr-selected-readers/{enc}.db",
+  "SELECT c,b,s FROM generated INDEXED BY gen_c ORDER BY a"
+ ],
+ "not_indexed_rowid_sort": [
+  "../conformance/fixtures/advanced-index-{shortenc}.db",
+  "SELECT id,a,b FROM m NOT INDEXED ORDER BY a,b,id"
  ]
 }
