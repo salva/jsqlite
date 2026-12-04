@@ -50,12 +50,12 @@ export interface IndexConstraintAdmission {readonly inSeekScan?:boolean;readonly
 export interface RowidConstraint {readonly term:WhereTerm;readonly operator:WhereOperator;readonly originalIndexedOperand:"left"|"right";readonly bound:IndexConstraintAdmission["bound"]}
 export interface BtreeCapability {readonly inSeekScan?:boolean;readonly index:IndexNode|null;readonly physicalIndex:PhysicalIndex|null;readonly nEq:number;readonly nSkip:number;readonly equalitySlots:readonly (IndexConstraintAdmission|null)[];readonly lower:IndexConstraintAdmission|null;readonly upper:IndexConstraintAdmission|null;readonly constrainedFields:number;readonly orderTermsSatisfied:number;readonly reverse:boolean;readonly covering:boolean;readonly needsTableLookup:boolean;readonly rowidEquality:RowidConstraint|null;readonly rowidLower:RowidConstraint|null;readonly rowidUpper:RowidConstraint|null}
 export type WhereLoop = BtreeWhereLoop | JsonWhereLoop | MetadataWhereLoop;
-export interface BtreeWhereLoop {readonly source:ResolvedSource;readonly sourceOrdinal:number;readonly prereq:SourceMask;readonly capability:BtreeCapability|null;readonly kind:"table-scan"|"rowid"|"index"|"multi-or"|"automatic-index";readonly selfCulling?:boolean;readonly automatic?:AutomaticIndexCandidate;readonly orInfo?:Extract<WhereTermInfo,{kind:"or"}>;readonly sortIdentity?:number;readonly indexRowSize?:LogicalEstimate;readonly setupCost:LogicalEstimate;readonly runCost:LogicalEstimate;readonly outputRows:LogicalEstimate;readonly terms:readonly WhereTerm[]}
+export interface BtreeWhereLoop {readonly source:ResolvedSource;readonly sourceOrdinal:number;readonly prereq:SourceMask;readonly capability:BtreeCapability|null;readonly kind:"table-scan"|"rowid"|"index"|"multi-or"|"automatic-index";readonly plannerIndexOnly?:boolean;readonly selfCulling?:boolean;readonly automatic?:AutomaticIndexCandidate;readonly orInfo?:Extract<WhereTermInfo,{kind:"or"}>;readonly sortIdentity?:number;readonly indexRowSize?:LogicalEstimate;readonly setupCost:LogicalEstimate;readonly runCost:LogicalEstimate;readonly outputRows:LogicalEstimate;readonly terms:readonly WhereTerm[]}
 export interface WherePath {readonly loops:readonly WhereLoop[];readonly ready:SourceMask;readonly reverse:SourceMask;readonly rows:LogicalEstimate;readonly cost:LogicalEstimate;readonly unsortedCost:LogicalEstimate;readonly orderTermsSatisfied:number|null}
 export interface OrderRequirement {readonly sourceOrdinal:number;readonly column:ColumnNode|null;readonly descending:boolean;readonly collation:BuiltinCollation;readonly nulls?:"first"|"last"|null}
 export const ROWID_NEEDED=Object.freeze({kind:"rowid" as const});
 export type NeededColumn=ColumnNode|typeof ROWID_NEEDED;
-export interface CandidateOptions {/** Internal opt-in only after the caller can lower automatic loops. No SQL caller currently supplies it. */readonly automaticIndex?:AutomaticIndexContext;readonly sampleProbe?:Stat4Probe|undefined;readonly sampleCounts?:readonly (bigint|null)[]|undefined;readonly forcedIndex:IndexNode|null;readonly notIndexed?:boolean;readonly sourcePrereq?:SourceMask;readonly neededColumns:ReadonlySet<NeededColumn>;readonly orderBy:readonly OrderRequirement[];readonly resolved?:ResolvedSelect;readonly planBudget?:WherePlanBudget;readonly orSet?:WhereOrSet;readonly ordinaryLoops?:readonly WhereLoop[];readonly completion?:{done:boolean};/** Internal optimization control; source default enabled. */readonly skipScan?:boolean;/** Internal optimization control; source default enabled. */readonly inSeekScan?:boolean}
+export interface CandidateOptions {/** Singleton WHERE_RIGHT_JOIN re-entry, not the matched join. */readonly rightJoinDrain?:true;/** Internal opt-in only after the caller can lower automatic loops. No SQL caller currently supplies it. */readonly automaticIndex?:AutomaticIndexContext;readonly sampleProbe?:Stat4Probe|undefined;readonly sampleCounts?:readonly (bigint|null)[]|undefined;readonly forcedIndex:IndexNode|null;readonly notIndexed?:boolean;readonly sourcePrereq?:SourceMask;readonly neededColumns:ReadonlySet<NeededColumn>;readonly orderBy:readonly OrderRequirement[];readonly resolved?:ResolvedSelect;readonly planBudget?:WherePlanBudget;readonly orSet?:WhereOrSet;readonly ordinaryLoops?:readonly WhereLoop[];readonly completion?:{done:boolean};/** Internal optimization control; source default enabled. */readonly skipScan?:boolean;/** Internal optimization control; source default enabled. */readonly inSeekScan?:boolean}
 export class WherePlanningUnsupportedError extends Error {readonly classification="temporary" as const;constructor(message:string){super(message);this.name="WherePlanningUnsupportedError"}}
 export interface WhereTruthState {readonly high:Set<WhereTerm>;readonly heuristic:Set<WhereTerm>;secondPass:boolean}
 export interface WherePlanBudget {reprepare?:ReprepareContext;remaining:bigint;/** Internal source planner-limit control, independent of prior invocation consumption. */constructionLimit?:bigint;reserveProbe?:((bytes:number)=>()=>void)|undefined;truth?:WhereTruthState;/** where.c sqlite3ProgressCheck: throws control errors, never insertion DONE. */readonly progressCheck?:(()=>void)|undefined}
@@ -536,15 +536,104 @@ function exprImpliesNotNull(expression:ExprNode,target:ExprNode,sameResolvedExpr
 function isIntegerZero(expression:ExprNode):boolean {const r=expression.reduction;if(!r||r.kind!=="reduction")return false;if(r.signature==="expr ::= LP expr RP"||r.signature==="expr ::= PLUS|MINUS expr"){const es=exprChildren(r);return es.length===1&&isIntegerZero(asExpr(es[0]!));}if(r.signature!=="expr ::= term")return false;const term=r.children.find((child):child is ExprReduction=>child.kind==="reduction"&&child.signature.startsWith("term ::="));if(!term||term.signature!=="term ::= INTEGER")return false;const token=asExpr(term).tokens[0];if(!token)return false;try{return BigInt(token.text.replaceAll("_",""))===0n}catch{return false;}}
 function iifCondition(expression:ExprNode):ExprNode|null {const r=expression.reduction;if(!r||r.kind!=="reduction")return null;const es=directExprReductions(r);if(r.signature.startsWith("expr ::= ID|INDEXED|JOIN_KW LP")){const name=expression.tokens[0]&&sqliteAsciiFold(expression.tokens[0].text);if(name!=="iif"&&name!=="if")return null;if(es.length===2)return asExpr(es[0]!);if(es.length===3&&(isNullLiteral(asExpr(es[2]!))||isIntegerZero(asExpr(es[2]!))||sqliteAsciiFold(asExpr(es[2]!).tokens[0]?.text??"")==="false"))return asExpr(es[0]!);return null;}if(r.signature==="expr ::= CASE case_operand case_exprlist case_else END"){const operand=r.children.find((child):child is ExprReduction=>child.kind==="reduction"&&child.signature.startsWith("case_operand ::="));if(operand?.signature!=="case_operand ::=")return null;const hasElse=r.children.some(child=>child.kind==="reduction"&&child.signature==="case_else ::= ELSE expr");if(es.length!==2+(hasElse?1:0))return null;if(!hasElse||isNullLiteral(asExpr(es[2]!))||isIntegerZero(asExpr(es[2]!))||sqliteAsciiFold(asExpr(es[2]!).tokens[0]?.text??"")==="false")return asExpr(es[0]!);}return null;}
 function exprImpliesExpr(query:ExprNode,predicate:ExprNode,sameResolvedExpression:ProofIdentity):boolean {if(sameResolvedExpression(query,predicate))return true;const pr=predicate.reduction;if(pr?.kind==="reduction"&&pr.signature==="expr ::= expr OR expr"&&directExprReductions(pr).some(e=>exprImpliesExpr(query,asExpr(e),sameResolvedExpression)))return true;const target=notNullTarget(predicate),queryTarget=notNullTarget(query);if(target!==null&&queryTarget!==null&&sameResolvedExpression(queryTarget,target))return true;if(target!==null&&exprImpliesNotNull(query,target,sameResolvedExpression))return true;const condition=iifCondition(query);return condition!==null&&exprImpliesExpr(condition,predicate,sameResolvedExpression);}
-function splitExpressionAnd(expression:ExprNode,out:ExprNode[]):void {const reduction=expression.reduction;if(reduction?.kind==="reduction"&&reduction.signature==="expr ::= expr AND expr"){for(const child of exprChildren(reduction))splitExpressionAnd(asExpr(child),out);}else out.push(expression);}
+function stripExprParens(node:ExprReduction):ExprReduction {
+ while(node.signature==='expr ::= LP expr RP')node=exprChildren(node)[0]!;
+ return node;
+}
+function splitExpressionAnd(expression:ExprNode,out:ExprNode[],schemaParensTransparent:boolean):void {
+ const raw=expression.reduction;
+ const reduction=schemaParensTransparent&&raw?.kind==='reduction'?stripExprParens(raw):raw;
+ if(reduction?.kind==='reduction'&&reduction.signature==='expr ::= expr AND expr'){
+  for(const child of exprChildren(reduction))splitExpressionAnd(asExpr(child),out,schemaParensTransparent);
+ }else out.push(expression);
+}
+// where.c:3915ff operates on the schema's SELF predicate. Parentheses are
+// transparent; COLLATE and unary operators are not a left TK_COLUMN.
+function partialSelfColumn(index:IndexNode,node:ExprReduction):number {
+ if(node.signature!=='expr ::= ID|INDEXED|JOIN_KW'&&!node.signature.startsWith('expr ::= nm DOT nm'))return -1;
+ const names=asExpr(node).tokens.filter(t=>t.text!=='.').map(t=>dequotedName(t.text));
+ if(names.length>1&&names.at(-2)!==sqliteAsciiFold(index.table.name))return -1;
+ return index.table.columns.findIndex(column=>sqliteAsciiFold(column.name)===names.at(-1));
+}
+function partialConstant(index:IndexNode,node:LemonValue<SqlToken>):boolean {
+ if(node.kind==='terminal')return true;
+ const sig=node.signature;
+ // expr.c:exprIsConst(mode 1, no Parse), after resolve.c set EP_ConstFunc.
+ if(sig.startsWith('select ::=')||sig.startsWith('expr ::= expr in_op nm ')||sig.startsWith('expr ::= RAISE'))return false;
+ if(sig==='expr ::= expr in_op LP exprlist RP'&&unwrap(exprChildren(node)[0]!).signature==='expr ::= LP nexprlist COMMA expr RP')return false;
+ if(sig==='expr ::= ID|INDEXED|JOIN_KW'||sig.startsWith('expr ::= nm DOT nm')){
+  return partialSelfColumn(index,node)<0&&/^(true|false)$/i.test(asExpr(node).tokens[0]?.text??'')&&asExpr(node).tokens.length===1;
+ }
+ if(sig.startsWith('expr ::= ID|INDEXED|JOIN_KW LP')||sig==='term ::= CTIME_KW'){
+  const name=asExpr(node).tokens[0]?.text;
+  if(!name||!builtinFunction(dequotedName(name))?.flags.some(flag=>flag==='constant'||flag==='slow-changing'))return false;
+ }
+ return node.children.every(child=>partialConstant(index,child));
+}
+function partialScanConstants(index:IndexNode):bigint {
+ const equalityBit=(node:ExprReduction):bigint=>{
+  const [lhs,rhs]=exprChildren(node);
+  if(!lhs||!rhs)return 0n;
+  const is=node.signature==='expr ::= expr IS expr'||node.signature==='expr ::= expr IS NOT DISTINCT FROM expr';
+  if(!is&&(node.signature!=='expr ::= expr EQ|NE expr'||node.children.some(part=>part.kind==='terminal'&&['!=','<>'].includes(part.value.text))))return 0n;
+  let left=lhs;
+  while(left.signature==='expr ::= LP expr RP')left=exprChildren(left)[0]!;
+  const i=partialSelfColumn(index,left),column=index.table.columns[i];
+  if(!column||i>=63||column.affinity==='blob'||!partialConstant(index,rhs))return 0n;
+  let plain=rhs;
+  while(plain.signature==='expr ::= LP expr RP')plain=exprChildren(plain)[0]!;
+  const truth=unwrap(rhs),token=asExpr(truth).tokens[0]?.text??'';
+  if(is&&(isNullLiteral(asExpr(plain))||(/^(true|false)$/i.test(token)&&truth.signature==='expr ::= ID|INDEXED|JOIN_KW'&&partialSelfColumn(index,truth)<0)))return 0n;
+  // Explicit COLLATE on the RHS wins against the bare left column.
+  const explicit=(value:LemonValue<SqlToken>):string|undefined=>{
+   if(value.kind!=='reduction')return undefined;
+   if(value.signature.startsWith('expr ::= expr COLLATE')){
+    const token=value.children.filter(part=>part.kind==='terminal').at(-1);
+    if(token?.kind==='terminal')return dequotedName(token.value.text);
+   }
+   for(const child of value.children){const found=explicit(child);if(found!==undefined)return found;}
+  };
+  return (explicit(rhs)??sqliteAsciiFold(column.collation??'binary'))==='binary'?1n<<BigInt(i):0n;
+ };
+ const visit=(raw:ExprReduction):bigint=>{
+  const node=stripExprParens(raw);
+  if(node.signature==='expr ::= expr AND expr'){
+   const [lhs,rhs]=exprChildren(node);
+   // where.c:3926–3961 recurses right, then tests only the immediate left.
+   return visit(rhs!)|equalityBit(stripExprParens(lhs!));
+  }
+  return equalityBit(node);
+ };
+ const root=index.partialWhere?.reduction;
+ return root?.kind==='reduction'?visit(root):0n;
+}
 /** where.c:whereUsablePartialIndex conservative represented branch. Exact
  * sqlite3ExprCompare identity is accepted. Wider OR/NOT-NULL implication is
  * uncertainty and omits the candidate rather than risking incomplete rows. */
-function usablePartialIndex(index:IndexNode,terms:readonly WhereTerm[],source:ResolvedSource,ordinal:number,resolved?:ResolvedSelect):boolean {
+function usablePartialIndex(index:IndexNode,terms:readonly WhereTerm[],source:ResolvedSource,ordinal:number,resolved?:ResolvedSelect,rightJoinDrain?:true):boolean {
  if(!index.partialWhere)return true;if(source.leftOfRightJoin||!resolved)return false;
  const sameResolvedExpression=partialProofIdentity(resolved,source);
- const required:ExprNode[]=[];splitExpressionAnd(index.partialWhere,required);
- const bit=sourceBit(ordinal);return required.every(predicate=>terms.some(term=>!term.virtual&&(term.prereqAll&bit)!==0n&&exprImpliesExpr(term.expression,predicate,sameResolvedExpression)&&(!source.joinFromLeft.left&&!source.joinFromLeft.right||(term.outerOn&&term.joinOwner===ordinal))));
+ const exactFreshPredicate=(query:ExprNode,predicate:ExprNode):boolean=>{
+  // Compare the schema SELF expression after mapping column references onto
+  // the fresh singleton's resolved table occurrence, not by SQL text.
+  const schemaId=expressionStructuralIdentity(predicate,false,node=>{
+   const column=partialSelfColumn(index,node);
+   return column<0?null:`column(${column})`;
+  });
+  const queryId=expressionStructuralIdentity(query,false,node=>{
+   if(node.signature==='expr ::= LP expr RP'||node.signature.startsWith('expr ::= expr COLLATE'))return null;
+   const use=resolved.columnUses.find(item=>item.selectDepth===0&&item.expression===node);
+   return use?.source===source&&!use.mergedSources&&use.columnIndex>=0?`column(${use.columnIndex})`:null;
+  });
+  return schemaId===queryId;
+ };
+ // Schema DDL retains LP/RP reductions; parse.y:1176 returns the inner
+ // Expr. The fresh SELF proof splits these ANDs independently of scan cost.
+ const required:ExprNode[]=[];splitExpressionAnd(index.partialWhere,required,rightJoinDrain===true&&index.table.withoutRowid);
+ const bit=sourceBit(ordinal);return required.every(predicate=>terms.some(term=>!term.virtual&&(term.prereqAll&bit)!==0n&&
+  (exprImpliesExpr(term.expression,predicate,sameResolvedExpression)||
+   (rightJoinDrain&&index.table.withoutRowid&&exactFreshPredicate(term.expression,predicate)))&&
+  (!source.joinFromLeft.left&&!source.joinFromLeft.right||(term.outerOn&&term.joinOwner===ordinal))));
 }
 /** where.c:indexMightHelpWithOrderBy tests usefulness before full proof. */
 function indexMightHelpWithOrderBy(index:IndexNode|null,ordinal:number,table:ResolvedSource["table"],order:readonly OrderRequirement[]):boolean {
@@ -634,9 +723,35 @@ export function btreeIndexLoops(source:ResolvedSource,sourceOrdinal:number,index
  }}finally{sampleProbe?.release();}
  completion.done=!result.ok;return Object.freeze(loops);
 }
-function indexCandidate(cap:BtreeCapability,source:ResolvedSource,sourceOrdinal:number,index:IndexNode,clause:WhereClause,options:CandidateOptions):BtreeWhereLoop {
- const selected=[...cap.equalitySlots,cap.lower,cap.upper].filter((a):a is IndexConstraintAdmission=>a!==null),prereq=selected.reduce((mask,admission)=>mask|admission.term.prereqRight,options.sourcePrereq??0n),estimate=indexLoopEstimate(index,cap,source,clause,options.resolved,options.sampleProbe,options.planBudget,options.sampleCounts),owned=clause.terms.filter(term=>(term.prereqAll&sourceBit(sourceOrdinal))!==0n);
- return freeze({source,sourceOrdinal,prereq,capability:cap,kind:"index",indexRowSize:BigInt(index.szIdxRow),setupCost:0n,runCost:estimate.run,outputRows:estimate.rows,terms:Object.freeze(owned)});
+function indexCandidate(proposal:BtreeCapability,source:ResolvedSource,sourceOrdinal:number,index:IndexNode,clause:WhereClause,options:CandidateOptions):BtreeWhereLoop {
+ // where.c:4189–4229: the drain has no destination Select. The ordinary
+ // colUsed proof can affect cost without making this loop index-only. The
+ // schema-wide covering branch is independent of that Select (build.c:4305).
+ const freshWr=options.rightJoinDrain&&index.table.withoutRowid;
+ const physical=proposal.physicalIndex!;
+ const coversTable=freshWr&&(index.origin==='primary-key'||(index.origin==='create'&&index.table.columns.every(column=>
+  physical.fields.some(field=>field.column===column))));
+ const covering=freshWr?index.origin==='primary-key':proposal.covering;
+ // Even a schema-wide covering secondary positions the borrowed primary:
+ // wherecode.c:2171 excludes WHERE_RIGHT_JOIN from omitTable.
+ const cap=covering===proposal.covering?proposal:freeze({...proposal,covering,needsTableLookup:!covering});
+ // A full scan uses missing column demand; recursive seeks use IDX_ONLY
+ // (where.c:4250ff vs 3558ff). TOPBIT remains missing without a Select
+ // to walk, and virtual generated columns do not clear colNotIdxed bits.
+ const needed=freshWr?[...options.neededColumns]:[];
+ // resolve.c:876ff expands a resolved reference to a generated column.
+ const costDemand=needed.some(need=>!('kind' in need)&&need.generatedExpr!==null)
+  ? index.table.columns : needed;
+ const scanConstants=freshWr&&!coversTable&&proposal.constrainedFields===0?partialScanConstants(index):0n;
+ const chargeLookup=!freshWr?cap.needsTableLookup:!coversTable&&(proposal.constrainedFields!==0||
+  costDemand.some(need=>{
+   if('kind' in need)return true;
+   const ordinal=index.table.columns.indexOf(need);
+   return ordinal<0||ordinal>=63||((scanConstants&(1n<<BigInt(ordinal)))===0n&&
+    (!coveringField(index,physical,need)||need.generatedStorage==='virtual'));
+  }));
+ const selected=[...cap.equalitySlots,cap.lower,cap.upper].filter((a):a is IndexConstraintAdmission=>a!==null),prereq=selected.reduce((mask,admission)=>mask|admission.term.prereqRight,options.sourcePrereq??0n),estimate=indexLoopEstimate(index,cap,source,clause,options.resolved,options.sampleProbe,options.planBudget,options.sampleCounts,chargeLookup),owned=clause.terms.filter(term=>(term.prereqAll&sourceBit(sourceOrdinal))!==0n);
+ return freeze({source,sourceOrdinal,prereq,capability:cap,kind:"index",...(freshWr?{plannerIndexOnly:coversTable}:{}),indexRowSize:BigInt(index.szIdxRow),setupCost:0n,runCost:estimate.run,outputRows:estimate.rows,terms:Object.freeze(owned)});
 }
 /** whereLoopAddBtree's deterministic no-stat candidate subset. */
 export function btreeLoops(source:ResolvedSource,sourceOrdinal:number,clause:WhereClause,options:CandidateOptions):readonly WhereLoop[] {
@@ -668,7 +783,7 @@ export function btreeLoops(source:ResolvedSource,sourceOrdinal:number,clause:Whe
  const insert=(loop:BtreeWhereLoop):boolean=>insertWhereLoop(loop,source,sourceOrdinal,clause,options,loops,budget,completion);
  // whereLoopFindLesser's SETUP-INVARIANT requires auto before zero-setup
  // scans/indexes. Cost-only OR builders must never inherit this capability.
- if(options.automaticIndex&&!options.orSet&&!options.forcedIndex&&!options.notIndexed){
+ if(options.automaticIndex&&!options.rightJoinDrain&&!options.orSet&&!options.forcedIndex&&!options.notIndexed){
   for(const automatic of automaticIndexCandidates(source,sourceOrdinal,clause,{...options.automaticIndex,sourcePrereq:sourcePrereq|options.automaticIndex.sourcePrereq})){
    const loop:BtreeWhereLoop=freeze({source,sourceOrdinal,prereq:automatic.prereq,kind:"automatic-index",automatic,capability:null,sortIdentity:0,setupCost:automatic.setupCost,runCost:automatic.runCost,outputRows:automatic.outputRows,terms:Object.freeze([automatic.seed])});
    if(!whereLoopInsert(loops,loop,budget,options.ordinaryLoops))return Object.freeze(loops);
@@ -722,7 +837,7 @@ export function btreeLoops(source:ResolvedSource,sourceOrdinal:number,clause:Whe
  if(!options.orSet&&budget.remaining===0n)return Object.freeze(loops);
  const suppressPersistentIndexes=options.notIndexed&&!table.withoutRowid;
  const indexResult={ok:true};
- indexes:for(const index of source.table.indexes){const physicalPrimary=source.table.withoutRowid&&index.origin==="primary-key";if(suppressPersistentIndexes)continue;if(options.forcedIndex&&index!==options.forcedIndex)continue;if(!usablePartialIndex(index,clause.terms,source,sourceOrdinal,options.resolved))continue;const sampleProbe=index.stat4?.nSample&&index.physical?new Stat4Probe(index.physical.keyInfo,()=>budget.progressCheck?.(),budget.reserveProbe,budget.reprepare):undefined;const frames=sampleFrames(index,sampleProbe);try{for(const cap of indexProposals(!!options.forcedIndex,indexResult,index,own,sourceOrdinal,options.neededColumns,options.orderBy,source,options.skipScan!==false,options.inSeekScan!==false,options.resolved?{clause,resolved:options.resolved,source,result:indexResult,progressCheck:budget.progressCheck,sampleEnter:frames.enter}:undefined)){indexResult.ok=true;if(!options.forcedIndex&&!physicalPrimary&&!index.partialWhere&&cap.constrainedFields===0&&!indexMightHelpWithOrderBy(index,sourceOrdinal,source.table,options.orderBy)&&(!cap.covering||index.unordered||index.szIdxRow>=source.table.szTabRow))continue;if(!insert(indexCandidate(cap,source,sourceOrdinal,index,clause,{...options,planBudget:budget,sampleProbe,sampleCounts:options.resolved?frames.counts:undefined}))){indexResult.ok=false;}}}finally{sampleProbe?.release();}completion.done=!indexResult.ok;if(completion.done)return Object.freeze(loops);}
+ indexes:for(const index of source.table.indexes){const physicalPrimary=source.table.withoutRowid&&index.origin==="primary-key";if(suppressPersistentIndexes)continue;if(options.forcedIndex&&index!==options.forcedIndex)continue;if(!usablePartialIndex(index,clause.terms,source,sourceOrdinal,options.resolved,options.rightJoinDrain))continue;const sampleProbe=index.stat4?.nSample&&index.physical?new Stat4Probe(index.physical.keyInfo,()=>budget.progressCheck?.(),budget.reserveProbe,budget.reprepare):undefined;const frames=sampleFrames(index,sampleProbe);try{for(const cap of indexProposals(!!options.forcedIndex,indexResult,index,own,sourceOrdinal,options.neededColumns,options.orderBy,source,options.skipScan!==false,options.inSeekScan!==false,options.resolved?{clause,resolved:options.resolved,source,result:indexResult,progressCheck:budget.progressCheck,sampleEnter:frames.enter}:undefined)){indexResult.ok=true;if(!options.forcedIndex&&!physicalPrimary&&!(options.rightJoinDrain&&table.withoutRowid)&&!index.partialWhere&&cap.constrainedFields===0&&!indexMightHelpWithOrderBy(index,sourceOrdinal,source.table,options.orderBy)&&(!cap.covering||index.unordered||index.szIdxRow>=source.table.szTabRow))continue;if(!insert(indexCandidate(cap,source,sourceOrdinal,index,clause,{...options,planBudget:budget,sampleProbe,sampleCounts:options.resolved?frames.counts:undefined}))){indexResult.ok=false;}}}finally{sampleProbe?.release();}completion.done=!indexResult.ok;if(completion.done)return Object.freeze(loops);}
 
  // whereLoopAddOr. Copied cost builders share the construction budget;
  // physical branch choice is deliberately absent from the published union.
@@ -874,7 +989,7 @@ function sampleRange(index:IndexNode,probe:Stat4Probe,cap:BtreeCapability,rows:b
   return rangeRows(rows,!!lower,!!upper,!!lower?.term.virtualNull);
  }finally{probe.nField=active;probe.nRecValid=valid;}
 }
-function indexLoopEstimate(index:IndexNode,cap:BtreeCapability,source:ResolvedSource,clause:WhereClause,resolved?:ResolvedSelect,probe?:Stat4Probe,budget?:WherePlanBudget,counts?:readonly (bigint|null)[]):{run:bigint;rows:bigint}{
+function indexLoopEstimate(index:IndexNode,cap:BtreeCapability,source:ResolvedSource,clause:WhereClause,resolved?:ResolvedSelect,probe?:Stat4Probe,budget?:WherePlanBudget,counts?:readonly (bigint|null)[],chargeLookup=cap.needsTableLookup):{run:bigint;rows:bigint}{
  const estimates=index.rowLogEst;
  const size=BigInt(estimates[0]??99),logSize=size<=10n?0n:BigInt(sqliteLogEst(size)-33);
  let rows=size,inMul=0n;
@@ -915,7 +1030,7 @@ function indexLoopEstimate(index:IndexNode,cap:BtreeCapability,source:ResolvedSo
  const ratio=15n*BigInt(index.szIdxRow)/BigInt(index.table.szTabRow);
  const idx=cap.constrainedFields===0?rows+1n+ratio:logEstAdd(logSize,rows+1n+ratio);
  let lookup=rows+16n;
- if(cap.constrainedFields===0&&cap.needsTableLookup&&resolved){
+ if(cap.constrainedFields===0&&chargeLookup&&resolved){
   // where.c:4258–4278 and expr.c:exprIdxCover: stop at the FIRST
   // noncovered clause term. Other cursors do not require this table lookup.
   for(const term of clause.terms){
@@ -928,7 +1043,7 @@ function indexLoopEstimate(index:IndexNode,cap:BtreeCapability,source:ResolvedSo
    lookup-=term.operator==="eq"||term.operator==="is"?20n:1n;
   }
  }
- return {run:(cap.needsTableLookup?logEstAdd(idx,lookup):idx)+inMul,rows:rows+inMul};
+ return {run:(chargeLookup?logEstAdd(idx,lookup):idx)+inMul,rows:rows+inMul};
  }finally{if(probe){probe.nRecValid=valid!;probe.nField=active!;}}
 }
 /** where.c:whereSortingCost, ordinary ORDER BY (no LIMIT/DISTINCT). */
@@ -971,7 +1086,7 @@ function properSubset(weak:WhereLoop,strong:WhereLoop):boolean {
  if(a.index===b.index&&a.nEq<b.nEq&&a.nSkip===0&&b.nSkip===0)return true;
  const terms=(cap:BtreeCapability)=>[...cap.equalitySlots,cap.lower,cap.upper].filter((x):x is IndexConstraintAdmission=>x!==null).map(x=>x.term);
  const left=terms(a),right=terms(b);
- if(left.length>=right.length || b.nSkip>a.nSkip || (a.covering&&!b.covering))return false;
+ if(left.length>=right.length || b.nSkip>a.nSkip || ((weak.plannerIndexOnly??a.covering)&&!(strong.plannerIndexOnly??b.covering)))return false;
  return left.every(term=>right.includes(term));
 }
 export function whereLoopInsertCandidates(loops:readonly WhereLoop[],budget:WherePlanBudget={remaining:21000n}):WhereLoop[]{
@@ -1867,7 +1982,7 @@ export function rightJoinResidual(resolved:ResolvedSelect,ordinal:number):readon
  return Object.freeze(out);
 }
 
-export interface WherePlanRequest {/** Scan-only transient readers, keyed by their resolved SrcItem. */readonly materializedScans?:ReadonlyMap<ResolvedSource,bigint>;/** Caller can lower paired TEXT/BLOB prefix ranges. */readonly likePrefixes?:boolean;readonly automaticIndex?:AutomaticIndexContext;readonly automaticIndexEphemeralSources?:ReadonlySet<ResolvedSource>;readonly neededColumns:readonly ReadonlySet<NeededColumn>[];readonly orderBy:readonly OrderRequirement[];readonly excludedIndexSources?:ReadonlySet<number>;readonly planBudget?:WherePlanBudget;readonly externalAvailable?:ReadonlySet<ResolvedSource>}
+export interface WherePlanRequest {/** Singleton WHERE_RIGHT_JOIN re-entry: no destination SELECT/ORDER; neededColumns is copied resolved RHS demand, not the shared body's supply contract. */readonly rightJoinDrain?:true;/** Scan-only transient readers, keyed by their resolved SrcItem. */readonly materializedScans?:ReadonlyMap<ResolvedSource,bigint>;/** Caller can lower paired TEXT/BLOB prefix ranges. */readonly likePrefixes?:boolean;readonly automaticIndex?:AutomaticIndexContext;readonly automaticIndexEphemeralSources?:ReadonlySet<ResolvedSource>;readonly neededColumns:readonly ReadonlySet<NeededColumn>[];readonly orderBy:readonly OrderRequirement[];readonly excludedIndexSources?:ReadonlySet<number>;readonly planBudget?:WherePlanBudget;readonly externalAvailable?:ReadonlySet<ResolvedSource>}
 /** Internal lowering publication: source term flags are mutable while AddAll
  * explores/rebuilds, then copied without retaining the reusable builder sets. */
 export interface WhereTruthPublication {readonly high:readonly WhereTerm[];readonly heuristic:readonly WhereTerm[];readonly secondPass:boolean}
@@ -1942,7 +2057,7 @@ function planWhereInvocation(resolved:ResolvedSelect,request:WherePlanRequest):W
  // raw virtual templates are not automatically retained path candidates.
  const added=whereLoopInsertCandidates(jsonWhereLoops(resolved,source,request.externalAvailable??new Set(),sourcePrereq),planBudget);
  ordinaryLoops.push(...added);return added;
- }if(source.table.kind!=='table')throw new WherePlanningUnsupportedError('module requires its Filter producer');const forced=source.indexedBy===null?null:source.table.indexes.find(index=>sqliteAsciiFold(index.name)===sqliteAsciiFold(source.indexedBy!))??null;if(source.indexedBy!==null&&!forced)throw new WherePlanningUnsupportedError(`no such index: ${source.indexedBy}`);const added=btreeLoops(source,ordinal,analysis.clause,{...(request.automaticIndex?{automaticIndex:{...request.automaticIndex,ephemeral:request.automaticIndex.ephemeral||request.automaticIndexEphemeralSources?.has(source)===true}}:{}),forcedIndex:forced,notIndexed:source.notIndexed||request.excludedIndexSources?.has(ordinal)===true,sourcePrereq,neededColumns:request.neededColumns[ordinal]??new Set(),orderBy:request.orderBy,resolved,planBudget,ordinaryLoops});ordinaryLoops.push(...added);return added;});};
+ }if(source.table.kind!=='table')throw new WherePlanningUnsupportedError('module requires its Filter producer');const forced=source.indexedBy===null?null:source.table.indexes.find(index=>sqliteAsciiFold(index.name)===sqliteAsciiFold(source.indexedBy!))??null;if(source.indexedBy!==null&&!forced)throw new WherePlanningUnsupportedError(`no such index: ${source.indexedBy}`);const added=btreeLoops(source,ordinal,analysis.clause,{...(request.automaticIndex?{automaticIndex:{...request.automaticIndex,ephemeral:request.automaticIndex.ephemeral||request.automaticIndexEphemeralSources?.has(source)===true}}:{}),forcedIndex:forced,...(request.rightJoinDrain?{rightJoinDrain:true as const}:{}),notIndexed:source.notIndexed||request.excludedIndexSources?.has(ordinal)===true,sourcePrereq,neededColumns:request.neededColumns[ordinal]??new Set(),orderBy:request.orderBy,resolved,planBudget,ordinaryLoops});ordinaryLoops.push(...added);return added;});};
  let groups=buildAll();
  if(planBudget.truth.secondPass){planBudget.remaining=initialLimit;planBudget.progressCheck?.();groups=buildAll();}
  const unsorted=wherePathSolver(groups,resolved.sources.length,wherePathChoiceWidth(resolved.sources.length));

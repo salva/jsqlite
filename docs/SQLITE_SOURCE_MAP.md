@@ -283,6 +283,21 @@ encoding, collation, direction and NULL order are consumer-owned.
   WITHOUT ROWID retains it. Ordinary ordered covering/lookup and forced-sort
   controls are in `wr-selected-readers.test.mjs`; `wr-matched-index.test.mjs`
   checks a qualified WR RHS that actually seeks `wr_c` in the matched phase.
+  `wherecode.c:2912–2920` → singleton `planWhere` fresh request (copied RHS
+  `colUsed`, no SELECT/ORDER, only eligible SQL residuals). `where.c:4189–4277`
+  → `btreeLoops`/`indexCandidate`: WR scan admission is structural and
+  missing-column cost is independent of canonical supply. `where.c:3700–3728`
+  → `usablePartialIndex` proves both AND branches for fresh partial admission
+  (DDL parentheses are transparent, `parse.y:1176`). `where.c:3926–3961`
+  → `partialScanConstants` follows the stored predicate's right subtree, then
+  tests only the immediate left for eligible EQ/IS demand bits. `where.c:2660–2695`
+  compares the planner's index-only flag, not the consumer's supply. `where.c:7272ff`
+  and `wherecode.c:2170–2185` keep the fresh WR secondary's full-PK lookup
+  separate from the shared body and from typed match identity. See
+  [producer controls](../test/conformance/wr-fresh-where.test.mjs). The copied
+  singleton in `compileInnerTableSelect` requests the phase and consumes its
+  canonical-supply decision; [reached controls](../test/conformance/wr-fresh-select.test.mjs)
+  distinguish fresh secondary positioning from an unforced primary scan.
   `where.c`
   `whereLoopAddAll` → `planWhereInvocation` retains LTORJ/RIGHT prerequisites;
   `whereexpr.c:exprAnalyze` supplies the outer-ON owner and preceding bits.

@@ -803,6 +803,21 @@ test adapter. `inProbes` is zero outside index-backed IN.
 captures, accounting, and credit; five unsupported atomic setup gates remain
 explicitly unattempted and receive no credit.
 
+`wr-fresh-where.test.mjs` reuses the hashed three-encoding matched bank to
+exercise the internal singleton drain request: `wr_c` run 213 with canonical
+supply, and with `payload` demanded, secondary run 225 loses to primary run
+215. A named secondary control does not substitute for the unforced choice.
+The legacy-sort bank isolates the planner-only coverage flag in subset costing;
+cost-only partial descriptors on the matched bank distinguish eligible constant
+predicates from collation, column-RHS, NULL, truth and reversed-operand cases.
+The left-associated schema AND retains the payload surcharge (225); both
+right-associated forms clear it (213). All require full implication for
+admission and canonical supply after selection. No changed-predicate index
+pages are read: this is source-backed planner evidence, not native execution on
+partial-index images. `wr-fresh-select.test.mjs` independently exercises reached
+matched and fresh reads on the unchanged images, including exact canonical
+positioning, the unforced primary alternative and saved reset errors.
+
 ## Advanced-index execution and credit boundary
 
 The advanced harness executes **30 public TypeScript row cases** (10 cases across

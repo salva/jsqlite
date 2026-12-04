@@ -223,8 +223,19 @@ candidate. WITHOUT ROWID starts at the real primary and keeps the list;
 `INDEXED BY` instead restricts the probe to the named index. Eligibility and
 costing still decide among admitted candidates. The `generated` controls
 separate ordered secondary covering, ordered secondary with exact primary
-lookup, and canonical primary order. Covering admission remains separate from
-the shared RIGHT continuation's primary positioning.
+lookup, and canonical primary order. The fresh WHERE re-entry has no destination
+SELECT or ORDER: copy the original RHS occurrence's resolved column demand,
+including own ON uses but not its predicate. The WR secondary's full-scan
+admission and missing-column cost do not decide whether the shared body can
+read from it. Schema-wide `WHERE_IDX_ONLY` still participates in subset costing;
+partial-predicate constants can clear missing-demand bits for a scan only after
+separate eligibility proof. The cost walk follows the stored AND tree's right
+branch and tests the immediate left for EQ/IS without descending a left AND;
+implication checks both branches. Neither fact changes the physical fields or waives
+canonical positioning before shared entry. Only the copied RHS singleton
+requests this planner phase. Its resolved demand includes merged/star output
+and correlated uses of that occurrence; the independent snapshot caller keeps
+its all-column contract.
 Case 5 binds residuals and full PK identity to each positioned secondary
 where the slot exists. Primary positioning is separate. Ordinary and joined
 SELECT translate emitted WR primary slots back through the physical fields

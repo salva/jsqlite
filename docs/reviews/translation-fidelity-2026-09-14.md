@@ -133,10 +133,16 @@ original applicability; none is a fresh execution.
   fresh scan. Two WR tables now enter `where-plan.ts:boundedWrRight` and
   the same barrier-ordered B-tree builder. WR `NOT INDEXED` retains persistent
   secondary candidates; a canonical fixture still chooses the primary in both
-  phases. In a separate qualified `wr_c` RIGHT/FULL control the matched phase
-  now selects the secondary, while the independent fresh plan still selects
-  the primary (native selects `wr_c` in both); fresh access costing remains a
-  separate obligation. A composite witness checks NOCASE text plus integer PK identity
+  phases. In a separate qualified `wr_c` RIGHT/FULL control the matched and copied fresh phases
+  both select the secondary. The fresh WHERE
+  producer selects a `wr_c` scan without the planner's index-only flag
+  and with zero missing-column cost on copied demand; adding `payload` makes
+  the unforced primary win. Schema-wide coverage stays visible to subset
+  costing. The partial-scan cost mask follows the stored AND's right branch and
+  tests only the immediate left, independently of implication and canonical
+  supply. The copied RHS requests this contract; reached public controls distinguish
+  fresh secondary positioning from an unforced primary scan in all three encodings.
+  A composite witness checks NOCASE text plus integer PK identity
   independently of primary positioning. Ordinary and joined
   Case 5 share physical-slot translation and common WR guard rebinding.
   Per-arm residuals and PK reads still use the positioned secondary where

@@ -57,7 +57,7 @@ import type { LemonValue } from "./lemon-runtime.ts";
 import type { SqlToken } from "./tokenize.ts";
 import { tokenIds } from "../generated/parser-tables.ts";
 import {jsonWhereLoops} from './where-json-loops.ts';
-import {termCoveredByIndex, branchConsumedTerms, physicalPreLoopTerms, whereConjuncts, analyzeWhere, btreeLoops, orRuntimeArmClause, wherePathSolver, type WhereLoop, type WhereClause, rightJoinResidual, planWhere, resolvedWhereOrder, ROWID_NEEDED, WherePlanningUnsupportedError, expressionStructuralIdentity, exprInteger32, type IndexConstraintAdmission, type WhereTerm } from "./where-plan.ts";
+import {termCoveredByIndex, branchConsumedTerms, physicalPreLoopTerms, whereConjuncts, analyzeWhere, btreeLoops, orRuntimeArmClause, wherePathSolver, type WhereLoop, type WhereClause, rightJoinResidual, planWhere, resolvedWhereOrder, ROWID_NEEDED, type NeededColumn, WherePlanningUnsupportedError, expressionStructuralIdentity, exprInteger32, type IndexConstraintAdmission, type WhereTerm } from "./where-plan.ts";
 import { builtinFunction, builtinFunctionAccepts } from "./functions.ts";
 import { SQLITE_COMPILE_OPTIONS, SQLITE_SOURCE_ID, SQLITE_VERSION, asText, asUtf8, decodeUnistr, firstCodePoint, quoteValue, scalarText, secureRandom, utf8Length } from "./ordinary-scalars.ts";
 import {sqliteFormat,sqliteRound} from "./printf.ts";
@@ -4635,8 +4635,8 @@ interface ScalarScanResources {
 }
 
 function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof expandAndResolveSelect>,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner?:undefined,schema?:SchemaGraph):Program;
-function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof expandAndResolveSelect>,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner:{schema?:SchemaGraph;builder:SelectProgramBuilder<Op>;ops:Op[];parameters:ParameterBuilder;destination:SelectDest;sharedLimit?:LimitRegisters;emitPhysicalScalarLimit?:()=>LimitRegisters;scalarPrepared?:boolean;expressionBinding?:ResolvedExpressionBinding;cursorFor?:(source:ResolvedSource)=>number;retainedCursors?:ReadonlySet<number>;sourceProducers?:ReadonlyMap<ResolvedSource,{coroutine?:{register:number;first:number;entry:number};materialize?:{register:number;entry:number}}>;publishInputRows?:(rows:bigint|undefined)=>void;sourceRowPolicy?:'all'|'modules';positionedRows?:ReadonlyMap<ResolvedSource,{first:number}>;sourceRow?:(source:ResolvedSource,first:number,rowIdentity:number)=>void;consumeRow?:(columnAccess:(source:ResolvedSource,column:number)=>{cursor:number;physicalColumnIndex?:number})=>void;rightJoinDrain?:{borrowedCursor:number;scalarResources:ScalarScanResources|undefined};closeScan?:boolean;projectedRow?:(first:number,count:number)=>void;compoundLimit?:CompoundSelectLimit;orderedResultSlots?:(slots:readonly number[])=>void}):NonNullable<Program["whereAccounting"]>;
-function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof expandAndResolveSelect>,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner?:{schema?:SchemaGraph;builder:SelectProgramBuilder<Op>;ops:Op[];parameters:ParameterBuilder;destination:SelectDest;sharedLimit?:LimitRegisters;emitPhysicalScalarLimit?:()=>LimitRegisters;scalarPrepared?:boolean;expressionBinding?:ResolvedExpressionBinding;cursorFor?:(source:ResolvedSource)=>number;retainedCursors?:ReadonlySet<number>;sourceProducers?:ReadonlyMap<ResolvedSource,{coroutine?:{register:number;first:number;entry:number};materialize?:{register:number;entry:number}}>;publishInputRows?:(rows:bigint|undefined)=>void;sourceRowPolicy?:'all'|'modules';positionedRows?:ReadonlyMap<ResolvedSource,{first:number}>;sourceRow?:(source:ResolvedSource,first:number,rowIdentity:number)=>void;consumeRow?:(columnAccess:(source:ResolvedSource,column:number)=>{cursor:number;physicalColumnIndex?:number})=>void;rightJoinDrain?:{borrowedCursor:number;scalarResources:ScalarScanResources|undefined};closeScan?:boolean;projectedRow?:(first:number,count:number)=>void;compoundLimit?:CompoundSelectLimit;orderedResultSlots?:(slots:readonly number[])=>void},schema=owner?.schema):Program|NonNullable<Program["whereAccounting"]> {
+function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof expandAndResolveSelect>,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner:{schema?:SchemaGraph;builder:SelectProgramBuilder<Op>;ops:Op[];parameters:ParameterBuilder;destination:SelectDest;sharedLimit?:LimitRegisters;emitPhysicalScalarLimit?:()=>LimitRegisters;scalarPrepared?:boolean;expressionBinding?:ResolvedExpressionBinding;cursorFor?:(source:ResolvedSource)=>number;retainedCursors?:ReadonlySet<number>;sourceProducers?:ReadonlyMap<ResolvedSource,{coroutine?:{register:number;first:number;entry:number};materialize?:{register:number;entry:number}}>;publishInputRows?:(rows:bigint|undefined)=>void;sourceRowPolicy?:'all'|'modules';positionedRows?:ReadonlyMap<ResolvedSource,{first:number}>;sourceRow?:(source:ResolvedSource,first:number,rowIdentity:number)=>void;consumeRow?:(columnAccess:(source:ResolvedSource,column:number)=>{cursor:number;physicalColumnIndex?:number})=>void;rightJoinDrain?:{borrowedCursor:number;scalarResources:ScalarScanResources|undefined;neededColumns:ReadonlySet<NeededColumn>};closeScan?:boolean;projectedRow?:(first:number,count:number)=>void;compoundLimit?:CompoundSelectLimit;orderedResultSlots?:(slots:readonly number[])=>void}):NonNullable<Program["whereAccounting"]>;
+function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof expandAndResolveSelect>,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner?:{schema?:SchemaGraph;builder:SelectProgramBuilder<Op>;ops:Op[];parameters:ParameterBuilder;destination:SelectDest;sharedLimit?:LimitRegisters;emitPhysicalScalarLimit?:()=>LimitRegisters;scalarPrepared?:boolean;expressionBinding?:ResolvedExpressionBinding;cursorFor?:(source:ResolvedSource)=>number;retainedCursors?:ReadonlySet<number>;sourceProducers?:ReadonlyMap<ResolvedSource,{coroutine?:{register:number;first:number;entry:number};materialize?:{register:number;entry:number}}>;publishInputRows?:(rows:bigint|undefined)=>void;sourceRowPolicy?:'all'|'modules';positionedRows?:ReadonlyMap<ResolvedSource,{first:number}>;sourceRow?:(source:ResolvedSource,first:number,rowIdentity:number)=>void;consumeRow?:(columnAccess:(source:ResolvedSource,column:number)=>{cursor:number;physicalColumnIndex?:number})=>void;rightJoinDrain?:{borrowedCursor:number;scalarResources:ScalarScanResources|undefined;neededColumns:ReadonlySet<NeededColumn>};closeScan?:boolean;projectedRow?:(first:number,count:number)=>void;compoundLimit?:CompoundSelectLimit;orderedResultSlots?:(slots:readonly number[])=>void},schema=owner?.schema):Program|NonNullable<Program["whereAccounting"]> {
   // select.c selectInnerLoop: a positioned module row feeds the same
   // destination and LIMIT registers as an ordinary table row. The selected
   // virtual loop owns argv; EList is evaluated only outside SRT_Exists.
@@ -4819,7 +4819,7 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
   let limit=owner?.compoundLimit?owner.compoundLimit.registers:owner?.sharedLimit??((owner?.scalarPrepared||ownsScalarScan)?undefined:computeLimitRegisters(select,ops,allocate,parameters));
   // The Window input SELECT has its own generated sort downstream, not the
   // enclosing SELECT's resolved ORDER BY. Only plan order for its owner.
-  const multiOrder=select.hasOrderBy&&!exists?resolvedWhereOrder(expanded):[];
+  const multiOrder=!owner?.rightJoinDrain&&select.hasOrderBy&&!exists?resolvedWhereOrder(expanded):[];
   // wherecode.c:codeINTerm admits a per-slot RHS cursor after its
   // prerequisites are positioned; the selected loop below lowers each slot.
   // where.c invokes a materialized SrcItem before constructAutomaticIndex.
@@ -4829,11 +4829,11 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
   const automaticEligible=!owner?.rightJoinDrain&&!owner?.expressionBinding&&!owner?.consumeRow&&(!owner?.sourceProducers||materializedAutomatic)
     &&(expanded.sources.length===2||materializedAutomatic)&&expanded.sources.every(source=>source.table.kind==='table'&&!source.table.withoutRowid
       &&!source.table.columns.some(column=>column.generatedExpr)&&!source.joinFromLeft.right);
-  // Keep the all-column contract for row snapshots and the synthetic drain
-  // (whose additional payload reads live in the enclosing continuation).
-  const neededColumns=expanded.sources.map(source=>{
+  // Ordinary snapshots keep their conservative supply contract. The copied
+  // RIGHT RHS instead carries resolved demand, independently of primary supply.
+  const neededColumns=owner?.rightJoinDrain?[owner.rightJoinDrain.neededColumns]:expanded.sources.map(source=>{
     if(source.table.kind!=='table'||!source.table.withoutRowid)return new Set([...source.table.columns,ROWID_NEEDED]);
-    if(owner?.sourceRow||owner?.rightJoinDrain)return new Set(source.table.columns);
+    if(owner?.sourceRow)return new Set(source.table.columns);
     const needed=new Set(source.table.columns.filter((_,index)=>
       expanded.columnUses.some(use=>[use,...(use.mergedSources??[])].some(ref=>ref.source===source&&ref.columnIndex===index))||
       (!exists&&expanded.result.some(ref=>ref.source===source&&ref.columnIndex===index))));
@@ -4841,7 +4841,7 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
     return needed;
   });
   try {
-    multiWhere=planWhere(expanded,{automaticIndexEphemeralSources:new Set(owner?.sourceProducers?.keys()),...(automaticEligible?{automaticIndex:{enabled:true,orOptimization:false,rightJoinDrain:false,orSubclause:false,correlated:false,recursive:false,ephemeral:false,costMultiplier:0n,sourcePrereq:0n}}:{}),neededColumns,orderBy:multiOrder,externalAvailable:owner?.expressionBinding?.positionedSources??new Set(),planBudget:Object.assign(builder.wherePlanBudget,{reserveProbe:(bytes:number)=>database.reserveSchemaTemporary(bytes)})});
+    multiWhere=planWhere(expanded,{...(owner?.rightJoinDrain?{rightJoinDrain:true as const}:{}),automaticIndexEphemeralSources:new Set(owner?.sourceProducers?.keys()),...(automaticEligible?{automaticIndex:{enabled:true,orOptimization:false,rightJoinDrain:false,orSubclause:false,correlated:false,recursive:false,ephemeral:false,costMultiplier:0n,sourcePrereq:0n}}:{}),neededColumns,orderBy:multiOrder,externalAvailable:owner?.expressionBinding?.positionedSources??new Set(),planBudget:Object.assign(builder.wherePlanBudget,{reserveProbe:(bytes:number)=>database.reserveSchemaTemporary(bytes)})});
   } catch(error) {
     // Shared scalar/CTE callers use this producer too. Preserve the same
     // public admission boundary as the singleton planner, without hiding
@@ -5508,7 +5508,7 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
     }
     // Case 4 positions WR primary by exact PK, with addrCont on miss.
     if(source.table.kind==='table'&&source.table.withoutRowid){
-      if(capability.physicalIndex!.index.origin!=='primary-key'&&(source.joinFromLeft.right||owner?.rightJoinDrain||capability.needsTableLookup)){
+      if(capability.physicalIndex!.index.origin!=='primary-key'&&(source.joinFromLeft.right||capability.needsTableLookup)){
         const miss=emitWrPrimaryPosition(ops,capability.physicalIndex!,primaryFor(source),indexCursor,cursorFor(source),allocate);
         if(miss!==undefined)rightPrimaryMisses.push({at:miss,level});
       }
@@ -5682,10 +5682,27 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
     const sub:typeof expanded={...expanded,source:input,sources:[source],result:[],
       columnUses:expanded.columnUses.map(use=>({...mapRef(use),selectDepth:use.source===original?0:1,
         ...(use.mergedSources?{mergedSources:use.mergedSources.map(mapRef)}:{})}))};
+    // Copy colUsed from the enclosing SELECT, not from the synthetic
+    // projection-less input. ON contributes column uses, not a drain term.
+    const neededColumns=new Set<NeededColumn>();
+    const recordUse=(ref:{readonly source:ResolvedSource;readonly columnIndex:number})=>{
+      if(ref.source!==source)return;
+      if(ref.columnIndex<0)neededColumns.add(ROWID_NEEDED);
+      else neededColumns.add(source.table.columns[ref.columnIndex]!);
+    };
+    const collectUses=(plan:typeof expanded)=>{
+      for(const use of [...plan.columnUses,...plan.result]){
+        if(use.source)recordUse(mapRef({source:use.source,columnIndex:use.columnIndex!}));
+        for(const ref of use.mergedSources??[])recordUse(mapRef(ref));
+      }
+      for(const child of plan.nested)collectUses(child);
+      for(const arm of plan.compoundArms??[])collectUses(arm);
+    };
+    collectUses(expanded);
     const binding:ResolvedExpressionBinding={policy:'scalar',location:(ref,depth)=>
       ref.source===source?{kind:'cursor',cursor:cursorFor(original)}:nestedBinding.location(ref,depth)};
     compileInnerTableSelect(input,sub,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{
-      builder,ops,parameters,destination:{kind:'output'},expressionBinding:binding,rightJoinDrain:{borrowedCursor:cursorFor(original),scalarResources},
+      builder,ops,parameters,destination:{kind:'output'},expressionBinding:binding,rightJoinDrain:{borrowedCursor:cursorFor(original),scalarResources,neededColumns},
       ...(owner?.retainedCursors?{retainedCursors:owner.retainedCursors}:{}),
       cursorFor:ref=>ref===source?cursorFor(original):cursorFor(ref),consumeRow:access=>{
         if(right.primary)emitPrimaryKeyRead(ops,right.primary,right.key,column=>access(source,source.table.columns.indexOf(column)));

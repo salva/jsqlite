@@ -633,6 +633,9 @@ compatibility credit.
   rowid tables; it does not force the primary reader on WITHOUT ROWID tables.
   `INDEXED BY` requires the named index. The selected path can cover the
   required reads or use the complete primary key to fetch from primary storage.
+  Matched and fresh RIGHT/FULL phases need not choose the same reader. Neither
+  a zero lookup cost estimate nor planner index-only coverage removes canonical
+  positioning for the shared continuation; no plan or diagnostic API is exposed.
   Multi-source comma, CROSS, INNER and LEFT joins are present. Ordinary rowid RIGHT/FULL barriers,
   including repeated/mixed barriers, downstream ordinary joins and represented
   USING/NATURAL metadata, execute through per-level match/continuation owners.
@@ -666,8 +669,9 @@ compatibility credit.
   sort order and database encoding are retained. Two-physical-table RIGHT/FULL
   with a WITHOUT ROWID RHS also supports represented selected matched index access with complete
   physical PK extraction and independently positioned selected/primary/drain
-  cursors; the shared primary-reader contract is retained on matched and fresh-drain
-  scans. Missing secondary PK references continue rather than exposing a neighbouring
+  cursors. The fresh copied RHS may independently select a secondary or the
+  primary, with canonical supply in either case and no replay of its own ON.
+  Missing secondary PK references continue rather than exposing a neighbouring
   primary row. Record fields are decoded on demand, with cache invalidation before
   physical movement (including EOF), null-extension and reuse; demanded terminal
   header/payload disagreement reports corruption before publishing the field.
