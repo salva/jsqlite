@@ -445,8 +445,8 @@ test('general transient table uses columnType producer and shared affinity norma
  assert.match(seed,/return rows\[preparedValuesSpans\(arm\)\.at\(-1\)!\.start\]!/);
  assert.match(descriptor,/bindTransientProducer\(table,correlated&&!terminal.correlated\?Object.freeze\(\{\.\.\.terminal,correlated\}\):terminal\)/);
  // The terminal type producer is not an executable EList chain. Only
- // the positioned Set owner may supply the exact linked rows to admission.
- assert.match(delivery,/owner\?\.plan\?\.sources\[source.index\]\?\.table[\s\S]*?if\(source.select===positionedValues&&destination.kind==='set'\)positionedRows=positionedValuesRows\(select,linked,owner\?\.expressionBinding\);\s*rejectCorrelatedRetainedValues\(linked,source.select===positionedValues\?positionedRows:undefined\);\s*tables.set\(source.index,linked\?\?transientSourceTable\(/);
+ // Set and the normalized single-slot Mem owner may supply the linked rows.
+ assert.match(delivery,/owner\?\.plan\?\.sources\[source.index\]\?\.table[\s\S]*?if\(source.select===positionedValues&&\(destination.kind==='set'\|\|\s*destination.kind==='mem'&&destination.width===1&&owner\?\.scalarPrepared&&owner.sharedLimit&&positionedValuesMemSource\(select\)\)\)\s*positionedRows=positionedValuesRows\(select,linked,owner\?\.expressionBinding\);\s*rejectCorrelatedRetainedValues\(linked,source.select===positionedValues\?positionedRows:undefined\);\s*tables.set\(source.index,linked\?\?transientSourceTable\(/);
  const positioned=functionOwner(source,'vdbe.ts','positionedValuesRows');
  assert.match(positioned,/if\(binding&&table&&positionedFiniteValuesSource\(select\)\)\s*return retainedValuesRowPlan\(table,select.from.derived!\.select\);/);
  assert.match(delivery,/if\(child===positionedValues&&positionedRows\)[\s\S]*?linkedPlan:positionedRows,expressionBinding:owner!\.expressionBinding!/);

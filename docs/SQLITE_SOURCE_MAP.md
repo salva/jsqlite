@@ -1139,8 +1139,14 @@ and the consumer flag; `lookupName` column demand and `whereexpr.c:exprSelectUsa
 map separately to `retainedValuesColumnDemand` and `prereq`. `expr.c` correlated
 RHS open and `select.c` coroutine/SRT_Set dispatch map to `compileWideSubquery`
 and `compileResolvedTableProducer`. `wherecode.c:codeINTerm` consumes that Set
-through `compileSelectedInRhs` on the indexed join path. See
-`retained-values-correlation.test.mjs` for repeated projected and selected use.
+through `compileSelectedInRhs` on the indexed join path. For the single-column,
+unsorted/nondistinct scalar consumer, `expr.c:sqlite3CodeSubselect` maps to the
+same wide emitter (no Once, NULL initialization and scalar LIMIT normalization).
+The linked coroutine executes in the enclosing builder;
+`select.c:selectInnerLoop` OFFSET, SRT_Mem copy and LIMIT exit map to
+`createSelectDelivery` and `emitSelectDestination`, not the unpublished
+validation program. See `retained-values-correlation.test.mjs` for repeated
+projected and selected Set and `retained-values-mem.test.mjs` for Mem timing.
 [Error repair](research/card-m-packed-independent-review.md#joined-error-repair),
 [right-nested controls](research/right-nested-in/README.md).
 

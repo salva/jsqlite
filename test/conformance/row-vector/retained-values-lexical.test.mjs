@@ -49,7 +49,7 @@ for(const encoding of ['utf8','utf16le','utf16be']){
    await run('SELECT (SELECT v.column1 FROM (VALUES(2),(9)) AS v) AS result',[[2n],[2n]]);
    await run('SELECT EXISTS(SELECT v.column1 FROM (VALUES(2),(9)) AS v) AS result',[[1n],[1n]]);
    missing('SELECT EXISTS(SELECT v.column1 FROM (VALUES(p.id),(9)) AS v) AS result FROM pairs p','v.column1');
-   rejects('SELECT (SELECT v.id FROM (VALUES(p.id),(9)) AS v) AS result FROM pairs p','unsupported',null,'correlated retained VALUES producer is not implemented');
+   await run('SELECT (SELECT v.id FROM (VALUES(p.id),(9)) AS v) AS result FROM pairs p WHERE p.id<=3 ORDER BY p.id',[[1n,2n,3n],[1n,2n,3n]]);
    // The containing SELECT alias is not visible from inside its FROM child.
    missing('SELECT EXISTS(SELECT v.id FROM (VALUES(v.id),(9)) AS v) AS result FROM pairs p','v.id');
    await run('SELECT ?1 IN (SELECT v.column1 FROM (VALUES(3),(1) UNION ALL SELECT 2 ORDER BY 1 LIMIT ?2 OFFSET ?3) AS v) AS result',[[1n],[0n]],[[2n,1n,1n],[2n,1n,0n]]);

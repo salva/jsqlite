@@ -73,9 +73,14 @@ The containing SELECT can still use supported correlated expressions. Set produc
 must still exhaust the rows demanded by its RHS before probing, including reached
 errors. A positioned IN RHS over a single finite noncompound VALUES FROM
 source can read an enclosing positioned row. It rebuilds the Set for each
-invocation, rather than sharing a previous row's membership. This does not
-admit correlated retained scalar/EXISTS or correlated retained compounds,
-INTERSECT/EXCEPT in this positioned path, or general retained compound producers. The wider ordered
+invocation, rather than sharing a previous row's membership. An unsorted,
+nondistinct single-column scalar subquery over the same positioned source
+returns the first qualifying value (including NULL), or NULL if no row remains
+after LIMIT/OFFSET. The scalar path stops pulling at that row; OFFSET can skip
+its projection but still needs to pull the child row. This does not admit
+correlated retained EXISTS, ordered scalar consumers, correlated retained
+compounds, INTERSECT/EXCEPT in this positioned path, or general retained
+compound producers. The wider ordered
 UNION merge admission is local to that positioned FROM input; the existing
 standalone and direct-expression prepare restrictions are unchanged.
 [Bounded source/native evidence](research/linked-values.md); this is not arbitrary

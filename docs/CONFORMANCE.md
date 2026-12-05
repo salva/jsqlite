@@ -1167,6 +1167,15 @@ Same-operator UNION/UNION ALL consumers admit recursive INNER/CROSS/LEFT arms an
 
 `test/conformance/recursive-cte-compound.test.mjs` and [source comparison and finite native/public evidence](research/recursive-join/compound-evidence.md) cover this boundary, without additional upstream assertion credit.
 
+## Positioned retained VALUES scalar companion
+
+`test/conformance/row-vector/retained-values-mem.test.mjs` exercises the public
+single-column correlated Mem lane on the three tracked `pairs` encodings.
+It checks restart, NULL on no hit, LIMIT/OFFSET and error timing, reset/rebind,
+and physical, joined and ON callers. These are project regressions; the
+compound, first-SELECT, expression and relational upstream denominators and
+credits are unchanged. Unsupported controls carry no credit.
+
 ## Reconciliation provenance
 
 Complete pre-reconciliation text, staged/work deltas and exact layer identities are preserved in the [G56 historical archive](research/merge-provenance/g56-doc-layers.md). Historical statements do not override current contracts. Proposal adoption and root dirty-intent disposition remain separate.

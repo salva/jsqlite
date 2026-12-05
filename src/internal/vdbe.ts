@@ -3871,8 +3871,7 @@ export function compileScalarSelect(select: SelectNode, encoding: DatabaseEncodi
       // Resolve transient consumer before destination capability rejection.
       // LIMIT 0 and unsupported lowering do not waive lookupName errors.
       const plan=expression.resolved??resolveTransientArm(nested,schema);
-      checkRetainedValuesAdmission(expression,plan,enclosingBinding);
-      if(expression.kind==='in-subquery'&&positionedFiniteValuesSource(nested))
+      if(checkRetainedValuesAdmission(expression,plan,enclosingBinding))
         return compileWideSubquery(expression,plan,selectProgramBuilder,resultOps,parameters,{schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits},enclosingBinding,compileSubquery);
       if(expression.kind==='in-subquery'||nested.where||nested.hasOrderBy||nested.hasDistinct||nested.hasGroupBy||nested.hasHaving||nested.from.items.length!==1||(nested.from.derived.select.hasCompound&&(nested.from.derived.select.hasOrderBy||nested.from.derived.select.arms.some((arm,index)=>index>0&&arm.operatorFromPrior!=='union-all'||arm.from.items.length>1||arm.from.derived||arm.from.cteDerived?.length||arm.hasGroupBy||arm.hasHaving||selectHasAggregate({...nested.from.derived!.select,result:arm.result,arms:Object.freeze([arm]),hasCompound:false})||selectHasWindow({...nested.from.derived!.select,result:arm.result,arms:Object.freeze([arm]),hasCompound:false})))))throw new JSQLiteError('unsupported','scalar retained compound producer destination is not implemented',{unsupportedClassification:'temporary'});
       const destination=allocate();
@@ -4454,17 +4453,31 @@ function rejectCorrelatedRetainedValues(table:TableNode|undefined,rows?:Resolved
   throw new JSQLiteError('unsupported','correlated retained VALUES producer is not implemented',{unsupportedClassification:'temporary'});
 }
 
-// The Set path is the only consumer that carries this correlated child
-// through the positioned producer. Do not admit a metadata-only plan.
+// expr.c hands both destinations to SELECT, but only the bounded ordinary
+// scalar lane shares this positioned VALUES producer with Set.
+function positionedValuesConsumer(expression:SubqueryExpression,plan:ResolvedSelect):boolean {
+ return positionedFiniteValuesSource(plan.source)&&(expression.kind==='in-subquery'||
+  (!expression.exists&&plan.result.length===1&&positionedValuesMemSource(plan.source)));
+}
+
+function positionedValuesMemSource(select:SelectNode):boolean {
+ return !select.hasOrderBy&&!select.hasDistinct;
+}
+
+// Do not admit a metadata-only plan in place of the exact linked row ELists.
 function positionedValuesRows(select:SelectNode,table:TableNode|undefined,binding:ResolvedExpressionBinding|undefined):ResolvedSelect|undefined {
  if(binding&&table&&positionedFiniteValuesSource(select))
   return retainedValuesRowPlan(table,select.from.derived!.select);
 }
 
-function checkRetainedValuesAdmission(expression:SubqueryExpression,plan:ResolvedSelect|undefined,binding:ResolvedExpressionBinding|undefined):void {
+function checkRetainedValuesAdmission(expression:SubqueryExpression,plan:ResolvedSelect|undefined,binding:ResolvedExpressionBinding|undefined):boolean {
  const source=plan?.source.from.derived;
  const table=source?.select.hasValues?plan?.sources[source.index]?.table:undefined;
- if(table?.kind==='table')rejectCorrelatedRetainedValues(table,expression.kind==='in-subquery'?positionedValuesRows(plan!.source,table,binding):undefined);
+ const rows=table?.kind==='table'&&plan&&positionedValuesConsumer(expression,plan)
+  ?positionedValuesRows(plan.source,table,binding):undefined;
+ if(table?.kind==='table')rejectCorrelatedRetainedValues(table,rows);
+ // Retained uncorrelated scalar SELECTs retain their existing dispatch.
+ return expression.kind==='in-subquery'?!!plan&&positionedFiniteValuesSource(plan.source):!!rows?.correlated;
 }
 
 function compileWideSubquery(expression:SubqueryExpression,plan:ReturnType<typeof expandAndResolveSelect>|undefined,builder:SelectProgramBuilder<Op>,ops:Op[],parameters:ParameterBuilder,environment:{schema?:SchemaGraph|undefined;database:BtreeDatabase;maxRows:number;maxWorkUnits:number;maxResultBytes:number;privateStateLimits:PrivateStateLimits},binding?:ResolvedExpressionBinding,compileLeft?:(expression:SubqueryExpression)=>number,selectedDestination?:Extract<SelectDest,{kind:'set'}>):number {
@@ -4602,8 +4615,8 @@ function resolvedScalarSubqueryEmitter(expanded:ReturnType<typeof expandAndResol
   const compileJoinSubquery=(incoming:SubqueryExpression):number=>{
     const expression=incoming.resolved?{...incoming,select:incoming.resolved.source}:incoming;
     const linked=expression.resolved??nestedPlans.get(expression.select)?.plan;
-    checkRetainedValuesAdmission(expression,linked,outerBinding);
-    if(expression.kind==='in-subquery'&&schema&&linked&&positionedFiniteValuesSource(expression.select))
+    const positioned=checkRetainedValuesAdmission(expression,linked,outerBinding);
+    if(positioned&&schema&&linked)
       return compileWideSubquery(expression,linked,builder,ops,parameters,environment,outerBinding,compileJoinSubquery);
     // sqlite3CodeRhsOfIN hands the entire VALUES chain to SELECT's Set
     // destination, independently of the enclosing scalar FIRST limit. Keep
@@ -6666,7 +6679,9 @@ function compileResolvedTableProducer(select:SelectNode,schema:SchemaGraph,datab
  for(const source of sources){
   const table=owner?.plan?.sources[source.index]?.table;
   const linked=table?.kind==='table'&&source.select.hasValues?table:undefined;
-  if(source.select===positionedValues&&destination.kind==='set')positionedRows=positionedValuesRows(select,linked,owner?.expressionBinding);
+  if(source.select===positionedValues&&(destination.kind==='set'||
+    destination.kind==='mem'&&destination.width===1&&owner?.scalarPrepared&&owner.sharedLimit&&positionedValuesMemSource(select)))
+   positionedRows=positionedValuesRows(select,linked,owner?.expressionBinding);
   rejectCorrelatedRetainedValues(linked,source.select===positionedValues?positionedRows:undefined);
   tables.set(source.index,linked??transientSourceTable(source.select,select.from.items[source.index]!.tableName,schema,!!select.from.cteDerived?.length));
  }
@@ -8571,8 +8586,7 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
   const sharedPhysicalScalar=resolvedScalarSubqueryEmitter(expanded,builder,parameters,{database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits},physicalScalarBinding,schema);
   const compileExpressionSubquery=(expression:SubqueryExpression):number=>{
     const retainedPlan=expression.resolved??scalarPlans.get(expression.select);
-    checkRetainedValuesAdmission(expression,retainedPlan,physicalScalarBinding);
-    if(expression.kind==='in-subquery'&&retainedPlan&&positionedFiniteValuesSource(retainedPlan.source))
+    if(checkRetainedValuesAdmission(expression,retainedPlan,physicalScalarBinding)&&retainedPlan)
       return sharedPhysicalScalar({...expression,select:retainedPlan.source,resolved:retainedPlan});
     if(expression.select.from.derived?.select.hasLimit&&
        !expression.select.hasCompound&&!expression.select.hasDistinct&&
