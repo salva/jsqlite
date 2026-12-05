@@ -4,7 +4,7 @@ import {JSQLiteError} from './sqlite-error.ts';
 import {METADATA_MODULE_COLUMNS,metadataHiddenColumns,metadataColumnDeclaredType} from './pragma.ts';
 import {jsonTableDeclaration} from './json-table-plan.ts';
 import {SchemaGraph,integerPrimaryKeyColumn,freezeTransientTable,findSchemaTable} from './schema.ts';
-import {chainWindow,parsedTruthSignature,constructedTruthSignature,preparedValuesSpans,findWindowDefinition,sortTermsForWindow,windowFrame,type WindowDefinitionNode,type OrderTermNode,type ExprNode,type SelectNode,type SourceItem,type WindowFrameNode} from './parse.ts';
+import {chainWindow,parsedTruthSignature,constructedTruthSignature,preparedValuesSpans,hasLinkedValuesRows,valuesHasLocalWindow,findWindowDefinition,sortTermsForWindow,windowFrame,type WindowDefinitionNode,type OrderTermNode,type ExprNode,type SelectNode,type SourceItem,type WindowFrameNode} from './parse.ts';
 import type {ColumnNode,TableNode,ViewNode} from './schema.ts';
 import {sqliteAsciiFold,sqliteIdentifierEqual} from './sqlite-case.ts';
 import type {LemonValue} from './lemon-runtime.ts';
@@ -68,7 +68,7 @@ export interface ResolvedColumnUse {readonly expression:ExprReduction;readonly s
 export interface ResolvedSelect {readonly aggregateSelect?:boolean;readonly valuesResultPlan?:ResolvedSelect;readonly valuesResultColumns?:readonly DerivedField[];readonly valuesRowPlans?:readonly ResolvedSelect[];readonly metadataSchema?:SchemaGraph;readonly compoundArms?:readonly ResolvedSelect[];readonly aggregateUses?:ReadonlyMap<ExprReduction,number>;readonly aliasUses?:ReadonlyMap<ExprReduction,ExprReduction>;readonly orderResultColumns:readonly (number|null)[];readonly source:SelectNode;readonly sources:readonly ResolvedSource[];readonly result:readonly ResolvedResult[];readonly correlated:boolean;readonly nested:readonly ResolvedSelect[];readonly columnUses:readonly ResolvedColumnUse[];readonly windowDefinitions:readonly WindowDefinitionNode[];readonly windows:readonly ResolvedWindow[];readonly multipleWindowPartitions:boolean}
 /** Transient resolve.c NameContext frame; never attached to immutable schema AST. */
 type ResolvedWindowOccurrence = Omit<ResolvedWindow,'compatibleGroup'>;
-interface NameContext {readonly windowUses?:Map<ExprReduction,ResolvedWindowOccurrence>;readonly aggregateUses?:Map<ExprReduction,number>;readonly aliasUses?:Map<ExprReduction,ExprReduction>;readonly sources:readonly ResolvedSource[];readonly pNext:NameContext|null;readonly columnUses:ResolvedColumnUse[];hasAggregate?:boolean;nRef:number}
+interface NameContext {readonly deferredWidths?:NameResolutionError[];readonly deferSubqueryWidth?:boolean;readonly windowUses?:Map<ExprReduction,ResolvedWindowOccurrence>;readonly aggregateUses?:Map<ExprReduction,number>;readonly aliasUses?:Map<ExprReduction,ExprReduction>;readonly sources:readonly ResolvedSource[];readonly pNext:NameContext|null;readonly columnUses:ResolvedColumnUse[];hasAggregate?:boolean;nRef:number}
 type ExprReduction=LemonValue<SqlToken>&{readonly kind:'reduction'};
 export function expressionStructurallyEqual(left:ExprNode,right:ExprNode,sources:SelectNode['arms'][number]['from']['items'],ignoreTopLevelCollate=true,columnUses?:readonly ResolvedColumnUse[]):boolean{
  if(!left.reduction||!right.reduction)return false;
@@ -467,12 +467,12 @@ function aggregateNameContext(context:NameContext,uses:readonly ResolvedColumnUs
  // No outside reference (-1 in SQLite): stay in the current frame.
  return {owner:context,depth:0};
 }
-function resolveAgainstSources(expression:ExprNode,sources:readonly ResolvedSource[],aliases:readonly ExprNode[]=[],rejectAliasAggregate=false,rejectAggregateFunctions=false,rejectWindowFunctions=false,windowDefinitions:readonly WindowDefinitionNode[]=[],context:NameContext={sources,pNext:null,columnUses:[],nRef:0},resolveNested?:(select:SelectNode,expectedWidth?:number|null)=>ResolvedSelect|undefined):void{
+function resolveAgainstSources(expression:ExprNode,sources:readonly ResolvedSource[],aliases:readonly ExprNode[]=[],rejectAliasAggregate=false,rejectAggregateFunctions=false,rejectWindowFunctions=false,windowDefinitions:readonly WindowDefinitionNode[]=[],context:NameContext={sources,pNext:null,columnUses:[],nRef:0},resolveNested?:(select:SelectNode,expectedWidth?:number|null,outerContext?:NameContext,toMem?:boolean,toExists?:boolean)=>ResolvedSelect|undefined):void{
  const linkedWidths=new Map<ExprReduction,number>();
  const linkedSelects:ResolvedSelect[]=[];
  // Record visits, not just newly resolved producers (aliases may reuse one).
- const linkSelect=resolveNested&&((select:SelectNode,expectedWidth?:number|null)=>{
-  const plan=resolveNested(select,expectedWidth);
+ const linkSelect=resolveNested&&((select:SelectNode,expectedWidth?:number|null,outerContext?:NameContext,toMem=false,toExists=false)=>{
+  const plan=resolveNested(select,expectedWidth,outerContext,toMem,toExists);
   if(plan)linkedSelects.push(plan);
   return plan;
  });
@@ -510,13 +510,19 @@ function resolveAgainstSources(expression:ExprNode,sources:readonly ResolvedSour
     // NOT IN (SELECT ...) has a TK_NOT wrapper. TK_IN itself walks
     // x.pSelect before the default exit can abort the pLeft traversal.
     if(inOp?.kind==='reduction'&&inOp.signature==='in_op ::= NOT IN')defaultExit();
-    const expected=isIn||node.signature==='expr ::= EXISTS LP select RP'?null:consumerWidth;
-    const width=linkSelect?linkSelect(nested as SelectNode,expected)?.result.length??1:undefined;
+    const toExists=node.signature==='expr ::= EXISTS LP select RP';
+    const toMem=!isIn&&!toExists;
+    const expected=context.deferSubqueryWidth||!toMem?null:consumerWidth;
+    const width=linkSelect?linkSelect(nested as SelectNode,expected,undefined,toMem,toExists)?.result.length??1:undefined;
     defaultExit();
     if(isIn&&left){
      walk(left,null);
      const leftWidth=linkedWidths.get(left)??reductionWidth(left);
-     if(width!==undefined&&width!==leftWidth)throw new NameResolutionError(`sub-select returns ${width} columns - expected ${leftWidth}`);
+     if(!context.deferSubqueryWidth&&width!==undefined&&width!==leftWidth){
+      const error=new NameResolutionError(`sub-select returns ${width} columns - expected ${leftWidth}`);
+      if(!context.deferredWidths)throw error;
+      context.deferredWidths.push(error);
+     }
     }
     if(width!==undefined)linkedWidths.set(node,width);
    }
@@ -740,15 +746,22 @@ const resolvingViews=new Set<ViewNode>();
 // Keep the source value alongside browser-safe Column affinity for metadata
 // producers; consumers must not infer NONE from absent declaredType.
 const metadataAffinities=new WeakMap<ColumnNode,ColumnNode['affinity']|undefined>();
-function columnExpressionAffinity(column:ColumnNode|undefined):ColumnNode['affinity']|undefined{
+// selectAddSubqueryTypeInfo passes SQLITE_AFF_NONE for a FROM subquery.
+// Keep that expression affinity separate from the no-coercion storage fallback.
+export function transientSelectColumn(name:string,originalType:string|null,affinity:ColumnNode['affinity']|undefined,collation:string|null):ColumnNode{
+ const column:ColumnNode={szEst:0,name,declaredType:affinity===undefined?null:transientDeclaredType(originalType,affinity),affinity:affinity??'blob',collation,defaultExpr:null,generatedExpr:null,defaultIndex:null,notNull:false,primaryKeyPosition:null,unique:false,generatedStorage:null,checks:[]};
+ metadataAffinities.set(column,affinity);
+ return column;
+}
+export function columnExpressionAffinity(column:ColumnNode|undefined):ColumnNode['affinity']|undefined{
  return column&&metadataAffinities.has(column)?metadataAffinities.get(column):column?.affinity;
 }
-export function resolvedViewTable(view:ViewNode,schema:ResolutionSchema):TableNode{
+export function resolvedViewTable(view:ViewNode,schema:ResolutionSchema,omitProjectionTree=false):TableNode{
  if(resolvingViews.has(view))throw new NameResolutionError(`view ${view.name} is circularly defined`);
  schema.check?.();
  resolvingViews.add(view);
  try{
-  const producer=expandAndResolveSelect(view.select,schema);
+  const producer=resolveSelect(view.select,schema,null,0,new Map(),undefined,undefined,undefined,omitProjectionTree,false,omitProjectionTree);
   if(!schema.viewMetadata&&view.columns.length&&view.columns.length!==producer.result.length)throw new NameResolutionError(`expected ${view.columns.length} columns for '${view.name}' but got ${producer.result.length}`);
   const names=transientColumnNames(view.columns.length?view.columns:producer.result.map(item=>item.name));
   // build.c viewGetColumnNames uses SQLITE_AFF_NONE for metadata, not the
@@ -785,12 +798,12 @@ function expandStarSources<T extends Pick<ResolvedSource,'alias'|'table'>>(quali
 
 // select.c:selectExpander locates each FROM table and its INDEXED BY index
 // before resolve.c starts resolving SELECT expressions.
-function expandSourceTable(item:SourceItem,schema:ResolutionSchema,transientTable?:TableNode):ResolvedSource['table'] {
+function expandSourceTable(item:SourceItem,schema:ResolutionSchema,transientTable?:TableNode,omitProjectionTree=false):ResolvedSource['table'] {
  if(item.databaseName&&!sqliteIdentifierEqual(item.databaseName,'main'))throw new NameResolutionError(`no such table: ${item.databaseName}.${item.tableName}`);
  const view=schema.views?.get(sqliteAsciiFold(item.tableName));
  const catalogTable=findSchemaTable(schema,item.tableName);
  if(item.arguments!==null&&!transientTable&&(catalogTable&&!schemaSourceProvenance.has(catalogTable)||view))throw new NameResolutionError(`'${item.tableName}' is not a function`);
- const table=transientTable??catalogTable??(view?resolvedViewTable(view,schema):moduleSourceSchema(item.tableName));
+ const table=transientTable??catalogTable??(view?resolvedViewTable(view,schema,omitProjectionTree):moduleSourceSchema(item.tableName));
  if(!table)throw new NameResolutionError(`no such table: ${item.databaseName?`${item.databaseName}.`:''}${item.tableName}`);
  if(table.kind!=='table'&&(item.arguments?.length??0)>2)throw new NameResolutionError(`too many arguments on ${item.tableName}() - max 2`);
  if(item.indexedBy!==null&&(table.kind!=='table'||!table.indexes.some(index=>sqliteIdentifierEqual(index.name,item.indexedBy!))))throw new NameResolutionError(`no such index: ${item.indexedBy}`);
@@ -882,10 +895,10 @@ export function resolveOrdinaryUnionAll(select:SelectNode,schema:ResolutionSchem
  return Object.freeze({...plans.at(-1)!,source:select,compoundArms:Object.freeze(plans)});
 }
 
-export function resolveExpressionSelect(select:SelectNode,schema:ResolutionSchema,cursorBase:number):ResolvedSelect {
+export function resolveExpressionSelect(select:SelectNode,schema:ResolutionSchema,cursorBase:number,toMem=false):ResolvedSelect {
  // Enter through the same resolveSelectStep path as a linked expression.
  const shell:SelectNode={...select,result:[],from:Object.assign([],{items:[],tokens:[]}),where:null,limit:null,offset:null};
- return expandAndResolveSelect(shell,schema,null,cursorBase,new Map(),select);
+ return resolveSelect(shell,schema,null,cursorBase,new Map(),select,undefined,undefined,false,toMem);
 }
 export function expandAndResolveSelect(select:SelectNode,schema:ResolutionSchema,outer:NameContext|null=null,cursorBase=0,transientTables:ReadonlyMap<number,TableNode>=new Map(),expressionSelect?:SelectNode):ResolvedSelect{
  return resolveSelect(select,schema,outer,cursorBase,transientTables,expressionSelect);
@@ -904,25 +917,25 @@ export function resolvePostProducerPredicate(plan:ResolvedSelect,predicate:ExprN
 export function resolveSubstitutionConsumer(select:SelectNode,schema:ResolutionSchema,producer:ResolvedSelect):ResolvedSelect{
  return resolveSelect(select,schema,null,0,new Map(),undefined,undefined,producer);
 }
-function resolveSelect(select:SelectNode,schema:ResolutionSchema,outer:NameContext|null,cursorBase:number,transientTables:ReadonlyMap<number,TableNode>,expressionSelect?:SelectNode,preparedSources?:ResolvedSource[],preparedProducer?:ResolvedSelect):ResolvedSelect{
+function resolveSelect(select:SelectNode,schema:ResolutionSchema,outer:NameContext|null,cursorBase:number,transientTables:ReadonlyMap<number,TableNode>,expressionSelect?:SelectNode,preparedSources?:ResolvedSource[],preparedProducer?:ResolvedSelect,deferSubqueryWidth=false,expressionSelectToMem=false,omitProjectionTree=false,deferredWidths?:NameResolutionError[]):ResolvedSelect{
  schema.check?.();
  // selectExpander installs transient columns before each arm's NameContext.
  const derived=select.from.derived;
  if(derived&&!transientTables.has(derived.index)){
-  const producer=preparedProducer??expandAndResolveSelect(derived.select,schema,null,cursorBase);
+  const producer=preparedProducer??resolveSelect(derived.select,schema,null,cursorBase,new Map(),undefined,undefined,undefined,omitProjectionTree,false,omitProjectionTree);
   const names=transientColumnNames(producer.result.map(item=>item.name));
-  const columns=producer.result.map((item,index)=>({szEst:0,name:names[index]!,declaredType:transientDeclaredType(item.descriptor.declaredType,item.descriptor.affinity??'blob'),affinity:item.descriptor.affinity??'blob',collation:item.descriptor.collation,primaryKeyPosition:null} as ColumnNode));
+  const columns=producer.result.map((item,index)=>transientSelectColumn(names[index]!,item.descriptor.declaredType,resultAffinity(item,producer),item.descriptor.collation));
   const name=select.from.items[derived.index]!.tableName;
   const table={integerPrimaryKey:null,szTabRow:1,nRowLogEst:200,hasStat1:false,kind:'table',name,tableName:name,rootPage:0,columns,indexes:[],withoutRowid:false,noVisibleRowid:true,primaryKey:[],primaryKeyTerms:[],storageKey:[],checks:[],foreignKeys:[],referencedBy:[],sql:''} as TableNode;
   bindTransientProducer(table,producer);
   transientTables=new Map([...transientTables,[derived.index,table]]);
  }
- const limitContext:NameContext={sources:[],pNext:null,columnUses:[],nRef:0};
+ const limitContext:NameContext={sources:[],pNext:null,columnUses:[],nRef:0,deferSubqueryWidth:omitProjectionTree};
  // resolve.c resolveSelectStep resolves LIMIT/OFFSET with an empty context:
  // neither this SELECT's sources nor an outer correlated frame is visible.
  for(const expression of [select.limit,select.offset])if(expression)resolveAgainstSources(expression,[],[],false,true,true,[],limitContext);
  const bound=preparedSources??select.from.items.map((item,ordinal)=>{
-  const source={...item,cursorId:cursorBase+ordinal,table:expandSourceTable(item,schema,transientTables.get(ordinal))};
+  const source={...item,cursorId:cursorBase+ordinal,table:expandSourceTable(item,schema,transientTables.get(ordinal),omitProjectionTree)};
   parsedSources.set(source,item);
   return source;
  });
@@ -930,11 +943,20 @@ function resolveSelect(select:SelectNode,schema:ResolutionSchema,outer:NameConte
  const sources=Object.freeze(bound.map(source=>Object.freeze(source)));
  const columnUses:ResolvedColumnUse[]=[];
  const windowUses=new Map<ExprReduction,ResolvedWindowOccurrence>();
- const context:NameContext={sources,pNext:outer,columnUses,windowUses,aliasUses:new Map(),aggregateUses:new Map(),nRef:0},nested:ResolvedSelect[]=[];
+ const context:NameContext={sources,pNext:outer,columnUses,windowUses,aliasUses:new Map(),aggregateUses:new Map(),nRef:0,deferSubqueryWidth,...(deferredWidths?{deferredWidths}:{})},nested:ResolvedSelect[]=[];
  let nextCursor=cursorBase+sources.length;
  const lastCursor=(resolved:ResolvedSelect):number=>Math.max(-1,...resolved.sources.map(source=>source.cursorId),...resolved.nested.map(lastCursor));
  const seenNested=new Set<SelectNode>();
- const resolveNested=(child:SelectNode,expectedWidth:number|null=1,outerContext:NameContext=context):ResolvedSelect|undefined=>{if(seenNested.has(child))return nested.find(plan=>plan.source===child);seenNested.add(child);// select.c:selectExpander installs a derived SrcItem's transient columns
+ const resolveNested=(child:SelectNode,expectedWidth:number|null=1,outerContext:NameContext=context,toMem=expressionSelectToMem&&expressionSelect===child,toExists=false):ResolvedSelect|undefined=>{if(seenNested.has(child))return nested.find(plan=>plan.source===child);seenNested.add(child);
+ const elidesLaterRows=toMem&&hasLinkedValuesRows(child);
+ const windowRows=valuesHasLocalWindow(child);
+ const rowWidths:NameResolutionError[]|undefined=deferredWidths??(windowRows?[]:undefined);
+ // resolve.c walks all descendant SELECTs. For an omitted projection tree,
+ // keep that walk intact but do not consume scalar or IN operand widths.
+ // Do not infer this from pNext: derived sources have an independent scope.
+ const resolveChildFrame=(source:SelectNode,outer:NameContext|null,bindings:ReadonlyMap<number,TableNode>=new Map(),omitted=omitProjectionTree,deferWidth=omitted,widths=rowWidths)=>
+  resolveSelect(source,schema,outer,nextCursor,bindings,undefined,undefined,undefined,deferWidth,false,omitted,widths);
+ // select.c:selectExpander installs a derived SrcItem's transient columns
  // before resolveSelectStep walks the linked child/parent NameContexts. The
  // storage cursor is supplied later by the derived producer, not schema lookup.
  const derived=child.from.derived;
@@ -947,21 +969,21 @@ function resolveSelect(select:SelectNode,schema:ResolutionSchema,outer:NameConte
   if(first&&first.result.length&&arms.every(arm=>arm.result.length===first.result.length)){
    // select.c:sqlite3ColumnsFromExprList resolves TK_COLUMN before naming
    // a transient Table. Qualified token text is not its column name.
-   const armPlans=arms.map(arm=>expandAndResolveSelect({...derived.select,result:arm.result,from:arm.from,where:arm.where,arms:Object.freeze([arm]),hasCompound:false,hasOrderBy:false,orderBy:Object.freeze([])} as SelectNode,schema,null,nextCursor));
+   const armPlans=arms.map(arm=>resolveChildFrame({...derived.select,result:arm.result,from:arm.from,where:arm.where,arms:Object.freeze([arm]),hasCompound:false,hasOrderBy:false,orderBy:Object.freeze([])} as SelectNode,null));
    const firstResolved=armPlans[0]!;
    const affinityPlans=armPlans.flatMap((plan,i)=>{
     const arm=derived.select.arms[i];
-    return arm?preparedValuesAffinityTerms(derived.select,arm,plan,row=>expandAndResolveSelect(row,schema,null,nextCursor)):plan;
+    return arm?preparedValuesAffinityTerms(derived.select,arm,plan,row=>resolveChildFrame(row,null)):plan;
    });
    // VALUES nexprlist carries no SELECT result-span name (parse.y).
    const names=transientColumnNames(firstResolved.result.map((item,index)=>!child.from.cteDerived?.some(source=>source.index===derived.index)&&derived.select.arms[0]?.origin==='values'&&!item.expression.alias?`column${index+1}`:item.name));
    const columns=names.map((name,index)=>{
     const slot=firstResolved.result[index]!,node=slot.expression.reduction;
-    const affinity=resolvedCompoundAffinity(affinityPlans,index);
+    const affinity=subqueryColumnAffinity(affinityPlans,index);
     // Expanded star slots already own their column metadata; they have no scalar reduction.
     const declaredType=node?resolvedExpressionDeclaredType(node,firstResolved):slot.descriptor.declaredType;
     const collation=node?resolvedExpressionCollation(node,firstResolved)??'binary':resolvedDerivedField([firstResolved],index).collation;
-    return {szEst:0,name,declaredType:transientDeclaredType(declaredType,affinity),affinity,collation,primaryKeyPosition:null} as ColumnNode;
+    return transientSelectColumn(name,declaredType,affinity,collation);
    });
    const name=child.from.items[0]!.tableName;
    const table={integerPrimaryKey:null,szTabRow:1,nRowLogEst:200,hasStat1:false,kind:'table',name,tableName:name,rootPage:0,columns,indexes:[],withoutRowid:false,noVisibleRowid:true,primaryKey:[],primaryKeyTerms:[],storageKey:[],checks:[],foreignKeys:[],referencedBy:[],sql:''} as TableNode;
@@ -977,16 +999,37 @@ function resolveSelect(select:SelectNode,schema:ResolutionSchema,outer:NameConte
  // both upstream routes validate their widths before consumer admission.
  for(const arm of child.arms)if(arm.valuesRows?.some(row=>row.length!==arm.result.length))throw new NameResolutionError('all VALUES must have the same number of terms');
  const resolutionSource=finalArm?{...child,result:finalArm.result,from:finalArm.from,where:finalArm.where}:child;
- let resolved=expandAndResolveSelect(resolutionSource,schema,outerContext,nextCursor,finalArm?new Map():childBindings);
- // Nonconstant VALUES rows fall back to independently resolved SF_Values
- // ELists upstream. Retain every row's column/nested identity in the packed
- // carrier even when EXISTS or scalar LIMIT1 will not evaluate that row.
+ const resolveValuesRow=(source:SelectNode,bindings:ReadonlyMap<number,TableNode>,omitted=omitProjectionTree)=>
+  // The direct checks in linked Mem rows already belong to lowering. Only
+  // omitted rows pass that deferral on to their child SELECTs.
+  resolveChildFrame(source,outerContext,bindings,omitted,elidesLaterRows||omitted);
  const valuesRowPlans:ResolvedSelect[]=[];
- for(const arm of child.arms)for(const row of arm.valuesRows??[]){
-  const rowPlan=expandAndResolveSelect(valuesRowSelect(child,arm,row),schema,outerContext,nextCursor);
-  valuesRowPlans.push(rowPlan);
-  nextCursor=Math.max(nextCursor,lastCursor(rowPlan)+1);
-  resolved=Object.freeze({...resolved,columnUses:Object.freeze([...resolved.columnUses,...rowPlan.columnUses]),nested:Object.freeze([...resolved.nested,...rowPlan.nested]),correlated:resolved.correlated||rowPlan.correlated});
+ let resolved:ResolvedSelect;
+ if(windowRows){
+  // resolveSelectStep follows pPrior from the last EList. Consumer widths
+  // belong to expression codegen, after the name walk has succeeded.
+  const arm=child.arms[0]!,rows=arm.valuesRows!;
+  const widths:NameResolutionError[][]=rows.map(()=>[]);
+  for(let i=rows.length-1;i>=0;i--){
+   // General multiSelect with SRT_Exists walks names, but selectInnerLoop
+   // does not consume any arm's projection, so no scalar/IN width is used.
+   const omitted=omitProjectionTree||toExists;
+   const plan=resolveChildFrame(valuesRowSelect(child,arm,rows[i]!),outerContext,new Map(),omitted,omitted,widths[i]);
+   valuesRowPlans[i]=plan;
+   nextCursor=Math.max(nextCursor,lastCursor(plan)+1);
+  }
+  rowWidths!.push(...widths.flat());
+  resolved=Object.freeze({...valuesRowPlans[0]!,columnUses:Object.freeze(valuesRowPlans.flatMap(plan=>plan.columnUses)),nested:Object.freeze(valuesRowPlans.flatMap(plan=>plan.nested)),correlated:valuesRowPlans.some(plan=>plan.correlated)});
+ }else{
+  resolved=resolveValuesRow(resolutionSource,finalArm?new Map():childBindings);
+  // Retain every row's identities even if a scalar bound omits its work.
+  for(const arm of child.arms)for(const row of arm.valuesRows??[]){
+   const omitted=omitProjectionTree||(elidesLaterRows&&valuesRowPlans.length>0);
+   const rowPlan=resolveValuesRow(valuesRowSelect(child,arm,row),new Map(),omitted);
+   valuesRowPlans.push(rowPlan);
+   nextCursor=Math.max(nextCursor,lastCursor(rowPlan)+1);
+   resolved=Object.freeze({...resolved,columnUses:Object.freeze([...resolved.columnUses,...rowPlan.columnUses]),nested:Object.freeze([...resolved.nested,...rowPlan.nested]),correlated:resolved.correlated||rowPlan.correlated});
+  }
  }
  // TK_SELECT columnType follows the rightmost SELECT's EList (select.c
  // 2035ff), while multiSelectValues executes row ELists from left to right.
@@ -997,7 +1040,7 @@ function resolveSelect(select:SelectNode,schema:ResolutionSchema,outer:NameConte
  resolved=Object.freeze({...resolved,source:child,...(valuesRowPlans.length?{valuesRowPlans:Object.freeze(valuesRowPlans)}:{}),...(lastArm?.valuesRows?{result:valuesRowPlans.at(-1)!.result,...preparedValuesResult(lastArm,valuesRowPlans.slice(-lastArm.valuesRows.length))}:{})});
  if(child.hasCompound){
   let rowOffset=0;
-  const compoundArms=child.arms.map(arm=>{const single:SelectNode={...child,result:arm.result,from:arm.from,where:arm.where,hasDistinct:arm.hasDistinct,hasGroupBy:arm.hasGroupBy,hasHaving:arm.hasHaving,groupBy:arm.groupBy??Object.freeze([]),having:arm.having??null,hasCompound:false,hasOrderBy:false,orderBy:Object.freeze([]),limit:null,offset:null,hasLimit:false,arms:Object.freeze([arm])};const plan=expandAndResolveSelect(single,schema,outerContext,nextCursor);nextCursor=Math.max(nextCursor,lastCursor(plan)+1);
+  const compoundArms=child.arms.map(arm=>{const single:SelectNode={...child,result:arm.result,from:arm.from,where:arm.where,hasDistinct:arm.hasDistinct,hasGroupBy:arm.hasGroupBy,hasHaving:arm.hasHaving,groupBy:arm.groupBy??Object.freeze([]),having:arm.having??null,hasCompound:false,hasOrderBy:false,orderBy:Object.freeze([]),limit:null,offset:null,hasLimit:false,arms:Object.freeze([arm])};const plan=resolveChildFrame(single,outerContext);nextCursor=Math.max(nextCursor,lastCursor(plan)+1);
    if(!arm.valuesRows)return plan;
    const rows=valuesRowPlans.slice(rowOffset,rowOffset+arm.valuesRows.length);
    rowOffset+=rows.length;
@@ -1011,7 +1054,12 @@ function resolveSelect(select:SelectNode,schema:ResolutionSchema,outer:NameConte
  }
  // resolveSelectStep validates compound structure before expression consumers
  // apply expr.c scalar/vector arity. Keep producer errors ahead of admission.
- if(expectedWidth!==null&&resolved.result.length!==expectedWidth)throw new NameResolutionError(`sub-select returns ${resolved.result.length} columns - expected ${expectedWidth}`);
+ if(!omitProjectionTree&&expectedWidth!==null&&resolved.result.length!==expectedWidth){
+  const error=new NameResolutionError(`sub-select returns ${resolved.result.length} columns - expected ${expectedWidth}`);
+  if(!rowWidths)throw error;
+  rowWidths.push(error);
+ }
+ if(!deferredWidths&&rowWidths?.length)throw rowWidths[0];
  nested.push(resolved);nextCursor=Math.max(nextCursor,lastCursor(resolved)+1);return resolved;};
  if(expressionSelect){resolveNested(expressionSelect,null);return nested[0]!;}
  const output:ResolvedResult[]=[];
@@ -1252,9 +1300,9 @@ export function resolvedResultColumn(result:ResolvedResult):ColumnNode|undefined
  const source=ref?.source??result.source,index=ref?.columnIndex??result.columnIndex;
  return source&&index!==null&&index!==undefined&&index>=0?source.table.columns[index]:undefined;
 }
-function resultAffinity(result:ResolvedResult,plan:ResolvedSelect):ColumnNode['affinity']|undefined {
+export function resultAffinity(result:ResolvedResult,plan:ResolvedSelect):ColumnNode['affinity']|undefined {
  if(result.expression.reduction)return resolvedExpressionAffinity(result.expression.reduction,plan);
- return result.columnIndex===-1?'integer':resolvedResultColumn(result)?.affinity;
+ return result.columnIndex===-1?'integer':columnExpressionAffinity(resolvedResultColumn(result));
 }
 function resultDataType(result:ResolvedResult,plan:ResolvedSelect):number {
  if(result.expression.reduction)return resolvedExpressionDataType(result.expression.reduction,plan);
@@ -1271,11 +1319,10 @@ function preparedValuesTerms(arm:SelectNode['arms'][number],seedAt:(start:number
   const plan=seedAt(start);
   if(end-start===1)return plan;
   // insert.c sqlite3MultiValues exposes a TK_COLUMN over the seed EList.
-  // Unlike a bare literal, this generated column contributes BLOB, not NONE.
-  return {...plan,valuesResultColumns:Object.freeze(plan.result.map((_,i)=>{
-   const field=resolvedDerivedField([plan],i);
-   return Object.freeze({...field,affinity:field.affinity??'blob'});
-  }))};
+  // selectAddSubqueryTypeInfo uses SQLITE_AFF_NONE for a FROM subquery.
+  // Keep the generated column's implicit CollSeq and column datatype mask,
+  // but do not turn an unaffined seed into an affine BLOB operand.
+  return {...plan,valuesResultColumns:Object.freeze(plan.result.map((_,i)=>resolvedDerivedField([plan],i)))};
  });
 }
 
@@ -1309,10 +1356,7 @@ export function resolvedDerivedField(plans:readonly ResolvedSelect[],index:numbe
 
 // select.c sqlite3SubqueryColumnTypes: earlier NONE arms and later arms both
 // contribute datatype conflicts. BLOB is a real affinity, not NONE.
-export function resolvedCompoundAffinity(plans:readonly ResolvedSelect[],index:number):ColumnNode['affinity']{
- return subqueryColumnAffinity(plans,index)??'blob';
-}
-function subqueryColumnAffinity(plans:readonly ResolvedSelect[],index:number):DerivedField['affinity'] {
+export function subqueryColumnAffinity(plans:readonly ResolvedSelect[],index:number):DerivedField['affinity'] {
  let arm=0,mask=0;
  const affinityAt=(plan:ResolvedSelect)=>plan.valuesResultColumns?plan.valuesResultColumns[index]!.affinity:resultAffinity(plan.result[index]!,plan);
  const datatypeAt=(plan:ResolvedSelect)=>{

@@ -205,8 +205,10 @@ original applicability; none is a fresh execution.
   preserves the left SELECT’s provenance. For a retained compound, the shared
   resolver now exposes prepared VALUES terms to `sqlite3SubqueryColumnTypes`
   affinity selection, independently of public provenance and merge KeyInfo.
-  The generated BLOB column, raw singleton and linked fallback controls
-  distinguish that boundary in all three encodings. A literal RHS VALUES with ORDER BY
+  The controls distinguish actual BLOB affinity from NONE on unaffined seeds,
+  raw singletons and linked fallbacks in all three encodings. See also the
+  `sqlite3SubqueryColumnTypes` and `sqlite3CodeRhsOfIN` source-map entry.
+  A literal RHS VALUES with ORDER BY
   is a prepare refusal, not a reverse merge. Residual collectors, including specialized mixed
   arms and other retained shapes, are not evidence of merge fidelity. In the
   separate joined-first/scalar-tail fallback, admission, resolution and the

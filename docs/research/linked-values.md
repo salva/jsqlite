@@ -17,7 +17,30 @@ fallback row, without discarding the prefix or preventing a later eligible span.
 `parse.ts` carries these spans on the arm. `vdbe.ts:compileScalarSelect` streams
 them and the raw rows (`select.c:multiSelectValues` for packed raw rows) in
 linked order into the shared builder and destination. It uses each row's own
-linked expressions rather than the seed's expressions.
+linked expressions rather than the seed's expressions. For scalar Mem with the
+implicit one-row limit and only linked rows, `multiSelectValues` emits only the
+first projection (`select.c:2848–2891`; limit installed by `expr.c:3933–3966`).
+The shared VALUES producer does not allocate opcodes or registers for the later
+ELists. Names, producer row widths and variable numbering still cover all rows.
+Width checks for scalar and IN consumers are deferred across descendant SELECT
+frames within omitted projections, including derived sources and compound arms.
+Name/function resolution and producer-width checks still run there. This is a
+scoped bridge to `expr.c` consumption ownership, not a change to selected
+subquery admission. Unbound aggregate misuse (`expr.c:5333ff`) is still diagnosed
+when the offending projection is emitted.
+The all-linked check does not take this path for a local window (`pWin` bailout).
+Emission-time checks do not run on an omitted EList: for example, SQLite
+accepts `SELECT (VALUES(CAST(7 AS INTEGER)),((1,2)))` and returns integer 7.
+Prepared spans, including a span after a linked prefix, do not take this path.
+The repair does not expand window or aggregate composition.
+
+The focused 3-encoding public comparison uses identical fixture bytes, SQL and
+bind/reset cycles. The all-linked CAST family with 2, 8 and 32 rows has 11 native
+EXPLAIN opcodes for each size. The TS public compiler's (ops, registers) went
+from (32,14), (98,44), (362,164) to (20,9) for each size; the no-database
+compiler produces (15,6) for each. This is projection-elision evidence, not
+identical bytecode or a measured time/heap claim. The focused comparisons and
+regressions are revision-bound and do not add release-ledger credit.
 
 `select.c:sqlite3SubqueryColumnTypes` and the prepared EList feed
 `expr.c:exprINAffinity` and `sqlite3CodeRhsOfIN`. `parse.y` wraps a right

@@ -167,13 +167,14 @@ test('public compound compilation owns enclosing builder and destination',()=>{
  // This is a construction contract, not a public row-equivalence assertion.
  // An entry-owned context must pass its builder/destination to real arm consumers.
  assert.match(entry,/new SelectProgramBuilder/);
- assert.match(entry,/compileCteUnionAll\(select,[\s\S]*?\{ builder, parameters, destination \}\)/);
- assert.match(entry,/ops: builder\.finish\(\), registers: builder\.registers/);
+ const branch=entry.slice(entry.indexOf('const boundedTableAggregateAll'),entry.indexOf('// select.c:sqlite3Select dispatches the compound before any arm'));
+ assert.match(branch,/if \(boundedTableAggregateAll\) \{\s*try \{ linkedPlan = resolveOrdinaryUnionAll\(select, schema\); \}\s*catch \(error\) \{ if \(error instanceof NameResolutionError\) throw new JSQLiteError\("sqlite", error\.message, \{code:1, extendedCode:error\.extendedCode\}\); throw error; \}\s*\}/);
+ assert.equal([...branch.matchAll(/catch\s*\(/g)].length,1);
+ assert.match(branch,/compileCteUnionAll\(select,[^\n]*\{ builder, parameters, destination, \.\.\.\(linkedPlan \? \{ linkedPlan \} : \{\}\) \}\)/);
+ assert.match(branch,/if \(compiled\) \{[\s\S]*?return Object\.freeze\(\{ ops: builder\.finish\(\), registers: builder\.registers[\s\S]*?\}\s*(?:\/\/[^\n]*\n\s*)*return compileTableSelect\(/);
  assert.ok(entry.indexOf('compileCteUnionAll(select')<entry.indexOf('const aggregate ='));
- const branch=entry.slice(entry.indexOf('const builder ='),entry.indexOf('// select.c:sqlite3Select dispatches the compound before any arm'));
- assert.doesNotMatch(branch,/catch\s*\(/);
- const vdbe=fs.readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');
- const arms=vdbe.slice(vdbe.indexOf('export function compileCteUnionAll('),vdbe.indexOf('function compileSimpleTableCompound('));
+ const unionAll=fs.readFileSync(new URL('../../src/internal/select-union-all.ts',import.meta.url),'utf8');
+ const arms=unionAll.slice(unionAll.indexOf('  function compileCteUnionAll('),unionAll.indexOf('  function emitDerivedUnionAll('));
  assert.match(arms,/owner\?\.builder\?\?new SelectProgramBuilder/);
  assert.match(arms,/owner\?\.destination\?\?\{kind:'output'\}/);
  assert.match(arms,/if\(owner\)return \{columns:columns!\}/);
@@ -497,14 +498,53 @@ test('joined producer owns ordered and direct destination exits through shared l
 });
 
 test('ordinary physical output owns drain and scan continuation before publication',()=>{
- const source=fs.readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');
- const start=source.indexOf('  projected.forEach((x,i)=>');
- const end=source.indexOf('  const columns=expanded.result.map',start);
- assert.ok(start>=0&&end>start);
- const body=source.slice(start,end);
- assert.doesNotMatch(body,/ops\.splice\(sortAt,0,\.\.\.tail\)/);
- assert.doesNotMatch(body,/ops\.splice\(adjusted\+1/);
- assert.doesNotMatch(body,/let scanContinue=-1/);
+ const read=name=>{
+  const text=fs.readFileSync(new URL(`../../src/internal/${name}`,import.meta.url),'utf8');
+  return ts.createSourceFile(name,text,ts.ScriptTarget.Latest,true);
+ };
+ const body=(source,name)=>{
+  const owner=source.statements.find(s=>ts.isFunctionDeclaration(s)&&s.name?.text===name);
+  assert.ok(owner?.body,`${name} has a construction body`);
+  return owner.body.getText(source).replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g,'').replace(/\s/g,'').replace(/'/g,'"');
+ };
+ const ordered=(source,...steps)=>{
+  let after=0;
+  for(const step of steps){
+   const at=source.indexOf(step,after);
+   assert.ok(at>=0,`missing or out of order: ${step}`);
+   after=at+step.length;
+  }
+ };
+ const vdbe=read('vdbe.ts');
+ const importDecl=vdbe.statements.find(s=>ts.isImportDeclaration(s)&&s.moduleSpecifier.text==='./select-physical-delivery.ts');
+ const bindings=importDecl?.importClause?.namedBindings;
+ assert.ok(bindings&&ts.isNamedImports(bindings),'ordinary delivery is imported from its owning module');
+ for(const name of ['emitPhysicalScanRow','emitPhysicalSortTail']){
+  assert.ok(bindings.elements.some(e=>!e.isTypeOnly&&!e.propertyName&&e.name.text===name),`caller imports ${name}`);
+ }
+ const caller=body(vdbe,'compileTableSelectProducer');
+ const delivery=read('select-physical-delivery.ts');
+ const row=body(delivery,'emitPhysicalScanRow'), tail=body(delivery,'emitPhysicalSortTail');
+ // Source ownership; relational-private-lifecycle tests the resolved targets and executed close.
+ ordered(caller,'constbuilder=shared?.builder??newSelectProgramBuilder<Op>()','constops=builder.ops',
+  'producerExit=builder.label(),scanNext=builder.label(),sortTail=builder.label()',
+  'constdelivery={sorterCursor,resultStart,count:projected.length,limit,producerExit,publish:()=>emitSelectDestination(ops,destination,resultStart,projected.length)}',
+  'emitPhysicalScanRow(builder,delivery,{scanNext,direct:!keyInfo,','builder.mark(scanNext)',
+  'if(continuation.kind==="ordinary")sqlite3WhereEnd(ops,continuation.scan,continuation.scan.loopStart);else{',
+  'if(continuation.covering)rewriteCase5CommonReads(ops,',
+  'ops.push({code:"Return",p1:continuation.returnRegister});(ops[continuation.skipBody]as{p2:number}).p2=ops.length;',
+  'constexit=emitPhysicalSortTail(builder,delivery,sortTail)','(ops[limit.ifZero]as{p2:number}).p2=exit');
+ ordered(row,'const{ops}=builder','builder.jump(scanNext,{code:"SorterAdmit",','slot:admittedSlot,jump:0},(op,pc)=>({...op,jump:pc}asOp))',
+  'builder.jump(scanNext,{code:"Found",','ops.push({code:"SorterInsert",','{admittedSlot}',
+  'if(direct){','builder.jump(scanNext,{code:"IfPos",','publish();','builder.jump(producerExit,{code:"DecrJumpZero",');
+ ordered(tail,'const{ops}=builder','builder.mark(sortTail)','builder.jump(producerExit,{code:"SorterSort",p1:sorterCursor,emptyJump:0}',
+  'builder.mark(drain)','builder.jump(drainNext,{code:"IfPos",','ops.push({code:"SorterData",p1:sorterCursor,','publish();',
+  'builder.jump(producerExit,{code:"DecrJumpZero",','builder.mark(drainNext);builder.jump(drain,{code:"SorterNext",',
+  'builder.mark(producerExit);constexit=ops.length;','ops.push({code:"PrivateCursorClose",p1:sorterCursor});','returnexit;');
+ for(const owner of [caller,row,tail]){
+  assert.doesNotMatch(owner,/\.splice\(/,'delivery must not splice a temporary tape into the live builder');
+  assert.doesNotMatch(owner,/(?:scanContinue|scanNext)(?::number)?=-1\b/,'scan continuation must be a caller label, not a sentinel');
+ }
 });
 
 // selectInnerLoop SRT_Exists omits EList evaluation, not name resolution.

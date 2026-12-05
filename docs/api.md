@@ -34,8 +34,21 @@ and decimal-text CAST retain their distinct conversion semantics. Bind values
 are storage values, not SQL-token hex spellings. [Bounded native/source evidence](research/signed-hex.md).
 
 Represented scalar/EXISTS/IN expression children containing multirow VALUES retain
-enclosing resolved column bindings per row. Preparation validates later rows even
-when scalar/EXISTS stops before evaluating them. EXISTS can skip a raw row's
+enclosing resolved column bindings per row. Preparation resolves names and checks
+row widths across the whole VALUES list even when the destination stops early.
+For a finite source-free scalar VALUES list with only linked rows, the implicit
+scalar limit generates only the first projection; it does not remove parameter
+slots in the remaining SQL. Names, function signatures and producer row widths
+are still validated in skipped rows and their nested SELECTs. Scalar and IN
+consumer width checks do not run inside those skipped projection trees. This
+shortcut does not apply to prepared VALUES coroutine spans or window-bearing VALUES.
+For window-bearing VALUES, the general compound path schedules the rows in SQL
+order and applies the destination's bound before entering the next row. A local
+window belongs to its own row, not to the result metadata for the whole list.
+Names are resolved before execution, even for an arm the scalar bound will skip.
+An EXISTS destination for the window-bearing chain does not consume scalar or
+IN operand widths inside its unused projections.
+EXISTS can skip a raw row's
 projection, but a prepared VALUES coroutine evaluates its payload before yielding
 presence. Scalar values come from the first accepted row; declared type and origin
 are separate from the prepared affinity and collation used by comparisons and IN.
@@ -402,10 +415,11 @@ LIMIT/OFFSET applies to the merged rows, not independently to each arm. The
 bounded single-key ordinal shape supports ascending and descending compound
 order, including explicit collation and NULL placement.
 For the represented retained ordered UNION ALL, the exposed execution affinity
-follows the prepared arm ELists: a generated VALUES column can have BLOB
-affinity even when the declaration is `INTEGER`. For example, it need not
-coerce a text `'3'` to match an integer `3`; a raw singleton VALUES literal
-can leave affinity selection to the later INTEGER arm.
+follows the prepared arm ELists. An unaffined seed remains NONE; a generated
+column still contributes its column datatype mask. When a later affine arm
+conflicts with earlier or later datatype contributions, the exposed column can
+have BLOB comparison affinity even when public provenance reports `INTEGER`.
+Raw singleton VALUES expressions contribute their own affinity and datatype.
 An available declared type may legitimately be the empty string, including hidden
 JSON table columns; do not normalize it to null. Origin fields require the translated equivalent of SQLite column
 metadata support.

@@ -3,6 +3,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
 import {openFixture} from '../public-api-adapter.mjs';
+import {parseSql} from '../../../src/internal/parse.ts';
+import {openBtreeDatabase} from '../../../src/internal/btree.ts';
+import {sourceFreeSchemaGraph} from '../../../src/internal/schema.ts';
+import {compileSelect} from '../../../src/internal/select-compiler.ts';
 
 for(const enc of ['utf8','utf16le','utf16be']) test(`prepared VALUES ${enc}`,async()=>{
  const body=fs.readFileSync(new URL(`../../fixtures/row-vector/pairs-${enc}.db`,import.meta.url));
@@ -59,6 +63,10 @@ for(const enc of ['utf8','utf16le','utf16be']) test(`prepared VALUES ${enc}`,asy
    ["'1' IN (SELECT 9 UNION ALL VALUES(CAST(2 AS INTEGER)),(1))",1n],
    ["CAST('1' AS TEXT) IN (SELECT 'z' UNION ALL VALUES(CAST(2 AS TEXT)),(1))",0n],
    ["CAST('1' AS TEXT) IN (SELECT 'z' UNION ALL VALUES(1),(2))",1n],
+   ["CAST('1' AS TEXT) IN (SELECT 'z' UNION ALL VALUES(1))",1n],
+   // A retained FROM column with no affinity must not become a BLOB operand
+   // when exposed through a scalar SELECT and compared with an affine RHS.
+   ["(SELECT column1 FROM (VALUES(1),(2) UNION ALL SELECT 3)) IN (SELECT CAST('1' AS TEXT))",1n],
    ["'1' IN (SELECT 9 UNION ALL VALUES(NULL),(CAST(1 AS INTEGER)),(2))",null],
    ["'1' IN (SELECT 9 UNION ALL VALUES(NULL),(CAST(1 AS INTEGER)),(2))",1n,'WITH c AS (SELECT 1) '],
   ]) {
@@ -165,6 +173,35 @@ for(const enc of ['utf8','utf16le','utf16be']) test(`prepared VALUES ${enc}`,asy
    await assert.rejects(()=>nestedExists.step(),error=>{first=error;return error.code===1&&error.message==='integer overflow';});
    assert.throws(()=>nestedExists.reset(),error=>error===first);
   } finally {nestedExists.finalize();}
+  // expr.c sqlite3CodeRhsOfIN / sqlite3ExprCodeIN: packing and probing
+  // must use the same per-field affinity, including an actual BLOB conflict.
+  const bt=openBtreeDatabase(body),schema=sourceFreeSchemaGraph(db);
+  for(const [rhs,affinity,sites] of [["VALUES(1),(2)",'text',2],["VALUES(CAST(2 AS TEXT)),(1)",'blob',3]]){
+   const sql=`SELECT CAST('1' AS TEXT) IN (SELECT 'z' UNION ALL ${rhs}) AS result`;
+   const {ops}=compileSelect(parseSql(sql).statement,schema,bt,bt.encoding,10000,10000000,16777216,{maxEntries:100000,maxKeyBytes:16777216,maxBytes:268435456},false);
+   const probes=ops.filter(op=>op.code==='InSet');
+   assert.equal(probes.length,1,sql);
+   assert.deepEqual(probes[0].affinities,[affinity],sql);
+   const inserts=ops.flatMap((op,i)=>op.code==='IdxInsert'&&op.p1===probes[0].p1?[i]:[]);
+   assert.equal(inserts.length,sites,sql);
+   for(const i of inserts){
+    assert.equal(ops[i-1].code,'MakeRecord',sql);
+    assert.equal(ops[i-1].p1,ops[i].keyStart,sql);
+    assert.deepEqual(ops[i-2],{code:'Affinity',p1:ops[i].keyStart,affinity},sql);
+   }
+  }
+  const boundVector=db.prepare("SELECT (CAST(?1 AS TEXT),CAST(?2 AS INTEGER)) IN (SELECT 'z',9 UNION ALL VALUES(1,'02'),(2,'03')) AS result").statement;
+  try {
+   for(const [lhs,expected] of [[1n,1n],[2n,0n]]){
+    boundVector.bind(1,lhs);
+    boundVector.bind(2,2n);
+    assert.equal(await boundVector.step(),'row');
+    assert.equal(boundVector.columnType(0),'integer');
+    assert.equal(boundVector.column(0),expected);
+    assert.equal(await boundVector.step(),'done');
+    boundVector.reset();
+   }
+  } finally {boundVector.finalize();}
   const bound=db.prepare('SELECT ?1 IN (VALUES(0),(?2)) AS result FROM pairs WHERE id=1').statement;
   try {
    for(const [rhs,expected] of [[1n,1n],[2n,0n]]){

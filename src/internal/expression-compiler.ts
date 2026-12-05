@@ -6,7 +6,7 @@ import type {LemonValue} from './lemon-runtime.ts';
 import type {Mem, MemAffinity} from './mem.ts';
 import type {ExprNode, SelectNode} from './parse.ts';
 import type {Op, ParameterBuilder} from './program.ts';
-import {resolvedExpressionAffinity, resolvedExpressionCollation, resolvedResultColumn, type resolvedDerivedField, type ResolvedSelect, type ResolvedSource} from './resolve.ts';
+import {resolvedExpressionCollation, resolvedResultColumn, resultAffinity, type resolvedDerivedField, type ResolvedSelect, type ResolvedSource} from './resolve.ts';
 import type {TableNode} from './schema.ts';
 import {sqliteAsciiFold} from './sqlite-case.ts';
 import type {SqlToken} from './tokenize.ts';
@@ -120,7 +120,7 @@ export function createExpressionCompiler(expressionFromReduction:(node:LemonValu
   if(x.kind==='scalar-subquery'&&!x.exists){
    const item=x.resolved?.result[0],node=item?.expression.reduction??x.select.result[0]?.reduction;
    if(x.resolved?.valuesResultPlan&&item)return expressionAffinity(subquerySemanticField(item.expression,x.resolved,0));
-   if(x.resolved&&item)return node?resolvedExpressionAffinity(node,x.resolved):item.columnIndex===-1?'integer':resolvedResultColumn(item)?.affinity;
+   if(x.resolved&&item)return resultAffinity(item,x.resolved);
    return node?expressionAffinity(expressionFromReduction(node)):undefined;
   }
   return x.kind==="call"&&x.deferredAffinity?expressionAffinity(x.args[0]!):x.kind==="column"||x.kind==="register"?x.affinity:x.kind==="cast"?x.affinity:x.kind==="collate"?expressionAffinity(x.value):undefined;
@@ -135,7 +135,7 @@ export function createExpressionCompiler(expressionFromReduction:(node:LemonValu
   if(column)return derivedSemanticField(column);
   const prepared=linked?.valuesResultPlan;
   if(prepared)return subquerySemanticField(prepared.result[index]!.expression,prepared,index);
-  if(linked){const column=resolvedResultColumn(linked.result[index]!);const node=item.reduction;const affinity=node?resolvedExpressionAffinity(node,linked):linked.result[index]!.columnIndex===-1?'integer':column?.affinity,collation=node?resolvedExpressionCollation(node,linked):column?.collation;const field:Expression={kind:'register',index:0,...(affinity?{affinity}:{}),...(collation?{collation:sqliteAsciiFold(collation) as BuiltinCollation}:{})};const explicit=node?explicitCollation(expressionFromReduction(node)):undefined;return explicit?{kind:'collate',value:field,collation:explicit}:field;}
+  if(linked){const column=resolvedResultColumn(linked.result[index]!);const node=item.reduction;const affinity=resultAffinity(linked.result[index]!,linked),collation=node?resolvedExpressionCollation(node,linked):column?.collation;const field:Expression={kind:'register',index:0,...(affinity?{affinity}:{}),...(collation?{collation:sqliteAsciiFold(collation) as BuiltinCollation}:{})};const explicit=node?explicitCollation(expressionFromReduction(node)):undefined;return explicit?{kind:'collate',value:field,collation:explicit}:field;}
   if(!item.reduction)throw new JSQLiteError('unsupported','SELECT field semantics require linked result',{unsupportedClassification:'temporary'});
   return expressionFromReduction(item.reduction);
  }
@@ -158,7 +158,7 @@ export function createExpressionCompiler(expressionFromReduction:(node:LemonValu
        const node=item.expression.reduction;
        const tree=!value.resolved&&node?expressionFromReduction(node):undefined;
        const column=value.resolved?resolvedResultColumn(value.resolved.result[i]!):undefined;
-       const affinity=value.resolved?(node?resolvedExpressionAffinity(node,value.resolved):(value.resolved.result[i]!.columnIndex===-1?'integer':column?.affinity)):tree?expressionAffinity(tree):undefined;
+       const affinity=value.resolved?resultAffinity(value.resolved.result[i]!,value.resolved):tree?expressionAffinity(tree):undefined;
        const collation=value.resolved?(node?resolvedExpressionCollation(node,value.resolved):column?.collation):tree?expressionCollation(tree):undefined;
        const field:Expression={kind:'register',index:first+i,...(affinity?{affinity}:{}),...(collation?{collation:sqliteAsciiFold(collation) as BuiltinCollation}:{})};
        const explicit=node?explicitCollation(expressionFromReduction(node)):undefined;

@@ -909,6 +909,25 @@ precede OFFSET; an OFFSET-skipped candidate does not evaluate its EList or spend
 LIMIT. Mem and Exists share the stop across all arms. DISTINCT, window and
 unrelated derived shapes retain their separate admission boundaries. See [ALL migration evidence](research/scalar-ordered-all-merge.md)
 and [set caller/encoding boundary](research/scalar-ordered-distinct-merge.md).
+For finite source-free scalar VALUES to Mem, `expr.c` installs the implicit
+one-row limit. `select.c:multiSelectValues` then emits only the leftmost EList
+of the all-linked chain. Both scalar entry paths share the VALUES producer's
+first-row emission; row widths, name resolution and positional parameter
+identity still cover the whole input. The resolver preserves the omission
+boundary across descendant SELECT frames, including derived sources and compound
+arms: it resolves names and validates producer structure without consuming
+scalar/IN widths in skipped projection trees. The selected EList still reaches
+lowering (and its consumer and aggregate checks); selected descendants outside
+this omission boundary keep their existing admission checks. A prepared coroutine
+span anywhere in the chain or a local window prevents this elision. For packed
+VALUES with a local window, the `multiSelectValues` bailout hands execution to
+unordered `multiSelect`: retained per-row plans execute in written order and
+share the destination's bound, with continuation checks before later spans.
+Only the row owning a local window is sent to window lowering. The terminal
+result descriptors remain a separate metadata path. `resolveSelectStep` walks
+names from the last EList; scalar/IN consumer widths are checked after name
+resolution, except for projections not consumed by `SRT_Exists`. See
+[linked VALUES evidence](research/linked-values.md).
 Other finite scalar/VALUES destinations and literal-parent set routes still eagerly
 materialize typed sorter/set storage. Pinned multiSelectByMerge uses same-VM A/B
 coroutine registers/PC/Yield/EndCoroutine, which TS now has. Former no-native-stack
@@ -970,7 +989,10 @@ names to ORDER lookup, but a raw singleton VALUES EList does not. When the
 compound is itself retained, the resolver and live lowering also use the
 prepared ELists for exposed column affinity (`insert.c` `sqlite3MultiValues`,
 `select.c` `sqlite3SubqueryColumnTypes`). A generated column keeps its seed
-expression's resolved affinity, defaulting to BLOB only when affinity is absent.
+expression's resolved affinity, including NONE for a bare literal. NONE permits
+an affine IN operand on the other side to supply key affinity, whereas actual
+BLOB (including a derived-column datatype conflict) is an affine operand. The
+same comparison affinity is used to populate the Set and probe it.
 Later coroutine payload rows do not set that affinity. Raw singleton and linked
 fallback expressions keep their own affinity (NONE for a bare literal) and
 datatype contributions. This changes neither merge KeyInfo nor

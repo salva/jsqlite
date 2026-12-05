@@ -230,6 +230,34 @@ type ValuesDraft=Readonly<{rows:readonly (readonly ExprNode[])[];spans:readonly 
 export function preparedValuesSpans(arm:SelectArm):readonly ValuesSpan[] {
  return arm.valuesSpans??arm.valuesRows?.map((_,start)=>({start,end:start+1}))??[];
 }
+// insert.c prepares longer spans at reduction time. A late destination
+// decision can omit projections only if the entire VALUES chain is linked;
+// select.c multiSelectValues also bails out on a local window before emitting.
+// A packed VALUES carrier is not a single SELECT even when its first EList
+// contains a window. multiSelectValues declines before sqlite3WindowRewrite.
+export function valuesHasLocalWindow(select:SelectNode):boolean {
+ const rows=select.arms[0]?.valuesRows;
+ return select.hasValues&&!select.hasCompound&&!!rows&&rows.length>1&&rows.some(row=>row.some(expr=>expr.reduction&&hasLocalWindow(expr.reduction)));
+}
+
+export function hasLinkedValuesRows(select:SelectNode):boolean {
+ const arm=select.arms[0];
+ return select.hasValues&&!select.hasCompound&&!select.hasOrderBy&&!select.limit&&!select.offset&&
+   select.arms.length===1&&arm?.origin==='values'&&!arm.from.items.length&&!!arm.valuesRows&&
+   arm.valuesRows.length>1&&preparedValuesSpans(arm).every(({start,end})=>end===start+1)&&
+   !arm.valuesRows.some(row=>row.some(expr=>expr.reduction&&hasLocalWindow(expr.reduction)));
+}
+
+// pWin belongs to the local SELECT, including an IN expression's left operand.
+export function hasLocalWindow(node:LemonValue<SqlToken>):boolean {
+ if(node.kind!=='reduction'||node.signature==='expr ::= LP select RP'||node.signature==='expr ::= EXISTS LP select RP')return false;
+ if(node.signature==='expr ::= expr in_op LP select RP'){
+  const left=node.children.find(child=>child.kind==='reduction'&&child.signature.startsWith('expr ::='));
+  return left!==undefined&&hasLocalWindow(left);
+ }
+ return node.signature.startsWith('over_clause ::= OVER')||node.children.some(hasLocalWindow);
+}
+
 type ParseContext={hasWith:boolean;schemaInit:boolean};
 function expressionReduction(child:LemonValue<SqlToken>):boolean {
  return child.kind==='reduction'&&/^(expr|term) ::=/.test(child.signature);
