@@ -8,7 +8,7 @@ import type {ReprepareContext} from './reprepare.ts';
 // publishes no opcodes: lowering consumes the retained admissions unchanged.
 import {whereOrCollect,whereOrInsert,whereOrAccumulate,type WhereOrSet} from "./where-or-cost.ts";
 import {SqlParseError,constructedTruthSignature,type ExprNode,type SelectNode} from "./parse.ts";
-import {effectiveOrderTerm,resolvedExpressionAffinity,resolvedExpressionCollation,type ResolvedSelect,type ResolvedSource} from "./resolve.ts";
+import {effectiveOrderTerm,retainedValuesRowPlan,resolvedExpressionAffinity,resolvedExpressionCollation,type ResolvedSelect,type ResolvedSource} from "./resolve.ts";
 import type {LemonValue} from "./lemon-runtime.ts";
 import type {SqlToken} from "./tokenize.ts";
 import {sqliteAsciiFold} from "./sqlite-case.ts";
@@ -1384,7 +1384,12 @@ function prereq(resolved:ResolvedSelect,node:ExprReduction):SourceMask {
      plan.source.having,...plan.sources.flatMap(source=>[source.on,...(source.arguments??[])])];
    for(const expression of expressions)if(expression?.reduction?.kind==='reduction')mask|=usage(plan,expression.reduction as ExprReduction);
    const derived=plan.source.from.derived;
-   if(derived){const child=plans.get(derived.select);if(child)mask|=selectUsage(child);}
+   if(derived){
+    const table=plan.sources[derived.index]?.table;
+    const rows=table?.kind==='table'?retainedValuesRowPlan(table,derived.select)?.valuesRowPlans:undefined;
+    if(rows){for(const row of rows){remember(row);mask|=selectUsage(row);}}
+    else {const child=plans.get(derived.select);if(child)mask|=selectUsage(child);}
+   }
    for(const arm of plan.compoundArms??[])mask|=selectUsage(arm);
    return mask;
  };

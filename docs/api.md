@@ -71,8 +71,11 @@ The declaration and origin of a direct reference to the retained column follow
 the terminal prepared projection, not the first row or the row returned by LIMIT.
 The containing SELECT can still use supported correlated expressions. Set production
 must still exhaust the rows demanded by its RHS before probing, including reached
-errors. This does not admit correlated retained VALUES, INTERSECT/EXCEPT in this
-positioned path, or general retained compound producers. The wider ordered
+errors. A positioned IN RHS over a single finite noncompound VALUES FROM
+source can read an enclosing positioned row. It rebuilds the Set for each
+invocation, rather than sharing a previous row's membership. This does not
+admit correlated retained scalar/EXISTS or correlated retained compounds,
+INTERSECT/EXCEPT in this positioned path, or general retained compound producers. The wider ordered
 UNION merge admission is local to that positioned FROM input; the existing
 standalone and direct-expression prepare restrictions are unchanged.
 [Bounded source/native evidence](research/linked-values.md); this is not arbitrary

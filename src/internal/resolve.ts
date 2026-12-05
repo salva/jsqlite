@@ -1023,7 +1023,37 @@ export function resolveRetainedValuesLinks(select:SelectNode,resolveLeaf:(source
 }
 
 const boundOperandWidths=new WeakMap<ResolvedSelect,readonly NameResolutionError[]>();
-const retainedTypeInfo=new WeakMap<TableNode,{select:SelectNode;rows:readonly (readonly ResolvedSelect[])[]}>();
+const retainedTypeInfo=new WeakMap<TableNode,{select:SelectNode;rows:readonly (readonly ResolvedSelect[])[];correlated:boolean}>();
+
+// The terminal EList serves columnTypeImpl, not execution. A positioned
+// non-compound VALUES SrcItem consumes every bound EList of this occurrence.
+export function retainedValuesRowPlan(table:TableNode,select:SelectNode):ResolvedSelect|undefined {
+ const info=retainedTypeInfo.get(table);
+ if(info?.select!==select||select.hasCompound)return undefined;
+ const rows=info.rows[0]!;
+ return Object.freeze({...rows[0]!,source:select,valuesRowPlans:rows,correlated:info.correlated});
+}
+
+// Physical access planning needs the captured columns even though they are
+// owned by a different EList NameContext (resolve.c lookupName / colUsed).
+export function retainedValuesColumnDemand(plan:ResolvedSelect):ResolvedSelect['columnUses'] {
+ const uses:ResolvedSelect['columnUses'][number][]=[];
+ const seen=new Map<ResolvedSelect,boolean>();
+ const visit=(owner:ResolvedSelect,insideRows:boolean):void=>{
+  const prior=seen.get(owner);
+  if(prior===true||prior===insideRows)return;
+  seen.set(owner,insideRows);
+  if(insideRows)uses.push(...owner.columnUses);
+  const derived=owner.source.from.derived;
+  const table=derived&&owner.sources[derived.index]?.table;
+  const info=table?.kind==='table'?retainedTypeInfo.get(table):undefined;
+  if(info&&info.select===derived?.select)for(const arm of info.rows)for(const row of arm)visit(row,true);
+  for(const child of owner.nested)visit(child,insideRows);
+  for(const arm of owner.compoundArms??[])visit(arm,insideRows);
+ };
+ visit(plan,false);
+ return uses;
+}
 
 // Expansion names are available before the EList name walk. Type/provenance
 // enrichment is a separate product of that walk, not an input to naming.
@@ -1040,7 +1070,7 @@ export function resolveRetainedValuesTable(select:SelectNode,name:string,resolve
  });
  const table:TableNode={integerPrimaryKey:null,szTabRow:1,nRowLogEst:200,hasStat1:false,kind:'table',name,tableName:name,rootPage:0,columns,indexes:[],withoutRowid:false,noVisibleRowid:true,primaryKey:[],primaryKeyTerms:[],storageKey:[],checks:[],foreignKeys:[],referencedBy:[],sql:''};
  bindTransientProducer(table,correlated&&!terminal.correlated?Object.freeze({...terminal,correlated}):terminal);
- retainedTypeInfo.set(table,{select,rows:rowPlans});
+ retainedTypeInfo.set(table,{select,rows:rowPlans,correlated});
  return table;
 }
 
@@ -1401,7 +1431,10 @@ function resolveSelect(select:SelectNode,schema:ResolutionSchema,outer:NameConte
   else resolveAgainstSources(expression,sources,select.result,false,false,false,windowDefinitions,context,resolveNested);
  }
  const resolvedWindowGraph=groupResolvedWindows(select,windowUses.values(),columnUses);
- const plan:ResolvedSelect=Object.freeze({...(schema instanceof SchemaGraph?{metadataSchema:schema}:{}),aggregateSelect,aggregateUses:context.aggregateUses!,aliasUses:context.aliasUses!,orderResultColumns:Object.freeze(orderResultColumns),source:select,sources,result:Object.freeze(output),correlated:context.nRef>0,nested:Object.freeze(nested),columnUses:Object.freeze(columnUses),windowDefinitions,windows:resolvedWindowGraph.windows,multipleWindowPartitions:resolvedWindowGraph.multiple});
+ const retainedFrom=derived&&sources[derived.index]?.table;
+ const retainedFromInfo=retainedFrom?.kind==='table'?retainedTypeInfo.get(retainedFrom):undefined;
+ const correlated=context.nRef>0||!!(retainedFromInfo&&retainedFromInfo.select===derived?.select&&retainedFromInfo.correlated);
+ const plan:ResolvedSelect=Object.freeze({...(schema instanceof SchemaGraph?{metadataSchema:schema}:{}),aggregateSelect,aggregateUses:context.aggregateUses!,aliasUses:context.aliasUses!,orderResultColumns:Object.freeze(orderResultColumns),source:select,sources,result:Object.freeze(output),correlated,nested:Object.freeze(nested),columnUses:Object.freeze(columnUses),windowDefinitions,windows:resolvedWindowGraph.windows,multipleWindowPartitions:resolvedWindowGraph.multiple});
  const metadataResults=plan.result.map(item=>{
   const expression=item.expression.reduction;
   if(!expression||!linkedScalarMetadataExpression(expression))return item;

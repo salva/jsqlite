@@ -1041,6 +1041,18 @@ raw terminal row contributes its own expression; a packed terminal span
 contributes its seed, including when reached through a wrapped RHS. The
 positioned parent evaluates its EList over the child coroutine, including
 computed projections.
+For a positioned, noncompound finite VALUES FROM child of IN, the resolved
+occurrence carries all linked row ELists in addition to the terminal metadata
+plan. The FROM correlation flag propagates to the IN SELECT; the WHERE mask
+and the physical column demand separately track captured outer sources and
+columns. An indexed join supplies the current outer reader to the selected
+Set producer, just as projection supplies it to the membership producer.
+Both reopen the Set and restart the child coroutine per invocation; selected
+IN iterates the Set for seeks instead of emitting the projected IN probe.
+The focused lifecycle and planner controls are project regressions, not new
+upstream manifest assertions or compatibility credit.
+Scalar/EXISTS, ordered compound correlation and other unsupported retained
+shapes do not inherit this admission.
 Mixed specialized arms (such as GROUP companions),
 retained view/CTE carriers and ineligible retained shapes still have their
 existing dispatch and do not establish general ordered-ALL merge coverage.

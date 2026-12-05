@@ -38,11 +38,11 @@ for(const encoding of ['utf8','utf16le','utf16be']){
    missing(probe('v.column1',`${all} AS v`),'v.column1');
    // Later raw ELists bind too, but do not determine the FROM names.
    missing(probe('v.id','(VALUES(9),(p.id)) AS v'),'v.id');
-   // A valid lexical name is not admission to a correlated FROM producer.
-   for(const child of [raw,all,'(VALUES(9),(p.id))']){
-    rejects(probe(child.startsWith('(VALUES(9)')?'v.column1':'v.id',`${child} AS v`),'unsupported',null,'correlated retained VALUES producer is not implemented');
-   }
-   rejects(probe('1',raw),'unsupported',null,'correlated retained VALUES producer is not implemented');
+   // A valid lexical name is not admission to a correlated compound FROM producer.
+   rejects(probe('v.id',`${all} AS v`),'unsupported',null,'correlated retained VALUES producer is not implemented');
+   await run(probe('v.id',`${raw} AS v`),[[0n,1n,0n],[0n,1n,0n]]);
+   await run(probe('v.column1','(VALUES(9),(p.id)) AS v'),[[0n,1n,0n],[0n,1n,0n]]);
+   await run(probe('1',raw),[[0n,0n,0n],[0n,0n,0n]]);
    // In contrast, the containing SELECT may reference the enclosing row.
    await run(probe('p.id','(VALUES(3),(9))'),[[0n,1n,0n],[0n,1n,0n]]);
    await run(probe('v.column1','(VALUES(2),(9)) AS v'),[[1n,1n,1n],[1n,1n,1n]]);

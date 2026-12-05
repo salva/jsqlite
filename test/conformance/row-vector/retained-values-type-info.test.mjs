@@ -21,11 +21,17 @@ for(const encoding of ['utf8','utf16le','utf16be']){
     column(select(expr,', missing_outer'),'missing_outer');
     column(`SELECT ${expr} FROM pairs p WHERE missing_outer`,'missing_outer');
     missing(select(inQuery('(2 COLLATE missing_collation),(9)','v.column1',bound)),'missing_collation');
-    fenced(select(inQuery('(p.id COLLATE BINARY),(9)','v.id',bound)));
-    fenced(select(inQuery('(p.id COLLATE BINARY),(9 COLLATE missing_collation)','v.id',bound)));
-    fenced(select(inQuery('(p.id COLLATE BINARY),(9),(8 COLLATE missing_collation)','v.id',bound)));
+    for(const rows of ['(p.id COLLATE BINARY),(9)','(p.id COLLATE BINARY),(9 COLLATE missing_collation)','(p.id COLLATE BINARY),(9),(8 COLLATE missing_collation)','((p.id COLLATE missing_collation) COLLATE BINARY),(9)']){
+     const st=db.prepare(select(inQuery(rows,'v.id',bound))).statement;
+     try{
+      for(const value of bound?[0n,0n,0n]:[0n,1n,0n]){
+       assert.equal(await st.step(),'row');
+       assert.equal(st.columnInteger(0),value);
+      }
+      assert.equal(await st.step(),'done');
+     }finally{st.finalize();}
+    }
     missing(select(inQuery('(p.id COLLATE BINARY),(9 COLLATE missing_collation),(8)','v.id',bound)),'missing_collation');
-    fenced(select(inQuery('((p.id COLLATE missing_collation) COLLATE BINARY),(9)','v.id',bound)));
     missing(select(inQuery(bad,'v.id, v.id',bound)),'missing_collation');
     missing(select(`(SELECT v.id FROM (VALUES${bad}) AS v${bound})`),'missing_collation');
     missing(select(`EXISTS(SELECT v.id FROM (VALUES${bad}) AS v${bound})`),'missing_collation');

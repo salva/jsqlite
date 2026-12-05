@@ -444,7 +444,12 @@ test('general transient table uses columnType producer and shared affinity norma
  assert.match(links,/terminalValuesSeed\(lastArm,lastRows\)[\s\S]*?preparedValuesAffinityTerms\(/);
  assert.match(seed,/return rows\[preparedValuesSpans\(arm\)\.at\(-1\)!\.start\]!/);
  assert.match(descriptor,/bindTransientProducer\(table,correlated&&!terminal.correlated\?Object.freeze\(\{\.\.\.terminal,correlated\}\):terminal\)/);
- assert.match(delivery,/owner\?\.plan\?\.sources\[source.index\]\?\.table[\s\S]*?rejectCorrelatedRetainedValues\(linked\)[\s\S]*?linked\?\?transientSourceTable\(/);
+ // The terminal type producer is not an executable EList chain. Only
+ // the positioned Set owner may supply the exact linked rows to admission.
+ assert.match(delivery,/owner\?\.plan\?\.sources\[source.index\]\?\.table[\s\S]*?if\(source.select===positionedValues&&destination.kind==='set'\)positionedRows=positionedValuesRows\(select,linked,owner\?\.expressionBinding\);\s*rejectCorrelatedRetainedValues\(linked,source.select===positionedValues\?positionedRows:undefined\);\s*tables.set\(source.index,linked\?\?transientSourceTable\(/);
+ const positioned=functionOwner(source,'vdbe.ts','positionedValuesRows');
+ assert.match(positioned,/if\(binding&&table&&positionedFiniteValuesSource\(select\)\)\s*return retainedValuesRowPlan\(table,select.from.derived!\.select\);/);
+ assert.match(delivery,/if\(child===positionedValues&&positionedRows\)[\s\S]*?linkedPlan:positionedRows,expressionBinding:owner!\.expressionBinding!/);
  for(const body of [table,descriptor])assert.doesNotMatch(body,/declaredType\s*:\s*column\.declaredType/);
 });
 test('retained derived metadata consumes resolver producer relationship, no independent recursion',()=>{

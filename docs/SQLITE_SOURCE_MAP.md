@@ -1133,7 +1133,15 @@ fidelity credit. JSON COLLATE UNMATCHED remains unresolved.
 `callback.c:sqlite3GetCollSeq` Parse.rc → NameResolutionError/compiler boundaries
 retains primary1/extended257. Linked joined `compileWideSubquery` owns correlated
 no-Once SRT_Set and packed probes; RIGHT downstream readiness remains joined
-continuation-owned. [Error repair](research/card-m-packed-independent-review.md#joined-error-repair),
+continuation-owned. For the positioned finite retained VALUES child, `resolve.c`
+FROM `isCorrelated` and RHS `SF_Correlated` map to `retainedValuesRowPlan`
+and the consumer flag; `lookupName` column demand and `whereexpr.c:exprSelectUsage`
+map separately to `retainedValuesColumnDemand` and `prereq`. `expr.c` correlated
+RHS open and `select.c` coroutine/SRT_Set dispatch map to `compileWideSubquery`
+and `compileResolvedTableProducer`. `wherecode.c:codeINTerm` consumes that Set
+through `compileSelectedInRhs` on the indexed join path. See
+`retained-values-correlation.test.mjs` for repeated projected and selected use.
+[Error repair](research/card-m-packed-independent-review.md#joined-error-repair),
 [right-nested controls](research/right-nested-in/README.md).
 
 `json.c:jsonEachFilter` → JsonTableRewind passes root Mem unchanged; the cursor
