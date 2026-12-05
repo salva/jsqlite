@@ -719,6 +719,14 @@ compatibility credit.
   scalar completion, producer-owned scan slots and rowid OR reservations are
   released before the enclosing row can be published. An execution error
   still uses statement cleanup.
+  A single retained finite VALUES FROM input, including source-free unordered
+  UNION ALL arms, can feed a computed parent projection or an IN subquery.
+  An eligible WHERE term independent of the local FROM rows can skip the input
+  when false or NULL, without skipping prepare-time validation.
+  IN consumes all qualifying rows within its own LIMIT/OFFSET before probing;
+  it does not inherit the scalar first-row limit. The supported live scalar and
+  row-value operands can themselves contain IN expressions and are evaluated
+  against the current row after RHS production.
 - Scalar/VALUES UNION ALL, UNION, INTERSECT and EXCEPT, represented multi-output ordinary table arms with retained WHERE/projections
   and direct-table arms and selected aggregate/CTE compounds execute with compound-wide ORDER/
   LIMIT/OFFSET. Width and compound ORDER errors are prepare errors. Result COLLATE

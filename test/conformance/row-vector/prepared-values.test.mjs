@@ -15,6 +15,109 @@ for(const enc of ['utf8','utf16le','utf16be']) test(`prepared VALUES ${enc}`,asy
  let db;
  try {
   db=await openFixture(new Request(`http://127.0.0.1:${server.address().port}/db`));
+  // False/NULL skips the positioned reader, not its enclosing destination.
+  const badRows='(VALUES(abs(-9223372036854775808)),(1))';
+  const membership=where=>`SELECT 1 IN (SELECT column1 FROM ${badRows} WHERE ${where}) AS result`;
+  for(const [sql,slots,cycles] of [
+   [membership('0'),0,[[null,[0n]],[null,[0n]]]],
+   [membership('NULL'),0,[[null,[0n]],[null,[0n]]]],
+   [membership('?1'),1,[[0n,[0n]],[1n,null]]],
+   [membership('column1=0'),0,[[null,null],[null,null]]],
+   [membership('(random() & 0)=1'),0,[[null,null]]],
+   [membership('?1 ORDER BY column1 LIMIT 1 OFFSET 1'),1,[[0n,[0n]],[1n,null]]],
+   [`SELECT column1+1 AS result FROM ${badRows} WHERE 0 UNION ALL SELECT 99`,0,[[null,[99n]],[null,[99n]]]],
+   ['WITH x AS MATERIALIZED (SELECT abs(-9223372036854775808) AS v) SELECT v+1 AS result FROM x WHERE ?1',1,[[0n,[]],[1n,null]]],
+   ['SELECT 1 IN (SELECT column1 FROM (VALUES(1),(2)) WHERE p.id=2 AND column1=1) AS result FROM pairs p ORDER BY id',0,[[null,[0n,1n,0n,0n]],[null,[0n,1n,0n,0n]]]],
+  ]) {
+   const st=db.prepare(sql).statement;
+   try {
+    assert.equal(st.columnMetadata(0).name,'result',sql);
+    assert.equal(st.columnMetadata(0).declaredType,null,sql);
+    assert.equal(st.parameterCount,slots,sql);
+    for(const [bind,rows] of cycles) {
+     if(slots){assert.equal(st.parameterName(1),'?1');st.bind(1,bind);}
+     if(rows===null){
+      let first;
+      await assert.rejects(st.step(),error=>{first=error;return error.code===1&&error.message==='integer overflow';},sql);
+      await assert.rejects(st.step(),error=>error===first,sql);
+      assert.throws(()=>st.reset(),error=>error===first,sql);
+     }else{
+      for(const row of rows){
+       assert.equal(await st.step(),'row',sql);
+       assert.equal(st.columnType(0),'integer',sql);
+       assert.equal(st.column(0),row,sql);
+      }
+      assert.equal(await st.step(),'done',sql);
+      st.reset();
+     }
+    }
+   } finally {st.finalize();}
+  }
+  assert.throws(()=>db.prepare('SELECT 1 IN (SELECT column1 FROM (VALUES(1),(missing)) WHERE 0)'),
+   error=>error.code===1&&error.message==='no such column: missing');
+  for(const [sql, rows] of [
+   ["SELECT CAST('1' AS TEXT) IN (SELECT column1 FROM (VALUES(1),(2))) AS result", [1n]],
+   ["SELECT CAST('1' AS TEXT) IN (SELECT column1 FROM (VALUES(1),(2) UNION ALL SELECT 3)) AS result", [1n]],
+   ["SELECT column1 IN (SELECT CAST('1' AS TEXT)) AS result FROM (VALUES(1),(2) UNION ALL SELECT 3)", [1n,0n,0n]],
+   ["SELECT CAST('3' AS TEXT) IN (SELECT column1 FROM (VALUES(1),(2) UNION ALL SELECT 3)) AS result", [1n]],
+   ["SELECT 9 IN (SELECT column1 FROM (VALUES(1),(1),(NULL))) AS result", [null]],
+   ["SELECT CAST(p.id AS TEXT) IN (SELECT column1 FROM (VALUES(0),(1) UNION ALL SELECT 3)) AS result FROM pairs p WHERE p.id=1", [1n]],
+   ["SELECT 3 IN (SELECT column1 FROM (VALUES(1),(2) UNION ALL SELECT 3) LIMIT 1 OFFSET 2) AS result", [1n]],
+   ["SELECT EXISTS(SELECT 1 IN (SELECT abs(-9223372036854775808)) FROM (VALUES(1),(2))) AS result", [1n]],
+   ["SELECT (SELECT column1 FROM (VALUES(1),(2) UNION ALL SELECT abs(-9223372036854775808))) AS result", [1n]],
+   ["SELECT NULL IN (SELECT column1 FROM (VALUES(1),(2)) LIMIT 0) AS result", [0n]],
+  ]) {
+   const st=db.prepare(sql).statement;
+   try {
+    assert.equal(st.parameterCount,0,sql);
+    assert.deepEqual(st.columnMetadata(0),{name:'result',declaredType:null,database:null,table:null,origin:null},sql);
+    for(let cycle=0;cycle<2;cycle++) {
+     for(const value of rows) {
+      assert.equal(await st.step(),'row',sql);
+      assert.equal(st.columnType(0),value===null?'null':'integer',sql);
+      assert.equal(st.column(0),value,sql);
+     }
+     assert.equal(await st.step(),'done',sql);
+     st.reset();
+    }
+   } finally {st.finalize();}
+  }
+  // Set must run past an early matching key; Mem and Exists above stop at
+  // first delivery. Failures still use the enclosing statement's cleanup.
+  const late=db.prepare("SELECT 1 IN (SELECT column1 FROM (VALUES(1),(2) UNION ALL SELECT abs(-9223372036854775808)))").statement;
+  try {
+   let first;
+   await assert.rejects(late.step(),error=>{first=error;return error.code===1&&error.message==='integer overflow';});
+   await assert.rejects(late.step(),error=>error===first);
+   assert.throws(()=>late.reset(),error=>error===first);
+  } finally {late.finalize();}
+  const early=db.prepare("SELECT column1 IN (SELECT CAST('1' AS TEXT)) FROM (VALUES(1),(2) UNION ALL SELECT 3)").statement;
+  try {
+   assert.equal(await early.step(),'row');
+   assert.equal(early.column(0),1n);
+  } finally {early.finalize();}
+  const cancelled=db.prepare("SELECT 3 IN (SELECT column1 FROM (VALUES(1),(2) UNION ALL SELECT 3))").statement;
+  try {
+   const controller=new AbortController();controller.abort();
+   let first;
+   await assert.rejects(cancelled.step({signal:controller.signal}),error=>{first=error;return error.kind==='cancelled';});
+   assert.throws(()=>cancelled.reset(),error=>error===first);
+  } finally {cancelled.finalize();}
+  const limited=await openFixture(new Request(`http://127.0.0.1:${server.address().port}/db`),{limits:{maxPrivateEntries:1}});
+  try {
+   const st=limited.prepare("SELECT 3 IN (SELECT column1 FROM (VALUES(1),(2) UNION ALL SELECT 3))").statement;
+   try {
+    let first;
+    await assert.rejects(st.step(),error=>{first=error;return error.kind==='limit';});
+    assert.throws(()=>st.reset(),error=>error===first);
+   } finally {st.finalize();}
+  } finally {limited.closeDeferred();}
+  const recovered=db.prepare('SELECT 42 AS recovery').statement;
+  try {
+   assert.equal(await recovered.step(),'row');
+   assert.equal(recovered.column(0),42n);
+   assert.equal(await recovered.step(),'done');
+  } finally {recovered.finalize();}
   for(const [rhs,left,expected,withClause=''] of [
    ["VALUES('z'),('A' COLLATE NOCASE)","'a'",0n],
    ["VALUES(CURRENT_DATE),('A' COLLATE NOCASE)","'a'",0n],
@@ -176,6 +279,14 @@ for(const enc of ['utf8','utf16le','utf16be']) test(`prepared VALUES ${enc}`,asy
   // expr.c sqlite3CodeRhsOfIN / sqlite3ExprCodeIN: packing and probing
   // must use the same per-field affinity, including an actual BLOB conflict.
   const bt=openBtreeDatabase(body),schema=sourceFreeSchemaGraph(db);
+  const {ops:guardOps}=compileSelect(parseSql(membership('?1')).statement,schema,bt,bt.encoding,10000,10000000,16777216,{maxEntries:100000,maxKeyBytes:16777216,maxBytes:268435456},false);
+  const pull=guardOps.findIndex((op,i)=>op.code==='Yield'&&guardOps[i-1]?.code==='InitCoroutine'&&guardOps[i-1].p1===op.p1);
+  const guardProbe=guardOps.findIndex(op=>op.code==='InSet');
+  const insert=guardOps.findIndex(op=>op.code==='IdxInsert'&&op.p1===guardOps[guardProbe]?.p1);
+  assert.ok(pull>0&&pull<insert&&insert<guardProbe);
+  const guard=guardOps.slice(0,pull-1).find(op=>op.code==='IfNot'&&op.whenTrue===false&&guardOps[op.p2]?.code==='Goto'&&guardOps[op.p2].p2>insert&&guardOps[op.p2].p2<=guardProbe);
+  assert.ok(guard,'pre-loop guard skips the first pull and population, not membership');
+  assert.equal(guard.jumpIfNull,true);
   for(const [rhs,affinity,sites] of [["VALUES(1),(2)",'text',2],["VALUES(CAST(2 AS TEXT)),(1)",'blob',3]]){
    const sql=`SELECT CAST('1' AS TEXT) IN (SELECT 'z' UNION ALL ${rhs}) AS result`;
    const {ops}=compileSelect(parseSql(sql).statement,schema,bt,bt.encoding,10000,10000000,16777216,{maxEntries:100000,maxKeyBytes:16777216,maxBytes:268435456},false);
@@ -189,6 +300,49 @@ for(const enc of ['utf8','utf16le','utf16be']) test(`prepared VALUES ${enc}`,asy
     assert.equal(ops[i-1].p1,ops[i].keyStart,sql);
     assert.deepEqual(ops[i-2],{code:'Affinity',p1:ops[i].keyStart,affinity},sql);
    }
+  }
+  const retainedSql="SELECT CAST('3' AS TEXT) IN (SELECT column1 FROM (VALUES(1),(2) UNION ALL SELECT 3)) AS result";
+  const program=compileSelect(parseSql(retainedSql).statement,schema,bt,bt.encoding,10000,10000000,16777216,{maxEntries:100000,maxKeyBytes:16777216,maxBytes:268435456},false);
+  const probeAt=program.ops.findIndex(op=>op.code==='InSet'),probe=program.ops[probeAt];
+  assert.deepEqual(probe.affinities,['text']);
+  const insertAt=program.ops.findIndex(op=>op.code==='IdxInsert'&&op.p1===probe.p1);
+  assert.ok(insertAt>1&&insertAt<probeAt);
+  assert.equal(program.ops[insertAt-2].code,'Affinity');
+  assert.equal(program.ops[insertAt-2].affinity,'text');
+  assert.equal(program.ops[insertAt-1].code,'MakeRecord');
+  const nestedVectorSql='SELECT ((?1 IN (VALUES(1),(2))),2) IN (SELECT column1,column2 FROM (VALUES(1,2),(2,3) UNION ALL SELECT 3,4)) AS result';
+  const {ops:nestedOps}=compileSelect(parseSql(nestedVectorSql).statement,schema,bt,bt.encoding,10000,10000000,16777216,{maxEntries:100000,maxKeyBytes:16777216,maxBytes:268435456},false);
+  // The outer Set is built first; the nested probe supplies field 0 of
+  // the live two-field key, rather than a value inside the outer Once.
+  const nestedProbes=nestedOps.flatMap((op,index)=>op.code==='InSet'?[{op,index}]:[]);
+  assert.equal(nestedProbes.length,2);
+  const [lhs,outer]=nestedProbes;
+  assert.equal(lhs.op.count,1);
+  assert.equal(outer.op.count,2);
+  assert.notEqual(lhs.op.p1,outer.op.p1);
+  const outerInsert=nestedOps.findIndex(op=>op.code==='IdxInsert'&&op.p1===outer.op.p1);
+  assert.ok(outerInsert>=0&&outerInsert<lhs.index);
+  const outerOnce=nestedOps.findIndex(op=>op.code==='Once');
+  assert.ok(outerOnce>=0&&outerOnce<outerInsert);
+  assert.ok(nestedOps[outerOnce].p2>outerInsert&&nestedOps[outerOnce].p2<=lhs.index);
+  assert.ok(nestedOps.slice(lhs.index+1,outer.index).some(op=>op.code==='Copy'&&op.p1===lhs.op.output&&op.p2===outer.op.key));
+  for(const [sql,binds,rows] of [
+   ['SELECT (2 IN (VALUES(1),(2))) IN (SELECT column1 FROM (VALUES(1),(2))) AS result', [null,null], [1n,1n]],
+   [nestedVectorSql, [2n,3n], [1n,0n]],
+   ['SELECT (p.id IN (VALUES(1),(2))) IN (SELECT column1 FROM (VALUES(1),(2))) AS result FROM pairs p WHERE p.id=1', [null,null], [1n,1n]],
+  ]){
+   const statement=db.prepare(sql).statement;
+   try {
+    assert.deepEqual(statement.columnMetadata(0),{name:'result',declaredType:null,database:null,table:null,origin:null});
+    for(const [i,bind] of binds.entries()){
+     if(bind!==null)statement.bind(1,bind);
+     assert.equal(await statement.step(),'row',sql);
+     assert.equal(statement.columnType(0),'integer',sql);
+     assert.equal(statement.column(0),rows[i],sql);
+     assert.equal(await statement.step(),'done',sql);
+     statement.reset();
+    }
+   } finally {statement.finalize();}
   }
   const boundVector=db.prepare("SELECT (CAST(?1 AS TEXT),CAST(?2 AS INTEGER)) IN (SELECT 'z',9 UNION ALL VALUES(1,'02'),(2,'03')) AS result").statement;
   try {

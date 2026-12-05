@@ -40,7 +40,15 @@ test('unordered ALL and VALUES IN cache initialization with sequential productio
    assert.ok(p.ops[once].p2>init,query);
    assert.equal(p.ops[p.ops[once].p2].code==='InSet'||p.ops.slice(p.ops[once].p2).some(op=>op.code==='InSet'),true,query);
    assert.equal(p.ops.filter(op=>op.code==='OpenEphemeral').length,1,query);
-   assert.equal(p.ops.filter(op=>op.code==='SorterOpen'||op.code==='InitCoroutine').length,0,query);
+   assert.equal(p.ops.filter(op=>op.code==='SorterOpen').length,0,query);
+   const coroutine=p.ops.findIndex(op=>op.code==='InitCoroutine');
+   if(rhs.startsWith('VALUES')){
+    // SQLite's packed multi-row VALUES feeds Set through its coroutine.
+    // Assert the consumer rather than requiring the obsolete inline EList.
+    assert.ok(coroutine>init&&coroutine<p.ops[once].p2,query);
+    const cursor=p.ops[init].p1;
+    assert.ok(p.ops.slice(coroutine,p.ops[once].p2).some(op=>op.code==='IdxInsert'&&op.p1===cursor),query);
+   }else assert.equal(coroutine,-1,query);
   }
  }
 });

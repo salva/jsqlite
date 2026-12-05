@@ -865,7 +865,21 @@ resolved row EList receives the positioned enclosing bindings; the enclosing
 scalar Mem first-row limit does not limit Set production. The shared Set
 consumer uses the linked prepared field: coroutine and wrapped VALUES outputs
 carry implicit column CollSeq, while an unwrapped raw fallback keeps its EList
-semantics. Ordered merge consumes
+semantics. A single retained finite VALUES FROM producer (including source-free
+unordered ALL arms) yields its written rows to the common positioned EList.
+That EList can compute a parent projection or feed the shared IN Set; it is
+not a list of copied columns or a scalar first-row destination. The linked
+transient field determines affinity independently of the coroutine payload.
+The shared WHERE invocation evaluates eligible deterministic, local-source-free
+base terms before the first retained pull or fill. False or NULL takes the
+empty-input tail, leaving the Set probe or next compound arm to its caller.
+Row-dependent terms still require a positioned row; this does not prune compile-time
+validation of the child or change LIMIT/OFFSET ownership.
+For this Set route, the live scalar or vector LHS follows RHS production and
+uses its enclosing expression compiler, including for nested IN under scalar
+operators or in vector fields. The RHS Once skips production, not LHS evaluation
+on the current row. A bare SELECT operand still yields one contiguous result range.
+Ordered merge consumes
 linked arm descriptors and shared caller limits rather than re-resolving arms
 without their outer context.
 IN comparison descriptors in scalar and wide callers share the prepared compound

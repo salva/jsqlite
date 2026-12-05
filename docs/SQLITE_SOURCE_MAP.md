@@ -384,6 +384,7 @@ callers have [SQLF-0004 original-three regression mapping](research/sqlf0004-all
 | resolve.c `resolveExprStep` (1391ff), expr.c `sqlite3ExprCheckIN` and scalar/vector lowering, select.c `multiSelectValues` (2848–2891) | `parse.ts` `hasLinkedValuesRows`, `resolve.ts` `resolveNested`, `vdbe.ts` `compileWideSubquery` and `compileScalarSelect`: validate/retain all rows and parameters; only lower the first EList for Mem on the all-linked window-free chain. Propagate consumer width deferral through omitted descendant SELECT frames (including derived sources and compound arms), not through the selected row's descendants. Unbound aggregate codegen errors belong to the emitted EList (`expr.c` `TK_AGG_FUNCTION`); preserve prepared spans and the local-window bailout | `scalar-linked-values-mem.test.mjs`; [linked VALUES evidence](research/linked-values.md) |
 | parse.y values / insert.c sqlite3MultiValues / sqlite3MultiValuesEnd | reduction-time VALUES eligibility and finalized coroutine spans; compileScalarSelect streams seed-column spans and fallback rows in linked order | `test/conformance/row-vector/prepared-values.test.mjs` |
 | parse.y selectnowith compound RHS; select.c `sqlite3SubqueryColumnTypes`, `selectAddSubqueryTypeInfo`; expr.c `sqlite3CompareAffinity`, `sqlite3CodeRhsOfIN` | `valuesRhsDerived` retains the generated FROM boundary. `preparedValuesTerms` and `subqueryColumnAffinity` preserve NONE separately from BLOB, datatype conflicts and implicit collation; `transientSelectColumn` carries the same distinction across retained sources. The comparison vector drives both Set insertion and `InSet` probing | `test/conformance/row-vector/prepared-values.test.mjs` |
+| expr.c `sqlite3ExprCodeIN` (`sqlite3FindInIndex` then live LHS), `exprCodeVector` | `compileWideSubquery` completes the retained RHS Set and its Once before computing the probe key; scalar/vector LHS expressions reuse the enclosing subquery compiler. A bare SELECT operand still supplies its contiguous register range. Selected Set production returns to the LOOP owner without compiling a membership key. | `test/conformance/row-vector/prepared-values.test.mjs` (nested scalar/vector/physical LHS, Once boundary and key copy) |
 | select.c `multiSelectValues` local `pWin` bailout, `multiSelect` unordered `TK_ALL` (3004–3053), `selectInnerLoop`, `resolveSelectStep` (`pPrior`) | `valuesHasLocalWindow` identifies packed carriers; `resolveNested` resolves names in reverse linked order but retains `valuesRowPlans` in written order. `compileWideSubquery`/`compileScalarSelect` and the derived coroutine caller lower each row into the actual destination; local window rewrite consumes only its row, never the terminal metadata EList. The shared count and continuation guards prevent later runtime work; EXISTS does not consume projection widths in the window-bearing chain. | `test/select/values-window-order.test.mjs` (native-first snapshots, control flow and lifecycle); [linked VALUES evidence](research/linked-values.md) |
 | expr.c exprINAffinity/sqlite3CodeRhsOfIN; select.c columnType | raw EList or prepared column supplies affinity and CollSeq independently of scalar declared metadata; `resolvedScalarSubqueryEmitter` passes nested VALUES IN and positioned row bindings to shared Set, separate from Mem first-row stop | `row-vector/subquery-consumers.test.mjs`, [linked VALUES native/source evidence](research/linked-values.md) |
 
@@ -780,6 +781,17 @@ compound IN delegates to resolvedScalarSubqueryEmitter/compileWideSubquery and
 shared SELECT SRT_Set; compileScalarSelect passes linked compoundArms, positioned
 bindings and caller LIMIT to emitScalarCompoundMerge (resolve.c outer NameContext
 preservation), avoiding isolated transient re-resolution of correlated arms.
+For finite retained VALUES/ALL FROM inputs, `select.c:8055ff` coroutine
+positioning → `compileResolvedTableProducer` → positioned parent EList in
+`compileInnerTableSelect`. The `where.c:6990–7036` false-WHERE bypass uses
+`physicalPreLoopTerms` and the shared invocation guard before first Yield or
+materialization Gosub. False/NULL enters the existing empty scan delivery tail;
+local-source-dependent or ineligible terms retain residual scheduling.
+The same EList serves Output or Set; the latter
+uses `expr.c:3715ff` and `select.c:1384ff` affinity/record insertion, then
+`InSet` probes after producer exhaustion (or its own LIMIT). See
+`test/conformance/row-vector/prepared-values.test.mjs` for Set, Mem and Exists
+controls. This does not claim native flattening/coroutine opcode identity.
 [ALL evidence](research/scalar-ordered-all-merge.md),
 [DISTINCT caller and prepared-plan recursion](research/scalar-ordered-distinct-merge.md).
 Full-row arm producers,

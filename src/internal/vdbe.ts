@@ -3867,7 +3867,9 @@ export function compileScalarSelect(select: SelectNode, encoding: DatabaseEncodi
     if(nested.from.derived?.select.hasValues || nested.from.derived?.select.hasCompound || (nested.from.derived && (nested.from.derived.select.hasGroupBy || selectHasAggregate(nested.from.derived.select)) && !selectHasAggregate(nested))){
       // Resolve transient consumer before destination capability rejection.
       // LIMIT 0 and unsupported lowering do not waive lookupName errors.
-      resolveTransientArm(nested,schema);
+      const plan=expression.resolved??resolveTransientArm(nested,schema);
+      if(expression.kind==='in-subquery'&&positionedFiniteValuesSource(nested))
+        return compileWideSubquery(expression,plan,selectProgramBuilder,resultOps,parameters,{schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits},enclosingBinding,compileSubquery);
       if(expression.kind==='in-subquery'||nested.where||nested.hasOrderBy||nested.hasDistinct||nested.hasGroupBy||nested.hasHaving||nested.from.items.length!==1||(nested.from.derived.select.hasCompound&&(nested.from.derived.select.hasOrderBy||nested.from.derived.select.arms.some((arm,index)=>index>0&&arm.operatorFromPrior!=='union-all'||arm.from.items.length>1||arm.from.derived||arm.from.cteDerived?.length||arm.hasGroupBy||arm.hasHaving||selectHasAggregate({...nested.from.derived!.select,result:arm.result,arms:Object.freeze([arm]),hasCompound:false})||selectHasWindow({...nested.from.derived!.select,result:arm.result,arms:Object.freeze([arm]),hasCompound:false})))))throw new JSQLiteError('unsupported','scalar retained compound producer destination is not implemented',{unsupportedClassification:'temporary'});
       const destination=allocate();
       resultOps.push(expression.exists?{code:'Integer',p1:0n,p2:destination}:{code:'Null',p2:destination});
@@ -4525,7 +4527,18 @@ function compileWideSubquery(expression:SubqueryExpression,plan:ReturnType<typeo
  if(preparedLimit)(ops[preparedLimit.ifZero] as {p2:number}).p2=ops.length;
  if(onceAt>=0)(ops[onceAt] as {p2:number}).p2=ops.length;
  if(selectedDestination)return 0; // caller owns LOOP consumption, never a membership tail
- if(isIn){const leftFirst=leftSelect?compileLeft?compileLeft(leftSelect):compileWideSubquery(leftSelect,undefined,builder,ops,parameters,environment,binding):undefined;const key=builder.range(width);fields.forEach((field,i)=>{const value=leftFirst===undefined?compileExpressionTree(field,ops,()=>builder.register(),parameters):leftFirst+i;ops.push({code:'Copy',p1:value,p2:key+i});});ops.push({code:'InSet',p1:cursor,key,output:result,affinity:'blob',affinities,count:width,negated:expression.negated});}
+ if(isIn){
+  // expr.c sqlite3ExprCodeIN -> exprCodeVector: compile the live LHS after
+  // the RHS, using its enclosing expression owner (not the RHS child scope).
+  const compileOperand=compileLeft??((operand:SubqueryExpression)=>compileWideSubquery(operand,undefined,builder,ops,parameters,environment,binding));
+  const leftFirst=leftSelect?compileOperand(leftSelect):undefined;
+  const key=builder.range(width);
+  fields.forEach((field,i)=>{
+   const value=leftFirst===undefined?compileExpressionTree(field,ops,()=>builder.register(),parameters,compileOperand):leftFirst+i;
+   ops.push({code:'Copy',p1:value,p2:key+i});
+  });
+  ops.push({code:'InSet',p1:cursor,key,output:result,affinity:'blob',affinities,count:width,negated:expression.negated});
+ }
  return result;
 }
 
@@ -4566,6 +4579,8 @@ function resolvedScalarSubqueryEmitter(expanded:ReturnType<typeof expandAndResol
   const compileJoinSubquery=(incoming:SubqueryExpression):number=>{
     const expression=incoming.resolved?{...incoming,select:incoming.resolved.source}:incoming;
     const linked=expression.resolved??nestedPlans.get(expression.select)?.plan;
+    if(expression.kind==='in-subquery'&&schema&&linked&&positionedFiniteValuesSource(expression.select))
+      return compileWideSubquery(expression,linked,builder,ops,parameters,environment,outerBinding,compileJoinSubquery);
     // sqlite3CodeRhsOfIN hands the entire VALUES chain to SELECT's Set
     // destination, independently of the enclosing scalar FIRST limit. Keep
     // the linked ELists and their enclosing binding on the shared path.
@@ -4959,7 +4974,9 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
   // OR shared arms and RIGHT continuations do not carry that same proof.
   const primarySelfSources=new Set<number>();
   const borrowedDrainCursor=owner?.rightJoinDrain?.borrowedCursor;
-  const schedulePreLoop=ownsScalarScan||owner?.rightJoinDrain!==undefined;
+  // A retained FROM reader enters the same WHERE invocation before its
+  // first coroutine pull or materialization call (where.c sqlite3WhereBegin).
+  const schedulePreLoop=ownsScalarScan||owner?.rightJoinDrain!==undefined||!!owner?.sourceProducers?.size;
   const openSelectedIndexes=()=>{
     for(const [ordinal,loop] of selectedBySource){
       const physical=loop.capability?.physicalIndex;
@@ -6729,6 +6746,20 @@ function positionedRetainedLimitArm(select:SelectNode,physicalSchema?:SchemaGrap
     (!physicalSchema||!!findSchemaTable(physicalSchema,sqlName(derived.select.from.items[0]!.tableName))));
 }
 
+// Finite retained VALUES rows can feed the ordinary positioned EList. Keep
+// other compound/physical children on their existing admission paths.
+function positionedFiniteValuesSource(select:SelectNode):boolean {
+ const source=select.from.derived,child=source?.select;
+ return !!(source?.index===0&&child?.hasValues&&select.from.items.length===1&&
+   !select.from.cteDerived?.length&&!select.hasCompound&&!select.hasGroupBy&&!select.hasHaving&&
+   !selectHasAggregate(select)&&!selectHasWindow(select)&&!child.hasOrderBy&&!child.hasLimit&&
+   !selectHasWindow(child)&&!selectHasAggregate(child)&&child.arms.every((arm,i)=>{
+     if(arm.from.items.length||arm.hasGroupBy||arm.hasHaving||(i>0&&arm.operatorFromPrior!=='union-all'))return false;
+     const local={...child,hasCompound:false,result:arm.result,where:arm.where,arms:[arm]};
+     return !selectHasAggregate(local)&&!selectHasWindow(local);
+   }));
+}
+
 function positionedValuesAll(select:SelectNode,schema:SchemaGraph):boolean {
  const values=(arm:SelectNode['arms'][number])=>arm.origin==='values'||
    (arm.from.items.length===1&&!arm.from.cteDerived?.length&&!!arm.from.derived?.select.hasValues&&!arm.from.derived.select.hasCompound);
@@ -6829,7 +6860,7 @@ function compileDerivedProducer(select:SelectNode,schema:SchemaGraph,database:Bt
  }
  // Ordinary retained table rows consume parent WHERE/EList/ORDER through the
  // positioned SELECT owner, without changing child coroutine/materialization.
- if(!owner?.scalarRetained&&(positionedRetainedLimitArm(select)||
+ if(!owner?.scalarRetained&&(positionedFiniteValuesSource(select)||positionedRetainedLimitArm(select)||
     (derived&&derived.index===0&&select.from.items.length===1&&!select.from.cteDerived?.length&&
      !select.hasCompound&&!select.hasGroupBy&&!select.hasHaving&&!selectHasAggregate(select)&&!selectHasWindow(select)&&
      positionedValuesAll(derived.select,schema))))
@@ -8511,6 +8542,9 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
   }};
   const sharedPhysicalScalar=resolvedScalarSubqueryEmitter(expanded,builder,parameters,{database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits},physicalScalarBinding,schema);
   const compileExpressionSubquery=(expression:SubqueryExpression):number=>{
+    const retainedPlan=expression.resolved??scalarPlans.get(expression.select);
+    if(expression.kind==='in-subquery'&&retainedPlan&&positionedFiniteValuesSource(retainedPlan.source))
+      return sharedPhysicalScalar({...expression,select:retainedPlan.source,resolved:retainedPlan});
     if(expression.select.from.derived?.select.hasLimit&&
        !expression.select.hasCompound&&!expression.select.hasDistinct&&
        !expression.select.hasGroupBy&&!expression.select.hasHaving&&!selectHasAggregate(expression.select)&&
