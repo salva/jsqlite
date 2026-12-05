@@ -42,6 +42,14 @@ compiler produces (15,6) for each. This is projection-elision evidence, not
 identical bytecode or a measured time/heap claim. The focused comparisons and
 regressions are revision-bound and do not add release-ledger credit.
 
+The J27-relative lexical correction compares the two retained-FROM missing-name
+witnesses and nearby controls in UTF-8/16LE/16BE against SQLite 3.53.4. The primary
+panel matches 18/21; the neighboring panel matches 3/9. The nine remaining outcomes
+are prepare refusals for correlated retained child execution, not missing-name
+matches. Recovery is 21/21 and 9/9 respectively and is not conformance credit.
+`row-vector/retained-values-lexical.test.mjs` preserves the bounded public contract;
+the separate exact compound panel remains 22/22 credited.
+
 `select.c:sqlite3SubqueryColumnTypes` and the prepared EList feed
 `expr.c:exprINAffinity` and `sqlite3CodeRhsOfIN`. `parse.y` wraps a right
 `oneselect` that still has `pPrior` before outer compound linkage. Creating a

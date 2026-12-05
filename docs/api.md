@@ -58,7 +58,18 @@ VALUES/UNION ALL/UNION child can feed the positioned parent SELECT. Child ORDER,
 LIMIT and OFFSET act before the parent projection or IN insertion; UNION identity
 is computed on the child result keys, before parent Set affinity. Child bound,
 result-width and compound ORDER result-term validation still precede parent
-projection resolution even when the parent will never pull a row. Set production
+projection resolution even when the parent will never pull a row. After name
+resolution, preparation checks explicit collations selected by the retained
+FROM column type information, including a generated compound RHS wrapper's
+own FROM projection, even with `LIMIT 0`. A missing name wins
+before that check; a missing selected collation wins before the unsupported
+correlation diagnostic. FROM expansion
+uses the leftmost projection: a raw `VALUES(p.id)` projection exports `id`, while
+a packed constant VALUES span exports `column1` for the first field. This naming
+rule does not authorize evaluating a VALUES FROM child against an enclosing row.
+The declaration and origin of a direct reference to the retained column follow
+the terminal prepared projection, not the first row or the row returned by LIMIT.
+The containing SELECT can still use supported correlated expressions. Set production
 must still exhaust the rows demanded by its RHS before probing, including reached
 errors. This does not admit correlated retained VALUES, INTERSECT/EXCEPT in this
 positioned path, or general retained compound producers. The wider ordered

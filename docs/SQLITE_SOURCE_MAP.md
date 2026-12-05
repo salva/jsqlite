@@ -865,8 +865,36 @@ expression consumers retain the existing multi-column/multi-term merge fence.
 Native public VALUES names instead use the leftmost result and `column%d`
 fallback (`parse.y` 676ff, `insert.c` 679ff, `select.c` 2141–2198); the
 transient descriptor is not a public naming implementation.
-`resolveRetainedValuesLinks` shares
-preparation between the IN and Output transient descriptors: `insert.c`
+`resolveRetainedValuesTable` shares the retained FROM descriptor between IN
+and Output. `selectExpander` / `sqlite3ExpandSubquery` / `sqlite3ColumnsFromExprList`
+(`select.c` 2249–2291, 5885–5903) take names from the expanded leftmost EList
+before lookup; `retainedValuesExportNames` reads generated raw identifiers or
+packed slots, separately from post-bind type enrichment and terminal lineage.
+`columnTypeImpl` (`select.c` 1985–2004, 2035–2049) follows the terminal EList
+for public declaration and origin. `terminalValuesSeed` selects the last raw
+row or last packed span’s seed, also through a wrapped RHS. The transient
+column's affinity and collation still come from the separate type-info walk.
+`finishSelectResolution` maps `sqlite3SelectPrep` / `sqlite3SelectAddTypeInfo`
+(`select.c` 6438ff) and the post-child SELECT callback (`walker.c`): finish
+binding names before validating retained FROM type information. The finite
+retained descriptor branch in `transientSourceTable` uses names-only
+`resolveTransientArm` / `bindSelectNames` for its leaves so a prebuilt table
+cannot finish this walk before the enclosing SELECT binds. The
+[`construction observer`](../test/conformance/select-derived-table-compound-owner.test.mjs)
+checks that boundary alongside descriptor and producer reuse. The selected
+explicit COLLATE uses the `sqlite3ExprCollSeq` / `sqlite3GetCollSeq` branch
+(`expr.c` 248ff, `callback.c` 205ff), unlike implicit column collation. A packed
+seed is a generated FROM dependency; packed payloads do not supply its EList.
+For `valuesRhsDerived` (`parse.y` 620ff), the retained type-info walk visits
+that RHS's inner spans, then applies `sqlite3SubqueryColumnTypes` (`select.c`
+2346ff, 6408ff) to its own leftmost prepared FROM projection before proceeding
+to the preceding outer arm. The wrapper and the containing transient table
+use the same projection selection rule; a packed projection has already
+acquired its collation at its seed boundary. Unwrapped later arms do not get
+a wrapper callback. This check precedes destination admission even with a zero
+bound. See
+[`retained-values-type-info.test.mjs`](../test/conformance/row-vector/retained-values-type-info.test.mjs).
+`resolveRetainedValuesLinks` prepares the ELists: `insert.c`
 `sqlite3MultiValues` checks packed arity; `parse.y` preserves wrapped RHS links;
 `resolveSelectStep` (`resolve.c` 1900ff, 2100–2126) checks the terminal bound,
 ELists and adjacent widths right to left. `resolveCompoundOrderColumns` follows

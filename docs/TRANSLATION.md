@@ -883,11 +883,17 @@ The shared WHERE invocation evaluates eligible deterministic, local-source-free
 base terms before the first retained pull or fill. False or NULL takes the
 empty-input tail, leaving the Set probe or next compound arm to its caller.
 Row-dependent terms still require a positioned row; this does not prune compile-time
-validation of the child or change LIMIT/OFFSET ownership. The retained linked
-resolver checks packed VALUES arity, then resolves the terminal bound and ELists
-right-to-left with adjacent width checks. It resolves compound ORDER result slots
-left-to-right before exposing the transient columns to either parent; the merge
-uses the same slot mapping rule when binding its keys.
+validation of the child or change LIMIT/OFFSET ownership. The retained FROM
+expansion takes its export names from the leftmost generated VALUES projection:
+a raw qualified identifier exports its final component; a packed VALUES span
+exports ordinal names. Neither lookup nor the public result label supplies those
+names. The linked resolver checks packed VALUES arity, then resolves the terminal
+bound in an empty context and binds ELists right-to-left with adjacent width
+checks. For a FROM child of an expression SELECT, the child sees the enclosing
+NameContext, not the containing SELECT's local sources. Type enrichment follows
+binding. A successful lookup through that scope does not admit a correlated
+retained FROM producer to execution. The resolver binds compound ORDER slots
+left-to-right before parent projection lookup; the merge uses the same slot rule.
 For this Set route, the live scalar or vector LHS follows RHS production and
 uses its enclosing expression compiler, including for nested IN under scalar
 operators or in vector fields. The RHS Once skips production, not LHS evaluation
@@ -1010,7 +1016,14 @@ and never uses the source-free singleton shortcut. `nexprlist` contributes
 ordinal `columnN` names, not SELECT result-span names. A SELECT wrapper can
 be the right peer; bare right-hand VALUES cannot carry compound ORDER BY.
 Public names and retained declaration/origin are resolved separately from
-merge affinity and collation. The positioned VALUES merge resolves ORDER terms
+merge affinity and collation. For retained VALUES type information, the
+post-name SELECT walk checks the explicit collation selected by the first
+prepared output, by the generated compound RHS wrapper's own FROM projection,
+and by each packed seed. The wrapper's check follows its inner spans and
+precedes the preceding outer arm's walk. Other raw projections that do not
+supply a FROM collation and packed write payloads are not collation
+lookup sites in this walk. This is independent of LIMIT and does not change
+producer admission. The positioned VALUES merge resolves ORDER terms
 in each arm's context: a prepared VALUES coroutine exposes generated column
 names to ORDER lookup, but a raw singleton VALUES EList does not. When the
 compound is itself retained, the resolver and live lowering also use the
@@ -1022,9 +1035,12 @@ BLOB (including a derived-column datatype conflict) is an affine operand. The
 same comparison affinity is used to populate the Set and probe it.
 Later coroutine payload rows do not set that affinity. Raw singleton and linked
 fallback expressions keep their own affinity (NONE for a bare literal) and
-datatype contributions. This changes neither merge KeyInfo nor
-terminal declaration/origin. The positioned parent evaluates its EList over
-the child coroutine, including computed projections.
+datatype contributions. This does not change merge KeyInfo. Public declaration
+and origin follow the terminal prepared EList through `columnTypeImpl`: a
+raw terminal row contributes its own expression; a packed terminal span
+contributes its seed, including when reached through a wrapped RHS. The
+positioned parent evaluates its EList over the child coroutine, including
+computed projections.
 Mixed specialized arms (such as GROUP companions),
 retained view/CTE carriers and ineligible retained shapes still have their
 existing dispatch and do not establish general ordered-ALL merge coverage.

@@ -423,11 +423,29 @@ test('ordered physical DISTINCT arms compose shared merge and retain arm DISTINC
 });
 test('general transient table uses columnType producer and shared affinity normalization',()=>{
  const source=fs.readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');
- const start=source.indexOf('function transientSourceTable('),branch=source.slice(start,source.indexOf('function resolveTransientArm(',start));
- assert.match(branch,/transientDeclaredType\(\(armPlans\[0\]![\s\S]*?expression\.reduction\?resolvedExpressionDeclaredType/);
- assert.match(branch,/resolvedResultColumn\(armPlans\[0\]![\s\S]*?\?\.declaredType/);
- assert.match(branch,/preparedValuesAffinityTerms\([\s\S]*?resolvedCompoundAffinity\(affinityPlans,index\)/);
- assert.doesNotMatch(branch,/declaredType:column.declaredType/);
+ const resolver=fs.readFileSync(new URL('../../src/internal/resolve.ts',import.meta.url),'utf8');
+ const table=functionOwner(source,'vdbe.ts','transientSourceTable');
+ const leaf=functionOwner(source,'vdbe.ts','resolveTransientArm');
+ const descriptor=functionOwner(resolver,'resolve.ts','resolveRetainedValuesTable');
+ const links=functionOwner(resolver,'resolve.ts','resolveRetainedValuesLinks');
+ const seed=functionOwner(resolver,'resolve.ts','terminalValuesSeed');
+ const delivery=functionOwner(source,'vdbe.ts','compileResolvedTableProducer');
+ const bind=functionOwner(resolver,'resolve.ts','bindSelectNames');
+ // sqlite3SelectPrep completes NameContext resolution before the FROM type-info walk.
+ assert.match(table,/!cteNames&&hasRetainedValuesProducer\(producer\)&&finiteValuesProducer\(producer\)[\s\S]*?return resolveRetainedValuesTable\(producer,name,leaf=>resolveTransientArm\(leaf,schema,true\)\)/);
+ assert.match(leaf,/namesOnly\?bindSelectNames\(node,schema,bindings\):expandAndResolveSelect\(node,schema,null,0,bindings\)/);
+ assert.match(bind,/const plan=resolveSelect\(select,schema,null,0,transientTables,[^;]*,widths\);[\s\S]*?return plan;/);
+ assert.doesNotMatch(bind,/finishSelectResolution\(/);
+ assert.match(table,/node\?resolvedExpressionDeclaredType\(node,firstPlan\):resolvedResultColumn\(item\)\?\.declaredType/);
+ assert.match(table,/preparedValuesAffinityTerms\([\s\S]*?transientSelectColumn\(names\[index\]!,declaredType,subqueryColumnAffinity\(affinityPlans,index\),collations\[index\]!\)/);
+ assert.match(table,/bindTransientProducer\(table,armPlans.at\(-1\)!\)/);
+ assert.match(descriptor,/retainedValuesExportNames\(select\)[\s\S]*?resolveRetainedValuesLinks\(/);
+ assert.match(descriptor,/transientSelectColumn\(names\[index\]!,\s*node\?resolvedExpressionDeclaredType\(node,first\):slot.descriptor.declaredType,\s*subqueryColumnAffinity\(affinityPlans,index\),resolvedDerivedField\(\[first\],index\).collation\)/);
+ assert.match(links,/terminalValuesSeed\(lastArm,lastRows\)[\s\S]*?preparedValuesAffinityTerms\(/);
+ assert.match(seed,/return rows\[preparedValuesSpans\(arm\)\.at\(-1\)!\.start\]!/);
+ assert.match(descriptor,/bindTransientProducer\(table,correlated&&!terminal.correlated\?Object.freeze\(\{\.\.\.terminal,correlated\}\):terminal\)/);
+ assert.match(delivery,/owner\?\.plan\?\.sources\[source.index\]\?\.table[\s\S]*?rejectCorrelatedRetainedValues\(linked\)[\s\S]*?linked\?\?transientSourceTable\(/);
+ for(const body of [table,descriptor])assert.doesNotMatch(body,/declaredType\s*:\s*column\.declaredType/);
 });
 test('retained derived metadata consumes resolver producer relationship, no independent recursion',()=>{
  const source=fs.readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');const start=source.indexOf('function compoundArmColumns('),branch=source.slice(start,source.indexOf('  if(arm.hasValues',start));
