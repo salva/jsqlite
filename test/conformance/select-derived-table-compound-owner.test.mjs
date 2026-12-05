@@ -57,7 +57,7 @@ function mergeOwner(source){
  const adapter=functionOwner(source,'vdbe.ts','emitScalarCompoundMerge',[
   'Array.from','Object.freeze','builder.register','child.arms.map','child.arms.some',
   'compileScalarSelect','compoundOrderRequiresSubquery','computeLimitRegisters','emitCompoundMerge',
-  'emitScalarCompoundMerge','expandAndResolveSelect','resolveCompoundMergeOrder','resolveTransientArm',
+  'emitScalarCompoundMerge','expandAndResolveSelect','finiteValuesProducer','resolveCompoundMergeOrder','resolveTransientArm',
   'resolvedCompoundCollation','selectHasAggregate','selectHasWindow','sqliteAsciiFold','terms.map',
  ]);
  assert.match(source,/import \{emitCompoundMerge, type CompoundArmEmitter\} from '\.\/select-compound-merge\.ts'/);
@@ -68,9 +68,9 @@ function mergeOwner(source){
   'Array.from','Math.ceil','Object.assign','Object.freeze','[0,1].map',
   'builder.cursor','builder.range','builder.register','child.arms.every',
   'child.arms.reduce','child.arms.slice','child.arms.slice(1).some',
-  'emitArm','emitArm!','emitBounds','emitMerge','emitScalarArm','emitSelectDestination','emitUnordered',
+  'emitArm','emitBounds','emitMerge','emitScalarArm','emitSelectDestination','emitUnordered',
   'ends.push','isSingletonProducer','mergeOrder.map','mergeOrder.push','mergeOrder.some',
-  'ops.push','order.forEach','output','ownedSorters.push','tailEnds.push',
+  'ops.push','order.forEach','output','ownedSorters.push','retainedSorters?.push','tailEnds.push',
  ]);
  const forbidden=/OpenEphemeral|SetDelete|SetRetainIntersection|child\.ops|relocateControlTargets/;
  // Follow bounds, destination and wrapper ownership, not incidental neighboring code.

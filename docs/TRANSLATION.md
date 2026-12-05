@@ -865,16 +865,29 @@ resolved row EList receives the positioned enclosing bindings; the enclosing
 scalar Mem first-row limit does not limit Set production. The shared Set
 consumer uses the linked prepared field: coroutine and wrapped VALUES outputs
 carry implicit column CollSeq, while an unwrapped raw fallback keeps its EList
-semantics. A single retained finite VALUES FROM producer (including source-free
-unordered ALL arms) yields its written rows to the common positioned EList.
-That EList can compute a parent projection or feed the shared IN Set; it is
-not a list of copied columns or a scalar first-row destination. The linked
-transient field determines affinity independently of the coroutine payload.
+semantics. A single retained, source-free finite VALUES FROM producer can feed
+ordinary Output or an IN RHS through the common positioned EList. Unordered ALL
+streams written rows; ORDER uses the shared keyed merge and applies child
+LIMIT/OFFSET before the parent sees a row. UNION removes duplicate result keys
+before child delivery, not by inserting every candidate into the parent's Set.
+A different explicit ORDER collation sorts surviving rows without changing
+UNION identity. The positioned EList can compute a parent projection or feed
+the shared IN Set; it is not a list of copied columns or a scalar first-row
+destination. The linked transient field determines affinity independently of
+the coroutine payload. Normal producer exit and an early consumer exit both
+release private sorter cursors without requiring another pull. Only this
+positioned FROM source can use the multi-column or multi-term ordered UNION
+extension; the ordinary scalar compound prepare fence remains in place for
+standalone output and direct expression destinations.
 The shared WHERE invocation evaluates eligible deterministic, local-source-free
 base terms before the first retained pull or fill. False or NULL takes the
 empty-input tail, leaving the Set probe or next compound arm to its caller.
 Row-dependent terms still require a positioned row; this does not prune compile-time
-validation of the child or change LIMIT/OFFSET ownership.
+validation of the child or change LIMIT/OFFSET ownership. The retained linked
+resolver checks packed VALUES arity, then resolves the terminal bound and ELists
+right-to-left with adjacent width checks. It resolves compound ORDER result slots
+left-to-right before exposing the transient columns to either parent; the merge
+uses the same slot mapping rule when binding its keys.
 For this Set route, the live scalar or vector LHS follows RHS production and
 uses its enclosing expression compiler, including for nested IN under scalar
 operators or in vector fields. The RHS Once skips production, not LHS evaluation

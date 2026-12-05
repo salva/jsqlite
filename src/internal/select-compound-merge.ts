@@ -15,6 +15,7 @@ interface CompoundMergeBindings {
   readonly order: readonly {resultIndex:number;collation:BuiltinCollation;desc:boolean;nullsLarge:boolean}[];
   readonly hasPreparedArms: boolean;
   readonly orderedAllPositioned: boolean;
+  readonly retainedSorters?: number[];
   emitBounds(): LimitRegisters | undefined;
   isSingletonProducer(arm:SelectNode): boolean;
   emitArm?: CompoundArmEmitter;
@@ -25,22 +26,25 @@ interface CompoundMergeBindings {
 // select.c multiSelectByMerge / generateOutputSubroutine. Branches share the
 // caller's builder; binding and leaf SELECT compilation stay with the caller.
 export function emitCompoundMerge(child:SelectNode,builder:SelectProgramBuilder<Op>,destination:SelectDest,{
-  encoding,terms,keyInfo,order,hasPreparedArms,orderedAllPositioned,emitBounds,isSingletonProducer,emitArm,emitScalarArm,emitUnordered,
+  encoding,terms,keyInfo,order,hasPreparedArms,orderedAllPositioned,retainedSorters,emitBounds,isSingletonProducer,emitArm,emitScalarArm,emitUnordered,
 }:CompoundMergeBindings):void {
     const ops=builder.ops,width=keyInfo.keyFieldCount;
     // select.c convertCompoundSelectToSubquery5502ff: set equality cannot
     // use an alternative ORDER collation. Produce the un-ordered compound
     // with its own merge/duplicate KeyInfo, then sort its surviving payload.
+    const ownsArmDelivery=orderedAllPositioned||retainedSorters!==undefined;
     if(emitUnordered){
       const cursor=builder.cursor(),row=builder.range(width),keys=builder.range(order.length),coroutine=builder.register();
+      retainedSorters?.push(cursor);
+      const retainedLimit=retainedSorters===undefined?undefined:emitBounds();
       ops.push({code:'SorterOpen',p1:cursor,keyInfo:new KeyInfo({encoding,totalFieldCount:order.length,keyFieldCount:order.length,terms:order})});
       const init=ops.length;ops.push({code:'InitCoroutine',p1:coroutine,p2:0,p3:ops.length+1});
       emitUnordered({kind:'coroutine',register:coroutine,first:row});
       ops.push({code:'EndCoroutine',p1:coroutine,p2:0});(ops[init] as {p2:number}).p2=ops.length;
-      const limit=emitBounds();
+      const limit=retainedSorters===undefined?emitBounds():retainedLimit;
       const loop=ops.length;ops.push({code:'Yield',p1:coroutine,p2:0});
       order.forEach((term,index)=>ops.push({code:'Copy',p1:row+term.resultIndex,p2:keys+index}));
-      ops.push({code:'SorterInsert',p1:cursor,keyStart:keys,keyCount:order.length,payload:row,payloadCount:width},{code:'Goto',p2:loop});
+      ops.push({code:'SorterInsert',p1:cursor,keyStart:keys,keyCount:order.length,payload:row,payloadCount:width,...(retainedLimit?.capacity===undefined?{}:{topN:retainedLimit.capacity})},{code:'Goto',p2:loop});
       const sort=ops.length;(ops[loop] as {p2:number}).p2=sort;ops.push({code:'SorterSort',p1:cursor,emptyJump:0});
       const read=ops.length;ops.push({code:'SorterData',p1:cursor,p2:row,count:width});
       const skip=limit?.offset!==undefined?ops.length:-1;if(skip>=0)ops.push({code:'IfPos',p1:limit!.offset!,p2:0,p3:1});
@@ -50,6 +54,7 @@ export function emitCompoundMerge(child:SelectNode,builder:SelectProgramBuilder<
       ops.push({code:'SorterNext',p1:cursor,p2:read});const end=ops.length;
       (ops[sort] as {emptyJump:number}).emptyJump=end;
       if(limit){(ops[limit.ifZero] as {p2:number}).p2=end;(ops[done] as {p2:number}).p2=end;}
+      if(retainedSorters!==undefined)ops.push({code:'PrivateCursorClose',p1:cursor});
       return;
     }
     // select.c OP_Permutation maps ORDER terms to payload result slots.
@@ -89,17 +94,19 @@ export function emitCompoundMerge(child:SelectNode,builder:SelectProgramBuilder<
         return {returnReg,row};
       }
       const expressions=arm.result;
-      const rowSelect={...child,result:expressions,from:arm.from,where:arm.where,hasDistinct:arm.hasDistinct,hasGroupBy:arm.hasGroupBy,hasHaving:arm.hasHaving,groupBy:arm.groupBy??Object.freeze([]),having:arm.having??null,hasCompound:false,hasValues:!!arm.valuesRows,hasOrderBy:false,orderBy:Object.freeze([]),limit:null,...(orderedAllPositioned?{offset:null,hasLimit:false}:{}),arms:Object.freeze([arm])};
+      const rowSelect={...child,result:expressions,from:arm.from,where:arm.where,hasDistinct:arm.hasDistinct,hasGroupBy:arm.hasGroupBy,hasHaving:arm.hasHaving,groupBy:arm.groupBy??Object.freeze([]),having:arm.having??null,hasCompound:false,hasValues:!!arm.valuesRows,hasOrderBy:false,orderBy:Object.freeze([]),limit:null,...(ownsArmDelivery?{offset:null,hasLimit:false}:{}),arms:Object.freeze([arm])};
       // A single source-free candidate is already ordered. Demand it via
       // the same coroutine destination, not a private one-row sorter.
-      if(orderedAllPositioned&&!rowSelect.from.items.length&&!arm.valuesRows&&!rowSelect.hasGroupBy&&isSingletonProducer(rowSelect)){
-        emitArm!(rowSelect,()=>{}, {kind:'coroutine',register:returnReg,first:row});
+      if(ownsArmDelivery&&!rowSelect.from.items.length&&!arm.valuesRows&&!rowSelect.hasGroupBy&&isSingletonProducer(rowSelect)){
+        const dest={kind:'coroutine',register:returnReg,first:row} as const;
+        if(emitArm)emitArm(rowSelect,()=>{},dest);
+        else emitScalarArm(rowSelect,(first,count)=>emitSelectDestination(ops,dest,first,count));
         ops.push({code:'EndCoroutine',p1:returnReg,p2:0});
         (ops[initArm] as {p2:number}).p2=ops.length;
         return {returnReg,row};
       }
       const keys=builder.range(mergeOrder.length);ops.push({code:'SorterOpen',p1:cursor,keyInfo:mergeKeyInfo});
-      if(orderedAllPositioned)ownedSorters.push(cursor);
+      if(ownsArmDelivery)ownedSorters.push(cursor);
       {
         // select.c: multiSelectByMerge hands each leaf its own iLimit before
         // sqlite3Select emits the arm's store; this is not its publication limit.
@@ -160,13 +167,15 @@ export function emitCompoundMerge(child:SelectNode,builder:SelectProgramBuilder<
     if(!sequentialAll)emitMerge(0,lastSet+1,destination,true);
     // Both normal EOF and the compound LIMIT exit release arm-local sorters.
     for(const cursor of ownedSorters)ops.push({code:'PrivateCursorClose',p1:cursor});
+    // The consumer may stop pulling before reaching the producer's EOF.
+    retainedSorters?.push(...ownedSorters);
     // multiSelect TK_ALL: same destination/common LIMIT, sequential right
     // arms after the sorted prefix. Never sort or deduplicate this ALL tail.
     const tailEnds:number[]=[];
     if(limit){tailEnds.push(ops.length);ops.push({code:'IfNot',p1:limit.count,p2:0});}
     for(const arm of child.arms.slice(sequentialAll?0:lastSet+1)){
       for(const expressions of arm.valuesRows??[arm.result]){
-        const rowSelect={...child,result:expressions,from:arm.from,where:arm.where,hasCompound:false,hasValues:false,hasOrderBy:false,orderBy:Object.freeze([]),limit:null,arms:Object.freeze([{...arm,result:expressions,origin:'select' as const,valuesRows:null}])};
+        const rowSelect={...child,result:expressions,from:arm.from,where:arm.where,hasCompound:false,hasValues:false,hasOrderBy:false,orderBy:Object.freeze([]),limit:null,...(ownsArmDelivery?{offset:null,hasLimit:false}:{}),arms:Object.freeze([{...arm,result:expressions,origin:'select' as const,valuesRows:null}])};
         if(emitArm){
           // multiSelect TK_ALL tail uses the same linked producer and shared
           // root LIMIT. A coroutine exposes rows before OFFSET/destination;

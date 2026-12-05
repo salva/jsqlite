@@ -895,6 +895,98 @@ export function resolveOrdinaryUnionAll(select:SelectNode,schema:ResolutionSchem
  return Object.freeze({...plans.at(-1)!,source:select,compoundArms:Object.freeze(plans)});
 }
 
+// resolve.c:1616ff tests outstanding ORDER terms against each resolved EList,
+// left to right. The same mapping is needed before exposing a transient source
+// and later when binding the merge KeyInfo.
+export function resolveCompoundOrderColumns(select:SelectNode,resolveOrder:(armIndex:number,expression:ExprNode)=>ResolvedSelect,generatedValuesNames=false):number[]{
+ const width=select.arms[0]!.result.length;
+ const columns=select.orderBy.map(()=>-1);
+ const ordinal=(index:number)=>`${index+1}${index===0?'st':index===1?'nd':index===2?'rd':'th'}`;
+ for(const [armIndex,arm] of select.arms.entries()){
+  const generated=generatedValuesNames&&arm.origin==='values'&&preparedValuesSpans(arm).some(span=>span.end-span.start>1);
+  for(const [index,{expr}] of select.orderBy.entries()){
+   if(columns[index]!>=0)continue;
+   const integer=orderIntegerOrdinal(expr);
+   if(integer!==null){
+    if(integer<1n||integer>BigInt(width))throw new NameResolutionError(`${ordinal(index)} ORDER BY term out of range - should be between 1 and ${width}`);
+    columns[index]=Number(integer-1n);
+    continue;
+   }
+   const core=orderCore(expr,true);
+   const token=core?.signature==='expr ::= ID|INDEXED|JOIN_KW'?core.children.find(child=>child.kind==='terminal'):undefined;
+   if(token?.kind==='terminal'){
+    const name=identifier(token.value.text);
+    columns[index]=arm.result.findIndex((result,i)=>{
+     const alias=result.alias??(generated?`column${i+1}`:undefined);
+     return alias!==undefined&&sqliteIdentifierEqual(alias,name);
+    });
+    if(columns[index]!>=0)continue;
+   }
+   // Resolve the probe in this arm only, discarding provisional name errors.
+   try{
+    const plan=resolveOrder(armIndex,expr),probe=plan.result.at(-1)!;
+    columns[index]=plan.result.slice(0,-1).findIndex(result=>
+     result.resolution==='direct'&&probe.resolution==='direct'
+      ?result.source?.cursorId===probe.source?.cursorId&&result.columnIndex===probe.columnIndex
+      :expressionStructurallyEqual(probe.expression,result.expression,arm.from.items,true,plan.columnUses));
+   }catch(error){if(!(error instanceof NameResolutionError)&&!(error instanceof JSQLiteError&&error.kind==='sqlite'))throw error;}
+  }
+  if(columns.every(index=>index>=0))break;
+ }
+ const missing=columns.indexOf(-1);
+ if(missing>=0)throw new NameResolutionError(`${ordinal(missing)} ORDER BY term does not match any column in the result set`);
+ return columns;
+}
+
+// The retained source-free VALUES/UNION chain shares this diagnostic walk.
+// This predicate does not admit a physical producer; codegen owns its fences.
+export function hasRetainedValuesLinks(select:SelectNode):boolean {
+ return select.hasCompound&&select.hasValues&&!select.with&&select.arms.every((arm,i)=>
+  !arm.from.items.length&&!arm.hasDistinct&&!arm.hasGroupBy&&!arm.hasHaving&&
+  (!i||arm.operatorFromPrior==='union'||arm.operatorFromPrior==='union-all'));
+}
+
+export function resolveRetainedValuesLinks(select:SelectNode,resolveLeaf:(source:SelectNode)=>ResolvedSelect){
+ // insert.c:sqlite3MultiValues checks packed row arity while building its
+ // coroutine. Raw fallback rows instead participate in the resolver walk.
+ for(const arm of select.arms)for(const {start,end} of preparedValuesSpans(arm)){
+  const rows=arm.valuesRows!;
+  for(let j=start+1;j<end;j++)if(rows[j]!.length!==rows[start]!.length)
+   throw new NameResolutionError('all VALUES must have the same number of terms');
+ }
+ const compoundWidthError=(next:SelectNode['arms'][number])=>new NameResolutionError(next.origin==='values'&&!next.valuesRhsDerived&&(next.valuesRows?.length??0)===1
+  ?'all VALUES must have the same number of terms'
+  :`SELECTs to the left and right of ${next.operatorFromPrior==='union-all'?'UNION ALL':'UNION'} do not have the same number of result columns`);
+ const armPlans:ResolvedSelect[]=new Array(select.arms.length);
+ const rowPlans:ResolvedSelect[][]=new Array(select.arms.length);
+ // resolveSelectStep (resolve.c:1900ff, 2100ff): bound in an empty context
+ // before the terminal EList, then follow pPrior, checking each pNext width.
+ // Store plans in written order for the descriptor and affinity consumers.
+ for(let i=select.arms.length-1;i>=0;i--){
+  const arm=select.arms[i]!,next=select.arms[i+1];
+  const rows=arm.valuesRows??[arm.result];
+  const plans:ResolvedSelect[]=new Array(rows.length);
+  for(let j=rows.length-1;j>=0;j--){
+   const leaf=valuesRowSelect(select,arm,rows[j]!);
+   plans[j]=resolveLeaf(!next&&j===rows.length-1?{...leaf,limit:select.limit,offset:select.offset,hasLimit:select.hasLimit}:leaf);
+   // An unwrapped tail is linked directly to the next arm. A wrapped RHS
+   // resolves its internal widths before comparing its exported EList.
+   if(j===rows.length-1&&next&&!arm.valuesRhsDerived&&rows[j]!.length!==next.result.length)
+    throw compoundWidthError(next);
+   if(j+1<rows.length&&rows[j]!.length!==rows[j+1]!.length)
+    throw new NameResolutionError('all VALUES must have the same number of terms');
+  }
+  if(next&&arm.valuesRhsDerived&&arm.result.length!==next.result.length)throw compoundWidthError(next);
+  rowPlans[i]=plans;
+  armPlans[i]=plans[0]!;
+ }
+ resolveCompoundOrderColumns(select,(i,expr)=>{
+  const source=valuesRowSelect(select,select.arms[i]!,[...armPlans[i]!.source.result,expr]);
+  return resolveLeaf(source);
+ },true);
+ return {armPlans,affinityPlans:select.arms.flatMap((arm,i)=>preparedValuesAffinityTerms(select,arm,armPlans[i]!,(_row,start)=>rowPlans[i]![start]!))};
+}
+
 export function resolveExpressionSelect(select:SelectNode,schema:ResolutionSchema,cursorBase:number,toMem=false):ResolvedSelect {
  // Enter through the same resolveSelectStep path as a linked expression.
  const shell:SelectNode={...select,result:[],from:Object.assign([],{items:[],tokens:[]}),where:null,limit:null,offset:null};
@@ -966,12 +1058,13 @@ function resolveSelect(select:SelectNode,schema:ResolutionSchema,outer:NameConte
   // compound producers alike; pPrior only changes which output owns names.
   const arms=derived.select.hasCompound?derived.select.arms:[derived.select];
   const first=arms[0];
+  const retained=hasRetainedValuesLinks(derived.select)?resolveRetainedValuesLinks(derived.select,leaf=>resolveChildFrame(leaf,null)):undefined;
   if(first&&first.result.length&&arms.every(arm=>arm.result.length===first.result.length)){
    // select.c:sqlite3ColumnsFromExprList resolves TK_COLUMN before naming
    // a transient Table. Qualified token text is not its column name.
-   const armPlans=arms.map(arm=>resolveChildFrame({...derived.select,result:arm.result,from:arm.from,where:arm.where,arms:Object.freeze([arm]),hasCompound:false,hasOrderBy:false,orderBy:Object.freeze([])} as SelectNode,null));
+   const armPlans=retained?.armPlans??arms.map(arm=>resolveChildFrame({...derived.select,result:arm.result,from:arm.from,where:arm.where,arms:Object.freeze([arm]),hasCompound:false,hasOrderBy:false,orderBy:Object.freeze([])} as SelectNode,null));
    const firstResolved=armPlans[0]!;
-   const affinityPlans=armPlans.flatMap((plan,i)=>{
+   const affinityPlans=retained?.affinityPlans??armPlans.flatMap((plan,i)=>{
     const arm=derived.select.arms[i];
     return arm?preparedValuesAffinityTerms(derived.select,arm,plan,row=>resolveChildFrame(row,null)):plan;
    });
@@ -1329,10 +1422,10 @@ function preparedValuesTerms(arm:SelectNode['arms'][number],seedAt:(start:number
 // select.c sqlite3SubqueryColumnTypes walks the linked prepared ELists,
 // not just the raw first row of each syntactic arm. The RHS wrapper is
 // one term; an unwrapped fallback contributes its linked spans separately.
-export function preparedValuesAffinityTerms(select:SelectNode,arm:SelectNode['arms'][number],first:ResolvedSelect,resolveRow:(row:SelectNode)=>ResolvedSelect):readonly ResolvedSelect[] {
+export function preparedValuesAffinityTerms(select:SelectNode,arm:SelectNode['arms'][number],first:ResolvedSelect,resolveRow:(row:SelectNode,start:number)=>ResolvedSelect):readonly ResolvedSelect[] {
  const rows=arm.valuesRows;
  if(!rows)return [first];
- const terms=preparedValuesTerms(arm,start=>start===0?first:resolveRow(valuesRowSelect(select,arm,rows[start]!)));
+ const terms=preparedValuesTerms(arm,start=>start===0?first:resolveRow(valuesRowSelect(select,arm,rows[start]!),start));
  return arm.valuesRhsDerived?[{...first,valuesResultColumns:Object.freeze(first.result.map((_,i)=>resolvedDerivedField(terms,i)))}]:terms;
 }
 

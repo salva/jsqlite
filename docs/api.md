@@ -53,7 +53,17 @@ projection, but a prepared VALUES coroutine evaluates its payload before yieldin
 presence. Scalar values come from the first accepted row; declared type and origin
 are separate from the prepared affinity and collation used by comparisons and IN.
 A generated compound RHS column uses derived-column semantics, not the explicit
-COLLATE or affinity of its last VALUES row. Set production must still exhaust the RHS before probing, including later errors.
+COLLATE or affinity of its last VALUES row. A single retained source-free finite
+VALUES/UNION ALL/UNION child can feed the positioned parent SELECT. Child ORDER,
+LIMIT and OFFSET act before the parent projection or IN insertion; UNION identity
+is computed on the child result keys, before parent Set affinity. Child bound,
+result-width and compound ORDER result-term validation still precede parent
+projection resolution even when the parent will never pull a row. Set production
+must still exhaust the rows demanded by its RHS before probing, including reached
+errors. This does not admit correlated retained VALUES, INTERSECT/EXCEPT in this
+positioned path, or general retained compound producers. The wider ordered
+UNION merge admission is local to that positioned FROM input; the existing
+standalone and direct-expression prepare restrictions are unchanged.
 [Bounded source/native evidence](research/linked-values.md); this is not arbitrary
 compound/window composition or whole-product acceptance.
 

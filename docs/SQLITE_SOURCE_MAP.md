@@ -856,7 +856,32 @@ publishes after deferred input lowering (`sqlite3VdbeMakeReady` ownership).
 [cursor controls](research/limited-cte-cursor-ownership.md).
 Ordinary retained table parent ELists (direct columns included) consume
 `compileResolvedTableProducer` → `compileInnerTableSelect`, not output-name
-indices. Scalar retained consumers use `compileWideSubquery`'s linked plan,
+indices. `positionedFiniteValuesSource` shares that admission with the wide IN
+RHS for source-free finite VALUES/ALL/UNION. The positioned child identity is
+supplied to `compileScalarSelect` for both unpublished validation and
+coroutine/fill emission (`select.c` tags 0482/0488). It is not inherited by
+merge leaves or inferred from a shared builder: standalone Output and direct
+expression consumers retain the existing multi-column/multi-term merge fence.
+Native public VALUES names instead use the leftmost result and `column%d`
+fallback (`parse.y` 676ff, `insert.c` 679ff, `select.c` 2141–2198); the
+transient descriptor is not a public naming implementation.
+`resolveRetainedValuesLinks` shares
+preparation between the IN and Output transient descriptors: `insert.c`
+`sqlite3MultiValues` checks packed arity; `parse.y` preserves wrapped RHS links;
+`resolveSelectStep` (`resolve.c` 1900ff, 2100–2126) checks the terminal bound,
+ELists and adjacent widths right to left. `resolveCompoundOrderColumns` follows
+`resolveCompoundOrderBy` (1616ff) left to right before the parent resolves its
+expressions, and supplies the same slot mapping rule to the merge. `multiSelectByMerge`
+(`select.c` 3399ff, 3516ff, 3555ff) maps to leaf keyed stores and singleton
+coroutines in `emitCompoundMerge`. `generateOutputSubroutine` (3106ff) maps
+previous-key suppression, then OFFSET, destination and LIMIT; the conversion
+for explicit ORDER collation (5522ff) orders the surviving set without changing
+its identity. The positioned consumer can stop before producer EOF, so both
+exit paths close the owned private sorters. `selectInnerLoop` SRT_Set (1384ff)
+and `expr.c` 4029–4101 stay in `emitSelectDestination` and the live wide IN
+probe owner: child comparison is not parent affinity. See
+[`retained-values-compound.test.mjs`](../test/conformance/row-vector/retained-values-compound.test.mjs).
+Scalar retained consumers use `compileWideSubquery`'s linked plan,
 FIRST/LIMIT and outer binding; child physical loops allocate from the enclosing
 cursor frontier. `test/select/retained-parent-expression.test.mjs` preserves
 original CF05 D0/D1 and correlated enclosing physical/OFFSET controls across

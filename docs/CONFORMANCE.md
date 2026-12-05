@@ -1156,7 +1156,10 @@ no upstream conformance credit. Public compound22 and expressions40 remain their
 exact declared/attempted/pass/credited allocations. Relational18 remains3
 attempted/pass,15 unattempted,2 upstream credits; native width probes are not
 additional upstream credits. Caller162 and focused59 are regression denominators,
-not conformance allocations.
+not conformance allocations. The retained finite VALUES ordered/bounded ALL and
+UNION correction has separate three-encoding native/public regression checks,
+including child-versus-parent prepare diagnostics for Output and IN Set. These
+checks add no upstream cases or credits to these allocations.
 
 ## Bounded recursive JOIN-arm compounds
 
