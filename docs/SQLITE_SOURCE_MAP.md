@@ -772,6 +772,18 @@ the caller builder. `build.c:4924–4938` assigns SrcItem cursors from shared
 `select.c:8075–8086,8100–8139` corresponds to retained readers and guarded fill
 into the backing cursor in the same allocation space. See
 `test/conformance/cte-linked-all-cursors.test.mjs` for value and Program controls.
+`resolve.c:1909–1935,2096–2122` → `transientSourceTable` resolves ordered
+compound arms, checks expanded widths, and binds root ORDER against the linked
+ELists with `resolveCompoundOrderColumns`, before the caller can omit ORDER.
+This lookup does not demand an ORDER comparator. The converted set case also
+binds against the inner compound even though code generation may sort a wrapper.
+`select.c:7837–7848,8055ff,2989–3006,3454–3495` → retained aggregate input
+prepares the effective compound root ORDER, then `emitCompoundMerge` publishes
+its resolved coroutine result slots (including synthesized/extended root set
+keys). `where.c:5078–5127,6235–6246` and `select.c:8532–8559,8636ff` →
+`compileAggregateSelect` matches the leading slots for GROUP adjacency and
+independently checks final ORDER elision. See `derived-order-limit-aggregate.test.mjs`.
+
 `select.c:8729–8751,8904–8911` maps to the grouped and
 implicit branches of `compileAggregateSelect`; HAVING and pre-EList OFFSET
 (`select.c:1168–1173`) precede publication and the shared stop

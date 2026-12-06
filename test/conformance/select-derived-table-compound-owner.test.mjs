@@ -66,11 +66,11 @@ function mergeOwner(source){
  assert.doesNotMatch(mergeSource,/from .*vdbe\.ts/);
  const merge=functionOwner(mergeSource,'select-compound-merge.ts','emitCompoundMerge',[
   'Array.from','Math.ceil','Object.assign','Object.freeze','[0,1].map',
-  'builder.cursor','builder.range','builder.register','child.arms.every',
+  'builder.cursor','builder.range','builder.register','child.arms.at','child.arms.every',
   'child.arms.reduce','child.arms.slice','child.arms.slice(1).some',
   'emitArm','emitBounds','emitMerge','emitScalarArm','emitSelectDestination','emitUnordered',
   'ends.push','isSingletonProducer','mergeOrder.map','mergeOrder.push','mergeOrder.some',
-  'ops.push','order.forEach','output','ownedSorters.push','retainedSorters?.push','tailEnds.push',
+  'ops.push','order.forEach','order.map','output','ownedSorters.push','publishCoroutineOrder','retainedSorters?.push','tailEnds.push',
  ]);
  const forbidden=/OpenEphemeral|SetDelete|SetRetainIntersection|child\.ops|relocateControlTargets/;
  // Follow bounds, destination and wrapper ownership, not incidental neighboring code.

@@ -1792,10 +1792,11 @@ export function transientProducerPlan(table:TableNode):ResolvedSelect|undefined{
 // select.c tag-select-0230: prepare the child source for the flattening
 // decision, using the resolved frames. Leave the original producer and its
 // bindings intact for diagnostics, parameters and retained-input callers.
-// This entry is for a single ordinary FROM child, not join/recursive,
+// This entry is for a single FROM child, not outer join/recursive,
 // window-rewrite or UPDATE preparation. OmitOrderBy is enabled here.
-export function prepareUnusedAggregateChild(parent:ResolvedSelect,producer:ResolvedSelect):SelectNode {
- const child=producer.source;
+// A compound descriptor owns the last arm's resolution flags; the caller
+// supplies the complete root so omission does not substitute that arm for it.
+export function prepareUnusedAggregateChild(parent:ResolvedSelect,producer:ResolvedSelect,child=producer.source):SelectNode {
  if(!child.hasOrderBy||!parent.source.hasOrderBy||child.hasLimit||
     parent.orderByRequired||producer.orderByRequired||parent.windows.length||producer.windows.length||
     child.with||producer.aggregateSelect||parent.source.from.cteDerived?.some(source=>source.materialization==='materialized'))return child;

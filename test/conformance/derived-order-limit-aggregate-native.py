@@ -22,6 +22,38 @@ queries += [
  'SELECT x,count(*) FROM (SELECT x FROM t UNION ALL SELECT x FROM t ORDER BY x DESC LIMIT 8) GROUP BY x ORDER BY x',
  'SELECT a.x,(SELECT count(*) FROM (SELECT x FROM t ORDER BY x DESC LIMIT 4) d WHERE d.x=a.x GROUP BY d.x) FROM t a ORDER BY a.x',
 ]
+# Keep producer delivery, GROUP prefix, and final ORDER independently visible.
+compound='SELECT x FROM t UNION ALL SELECT x FROM t ORDER BY x DESC LIMIT 8'
+queries += [
+ compound,
+ f'SELECT x,count(*) FROM ({compound}) GROUP BY x ORDER BY count(*) DESC,x ASC',
+ 'SELECT v,count(*) FROM (SELECT x AS v FROM t UNION ALL SELECT x FROM t ORDER BY 1 DESC NULLS FIRST LIMIT 6 OFFSET 1) GROUP BY v ORDER BY v',
+ 'SELECT x,count(*) FROM (SELECT x, x%2 AS k FROM t UNION ALL SELECT x, x%2 FROM t ORDER BY 2 DESC LIMIT 8) GROUP BY x ORDER BY x',
+ 'SELECT x,count(*) FROM (SELECT x FROM t UNION SELECT x FROM t ORDER BY x COLLATE NOCASE DESC LIMIT 8) GROUP BY x ORDER BY x',
+ 'SELECT x,count(*) FROM (SELECT x FROM t UNION SELECT x FROM t LIMIT 8) GROUP BY x ORDER BY x DESC',
+ 'SELECT x,count(*) FROM (SELECT a.x FROM t a CROSS JOIN t b WHERE b.x=1 UNION ALL SELECT 2 ORDER BY 1 DESC LIMIT 8) GROUP BY x ORDER BY x',
+ 'SELECT x,count(*) FROM (SELECT a.x FROM t a CROSS JOIN t b WHERE b.x=1 UNION ALL SELECT 2 ORDER BY 1 DESC) GROUP BY x ORDER BY x',
+]
+# Resolve compound ORDER before deciding whether its comparator is needed.
+for op in ['UNION ALL','UNION']:
+ for order in ['x+1','2','x COLLATE bogus','1 DESC']:
+  queries.append(f'SELECT x,count(*) FROM (SELECT x FROM t {op} SELECT x FROM t ORDER BY {order}) GROUP BY x ORDER BY x')
+queries += [
+ 'SELECT x,count(*) FROM (SELECT x FROM t UNION ALL SELECT x FROM t ORDER BY x+1 LIMIT 8) GROUP BY x ORDER BY x',
+ 'SELECT x,count(*) FROM (SELECT x FROM t UNION ALL SELECT x FROM t ORDER BY x+1) GROUP BY x',
+ 'SELECT x,count(*) FROM (SELECT x FROM t UNION ALL SELECT missing FROM t ORDER BY x+1) GROUP BY x ORDER BY x',
+ 'SELECT x,count(*) FROM (SELECT x FROM t UNION ALL SELECT x, x FROM t ORDER BY 3) GROUP BY x ORDER BY x',
+ 'SELECT x,count(*) FROM (SELECT x FROM t UNION ALL SELECT x FROM t ORDER BY x COLLATE bogus LIMIT 8) GROUP BY x ORDER BY x',
+]
+# Earlier-arm aliases must bind on the linked root, not in the last arm's frame.
+queries += [
+ 'SELECT x,count(*) FROM (SELECT x, x%2 AS k FROM t UNION ALL SELECT x, x%2 FROM t ORDER BY k DESC LIMIT 8) GROUP BY x ORDER BY x',
+ 'SELECT x,count(*) FROM (SELECT * FROM t UNION ALL SELECT * FROM t ORDER BY 1 DESC LIMIT 8) GROUP BY x ORDER BY x',
+ 'SELECT x,count(*) FROM (SELECT x+1 AS x FROM t UNION ALL SELECT x+1 FROM t ORDER BY (t.x+1) COLLATE bogus) GROUP BY x ORDER BY x',
+ 'SELECT x,count(*) FROM (SELECT x FROM t UNION SELECT x FROM t ORDER BY (x+1) COLLATE bogus) GROUP BY x ORDER BY x',
+ 'SELECT x,count(*) FROM (SELECT x FROM t UNION ALL SELECT missing FROM t ORDER BY x+1 LIMIT bad_limit) GROUP BY x ORDER BY x',
+ 'SELECT x,count(*) FROM (SELECT x FROM t UNION SELECT x FROM t ORDER BY (x+1) COLLATE bogus LIMIT bad_limit) GROUP BY x ORDER BY x',
+]
 images=[]
 for e in ['UTF-8','UTF-16le','UTF-16be']:
  p=root/(e+'.sqlite');assert not p.exists();db=C.c_void_p();assert d.sqlite3_open(str(p).encode(),C.byref(db))==0
@@ -38,8 +70,9 @@ for e in ['UTF-8','UTF-16le','UTF-16be']:
      rc=d.sqlite3_step(st)
      if rc!=100:break
      rows.append([m.cell(d,st,i) for i in range(d.sqlite3_column_count(st))])
-    a['runs'].append({'rows':rows,'end':rc,'error':d.sqlite3_errmsg(db).decode() if rc!=101 else None});d.sqlite3_reset(st)
-   d.sqlite3_finalize(st)
+    error=d.sqlite3_errmsg(db).decode() if rc!=101 else None
+    a['runs'].append({'rows':rows,'end':rc,'error':error,'reset':d.sqlite3_reset(st)})
+   a['finalize']=d.sqlite3_finalize(st)
   else:a['error']=d.sqlite3_errmsg(db).decode()
   cases.append(a)
  d.sqlite3_close(db);images.append({'encoding':e,'file':str(p),'sha256':hashlib.sha256(p.read_bytes()).hexdigest(),'cases':cases})

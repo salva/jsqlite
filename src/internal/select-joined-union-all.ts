@@ -4,7 +4,7 @@ import type {ExprNode, SelectNode} from './parse.ts';
 import type {ParameterBuilder, Op, Program} from './program.ts';
 import {expandAndResolveSelect, NameResolutionError, type ResolvedSelect} from './resolve.ts';
 import {legacyOrderPosition} from './select-order.ts';
-import {emitSelectDestination, SelectProgramBuilder, type SelectDest} from './select-program.ts';
+import {emitSelectDestination, publishCoroutineOrder, SelectProgramBuilder, type SelectDest} from './select-program.ts';
 import {sqliteAsciiFold} from './sqlite-case.ts';
 import {JSQLiteError} from './sqlite-error.ts';
 import type {BtreeDatabase} from './btree.ts';
@@ -75,7 +75,7 @@ export function createJoinedUnionAllCompiler(decode:DecodeExpression, emitExpres
     if(!parent)ops.push({code:'Halt'});
     const columns=Object.freeze(expanded.result.map(({name,descriptor:{declaredType,database,table,origin}})=>
       Object.freeze({name,declaredType,database,table,origin})));
-    if(parent)return {columns};
+    if(parent){publishCoroutineOrder(parent.destination,[0]);return {columns};}
     return Object.freeze({ops:Object.freeze(ops),registers:builder.registers,encoding:database.encoding,columns,
       parameters:Object.freeze(parameters.names.map(name=>Object.freeze({name}))),database,
       maxRows,maxWorkUnits,maxResultBytes,privateStateLimits});

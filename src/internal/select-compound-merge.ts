@@ -3,7 +3,7 @@ import type {SelectNode} from './parse.ts';
 import type {Op} from './program.ts';
 import type {DatabaseEncoding} from './record.ts';
 import type {LimitRegisters} from './select-bounds.ts';
-import {emitSelectDestination, type SelectDest, type SelectProgramBuilder} from './select-program.ts';
+import {emitSelectDestination, publishCoroutineOrder, type SelectDest, type SelectProgramBuilder} from './select-program.ts';
 
 type EmitRow = (first:number,count:number)=>void;
 export type CompoundArmEmitter = (arm:SelectNode,emitRow:EmitRow,destination:SelectDest)=>void;
@@ -55,6 +55,7 @@ export function emitCompoundMerge(child:SelectNode,builder:SelectProgramBuilder<
       (ops[sort] as {emptyJump:number}).emptyJump=end;
       if(limit){(ops[limit.ifZero] as {p2:number}).p2=end;(ops[done] as {p2:number}).p2=end;}
       if(retainedSorters!==undefined)ops.push({code:'PrivateCursorClose',p1:cursor});
+      publishCoroutineOrder(destination,order.map(term=>term.resultIndex));
       return;
     }
     // select.c OP_Permutation maps ORDER terms to payload result slots.
@@ -201,4 +202,9 @@ export function emitCompoundMerge(child:SelectNode,builder:SelectProgramBuilder<
       }
     }
     const end=ops.length;for(const at of tailEnds)(ops[at] as {p2:number}).p2=end;
+    // Native stores a synthesized ORDER on the root for a set operator and
+    // extends that root's list for duplicate comparison. A sequential ALL
+    // tail and keys appended only inside earlier arms prove no root slots.
+    const rootSet=child.arms.at(-1)!.operatorFromPrior!=='union-all';
+    if(rootSet||child.hasOrderBy)publishCoroutineOrder(destination,rootSet?permutation:order.map(term=>term.resultIndex));
 }

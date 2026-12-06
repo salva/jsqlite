@@ -1382,8 +1382,13 @@ COLLATE operators by token and operand before comparing column bindings; equal
 comparators alone do not make differently wrapped expressions equal. Final
 sort elision requires positional GROUP/ORDER equivalence and either the actual
 GROUP sorter or a certified retained-child ordered prefix. The retained
-physical coroutine reports result slots from its emitted ORDER, not arbitrary
-row adjacency. As in `wherePathMatchSubqueryOB` in GROUP mode, the parent
+physical coroutine and compound coroutine report the resolved payload slots
+from the ORDER list that survives child compilation, not arbitrary adjacency.
+A set-operator root may synthesize or extend that list; an unordered UNION ALL
+tail has no such proof. Root ORDER terms must bind against the linked result
+lists even when aggregate-input preparation can omit the order. The binding
+checks expanded widths, ordinals, aliases and expression matches without
+constructing an unused comparator. As in `wherePathMatchSubqueryOB` in GROUP mode, the parent
 matches column nodes of that source against the leading slots without comparing
 collation, DESC or BIGNULL. The child keeps its own comparator and direction;
 GROUP equality still uses the parent key. GROUP copies DESC on equal arity,

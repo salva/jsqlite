@@ -13,7 +13,20 @@ export function openSelectTable<Op extends {readonly code:string}>(builder:Selec
   builder.ops.push({code:"OpenEphemeral",p1:cursor,tableColumns:width} as unknown as Op);
   return selectTableDestination(builder,cursor,width);
 }
-export type SelectDest = TableDestination | Readonly<{kind:"queue";cursor:number;history?:number;priority?:Readonly<{indexes:readonly number[];first:number}>}>|Readonly<{kind:"coroutine";register:number;first:number}>|Readonly<{kind:"ephemeral";cursor:number}>|Readonly<{kind:"output"}>|Readonly<{kind:"sorter";cursor:number; keyCount?:number; capacity?:number; keys?:Readonly<{first:number; indexes:readonly number[]}>}>|Readonly<{kind:"mem"|"exists"; register:number; found?:number; width?:number}>|Readonly<{kind:"set"; cursor:number; packedRegister?:number; width?:number; affinities?:readonly MemAffinity[]}>|Readonly<{kind:"aggregate-expression"; register:number; name:"count"|"sum"|"avg"|"total"|"min"|"max"|"group_concat"|"string_agg"; collation:BuiltinCollation; emitArgument?:(first:number,count:number)=>readonly number[]; emitWhere?:(first:number,count:number)=>number; emitFilter?:(first:number,count:number)=>number; distinctCursor?:number; order?:Readonly<{cursor:number; emitKeys:(first:number,count:number)=>readonly number[]; keyStart:number; payload:number}>}>;
+export type CoroutineDestination = Readonly<{
+  kind:"coroutine";
+  register:number;
+  first:number;
+  // Resolved ORDER prefix in the delivered row layout, not a promise about
+  // the consumer's comparison flags. A negative slot is not a result column.
+  orderedResultSlots?:(slots:readonly number[])=>void;
+}>;
+
+export function publishCoroutineOrder(destination:SelectDest,slots:readonly number[]):void {
+  if(destination.kind==='coroutine'&&slots.length)destination.orderedResultSlots?.(slots);
+}
+
+export type SelectDest = TableDestination | Readonly<{kind:"queue";cursor:number;history?:number;priority?:Readonly<{indexes:readonly number[];first:number}>}>|CoroutineDestination|Readonly<{kind:"ephemeral";cursor:number}>|Readonly<{kind:"output"}>|Readonly<{kind:"sorter";cursor:number; keyCount?:number; capacity?:number; keys?:Readonly<{first:number; indexes:readonly number[]}>}>|Readonly<{kind:"mem"|"exists"; register:number; found?:number; width?:number}>|Readonly<{kind:"set"; cursor:number; packedRegister?:number; width?:number; affinities?:readonly MemAffinity[]}>|Readonly<{kind:"aggregate-expression"; register:number; name:"count"|"sum"|"avg"|"total"|"min"|"max"|"group_concat"|"string_agg"; collation:BuiltinCollation; emitArgument?:(first:number,count:number)=>readonly number[]; emitWhere?:(first:number,count:number)=>number; emitFilter?:(first:number,count:number)=>number; distinctCursor?:number; order?:Readonly<{cursor:number; emitKeys:(first:number,count:number)=>readonly number[]; keyStart:number; payload:number}>}>;
 // vdbeaux.c:sqlite3VdbeNoJumpsOutsideSubrtn permits an escaped target
 // only when its consecutive Return chain reaches the owning return register.
 // TS has no Noop/Explain opcodes. This is verification, not target rewriting.

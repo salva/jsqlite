@@ -3,7 +3,7 @@ import {KeyInfo, type BuiltinCollation} from './comparison.ts';
 import {explicitCollation, type Expression} from './expression-compiler.ts';
 import {expandAndResolveSelect, NameResolutionError, orderIntegerOrdinal, resolvedExpressionCollation, transientColumnNames as uniqueTransientColumnNames} from './resolve.ts';
 import {sqliteAsciiFold, sqliteIdentifierEqual} from './sqlite-case.ts';
-import {SelectProgramBuilder, emitSelectDestination, type SelectDest} from './select-program.ts';
+import {SelectProgramBuilder, emitSelectDestination, publishCoroutineOrder, type SelectDest} from './select-program.ts';
 import type {SelectNode} from './parse.ts';
 import type {SchemaGraph} from './schema.ts';
 import type {BtreeDatabase} from './btree.ts';
@@ -254,7 +254,7 @@ export function createOrderedUnionAllCompiler({
     (ops[sort] as {emptyJump:number}).emptyJump=end;
     if(limit)(ops[limit.ifZero] as {p2:number}).p2=end;
     if(exhausted!==undefined)(ops[exhausted] as {p2:number}).p2=end;
-    if(owner)return {columns:columns!};
+    if(owner){publishCoroutineOrder(owner.destination,orderIndexes);return {columns:columns!};}
     ops.push({code:'Halt'});
     return Object.freeze({ops:builder.finish(),registers:builder.registers,encoding:database.encoding,columns:columns!,parameters:Object.freeze(parameters.names.map(name=>Object.freeze({name}))),database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits});
   }
