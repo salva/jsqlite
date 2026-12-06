@@ -8,8 +8,10 @@ import {loadSchemaGraph} from '../../src/internal/schema.ts';
 import {compileTableSelect,programControlTargets} from '../../src/internal/vdbe.ts';
 
 // Full ops preserve every operand, target, shared reference and allocation hole.
-// G30 codeInteger/negFlag migration is source-derived by migrate-where-level-g30.py;
-// see docs/research/where-level-g30.md. Capture is never acceptance by itself.
+// See docs/research/where-level-g30.md for the signed-integer migration.
+// This expectation also follows String8 at compile time and the borrowed
+// canonical reader in the fresh RIGHT drain (docs/SQLITE_SOURCE_MAP.md).
+// Capture is never acceptance by itself.
 const cases=[
  ['reordered-inner','SELECT x.id,y.id FROM m x JOIN m y ON x.a=y.a WHERE y.id=1'],
  ['left-barrier','SELECT x.id,y.id FROM m x LEFT JOIN m y ON y.id=x.id AND y.b>2'],
@@ -21,6 +23,98 @@ const cases=[
  ['selected-borrow',"SELECT x.id,y.id FROM t x CROSS JOIN tiny z CROSS JOIN t y WHERE y.a=99 AND y.b=x.b AND y.s='cold' ORDER BY x.id,y.id",'../../docs/research/card-s-h/UTF-8.db'],
  ['two-filter-borrow',"SELECT x.id,r.id,y.id FROM t x CROSS JOIN tiny z CROSS JOIN t r JOIN t y WHERE r.a=99 AND r.b=x.b AND r.s='cold' AND y.a=98 AND y.b=x.b AND y.s='cold' ORDER BY x.id,r.id,y.id",'../../docs/research/card-s-h/UTF-8.db'],
 ];
+
+function serialize(witnesses){
+ const seen=new Map();
+ return JSON.stringify(witnesses,function(key,v){
+  if(typeof v==='bigint')return {$bigint:String(v)};
+  if(v&&typeof v==='object'){
+   if(seen.has(v))return {$ref:seen.get(v)};
+   seen.set(v,seen.size);
+  }
+  return v;
+ });
+}
+
+function assertRightDrain({ops}){
+ // A fresh position in the parent's RHS reader, not another acquisition.
+ const rhsOpens=ops.filter(op=>op.code==='OpenRead'&&op.p2===1);
+ assert.deepEqual(rhsOpens,[{code:'OpenRead',p1:15,p2:1}]);
+ assert.ok(ops.indexOf(rhsOpens[0])<44);
+ assert.deepEqual(ops.slice(44),[
+  {code:'NullRow',p1:0},
+  {code:'Rewind',p1:1,p2:50},
+  {code:'Rowid',p1:1,p2:3},
+  {code:'Found',p1:33,keyStart:3,keyCount:1,jump:49},
+  {code:'Gosub',p1:5,p2:19},
+  {code:'Next',p1:1,p2:46},
+  {code:'Halt'},
+ ]);
+ assert.equal(ops[19].code,'Integer');
+ assert.deepEqual(ops[40],{code:'Return',p1:5,fallthrough:true});
+}
+
+function assertLiteralResiduals({ops},sites){
+ for(const [pc,cursor,input,dest,result,exit] of sites){
+  const [col,load,compare,branch]=ops.slice(pc-1,pc+3);
+  assert.deepEqual(col,{code:'Column',p1:4,p2:input,p3:cursor});
+  assert.deepEqual(load,{code:'String8',p1:Uint8Array.of(99,111,108,100),p2:dest});
+  assert.deepEqual(compare,{code:'Binary',op:'=',p1:input,p2:dest,p3:result,collation:'binary',affinity:'text'});
+  assert.deepEqual(branch,{code:'IfNot',p1:result,p2:exit,whenTrue:false,jumpIfNull:true,residual:true});
+ }
+}
+
+function assertSelected({ops},descending,bounds){
+ const opens=ops.filter(op=>op.code==='OpenIndex');
+ assert.deepEqual(opens.map(({p1,p2})=>[p1,p2]),bounds.some(([,cursor])=>cursor===35)?[[3,34],[3,35]]:[[3,34]]);
+ const physical=opens[0].physical;
+ for(const op of opens)assert.equal(op.physical,physical,'shared physical layout');
+ assert.equal(physical.index.physical,physical);
+ const {keyInfo}=physical;
+ assert.deepEqual(physical.fields.map(f=>[f.role,f.column?.name,f.descending,f.collation]),[
+  ['declared','a',false,'binary'],['declared','b',descending,'binary'],['rowid-tail',undefined,false,'binary'],
+ ]);
+ assert.equal(keyInfo.totalFieldCount,3,'physical record width');
+ assert.equal(keyInfo.keyFieldCount,3,'comparator width');
+ assert.equal(keyInfo.seekFieldCount,3,'live seek capacity');
+ assert.deepEqual(keyInfo.terms.map(t=>[t.collation,t.desc,t.nullsLarge]),[
+  ['binary',false,false],['binary',descending,false],['binary',false,false],
+ ]);
+ assert.equal(ops.filter(op=>op.code==='IndexSeekPrefix'||op.code==='IndexPrefixEnd').length,bounds.length);
+ for(const [pc,cursor,keys,affinities,exit,strict] of bounds){
+  const op=ops[pc];
+  assert.equal(op.code,strict===undefined?'IndexPrefixEnd':'IndexSeekPrefix');
+  assert.equal(op.p1,cursor);
+  assert.equal(op.keyInfo,keyInfo,'bound uses opened reader KeyInfo');
+  assert.deepEqual(op.keys,keys,'requested bound registers and arity');
+  assert.deepEqual(op.affinities,affinities);
+  assert.equal(op.p2,exit);
+  if(strict!==undefined){assert.equal(op.strict,strict);assert.equal(op.reverse,false);}
+ }
+ return keyInfo;
+}
+
+function assertFilter({ops},pc,cursor,hashStart,exit,nextCode,nextCursor){
+ const op=ops[pc];
+ assert.equal(op.code,'Filter');
+ assert.deepEqual([op.probeCursor,op.p3,op.p4,op.p2],[cursor,hashStart,2,exit]);
+ assert.deepEqual([ops[op.p2].code,ops[op.p2].p1],[nextCode,nextCursor]);
+}
+
+const intNum=['integer','numeric'];
+const twoFilterBounds=[
+ [66,34,[23,24],intNum,112,false],[67,34,[23,24],intNum,112],
+ [85,35,[37,38],intNum,111,false],[86,35,[37,38],intNum,111],
+];
+
+function assertTwoFilter(witness){
+ const keyInfo=assertSelected(witness,true,twoFilterBounds);
+ assertFilter(witness,56,34,25,112,'Next',1);
+ assertFilter(witness,65,35,27,112,'Next',1);
+ assert.deepEqual([witness.ops[111].code,witness.ops[111].p1],['IndexNext',34]);
+ return keyInfo;
+}
+
 test('WhereLevel representation preserves full emitted ops, targets and allocation',()=>{
  const storage=ImmutableStorage.open(fs.readFileSync(new URL('./fixtures/advanced-index-utf8.db',import.meta.url)));
  try{
@@ -31,43 +125,78 @@ test('WhereLevel representation preserves full emitted ops, targets and allocati
    const select=parseSql(sql).statement;assert.equal(select?.kind,'select');
    const p=compileTableSelect(select,extra?loadSchemaGraph({[storageOwner]:extra}):schema,extra?btreeFromStorage(extra):database,100);
    if(name==='reordered-inner')assert.equal(p.ops.find(op=>op.code==='SeekRowid')?.p1,1,'FROM source 1 is outermost');
-   if(name==='two-filter-borrow'){
-    const filters=p.ops.flatMap((op,i)=>op.code==='Filter'?[i]:[]),seeks=p.ops.flatMap((op,i)=>op.code==='IndexSeekPrefix'?[i]:[]);
-    assert.equal(filters.length,2);assert.equal(seeks.length,2);
-    assert.ok(filters[0]<filters[1]&&filters[1]<seeks[0],'later Filter borrows initiating exit before either seek');
-    assert.equal(p.ops[filters[0]].p2,p.ops[filters[1]].p2,'temporary borrowed exit');
-    assert.notEqual(p.ops[filters[1]].p2,p.ops[seeks[1]].p2,'later seek restores its own exit');
+   const witness={name,sql,registers:p.registers,ops:p.ops,targets:programControlTargets(p)};
+   if(name==='right-barrier')assertRightDrain(witness);
+   if(name==='selected-prefix'){
+    assertSelected(witness,false,[
+     [45,34,[22],['blob'],75,true],
+     [54,34,[22,23],['blob','integer'],45,false],
+     [55,34,[22,23],['blob','integer'],45],
+    ]);
+    assertFilter(witness,53,34,24,45,'IndexSeekPrefix',34);
    }
-   if(name==='selected-prefix')assert.ok(p.ops.some(op=>op.code==='IndexSeekPrefix'&&op.strict),'actual strict prefix restart');
    if(name==='selected-borrow'){
-    const filters=p.ops.flatMap((op,i)=>op.code==='Filter'?[i]:[]),seeks=p.ops.flatMap((op,i)=>op.code==='IndexSeekPrefix'?[i]:[]);
-    assert.ok(filters.length&&seeks.length&&filters[0]<seeks[0],'later filter before first seek');
+    assertSelected(witness,true,[[37,34,[13,14],intNum,54,false],[38,34,[13,14],intNum,54]]);
+    assertFilter(witness,36,34,15,54,'Next',1);
+    assertLiteralResiduals(witness,[[17,2,8,9,10,21],[41,2,17,18,19,45]]);
    }
-   return {name,sql,registers:p.registers,ops:p.ops,targets:programControlTargets(p)};
+   if(name==='two-filter-borrow'){
+    assertTwoFilter(witness);
+    assertLiteralResiduals(witness,[[19,2,10,11,12,23],[37,3,18,19,20,41],[76,2,34,35,36,80],[95,3,42,43,44,99]]);
+   }
+   return witness;
    }finally{extra?.close()}
-  });
-  const seen=new Map();
-  const text=JSON.stringify(witnesses,function(key,v){
-   if(typeof v==='bigint')return {$bigint:String(v)};
-   if(v&&typeof v==='object'){
-    if(seen.has(v))return {$ref:seen.get(v)};
-    seen.set(v,seen.size);
-   }
-   return v;
   });
   const file=process.env.WHERE_LEVEL_BASELINE??new URL('./cases/where-level-emission.json',import.meta.url);
   if(process.env.CAPTURE_WHERE_LEVEL==='1'){
-   assert.ok(!fs.existsSync(file),'never overwrite a baseline');fs.writeFileSync(file,text);
+   assert.ok(!fs.existsSync(file),'never overwrite a baseline');
+   fs.writeFileSync(file,serialize(witnesses),{flag:'wx'});
   }else {
    const baseline=fs.readFileSync(file,'utf8');
-   assert.equal(text,baseline);
-   // Exercise the SAME full-equality boundary: each fault must be rejected.
-   const fault=change=>{const value=JSON.parse(text);change(value);assert.throws(()=>assert.equal(JSON.stringify(value),baseline),assert.AssertionError);};
-   fault(v=>v[2].ops.find(op=>op.code==='Gosub').p2++);
-   fault(v=>v[2].registers++);
-   fault(v=>v[2].ops.find(op=>op.code==='Binary').p3++);
-   fault(v=>v[8].ops.find(op=>op.code==='OpenIndex'&&op.physical.$ref).physical.$ref++);
-   fault(v=>v[8].ops.find(op=>op.code==='Filter').p2++);
+   const assertBaseline=value=>assert.equal(serialize(value),baseline);
+   assertBaseline(witnesses);
+
+   // Perturb compiler objects before serialization. Copy only the edited
+   // slots: deep cloning here would change unrelated aliases and prototypes.
+   const substitute=(name,patch)=>witnesses.map(w=>w.name===name?{...w,...patch(w)}:w);
+   const mutateOps=(name,edits)=>substitute(name,w=>{
+    const ops=w.ops.map((op,pc)=>edits.has(pc)?{...op,...edits.get(pc)(op)}:op);
+    return {ops,targets:programControlTargets({ops})};
+   });
+   assertBaseline(mutateOps('right-barrier',new Map()));
+   assertBaseline(mutateOps('selected-borrow',new Map()));
+   assertBaseline(mutateOps('two-filter-borrow',new Map()));
+   const reject=(name,...edits)=>{
+    const projected=mutateOps(name,new Map(edits));
+    assert.throws(()=>assertBaseline(projected),assert.AssertionError);
+   };
+   reject('selected-borrow',[17,()=>({p1:Uint8Array.of(99,111,108,101)})]);
+   reject('selected-borrow',[17,op=>({p2:op.p2+1})]);
+   reject('right-barrier',[48,op=>({p2:op.p2+1})]);
+   reject('right-barrier',[45,op=>({p2:op.p2-1})]);
+   assert.throws(()=>assertBaseline(substitute('right-barrier',w=>({registers:w.registers+1}))),assert.AssertionError);
+   reject('right-barrier',[11,op=>({p3:op.p3+1})]);
+   reject('two-filter-borrow',[1,op=>({physical:{...op.physical}})]);
+   reject('two-filter-borrow',[66,op=>({keys:op.keys.slice(0,1),affinities:op.affinities.slice(0,1)})]);
+   reject('two-filter-borrow',[56,()=>({p2:111})],[65,()=>({p2:111})]);
+
+   // A private-slot capacity regression leaves full JSON and requested
+   // arities unchanged. Exercise the live check on the actual compiled key.
+   const two=witnesses.find(w=>w.name==='two-filter-borrow');
+   const keyInfo=assertTwoFilter(two);
+   const proto=Object.getPrototypeOf(keyInfo);
+   const capacity=Object.getOwnPropertyDescriptor(proto,'seekFieldCount');
+   Object.defineProperty(proto,'seekFieldCount',{...capacity,get(){
+    return this===keyInfo?2:capacity.get.call(this);
+   }});
+   try{
+    assertBaseline(witnesses);
+    assert.throws(()=>assertTwoFilter(two),{code:'ERR_ASSERTION',message:/live seek capacity/});
+   }finally{
+    Object.defineProperty(proto,'seekFieldCount',capacity);
+   }
+   assertTwoFilter(two);
+   assertBaseline(witnesses);
   }
  }finally{storage.close()}
 });
