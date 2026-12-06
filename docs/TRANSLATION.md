@@ -1144,15 +1144,32 @@ Physical SELECT drops irrelevant order keys for Exists (pinned select.c
  tag-select-0100), preserves WHERE/OFFSET and stops at the first accepted row.
 The grouped saved-output caller delegates this same ordinary chain; other finite
 admission guards remain. Mem/IN sorting is unchanged. Live DISTINCT/
-derived/compound residual preparation is not dead or certified. Ordinary
-non-DISTINCT and DISTINCT source-free single-arm Mem/Exists now compose compileWideSubquery
-and compileScalarSelect too. WHERE precedes projection; non-DISTINCT OFFSET also
-precedes projection, but DISTINCT UNIQUE evaluates EList before OFFSET. Exists
-eliminates DISTINCT/ORDER and EList. Nested children retain linked enclosing
-bindings, including saved locations. The displaced private no-source branch is
-removed; physical DISTINCT preparation remains a separate residual.
-See [source-free evidence](research/source-free-scalar-owner.md).
+derived/compound residual preparation is not dead or certified.
 [Source comparison and finite controls](research/ordinary-ordered-exists-owner.md).
+
+## Ordinary zero-source singleton SELECT emission
+
+`compileScalarSelect` opens `beginSingletonSelect` in `select-singleton.ts`
+for the ordinary single-candidate body. Public Output and delegated zero-source
+WHERE use this path, as do admitted `compileWideSubquery` Mem/Exists/Set children
+and unordered compound arms. Earlier special-producer selection, linked bindings
+(including saved locations), original parameter slots, expression and bounds
+lowering, and Program metadata stay with the adapters.
+
+The singleton owner compiles EList first for register allocation and diagnostics,
+then emits the setup that executes bounds and WHERE before entering EList. It
+uses prepared child bounds or a borrowed arm OFFSET where supplied. Ordinary
+OFFSET skips EList; for DISTINCT UNIQUE on this route, EList runs before OFFSET
+but excluded rows do not reach delivery. Exists omits EList and copies, not
+resolution, parameter slots or the result-range allocation. The emitter stages
+and delivers the row and patches exits to the caller's continuation when borrowing
+a builder, or to its own Halt when standalone.
+
+The retained no-FROM DISTINCT Mem fallback that bypasses this route still applies
+OFFSET before EList: `SELECT (SELECT DISTINCT abs(-9223372036854775808) LIMIT 1 OFFSET 1)`
+returns NULL here but raises `integer overflow` in pinned SQLite. The nested
+producer and scalar-bounds correction is separate from this extraction, as is
+physical DISTINCT preparation. See [source-free evidence](research/source-free-scalar-owner.md).
 
 ## Ordinary ordered physical scalar/Mem composition
 

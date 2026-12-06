@@ -37,6 +37,7 @@ import { emitLimitRegisters, emitScalarLimitRegisters, type LimitRegisters, type
 import { createSelectDelivery } from "./select-delivery.ts";
 import {emitPhysicalScanRow,emitPhysicalSortTail} from "./select-physical-delivery.ts";
 import { createPositionedProjection } from "./select-projection.ts";
+import { beginSingletonSelect } from "./select-singleton.ts";
 import { SelectProgramBuilder, reachesOwningReturn, emitSelectDestination, openSelectTable, selectTableDestination, type SelectDest } from "./select-program.ts";
 import {castTypeAffinity, columnDeclaredAffinity} from './type-affinity.ts';
 import { BorrowLifetime, Mem, type MemAffinity, memFromPublic, memFromRawRecord, memToPublicInitial } from "./mem.ts";
@@ -3301,8 +3302,7 @@ export function compileScalarSelect(select: SelectNode, encoding: DatabaseEncodi
   const selectProgramBuilder=owner?.builder??new SelectProgramBuilder<Op>();
   const ops=selectProgramBuilder.ops;
   const resultOps=ops;
-  const scalarSetup=ops.length;ops.push({code:"Goto",p2:0});
-  const scalarBody=ops.length;
+  const emitSingletonSelect=beginSingletonSelect(selectProgramBuilder);
   const allocate = () => selectProgramBuilder.register();
   const parameters: ParameterBuilder = owner?.parameters??{ maximum: 0, names: [], named: new Map() };
   // Assign parameter slots from the original SELECT before any destination
@@ -4339,39 +4339,19 @@ export function compileScalarSelect(select: SelectNode, encoding: DatabaseEncodi
     const tree=expressionFromReduction(expression.reduction!);
     return scalarResolved?bindResolvedExpression(tree,resolvedExpressionCarrier(scalarResolved,expression.reduction as Reduction),source=>source.cursorId,true,owner?.expressionBinding):tree;
   };
-  // selectInnerLoop does not evaluate the result EList for SRT_Exists.
-  // Resolution has already checked these expressions; presence alone is emitted.
-  const expressions = owner?.destination?.kind==='exists'?select.result.map(expression=>({register:0,name:expression.alias??expressionName(expression)})):select.result.map(expression => scalarResolved&&expression.reduction?{register:compileExpressionTree(bindScalar(expression),resultOps,allocate,parameters,compileSubquery),name:expression.alias??expressionName(expression)}:compileExpression(expression, resultOps, allocate, parameters, compileSubquery));
-  const bodyExit=ops.length;ops.push({code:"Goto",p2:0});
-  (ops[scalarSetup] as {p2:number}).p2=ops.length;
-  // The enclosing expr.c scalar producer may already have installed X<>0
-  // and OFFSET registers. Do not admit the original LIMIT a second time.
-  const limit=owner?.sharedLimit??(owner?.scalarPrepared?undefined:computeLimitRegisters(select,ops,allocate,parameters,false,compileSubquery));
-  let whereSkip=-1;
-  if(select.where){
-    if(!select.where.reduction)throw new JSQLiteError('unsupported','scalar WHERE expression is not implemented',{unsupportedClassification:'temporary'});
-    const predicate=compileExpressionTree(bindScalar(select.where),ops,allocate,parameters,compileSubquery,'false-or-null');
-    whereSkip=ops.length;ops.push({code:'IfNot',p1:predicate,p2:0});
-  }
-  let offsetSkip:number|undefined;
-  const distinctBeforeOffset=select.hasDistinct&&owner?.destination?.kind!=='exists';
-  const offset=owner?.unorderedArmOffset??limit?.offset;
-  if(offset!==undefined&&!distinctBeforeOffset){offsetSkip=ops.length;ops.push({code:"IfPos",p1:offset,p2:0,p3:1});}
-  ops.push({code:"Goto",p2:scalarBody});
-  (ops[bodyExit] as {p2:number}).p2=ops.length;
-  // where.c:6945 zero-FROM ordinary SELECT is WHERE_DISTINCT_UNIQUE.
-  // select.c:codeDistinct does not filter a sole candidate; ALL remains ALL.
-  // UNIQUE still evaluates EList before OFFSET; excluded rows must not publish
-  // over CodeSubselect's initialized NULL destination.
-  if(offset!==undefined&&distinctBeforeOffset){offsetSkip=ops.length;ops.push({code:'IfPos',p1:offset,p2:0,p3:1});}
-  const resultStart = selectProgramBuilder.range(expressions.length);
-  if(owner?.destination?.kind!=='exists')expressions.forEach((expression, index) => ops.push({ code: "Copy", p1: expression.register, p2: resultStart + index }));
-  if(owner)owner.emitRow(resultStart,expressions.length);else emitSelectDestination(ops,{kind:"output"},resultStart,expressions.length);
-  if(limit)ops.push({code:"DecrJumpZero",p1:limit.count,p2:ops.length+1});
-  const halt=ops.length;if(!owner)ops.push({ code: "Halt" });
-  if(whereSkip>=0)(ops[whereSkip] as {p2:number}).p2=halt;
-  if(limit)(ops[limit.ifZero] as {p2:number}).p2=halt;
-  if(offsetSkip!==undefined)(ops[offsetSkip] as {p2:number}).p2=halt;
+  const projectionName=(expression:ExprNode)=>expression.alias??expressionName(expression);
+  const where=select.where;
+  const expressions=emitSingletonSelect({
+    result:select.result,distinct:select.hasDistinct,owner,projectionName,
+    compileProjection:expression=>scalarResolved&&expression.reduction
+      ?{register:compileExpressionTree(bindScalar(expression),resultOps,allocate,parameters,compileSubquery),name:projectionName(expression)}
+      :compileExpression(expression,resultOps,allocate,parameters,compileSubquery),
+    compileBounds:()=>computeLimitRegisters(select,ops,allocate,parameters,false,compileSubquery),
+    compileWhere:where?()=>{
+      if(!where.reduction)throw new JSQLiteError('unsupported','scalar WHERE expression is not implemented',{unsupportedClassification:'temporary'});
+      return compileExpressionTree(bindScalar(where),ops,allocate,parameters,compileSubquery,'false-or-null');
+    }:undefined,
+  });
   return Object.freeze({ ops: owner?ops:Object.freeze(ops), registers: selectProgramBuilder.registers, maxWorkUnits, maxResultBytes, privateStateLimits, encoding, parameters: Object.freeze(parameters.names.map(name => Object.freeze({ name }))), columns: Object.freeze(expressions.map((expression,index) => { const node=select.result[index]?.reduction?expressionFromReduction(select.result[index]!.reduction!):null; const inner=scalarResolved?.result[index]?.descriptor??(node?.kind==="scalar-subquery"&&!node.exists?subqueryColumns.get(node.select):undefined); return Object.freeze({ name: expression.name, declaredType: inner?.declaredType??null, database: inner?.database??null, table: inner?.table??null, origin: inner?.origin??null }); })), ...(database?{database,maxRows}: {}) });
 }
 

@@ -55,16 +55,21 @@ presence. See the `corr-*` controls in `test/conformance/review78-implicit-order
 
 ## Source-free single-arm expression SELECT
 
-expr.c sqlite3CodeSubselect → resolvedScalarSubqueryEmitter/compileWideSubquery
-(Once, initialized Mem/Exists, scalar LIMIT/OFFSET); select.c selectInnerLoop and
-where.c zero-FROM constant candidate → compileScalarSelect (WHERE then OFFSET
-then non-DISTINCT EList/delivery; DISTINCT UNIQUE EList precedes OFFSET).
-Exists eliminates DISTINCT/ORDER/EList. resolve.c enclosing NameContext →
-linkedPlan/expressionBinding through nested scalar callbacks; select.c columnType
-TK_SELECT → resolved aggregate result descriptor. Controls:
-aggregate-exists-owner.test.mjs, distinct-scalar-owner.test.mjs;
+expr.c `sqlite3CodeSubselect` → `resolvedScalarSubqueryEmitter`/`compileWideSubquery`
+(Once, initialized Mem/Exists, scalar LIMIT/OFFSET). `select.c:8257,8292,8338–8354,8931`
+and `where.c:6943–6957,7034` → `compileScalarSelect` → `select-singleton.ts`
+`beginSingletonSelect`: bounds, constant-candidate WHERE, OFFSET, staging and
+row delivery/exit fixups. `select.c:1168–1210,1293–1301,1384–1450,1518–1524`
+distinguishes ordinary pre-EList OFFSET from DISTINCT UNIQUE post-EList OFFSET
+and omits EList for Exists. `resolve.c` enclosing NameContext →
+`linkedPlan`/`expressionBinding`; `select.c` `columnType`/`TK_SELECT` → resolved
+aggregate result descriptor. Controls: `select-singleton.test.mjs`,
+`limit-offset-adjudication.test.mjs`, `select-scalar-child.test.mjs`.
+The retained no-FROM DISTINCT Mem fallback does not share the extracted schedule;
+its early OFFSET differs from `expr.c:3905–3957` plus `select.c` (excluded EList
+must still run without replacing initialized NULL). Physical DISTINCT, derived
+and compound residuals remain separate. See
 [finite evidence](research/source-free-scalar-owner.md).
-Physical DISTINCT/derived/compound residuals remain separate.
 
 ## Physical CASE boolean identity
 
