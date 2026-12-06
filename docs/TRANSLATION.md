@@ -140,8 +140,37 @@ stack follows each child including the final right edge; count neither moves
 row cursors nor decodes payload or visits overflow. It validates shared page
 geometry and rejects repeated pages, and checkpoints per page, child edge and
 batch of at most 64 cell pointers. Only successful traversal returns a signed
-64-bit `bigint`; this is not an integrity check of unread cell contents or a
-SELECT/VM fast path.
+64-bit `bigint`; this is not an integrity check of unread cell contents.
+
+The aggregate SELECT compiler uses the resolved single physical source and
+local AggInfo to admit exact `count(*)`. An eligible derived/CTE source with
+an unused projection transfers its resolved physical source before coroutine
+allocation; the child is validated even though its projection is not emitted.
+For this single-source preparation path, a linked child's unbounded ORDER BY
+is redundant when the parent has ORDER BY and neither resolved frame requires
+input order. The resolver tracks order-sensitive aggregate ownership; bounded,
+window, and explicit MATERIALIZED sources are not subject to this omission.
+The original producer stays linked; only the effective child order used for
+transfer changes. Materialized, bounded, still-ordered, distinct,
+predicate-bearing and used-payload children are not admitted by this transfer.
+Root selection starts at the table
+or WITHOUT ROWID primary index and compares complete ordered indexes in schema
+linkage order by strict row-width improvement. `NOT INDEXED` suppresses
+alternatives; `INDEXED BY` is validated but does not force the Count root.
+Only the chosen index demands KeyInfo. Exact VM Count uses a statement-owned
+read descriptor instead of positioning a row cursor, publishes the integer
+after traversal and control checks, and closes the descriptor before shared
+result delivery. The ordinary aggregate path and shared LIMIT/OFFSET remain.
+
+For the [paired Count control](../test/conformance/simple-count.test.mjs),
+build the pinned oracle (`ORACLE_WORK_ROOT=… sh tools/oracle/build.sh`), then
+compile its generated `sqlite3.c` as a shared library with `-fPIC -shared
+-DSQLITE_DEBUG -DSQLITE_ENABLE_COLUMN_METADATA -DSQLITE_ENABLE_MATH_FUNCTIONS`
+and `-lm`. In a fresh scratch directory, run `capture-simple-count.py` with
+the normal oracle shared library (writes `native.json` and the images), then
+with the DEBUG library and `--trace` (redirect stdout to `native-trace.txt`).
+From the checkout run `SIMPLE_COUNT_ORACLE_DIR=… node --experimental-strip-types
+--test test/conformance/simple-count.test.mjs`. No native dependency is shipped.
 Validate pages, records and
 overflow chains. Next/Prev invalidate demand records and rowid at EOF as well as
 successful movement. OP_Column's terminal header consumption check applies when

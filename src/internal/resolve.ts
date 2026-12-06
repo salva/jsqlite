@@ -66,10 +66,10 @@ export interface ResolvedResult {readonly name:string;readonly projectionLookupN
 export interface ResolvedWindow {readonly functionName:string;readonly argumentCount:number;readonly owner:ExprNode;readonly filter:ExprNode|null;readonly definitionName:string|null;readonly partitionBy:readonly ExprNode[];readonly orderBy:readonly ExprNode[];readonly orderTerms:readonly OrderTermNode[];readonly frame:WindowFrameNode;readonly compatibleGroup:number}
 export interface ResolvedColumnUse {readonly expression:ExprReduction;readonly source:ResolvedSource;readonly columnIndex:number;readonly selectDepth:number;readonly mergedSources?:readonly ResolvedColumnRef[]|null}
 // resolve.c TK_AGG_FUNCTION.op2: lexical depth relative to this SELECT.
-export interface ResolvedSelect {readonly aggregateSelect?:boolean;readonly valuesResultPlan?:ResolvedSelect;readonly valuesResultColumns?:readonly DerivedField[];readonly valuesRowPlans?:readonly ResolvedSelect[];readonly metadataSchema?:SchemaGraph;readonly compoundArms?:readonly ResolvedSelect[];readonly aggregateUses?:ReadonlyMap<ExprReduction,number>;readonly aliasUses?:ReadonlyMap<ExprReduction,ExprReduction>;readonly orderResultColumns:readonly (number|null)[];readonly source:SelectNode;readonly sources:readonly ResolvedSource[];readonly result:readonly ResolvedResult[];readonly correlated:boolean;readonly nested:readonly ResolvedSelect[];readonly columnUses:readonly ResolvedColumnUse[];readonly windowDefinitions:readonly WindowDefinitionNode[];readonly windows:readonly ResolvedWindow[];readonly multipleWindowPartitions:boolean}
+export interface ResolvedSelect {readonly aggregateSelect?:boolean;readonly orderByRequired?:boolean;readonly valuesResultPlan?:ResolvedSelect;readonly valuesResultColumns?:readonly DerivedField[];readonly valuesRowPlans?:readonly ResolvedSelect[];readonly metadataSchema?:SchemaGraph;readonly compoundArms?:readonly ResolvedSelect[];readonly aggregateUses?:ReadonlyMap<ExprReduction,number>;readonly aliasUses?:ReadonlyMap<ExprReduction,ExprReduction>;readonly orderResultColumns:readonly (number|null)[];readonly source:SelectNode;readonly sources:readonly ResolvedSource[];readonly result:readonly ResolvedResult[];readonly correlated:boolean;readonly nested:readonly ResolvedSelect[];readonly columnUses:readonly ResolvedColumnUse[];readonly windowDefinitions:readonly WindowDefinitionNode[];readonly windows:readonly ResolvedWindow[];readonly multipleWindowPartitions:boolean}
 /** Transient resolve.c NameContext frame; never attached to immutable schema AST. */
 type ResolvedWindowOccurrence = Omit<ResolvedWindow,'compatibleGroup'>;
-interface NameContext {readonly deferredWidths?:NameResolutionError[];readonly deferSubqueryWidth?:boolean;readonly windowUses?:Map<ExprReduction,ResolvedWindowOccurrence>;readonly aggregateUses?:Map<ExprReduction,number>;readonly aliasUses?:Map<ExprReduction,ExprReduction>;readonly sources:readonly ResolvedSource[];readonly pNext:NameContext|null;readonly columnUses:ResolvedColumnUse[];hasAggregate?:boolean;nRef:number}
+interface NameContext {readonly deferredWidths?:NameResolutionError[];readonly deferSubqueryWidth?:boolean;readonly windowUses?:Map<ExprReduction,ResolvedWindowOccurrence>;readonly aggregateUses?:Map<ExprReduction,number>;readonly aliasUses?:Map<ExprReduction,ExprReduction>;readonly sources:readonly ResolvedSource[];readonly pNext:NameContext|null;readonly columnUses:ResolvedColumnUse[];hasAggregate?:boolean;orderByRequired?:boolean;nRef:number}
 type ExprReduction=LemonValue<SqlToken>&{readonly kind:'reduction'};
 export function expressionStructurallyEqual(left:ExprNode,right:ExprNode,sources:SelectNode['arms'][number]['from']['items'],ignoreTopLevelCollate=true,columnUses?:readonly ResolvedColumnUse[]):boolean{
  if(!left.reduction||!right.reduction)return false;
@@ -625,6 +625,9 @@ function resolveAgainstSources(expression:ExprNode,sources:readonly ResolvedSour
    if(aggregateOwner&&!over&&!aggregateMisuse&&!pendingDiagnostic){
     const {owner,depth}=aggregateNameContext(context,context.columnUses.slice(useStart),linkedSelects.slice(childStart));
     owner.hasAggregate=true;
+    // resolve.c: NC_OrderAgg is set on the owning NameContext for
+    // aggregates without SQLITE_FUNC_ANYORDER, after arity resolution.
+    if(ownerName!=='count'&&ownerName!=='min'&&ownerName!=='max')owner.orderByRequired=true;
     // Depth belongs to the call, not to its independently bound columns.
     context.aggregateUses?.set(node,depth);
    }
@@ -1191,6 +1194,10 @@ export function resolveSubstitutionConsumer(select:SelectNode,schema:ResolutionS
 }
 function resolveSelect(select:SelectNode,schema:ResolutionSchema,outer:NameContext|null,cursorBase:number,transientTables:ReadonlyMap<number,TableNode>,expressionSelect?:SelectNode,preparedSources?:ResolvedSource[],preparedProducer?:ResolvedSelect,deferSubqueryWidth=false,expressionSelectToMem=false,omitProjectionTree=false,deferredWidths?:NameResolutionError[]):ResolvedSelect{
  schema.check?.();
+ // The parser can splice a SrcList before resolveSelectStep. Resolve its
+ // original producer in its own frame before any consumer expression, even
+ // when the consumer discards all projected values.
+ if(select.from.flattenedDerived)resolveSelect(select.from.flattenedDerived.select,schema,null,cursorBase,new Map(),undefined,undefined,undefined,false,false,false,deferredWidths);
  // selectExpander installs transient columns before each arm's NameContext.
  const derived=select.from.derived;
  if(derived&&!transientTables.has(derived.index)){
@@ -1434,7 +1441,7 @@ function resolveSelect(select:SelectNode,schema:ResolutionSchema,outer:NameConte
  const retainedFrom=derived&&sources[derived.index]?.table;
  const retainedFromInfo=retainedFrom?.kind==='table'?retainedTypeInfo.get(retainedFrom):undefined;
  const correlated=context.nRef>0||!!(retainedFromInfo&&retainedFromInfo.select===derived?.select&&retainedFromInfo.correlated);
- const plan:ResolvedSelect=Object.freeze({...(schema instanceof SchemaGraph?{metadataSchema:schema}:{}),aggregateSelect,aggregateUses:context.aggregateUses!,aliasUses:context.aliasUses!,orderResultColumns:Object.freeze(orderResultColumns),source:select,sources,result:Object.freeze(output),correlated,nested:Object.freeze(nested),columnUses:Object.freeze(columnUses),windowDefinitions,windows:resolvedWindowGraph.windows,multipleWindowPartitions:resolvedWindowGraph.multiple});
+ const plan:ResolvedSelect=Object.freeze({...(schema instanceof SchemaGraph?{metadataSchema:schema}:{}),aggregateSelect,orderByRequired:context.orderByRequired===true,aggregateUses:context.aggregateUses!,aliasUses:context.aliasUses!,orderResultColumns:Object.freeze(orderResultColumns),source:select,sources,result:Object.freeze(output),correlated,nested:Object.freeze(nested),columnUses:Object.freeze(columnUses),windowDefinitions,windows:resolvedWindowGraph.windows,multipleWindowPartitions:resolvedWindowGraph.multiple});
  const metadataResults=plan.result.map(item=>{
   const expression=item.expression.reduction;
   if(!expression||!linkedScalarMetadataExpression(expression))return item;
@@ -1781,6 +1788,19 @@ export function bindRecursiveCurrent(table:TableNode):void{freezeTransientTable(
 const transientProducerPlans=new WeakMap<TableNode|JsonModuleSourceSchema,ResolvedSelect>();
 export function bindTransientProducer(table:TableNode,producer:ResolvedSelect):void{freezeTransientTable(table);transientProducerPlans.set(table,producer);}
 export function transientProducerPlan(table:TableNode):ResolvedSelect|undefined{return transientProducerPlans.get(table);}
+
+// select.c tag-select-0230: prepare the child source for the flattening
+// decision, using the resolved frames. Leave the original producer and its
+// bindings intact for diagnostics, parameters and retained-input callers.
+// This entry is for a single ordinary FROM child, not join/recursive,
+// window-rewrite or UPDATE preparation. OmitOrderBy is enabled here.
+export function prepareUnusedAggregateChild(parent:ResolvedSelect,producer:ResolvedSelect):SelectNode {
+ const child=producer.source;
+ if(!child.hasOrderBy||!parent.source.hasOrderBy||child.hasLimit||
+    parent.orderByRequired||producer.orderByRequired||parent.windows.length||producer.windows.length||
+    child.with||producer.aggregateSelect||parent.source.from.cteDerived?.some(source=>source.materialization==='materialized'))return child;
+ return Object.freeze({...child,hasOrderBy:false,orderBy:Object.freeze([])});
+}
 
 /** resolve.c linked lookup results retained through expression code generation.
  * Reduction identity, not SQL spelling, owns the lexical source and depth.

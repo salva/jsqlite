@@ -241,8 +241,20 @@ encoding, collation, direction and NULL order are consumer-owned.
   payload access. The TS stack is private, so it needs no cursor reset;
   caller checkpoints and repeated-page checks bound traversal.
   `test/storage/btree-count.test.mjs` (internal controls, not SQL coverage).
-  `select.c:isSimpleCount` and exact `vdbe.c:OP_Count` are separate callers;
-  the storage primitive does not select roots or dispatch opcodes.
+  `resolve.c:NC_OrderAgg` / `select.c` tag-select-0230 →
+  `resolve.ts:resolveSelect` validates both frames and records which aggregate
+  owner needs input order. `prepareUnusedAggregateChild` supplies effective
+  child order from the linked producer before transfer (single ordinary FROM
+  source, outer ORDER BY, no child LIMIT or required-order/materialization
+  fence). `select.c:flattenSubquery` / `isSimpleCount` (tag-select-0821) →
+  `vdbe.ts:flattenUnusedAggregateSource` transfers eligible resolved physical
+  sources before retained-input emission in aggregate and scalar compilation;
+  the aggregate compiler then admits Count from local AggInfo and chooses the root using schema widths,
+  linkage and selected-index KeyInfo demand. Exact `vdbe.c:OP_Count` (P3=0) →
+  `vdbe.ts` Count dispatch, with a statement-owned read descriptor and shared
+  cleanup, then shared SELECT bounds/delivery. See
+  [`simple-count.test.mjs`](../test/conformance/simple-count.test.mjs) for public
+  cases paired with pinned EXPLAIN and executed native traces.
 - `util.c:sqlite3GetVarint` and `vdbeaux.c:sqlite3VdbeSerialTypeLen` /
   `sqlite3VdbeSerialGet` → `record.ts` bounded varints and raw serial values →
   [`record-primitives.test.mjs`](../test/storage/record-primitives.test.mjs)

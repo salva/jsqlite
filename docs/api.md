@@ -379,9 +379,12 @@ checks the effective signal, deadline, and work budget between chunks and within
 bounded traversal/recursion loops. Statement operation options may only tighten,
 never relax, connection limits. `maxWorkUnits` is an implementation-defined stable
 unit counter intended as a safety bound, not elapsed time or a compatibility/performance
-promise. The VM, input decoding, scalar traversal/result copying, private comparisons and
-controlled endpoint lookups charge deterministic bounded work at their owning
-checkpoints. Detailed unit inventories are implementation evidence, not native
+promise. The VM, input decoding, scalar traversal/result copying, private comparisons,
+controlled endpoint lookups and exact B-tree Count charge deterministic bounded
+work at their owning checkpoints. Exact Count on an eligible physical SELECT
+publishes no partial row on refusal or traversal error; a successful result is
+an INTEGER delivered through the usual LIMIT/OFFSET and row lifecycle.
+Detailed unit inventories are implementation evidence, not native
 performance parity. A cached whole-partition frame with explicit `EXCLUDE NO
 OTHERS` may rescan the retained partition before each row handoff; neither
 `LIMIT` nor `OFFSET` guarantees that preceding frame work is skipped. An

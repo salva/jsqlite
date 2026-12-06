@@ -51,7 +51,9 @@ export type Op =
   | { readonly code: "Goto"; readonly p2:number }
   | { readonly code: "Subtract"; readonly p1: number; readonly p2: number; readonly p3: number }
   | { readonly code: "BitNot" | "Not"; readonly p1: number; readonly p2: number }
-  | { readonly code: "OpenRead"; readonly p1: number; readonly p2?: number }
+  | { readonly code: "OpenRead"; readonly p1: number; readonly p2?: number; readonly countKind?: 'table' | 'index' }
+  | { readonly code: "Count"; readonly p1: number; readonly p2: number }
+  | { readonly code: "CloseCountRead"; readonly p1: number }
   | { readonly code: "IndexNullRow";readonly p1:number }
   | { readonly code: "OpenIndex"; readonly orBranch?:boolean; readonly p1: number; readonly p2: number; readonly physical: PhysicalIndex }
   | { readonly code:"MetadataFilter";readonly p1:number;readonly schema:SchemaGraph;readonly input?:number;readonly database?:number;readonly module:string;readonly rowStart:number;readonly rowIdentity?:number;readonly p2:number }
