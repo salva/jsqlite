@@ -1,3 +1,4 @@
+import {isResolvedNullRow} from './select-substitute.ts';
 import {castTypeAffinity,castTypeToken} from './type-affinity.ts';
 import {builtinFunction,builtinFunctionAccepts,builtinFunctionIsPure} from './functions.ts';
 import {JSQLiteError} from './sqlite-error.ts';
@@ -1521,7 +1522,7 @@ export function resolvedExpressionAffinity(expression:LemonValue<SqlToken>,plan:
   if(merged)return merged.columnIndex<0?'integer':columnExpressionAffinity(merged.source.table.columns[merged.columnIndex]);
 
   const child=node.children.find((child):child is ExprReduction=>child.kind==='reduction'&&child.signature.startsWith('expr ::='));
-  if(node.signature==='expr ::= LP expr RP'||node.signature.startsWith('expr ::= expr COLLATE')){if(!child)return undefined;node=child;continue;}
+  if(isResolvedNullRow(node)||node.signature==='expr ::= LP expr RP'||node.signature.startsWith('expr ::= expr COLLATE')){if(!child)return undefined;node=child;continue;}
   if(node.signature==='expr ::= LP nexprlist COMMA expr RP'){
    const first=vectorFirstExpression(node);
    return first?resolvedExpressionAffinity(first,plan):undefined;
@@ -1692,6 +1693,7 @@ function expressionCollation(expression:LemonValue<SqlToken>,plan:ResolvedSelect
  const merged=resolvedDeferredCoalesce(expression,plan)?.mergedSources?.[0];
  if(merged)return explicitOnly||merged.columnIndex<0?undefined:merged.source.table.columns[merged.columnIndex]?.collation??'binary';
  const children=expression.children.filter((child):child is ExprReduction=>child.kind==='reduction'&&child.signature.startsWith('expr ::='));
+ if(isResolvedNullRow(expression))return !explicitOnly&&children[0]?expressionCollation(children[0],plan,false):undefined;
  if(expression.signature==='expr ::= LP expr RP'||expression.signature.startsWith('expr ::= CAST')||expression.signature==='expr ::= PLUS|MINUS expr'&&expression.children.some(child=>child.kind==='terminal'&&child.value?.text==='+'))return children[0]?expressionCollation(children[0],plan,explicitOnly):undefined;
  if(expression.signature.startsWith('expr ::= expr COLLATE')){
   const token=expression.children.filter(child=>child.kind==='terminal'&&child.value).at(-1);
@@ -1793,12 +1795,12 @@ export function transientProducerPlan(table:TableNode):ResolvedSelect|undefined{
 // select.c tag-select-0230: prepare the child source for the flattening
 // decision, using the resolved frames. Leave the original producer and its
 // bindings intact for diagnostics, parameters and retained-input callers.
-// This entry is for a single FROM child, not outer join/recursive,
-// window-rewrite or UPDATE preparation. OmitOrderBy is enabled here.
+// Callers fence recursive, window-rewrite and UPDATE preparation. OmitOrderBy
+// is enabled here; ORDER is redundant under an outer ORDER or a join.
 // A compound descriptor owns the last arm's resolution flags; the caller
 // supplies the complete root so omission does not substitute that arm for it.
-export function prepareUnusedAggregateChild(parent:ResolvedSelect,producer:ResolvedSelect,child=producer.source):SelectNode {
- if(!child.hasOrderBy||!parent.source.hasOrderBy||child.hasLimit||
+export function prepareUnusedChildOrder(parent:ResolvedSelect,producer:ResolvedSelect,child=producer.source):SelectNode {
+ if(!child.hasOrderBy||(!parent.source.hasOrderBy&&parent.source.from.items.length<2)||child.hasLimit||
     parent.orderByRequired||producer.orderByRequired||parent.windows.length||producer.windows.length||
     child.with||producer.aggregateSelect||parent.source.from.cteDerived?.some(source=>source.materialization==='materialized'))return child;
  return Object.freeze({...child,hasOrderBy:false,orderBy:Object.freeze([])});

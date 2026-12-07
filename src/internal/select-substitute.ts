@@ -6,6 +6,8 @@ import {tokenIds} from '../generated/parser-tables.ts';
 import {sqliteAsciiFold} from './sqlite-case.ts';
 
 type Reduction=Extract<LemonValue<SqlToken>,{kind:'reduction'}>;
+const nullRowSignature='expr ::= resolved-null-row expr expr';
+export const isResolvedNullRow=(node:LemonValue<SqlToken>):boolean=>node.kind==='reduction'&&node.signature===nullRowSignature;
 /** select.c:substExpr/substSelect. The caller supplies expressions already
  * qualified to their producer owners. Never infer ownership from token names.
  * This pass substitutes columns only; eligibility, SrcList splicing, expanded
@@ -32,7 +34,8 @@ function mapResolvedColumns(plan:ResolvedSelect,replace:(use:ResolvedSelect['col
   for(const arm of select.compoundArms??[])collect(arm);
  };
  collect(plan);
- const leaves=(value:LemonValue<SqlToken>):SqlToken[]=>value.kind==='terminal'?[value.value]:value.children.flatMap(leaves);
+ const leaves=(value:LemonValue<SqlToken>):SqlToken[]=>value.kind==='terminal'?[value.value]:
+  isResolvedNullRow(value)?leaves(value.children[0]!):value.children.flatMap(leaves);
  const reduction=(value:LemonValue<SqlToken>):LemonValue<SqlToken>=>{
   if(value.kind==='terminal')return value;
   const replacement=columns.get(value);
@@ -73,23 +76,31 @@ function mapResolvedColumns(plan:ResolvedSelect,replace:(use:ResolvedSelect['col
  return select(plan.source);
 }
 
+/** Re-resolution would bind USING columns against the replacement's physical
+ * descriptor, not the original exports. This includes implicit NATURAL keys
+ * and later joins that search the selected source as part of their left prefix. */
+export function preservesJoinColumnDomain(from:SourceList,ordinal:number):boolean {
+ return !from.items.some((item,index)=>index>=ordinal&&(item.joinFromLeft.natural||item.using));
+}
+
 /** select.c flattenSubquery SrcItem transfer/substSelect for a resolved,
- * eligible first-source producer with one physical SrcItem. Eligibility is
+ * eligible producer with one physical SrcItem. Eligibility is
  * deliberately a caller decision; this primitive rejects retained producer
  * destinations and outer-join null-row ownership it cannot transfer. */
-export function spliceResolvedFirstSource(plan:ResolvedSelect,producer:ResolvedSelect):SelectNode {
- const source=plan.sources[0],inner=producer.sources[0];
+export function spliceResolvedSource(plan:ResolvedSelect,producer:ResolvedSelect,ordinal:number):SelectNode {
+ const source=plan.sources[ordinal],inner=producer.sources[0];
  if(!source||!inner||producer.sources.length!==1||plan.source.hasCompound||producer.source.hasCompound)
-  throw new Error('resolved splice requires isolated first-source producer');
+  throw new Error('resolved splice requires an isolated physical producer');
  if([...plan.source.result,...producer.source.result].some(expr=>expr.tokens.length===1&&expr.tokens[0]!.text==='*'||expr.tokens.length===3&&expr.tokens[1]!.text==='.'&&expr.tokens[2]!.text==='*'))
   throw new Error('resolved splice requires explicit result expressions');
  if(plan.result.length!==plan.source.result.length||producer.result.length!==producer.source.result.length)
   throw new Error('resolved splice requires explicit expanded result expressions');
  if(producer.source.hasDistinct||producer.source.hasGroupBy||producer.source.hasHaving||producer.source.hasOrderBy||producer.source.hasLimit||producer.windows.length||plan.windows.length)
   throw new Error('resolved splice requires caller flattening eligibility');
- const original=plan.source.from.items[0]!;
- if(original.joinFromLeft.left||original.joinFromLeft.right||original.leftOfRightJoin||original.on||original.using)
-  throw new Error('resolved splice requires a non-null-extended producer');
+ const original=plan.source.from.items[ordinal]!;
+ const nullable=original.joinFromLeft.left;
+ if(!preservesJoinColumnDomain(plan.source.from,ordinal)||original.joinFromLeft.right||original.leftOfRightJoin||nullable&&plan.source.hasDistinct)
+  throw new Error('resolved splice cannot transfer this join owner');
  if(producer.source.from.derived||producer.source.from.derivedSources?.length||producer.source.from.cteDerived?.length)
   throw new Error('resolved splice requires a physical producer');
  // C keeps cursor identity after transfer. Our immutable AST is re-resolved;
@@ -103,31 +114,44 @@ export function spliceResolvedFirstSource(plan:ResolvedSelect,producer:ResolvedS
  let alias='__flatten_0',serial=0;
  while(names.has(sqliteAsciiFold(alias)))alias=`__flatten_${++serial}`;
  const qualified=qualifyResolvedSource(producer,inner,alias);
- const mapped=substituteResolvedColumns(plan,source,qualified.result);
+ const replacements=nullable?qualified.result.map((expression,index)=>{
+  const original=producer.result[index]!;
+  if(original.source===inner&&expression.reduction?.kind==='reduction'&&expression.reduction.signature==='expr ::= nm DOT nm')return expression;
+  // select.c:substExpr inserts TK_IF_NULL_ROW before non-column expressions.
+  // A synthetic qualified column anchors the guard to the re-resolved
+  // SrcItem. It is an owner reference, never a runtime column read.
+  const anchor=qualifiedReference(alias,inner.table.columns[0]!.name);
+  return Object.freeze({...expression,reduction:Object.freeze({kind:'reduction' as const,rule:-1,
+   signature:nullRowSignature,children:Object.freeze([expression.reduction!,anchor.reduction!])})});
+ }):qualified.result;
+ const mapped=substituteResolvedColumns(plan,source,replacements);
  // Names were established on the transient Table before substitution in C.
  // Never publish the generated alias as a public result-column name.
  const result=Object.freeze(mapped.result.map((expr,index)=>Object.freeze({...expr,alias:plan.result[index]!.name})));
- const items=Object.freeze([Object.freeze({...qualified.from.items[0]!,alias,
-  joinFromLeft:original.joinFromLeft,leftOfRightJoin:original.leftOfRightJoin}),...mapped.from.items.slice(1)]);
+ const items=Object.freeze(mapped.from.items.map((item,index)=>index===ordinal?Object.freeze({...qualified.from.items[0]!,alias,
+  joinFromLeft:item.joinFromLeft,leftOfRightJoin:item.leftOfRightJoin,
+  // EP_OuterON: evaluate the child predicate on a candidate match, not
+  // after the LEFT null-row path has re-entered the parent body.
+  on:nullable?andPredicates(qualified.where,item.on):item.on}):item));
  const {derived,derivedSources,cteDerived,...rest}=mapped.from;
- const remainingDerived=derivedSources?.filter(item=>item.index!==0);
- const remainingCte=cteDerived?.filter(item=>item.index!==0);
+ const remainingDerived=derivedSources?.filter(item=>item.index!==ordinal);
+ const remainingCte=cteDerived?.filter(item=>item.index!==ordinal);
+ const primary=derived?.index===ordinal?remainingDerived?.at(-1):derived;
  const from=Object.freeze(Object.assign([...mapped.from],{...rest,items,
-  ...(derived&&derived.index!==0?{derived}:{}),
+  ...(primary?{derived:primary}:{}),
   ...(remainingDerived?.length?{derivedSources:Object.freeze(remainingDerived)}:{}),
   ...(remainingCte?.length?{cteDerived:Object.freeze(remainingCte)}:{})}));
- let where=mapped.where;
- if(qualified.where){
-  if(!where)where=qualified.where;
-  else{
-   if(!where.reduction||!qualified.where.reduction)throw new Error('resolved splice lost predicate reduction');
-   const and:SqlToken=Object.freeze({kind:'keyword',startByte:0,endByte:0,text:'AND'});
-   where=Object.freeze({kind:'tokens',tokens:Object.freeze([...qualified.where.tokens,and,...where.tokens]),
-    reduction:Object.freeze({kind:'reduction',rule:-1,signature:'expr ::= expr AND expr',children:Object.freeze([qualified.where.reduction,Object.freeze({kind:'terminal',tokenId:tokenIds.AND!,value:and}),where.reduction])})});
-  }
- }
+ const where=nullable?mapped.where:andPredicates(qualified.where,mapped.where);
  return Object.freeze({...mapped,result,from,where,hasSubquery:mapped.hasSubquery||qualified.hasSubquery,
   arms:Object.freeze(mapped.arms.map((arm,index)=>index===0?Object.freeze({...arm,result,from,where}):arm))});
+}
+
+function andPredicates(left:ExprNode|null,right:ExprNode|null):ExprNode|null {
+ if(!left||!right)return left??right;
+ if(!left.reduction||!right.reduction)throw new Error('resolved splice lost predicate reduction');
+ const and:SqlToken=Object.freeze({kind:'keyword',startByte:0,endByte:0,text:'AND'});
+ return Object.freeze({kind:'tokens',tokens:Object.freeze([...left.tokens,and,...right.tokens]),
+  reduction:Object.freeze({kind:'reduction',rule:-1,signature:'expr ::= expr AND expr',children:Object.freeze([left.reduction,Object.freeze({kind:'terminal',tokenId:tokenIds.AND!,value:and}),right.reduction])})});
 }
 
 /** Render an already-resolved column under the splice owner's fresh alias.
@@ -143,11 +167,15 @@ export function qualifyResolvedSource(plan:ResolvedSelect,source:ResolvedSource,
    ['rowid','_rowid_','oid'].find(name=>!table.columns.some(column=>column.name.toLowerCase()===name));
   const name=use.columnIndex<0?rowidName:table.columns[use.columnIndex]?.name;
   if(name===undefined)throw new Error('resolved producer lost its column');
+  return qualifiedReference(alias,name);
+ });
+}
+
+function qualifiedReference(alias:string,name:string):ExprNode {
   const quote=(text:string)=>`"${text.replaceAll('"','""')}"`;
   const token=(text:string):SqlToken=>Object.freeze({kind:'id',startByte:0,endByte:0,text});
   const terminal=(text:string,id:number):LemonValue<SqlToken>=>Object.freeze({kind:'terminal',tokenId:id,value:token(text)});
   const nm=(text:string):Reduction=>Object.freeze({kind:'reduction',rule:-1,signature:'nm ::= ID|INDEXED|JOIN_KW',children:Object.freeze([terminal(quote(text),tokenIds.ID!)])});
   const reduction:Reduction=Object.freeze({kind:'reduction',rule:-1,signature:'expr ::= nm DOT nm',children:Object.freeze([nm(alias),terminal('.',tokenIds.DOT!),nm(name)])});
   return Object.freeze({kind:'tokens',tokens:Object.freeze([token(quote(alias)),token('.'),token(quote(name))]),reduction});
- });
 }

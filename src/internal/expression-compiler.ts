@@ -18,6 +18,7 @@ export type Expression =
  | {kind:"mem";value:Mem;collation?:BuiltinCollation}
  | {kind:"literal";value:null|bigint|number|string|Uint8Array;integerTokenTruth?:boolean;booleanKeyword?:boolean; emptyListTruthFlag?:true}
  | {kind:"column";indexedVirtual?:{cursor:number;slot:number};defaultColumn?:TableNode['columns'][number]|null|undefined;resolvedSource?:ResolvedSource;identifierTokens?:readonly {text:string}[];generated?:Expression;strictGenerated?:{table:string;column:string;type:string};index:number;name:string;cursor?:number;payloadIndex?:number;physicalColumnIndex?:number|undefined;aggregateColumn?:{owner:import("./resolve.ts").AggregateColumnOwner;iAgg:number};collation?:BuiltinCollation;affinity?:MemAffinity}
+ | {kind:"if-null-row";cursor:number;value:Expression}
  | {kind:"unary";op:string;value:Expression}
  | {kind:"binary";op:string;left:Expression;right:Expression;resolvedIsComparison?:true}
  | {kind:"vector";fields:Expression[]}
@@ -79,6 +80,7 @@ export function comparisonAffinity(a:MemAffinity|undefined,b:MemAffinity|undefin
 export const expressionCollation=(x:Expression):BuiltinCollation|undefined=>{
  if(x.kind==='call'&&x.deferredAffinity)return expressionCollation(x.args[0]!);
  if(x.kind==='collate')return x.collation;
+ if(x.kind==='if-null-row')return expressionCollation(x.value);
  if(x.kind==='mem'||x.kind==='column'||x.kind==='register')return x.collation;
  if(x.kind==='cast'||x.kind==='unary'&&x.op==='+')return expressionCollation(x.value);
  return explicitCollation(x);
@@ -88,6 +90,8 @@ export const collation=(x:Expression):BuiltinCollation=>requireCollation(express
 export const explicitCollation=(x:Expression):BuiltinCollation|undefined=>{
  if(x.kind==="collate")return x.collation;
  if(x.kind==="unary"||x.kind==="cast")return explicitCollation(x.value);
+ // The derived column's collation remains implicit after substitution.
+ if(x.kind==='if-null-row')return undefined;
  if(x.kind==="binary")return explicitCollation(x.left)??explicitCollation(x.right);
  if(x.kind==="call"||x.kind==="aggregate")return x.args.map(explicitCollation).find((value):value is BuiltinCollation=>value!==undefined);
  if(x.kind==="case")return (x.operand?explicitCollation(x.operand):undefined)??x.pairs.flatMap(([when,then])=>[when,then]).map(explicitCollation).find((value):value is BuiltinCollation=>value!==undefined)??(x.otherwise?explicitCollation(x.otherwise):undefined);
@@ -117,6 +121,7 @@ export function columnDefault(column:TableNode['columns'][number]|null|undefined
 // allocate, parameter slots and any linked SELECT destination remain call-owned.
 export function createExpressionCompiler(expressionFromReduction:(node:LemonValue<SqlToken>)=>Expression) {
  const expressionAffinity=(x:Expression):MemAffinity|undefined=>{
+  if(x.kind==='if-null-row')return expressionAffinity(x.value);
   if(x.kind==='scalar-subquery'&&!x.exists){
    const item=x.resolved?.result[0],node=item?.expression.reduction??x.select.result[0]?.reduction;
    if(x.resolved?.valuesResultPlan&&item)return expressionAffinity(subquerySemanticField(item.expression,x.resolved,0));
@@ -284,6 +289,14 @@ export function createExpressionCompiler(expressionFromReduction:(node:LemonValu
        return target;
      }
      const r=allocate();if(expression.index<0&&expression.physicalColumnIndex===undefined)ops.push({code:"Rowid",p1:expression.cursor??0,p2:r});else {ops.push({code:"Column",...columnDefault(expression.defaultColumn),p1:expression.physicalColumnIndex??expression.index,p2:r,...(expression.cursor===undefined?{}:{p3:expression.cursor})});if(expression.affinity==="real")ops.push({code:"RealAffinity",p1:r});}return r; }
+   if(expression.kind==='if-null-row') {
+     const target=allocate(),guard=ops.length;
+     ops.push({code:'IfNullRow',p1:expression.cursor,p2:0,p3:target});
+     const value=emit(expression.value);
+     ops.push({code:'Copy',p1:value,p2:target});
+     (ops[guard] as {p2:number}).p2=ops.length;
+     return target;
+   }
    if(expression.kind==="collate") { ops.push({code:"CollSeq",collation:expression.collation});return emit(expression.value); }
    if(expression.kind==="cast") { const a=emit(expression.value),r=allocate();ops.push({code:"Cast",p1:a,p2:r,affinity:expression.affinity});return r; }
    if(expression.kind==="unary") { if(expression.op==="-"&&expression.value.kind==="literal"&&typeof expression.value.value==="number"){const r=allocate();ops.push({code:"Real",p1:-expression.value.value,p2:r});return r}const a=emit(expression.value,expression.op==='NOT'?invertContext(predicateContext):false);if(expression.op==="+")return a;const r=allocate();if(expression.op==="-"){const z=allocate();ops.push({code:"Integer",p1:0n,p2:z},{code:"Subtract",p1:z,p2:a,p3:r})}else ops.push({code:expression.op==="~"?"BitNot":"Not",p1:a,p2:r});return r; }

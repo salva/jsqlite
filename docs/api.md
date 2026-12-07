@@ -96,6 +96,17 @@ INTEGER presence independently of projection values. Producer GROUP/HAVING/order
 and LIMIT/OFFSET retain ownership. GROUP private entry admission precedes output
 LIMIT; reducing LIMIT does not promise less grouping storage. Composed consumers
 share limits, saved errors, reset/rebind, cancellation and reservation refunds.
+An admitted scalar aggregate over a bounded derived SELECT consumes the
+child's ordered and bounded rows before scalar delivery. A zero scalar LIMIT
+can skip that input altogether; an output OFFSET can suppress delivery even
+after reduction. A deterministic WHERE term independent of the child row may
+also skip input on false or NULL, but still yields the empty-input aggregate
+result when there is no GROUP BY. Neither changes the child's own LIMIT or OFFSET.
+For eligible simple derived producers, a requested row need not evaluate unused
+result expressions. A slot referenced by the consumer or by the child's ORDER BY
+remains live. Demand from either source for a zero-based ordinal at or above 63
+keeps all slots in that range live. Pruned slots still undergo prepare-time
+validation.
 The admitted unordered ALL destination schedules include top-level rows,
 scalar values, presence, and derived coroutine rows. LIMIT zero and exhaustion
 of the shared bound can skip later arm execution, not later arm validation.
@@ -790,7 +801,12 @@ compatibility credit.
 - Bounded flattened, coroutine and materialized FROM-derived sources and immutable
   views execute through one Statement and shared limits. View names/collation/
   origin and independent materialized reader positions are retained. Child and
-  outer LIMIT are distinct. Arbitrary view bodies or planner identity are not
+  outer LIMIT are distinct. In represented ordinary singleton and join shapes,
+  an outer ORDER or join can make an unbounded child's ORDER unnecessary. The
+  original ORDER still participates in prepare-time validation and binding. A
+  source participating in NATURAL or USING key binding keeps its derived exports
+  on the retained route. A flattened explicit LEFT child still produces NULL for
+  unmatched projected values. Arbitrary view bodies or planner identity are not
   promised. Scalar, EXISTS, IN/NOT IN and selected correlated expression-subquery
   compositions preserve empty/NULL and parent-phase semantics; deeper/transient
   relationships remain temporary unsupported.

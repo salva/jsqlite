@@ -257,6 +257,27 @@ original applicability; none is a fresh execution.
   including repeated immutable views, recursive/window storage and private
   merge, are not qualified by this repair.
 
+- An admitted scalar aggregate over a bounded derived SELECT now uses the
+  linked expression destination and shared aggregate coroutine input. Public
+  controls distinguish child limit exhaustion, zero scalar demand, output
+  OFFSET after reduction, and streaming error order from MATERIALIZED fill.
+  The aggregate consumer now tests eligible WHERE terms before the first
+  producer request; false/NULL reach empty-input completion without evaluating
+  the child. Row-dependent and volatile terms stay in the consumer loop.
+  The simple table coroutine uses the ordinary retained-result mask
+  (`select.c` tag 0440): requested rows still reach reduction, while the mask
+  preserves consumer and ORDER BY demand, including SQLite's shared TOPBIT
+  for zero-based result ordinals 63 and above. Lower slots remain independent.
+  Original projection validation and parameter identity precede published code. DISTINCT and other
+  excluded shapes are not masked by this change.
+  This does not migrate the unbounded inline expression shortcut. Eligible
+  ordinary singleton and join readers apply tag 0230 before retained demand.
+  The original child ORDER is resolved before an inessential ORDER is dropped;
+  child LIMIT still keeps ORDER live. Sources at or before NATURAL or USING
+  retain their export descriptors for key binding; the splice does not transfer
+  this join domain. The explicit LEFT splice preserves child predicate
+  match ownership and guards substituted computations on NULL extension.
+
 - The bounded ordinary table aggregate ALL admission repair exercises the
   existing retained coroutine and top-level Output destinations. It covers
   FROM/index and wildcard expansion, including nested scalar SELECT expansion

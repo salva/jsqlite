@@ -1014,6 +1014,38 @@ intermediate errors, work, storage or suspension schedules. This remains an
 browser necessity. [Finite disposition](record:///status.md?card=card-t&v=96)
 is not all-compound parity, a materialization ban or a refactor authorization here.
 
+For an admitted scalar aggregate over a bounded derived SELECT, the linked
+expression destination owns the scalar LIMIT and initial NULL. The shared
+aggregate SELECT compiler feeds AggInfo from the retained child's coroutine
+(`select.c` flattening restriction (9) and tag 0482). Each request either
+positions one row for reduction or reports exhaustion before finalization.
+The child keeps its own ORDER/LIMIT/OFFSET and is not entered when the scalar
+LIMIT suppresses demand. Independently, the aggregate consumer applies
+`where.c:7023–7037` before requesting input: deterministic base WHERE terms
+with no local source dependency can end the scan on false or NULL. The
+aggregate still finalizes over empty input. Remaining terms run per row; an
+input that already owns WHERE is not filtered again. For eligible simple table
+producers, `select.c` tag 0440 precedes coroutine setup: the consumer's resolved
+source-column demand and the child's ORDER BY slots keep values live. As in
+SQLite's `SrcItem.colUsed`, demand for any zero-based ordinal at or above 63
+sets the shared TOPBIT, keeping every slot in that range live. Lower slots are
+tracked individually. Other slots emit NULL in the same row positions after
+validation of the original projection and retention of parameter identity. A
+request for rows can thus reach the scan and reduction without evaluating every
+result expression. This is separate from the explicit MATERIALIZED fill/read
+route and leaves the unbounded expression shortcut unchanged.
+
+For ordinary ordered singleton and eligible join readers, `select.c` tag 0230
+precedes flattening and retained-result masking. A resolved, unbounded physical
+child whose order is not required can be spliced into its FROM position. Resolve
+the original ORDER first and retain its parameter slots. A bounded child's ORDER
+still determines its input rows. A source at or before a NATURAL or USING join
+stays on the retained path: re-resolving a splice would bind join keys against
+physical columns instead of the original exports. On a represented explicit
+LEFT join, child WHERE moves into match processing (`EP_OuterON`), and
+substituted non-column expressions use the replacement cursor's `IfNullRow`
+guard before evaluating the expression.
+
 For a retained bounded table arm of ordered UNION ALL, `select.c` flattening
 restriction (19) keeps the child LIMIT ahead of the parent WHERE. The ordered
 composer passes its resolved arm and live destination to the same positioned

@@ -185,10 +185,19 @@ export function automaticIndexBuildPredicate(term:WhereTerm,resolved:ResolvedSel
  };
  return term.expression.reduction?.kind==="reduction"&&visit(term.expression.reduction as ExprReduction);
 }
+/** Base WHERE conjuncts for consumers that receive rows from a separate producer. */
+export function partitionWhereConjuncts(resolved:ResolvedSelect):{preLoop:ExprReduction[];perRow:ExprReduction[]} {
+ const preLoop:ExprReduction[]=[],perRow:ExprReduction[]=[];
+ for(const term of whereConjuncts(resolved)){
+  (prereq(resolved,term)===0n&&whereExpressionIsDeterministic(term,resolved)?preLoop:perRow).push(term);
+ }
+ return {preLoop,perRow};
+}
+
 /** where.c: pre-loop base terms. The usage mask already includes correlated
  * SELECT references; exprIsDeterministic also rejects attached SELECTs at
  * sqlite3SelectWalkFail without visiting their contents. */
-export function physicalPreLoopTerms(terms:readonly WhereTerm[],resolved:ResolvedSelect):readonly WhereTerm[] {
+function whereExpressionIsDeterministic(tree:ExprReduction,resolved:ResolvedSelect):boolean {
  const deterministic=(tree:ExprReduction):boolean=>{
   const alias=resolved.aliasUses?.get(tree);if(alias)return deterministic(alias);
   const sig=tree.signature;
@@ -207,8 +216,11 @@ export function physicalPreLoopTerms(terms:readonly WhereTerm[],resolved:Resolve
   // Infix LIKE/GLOB use LIKEFUNC (CONSTANT); JSON arrows use JFUNCTION (CONSTANT).
   return tree.children.every(child=>child.kind!=="reduction"||deterministic(child));
  };
+ return deterministic(tree);
+}
+export function physicalPreLoopTerms(terms:readonly WhereTerm[],resolved:ResolvedSelect):readonly WhereTerm[] {
  return terms.filter(term=>!term.virtual&&term.origin.kind==="where"&&!term.outerOn&&term.prereqAll===0n&&
-  term.expression.reduction?.kind==="reduction"&&deterministic(term.expression.reduction));
+  term.expression.reduction?.kind==="reduction"&&whereExpressionIsDeterministic(term.expression.reduction,resolved));
 }
 /** constructAutomaticIndex's all-ready key expansion and covering layout.
  * A resolved owner supplies source-safe partial-build predicates separately
