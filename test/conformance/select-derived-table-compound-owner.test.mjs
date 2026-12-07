@@ -44,14 +44,26 @@ function commonBreakOwners(source,create=createSelectDelivery){
 const mergeSource=fs.readFileSync(new URL('../../src/internal/select-compound-merge.ts',import.meta.url),'utf8');
 function functionOwner(source,file,name,expectedCalls){
  const parsed=ts.createSourceFile(file,source,ts.ScriptTarget.Latest,true);
- const node=parsed.statements.find(node=>ts.isFunctionDeclaration(node)&&node.name?.text===name);
- assert.ok(node?.body);
+ const node=parsed.statements.find(node=>ts.isFunctionDeclaration(node)&&node.name?.text===name&&node.body);
+ assert.ok(node?.body,`missing implementation of ${name}`);
  if(!expectedCalls)return node.getText(parsed);
  const calls=new Set();
  const visit=node=>{if(ts.isCallExpression(node))calls.add(node.expression.getText(parsed));ts.forEachChild(node,visit);};
  visit(node);
  assert.deepEqual([...calls].sort(),expectedCalls.sort());
  return node.getText(parsed);
+}
+function assertPositionedTailOwner(source,adapter,merge){
+ // The scheduler hands off *before* a fallback can evaluate the EList.
+ // It retains the exhaustion gate and patches the very same stop list.
+ assert.match(merge,/const tailEnds:number\[\]=\[\];\s*if\(limit\)\{tailEnds\.push\(ops\.length\);ops\.push\(\{code:'IfNot',p1:limit\.count,p2:0\}\);\}[^]*?if\(emitTailArm\?\.\(rowSelect,destination,limit,tailEnds\)\)continue;\s*if\(emitArm\)\{/);
+ assert.match(merge,/const end=ops\.length;for\(const at of tailEnds\)\(ops\[at\] as \{p2:number\}\)\.p2=end/);
+ assert.match(adapter,/emitScalarCompoundMerge[^]*?emitCompoundMerge\(child,builder,destination,\{[^]*?\.\.\.\(prepared\?\.emitTailArm\?\{emitTailArm:prepared\.emitTailArm\}:\{\}\)/);
+ const physical=functionOwner(source,'vdbe.ts','compileSimpleTableCompound');
+ assert.match(physical,/const emitTailArm=\(arm:SelectNode,destination:SelectDest,registers:LimitRegisters\|undefined,stops:number\[\]\)=>\{\s*const item=resolved\.find\(item=>item\.arm\.prior===arm\.arms\[0\]!\.prior\);[^]*?if\(item\.aggregate\)emitAggregateArm\(item,destination,\{registers,stops\}\);\s*else scan\(item,'result',\{dest:destination,registers,stops\}\);\s*return true;/);
+ assert.match(physical,/emitScalarCompoundMerge\(expandedSelect,[^\n]*?owner\?\.destination\?\?\{kind:'output'\}[^]*?\{plans:resolved\.map\(item=>item\.plan\),limit,\.\.\.\(grouped\?\{directArmDestination:true,emitTailArm\}:\{\}\)\}\)/);
+ assert.match(physical,/compileAggregateSelect\(item\.standalone,[^]*?\{builder,ops,parameters,destination,linkedPlan:item\.plan,\.\.\.\(compoundLimit\?\{compoundLimit\}:\{\}\)\}/);
+ assert.match(physical,/createSelectDelivery\(builder,\{\s*first:row,count:width,destination:shared\.dest,limit:shared\.registers,\s*compoundStops:shared\.stops,distinctCursor:distinct,emitProjection,\s*\},emitSelectDestination\);\s*delivery\.innerLoop\(\);\s*const next=ops\.length;\s*delivery\.continueAt\(next\);\s*ops\.push\(\{code:'Next',p1:cursor,p2:body\}\)/);
 }
 function mergeOwner(source){
  const adapter=functionOwner(source,'vdbe.ts','emitScalarCompoundMerge',[
@@ -60,7 +72,14 @@ function mergeOwner(source){
   'emitScalarCompoundMerge','expandAndResolveSelect','finiteValuesProducer','resolveCompoundMergeOrder','resolveTransientArm',
   'resolvedCompoundCollation','selectHasAggregate','selectHasWindow','sqliteAsciiFold','terms.map',
  ]);
- assert.match(source,/import \{emitCompoundMerge, type CompoundArmEmitter\} from '\.\/select-compound-merge\.ts'/);
+ const parsed=ts.createSourceFile('vdbe.ts',source,ts.ScriptTarget.Latest,true);
+ const imports=parsed.statements.filter(node=>ts.isImportDeclaration(node)&&node.moduleSpecifier.text==='./select-compound-merge.ts');
+ assert.equal(imports.length,1);
+ const clause=imports[0].importClause;
+ assert.ok(clause&&!clause.isTypeOnly&&!clause.name&&clause.namedBindings&&ts.isNamedImports(clause.namedBindings));
+ assert.deepEqual(clause.namedBindings.elements.map(specifier=>[specifier.name.text,specifier.isTypeOnly,specifier.propertyName?.text]),[
+  ['emitCompoundMerge',false,undefined],['CompoundArmEmitter',true,undefined],['CompoundTailEmitter',true,undefined],
+ ]);
  assert.match(adapter,/emitCompoundMerge\(child,builder,destination,/);
  assert.doesNotMatch(adapter,/ops.push|CompareJump|SorterOpen|InitCoroutine|PrivateCursorClose/);
  assert.doesNotMatch(mergeSource,/from .*vdbe\.ts/);
@@ -68,7 +87,7 @@ function mergeOwner(source){
   'Array.from','Math.ceil','Object.assign','Object.freeze','[0,1].map',
   'builder.cursor','builder.range','builder.register','child.arms.at','child.arms.every',
   'child.arms.reduce','child.arms.slice','child.arms.slice(1).some',
-  'emitArm','emitBounds','emitMerge','emitScalarArm','emitSelectDestination','emitUnordered',
+  'emitArm','emitBounds','emitMerge','emitScalarArm','emitSelectDestination','emitTailArm','emitUnordered',
   'ends.push','isSingletonProducer','mergeOrder.map','mergeOrder.push','mergeOrder.some',
   'ops.push','order.forEach','order.map','output','ownedSorters.push','publishCoroutineOrder','retainedSorters?.push','tailEnds.push',
  ]);
@@ -86,6 +105,7 @@ function mergeOwner(source){
  assert.doesNotMatch(coroutine,forbidden);
  // The separate table opener is legal, but must not be used by this route.
  assert.doesNotMatch(adapter+wrapper+merge+coroutine,/openSelectTable|selectTableDestination/);
+ assertPositionedTailOwner(source,adapter,merge);
  return adapter+wrapper+merge;
 }
 

@@ -8,6 +8,8 @@ import {emitSelectDestination, publishCoroutineOrder, type SelectDest, type Sele
 type EmitRow = (first:number,count:number)=>void;
 export type CompoundArmEmitter = (arm:SelectNode,emitRow:EmitRow,destination:SelectDest)=>void;
 
+export type CompoundTailEmitter = (arm:SelectNode,destination:SelectDest,limit:LimitRegisters|undefined,stops:number[])=>boolean;
+
 interface CompoundMergeBindings {
   readonly encoding: DatabaseEncoding;
   readonly terms: readonly {collation:BuiltinCollation}[];
@@ -15,10 +17,12 @@ interface CompoundMergeBindings {
   readonly order: readonly {resultIndex:number;collation:BuiltinCollation;desc:boolean;nullsLarge:boolean}[];
   readonly hasPreparedArms: boolean;
   readonly orderedAllPositioned: boolean;
+  readonly directArmDestination?: boolean;
   readonly retainedSorters?: number[];
   emitBounds(): LimitRegisters | undefined;
   isSingletonProducer(arm:SelectNode): boolean;
   emitArm?: CompoundArmEmitter;
+  emitTailArm?: CompoundTailEmitter;
   emitScalarArm(arm:SelectNode,emitRow:EmitRow): void;
   emitUnordered?(destination:SelectDest): void;
 }
@@ -26,13 +30,13 @@ interface CompoundMergeBindings {
 // select.c multiSelectByMerge / generateOutputSubroutine. Branches share the
 // caller's builder; binding and leaf SELECT compilation stay with the caller.
 export function emitCompoundMerge(child:SelectNode,builder:SelectProgramBuilder<Op>,destination:SelectDest,{
-  encoding,terms,keyInfo,order,hasPreparedArms,orderedAllPositioned,retainedSorters,emitBounds,isSingletonProducer,emitArm,emitScalarArm,emitUnordered,
+  encoding,terms,keyInfo,order,hasPreparedArms,orderedAllPositioned,directArmDestination,retainedSorters,emitBounds,isSingletonProducer,emitArm,emitTailArm,emitScalarArm,emitUnordered,
 }:CompoundMergeBindings):void {
     const ops=builder.ops,width=keyInfo.keyFieldCount;
     // select.c convertCompoundSelectToSubquery5502ff: set equality cannot
     // use an alternative ORDER collation. Produce the un-ordered compound
     // with its own merge/duplicate KeyInfo, then sort its surviving payload.
-    const ownsArmDelivery=orderedAllPositioned||retainedSorters!==undefined;
+    const ownsArmDelivery=orderedAllPositioned||directArmDestination||retainedSorters!==undefined;
     if(emitUnordered){
       const cursor=builder.cursor(),row=builder.range(width),keys=builder.range(order.length),coroutine=builder.register();
       retainedSorters?.push(cursor);
@@ -114,7 +118,8 @@ export function emitCompoundMerge(child:SelectNode,builder:SelectProgramBuilder<
         const capacity=caps?.[side];
         const store={kind:'sorter',cursor,keys:{first:keys,indexes:permutation},...(capacity===undefined?{}:{capacity})} as const;
         const emitRow=(first:number,count:number)=>emitSelectDestination(ops,store,first,count);
-        if(emitArm)emitArm(rowSelect,emitRow,orderedAllPositioned?store:{kind:'sorter',cursor,keyCount:width});
+        // AggInfo emits through SelectDest itself, not the projected row callback.
+        if(emitArm)emitArm(rowSelect,emitRow,orderedAllPositioned||directArmDestination?store:{kind:'sorter',cursor,keyCount:width});
         else emitScalarArm(rowSelect,emitRow);
       }
       const sort=ops.length;ops.push({code:'SorterSort',p1:cursor,emptyJump:0},{code:'SorterData',p1:cursor,p2:row,count:width},{code:'Yield',p1:returnReg,p2:0});
@@ -177,6 +182,7 @@ export function emitCompoundMerge(child:SelectNode,builder:SelectProgramBuilder<
     for(const arm of child.arms.slice(sequentialAll?0:lastSet+1)){
       for(const expressions of arm.valuesRows??[arm.result]){
         const rowSelect={...child,result:expressions,from:arm.from,where:arm.where,hasCompound:false,hasValues:false,hasOrderBy:false,orderBy:Object.freeze([]),limit:null,...(ownsArmDelivery?{offset:null,hasLimit:false}:{}),arms:Object.freeze([{...arm,result:expressions,origin:'select' as const,valuesRows:null}])};
+        if(emitTailArm?.(rowSelect,destination,limit,tailEnds))continue;
         if(emitArm){
           // multiSelect TK_ALL tail uses the same linked producer and shared
           // root LIMIT. A coroutine exposes rows before OFFSET/destination;

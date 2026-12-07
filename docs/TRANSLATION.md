@@ -773,6 +773,20 @@ producer’s own ORDER/LIMIT and from the destination Set. The local gate
 normalizes explicit LIMIT for Mem/Exists before admitting OFFSET, regardless
 of ORDER. Set retains row-count admission; caller-owned gates are reused.
 
+The physical single-table compound path dispatches the linked compound before
+lowering AggInfo. The public and retained paths share linked name resolution:
+root LIMIT/OFFSET bind in the terminal arm before its EList, followed by prior
+arms with adjacent width checks and then compound ORDER slot binding. Each
+grouped arm runs its own GROUP/HAVING and delivers finalized results to the
+merge arm sorter, or to the shared destination for unordered ALL. Sequential
+ALL and a mixed set/ALL tail use the same positioned delivery for ordinary arms:
+WHERE (or grouped HAVING) first, OFFSET before a non-DISTINCT projection,
+and LIMIT debit after publication. DISTINCT still projects before its offset
+check. Merge ORDER slots and bounds belong to the compound; the enclosing
+GROUP still owns equality and
+independently decides whether it needs an output sort. See the
+[SELECT source map](SQLITE_SOURCE_MAP.md) and `derived-order-limit-aggregate.test.mjs`.
+
 The enclosing physical expression caller delegates aggregate Exists to the
 linked SELECT destination, just as for Mem. WHERE positions input rows; the
 implicit group still finalizes on empty input. HAVING and output OFFSET admit

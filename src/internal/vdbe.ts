@@ -1,7 +1,7 @@
 import {createMaterializedCteCompiler} from './select-materialized-cte.ts';
 import {fromClauseTermCanBeCoroutine, precedingFromCoroutineBarrier} from './select-from-route.ts';
 export {fromClauseTermCanBeCoroutine, precedingFromCoroutineBarrier, type FromSubqueryRouteFacts} from './select-from-route.ts';
-import {emitCompoundMerge, type CompoundArmEmitter} from './select-compound-merge.ts';
+import {emitCompoundMerge, type CompoundArmEmitter, type CompoundTailEmitter} from './select-compound-merge.ts';
 import {createJoinedUnionAllCompiler} from './select-joined-union-all.ts';
 import {legacyLiteralOrderOrdinal, legacyOrderPosition as legacyOrderPositionForReduction} from './select-order.ts';
 import {createOrderedUnionAllCompiler, supportsRetainedJoinedOrder} from './select-ordered-union-all.ts';
@@ -53,7 +53,7 @@ import { BtreeFormatError, BtreeLimitError, type BtreeDatabase, type IndexCursor
 import type { PhysicalIndex, SchemaGraph, TableNode, ViewNode } from "./schema.ts";
 import type { DatabaseEncoding } from "./record.ts";
 import { bindSelectNames } from './resolve.ts';
-import { type ResolvedAggregatePhaseCarrier, transientColumnNames as uniqueTransientColumnNames, expandAndResolveSelect, resolveExpressionSelect, resolveOrdinaryUnionAll, resolveCompoundOrderColumns, hasRetainedValuesProducer, resolveRetainedValuesTable, retainedValuesExportNames, resultStarQualifier, NameResolutionError, preparedValuesAffinityTerms, subqueryColumnAffinity, transientSelectColumn, columnExpressionAffinity, resolvedDerivedField, bindTransientProducer, prepareUnusedAggregateChild, transientProducerPlan, resolvedExpressionDeclaredType, resolvedCompoundCollation, resolvedExpressionAffinity, resolvedExpressionCollation } from "./resolve.ts";
+import { type ResolvedAggregatePhaseCarrier, transientColumnNames as uniqueTransientColumnNames, expandAndResolveSelect, resolveExpressionSelect, resolveOrdinaryUnionAll, expandPhysicalCompoundSources, resolveCompoundOrderColumns, hasRetainedValuesProducer, resolveRetainedValuesTable, retainedValuesExportNames, resultStarQualifier, NameResolutionError, preparedValuesAffinityTerms, subqueryColumnAffinity, transientSelectColumn, columnExpressionAffinity, resolvedDerivedField, bindTransientProducer, prepareUnusedAggregateChild, transientProducerPlan, resolvedExpressionDeclaredType, resolvedCompoundCollation, resolvedExpressionAffinity, resolvedExpressionCollation } from "./resolve.ts";
 import { sqliteAsciiFold, sqliteIdentifierEqual, sqlName } from "./sqlite-case.ts";
 import type { LemonValue } from "./lemon-runtime.ts";
 import type { SqlToken } from "./tokenize.ts";
@@ -6109,30 +6109,37 @@ function resolveCompoundMergeOrder(select:SelectNode,collations:readonly Builtin
  });
 }
 
+// This path supplies arm-local AggInfo from physical table input only.
+function physicalGroupedCompound(select:SelectNode):boolean {
+  return select.hasCompound&&select.arms.some(arm=>arm.hasGroupBy)&&!selectHasWindow(select)&&select.arms.every(arm=>
+    arm.origin==='select'&&arm.from.items.length===1&&!arm.from.items[0]!.arguments&&!arm.from.derived&&!arm.from.cteDerived?.length);
+}
+
 function compileSimpleTableCompound(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner:undefined,recursiveOwner:NonNullable<SelectNode['with']>['ctes'][number]):Program;
 function compileSimpleTableCompound(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits):Program;
 function compileSimpleTableCompound(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner:{builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest}): {columns:Program['columns']};
 function compileSimpleTableCompound(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner?:{builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest},recursiveOwner?:NonNullable<SelectNode['with']>['ctes'][number]):Program|{columns:Program['columns']} {
-  // select.c:sqlite3Select owns GROUP/HAVING in AggInfo, never the raw
-  // multiSelect table scan. SelectArm currently lacks a GROUP expression list;
-  // preserve the flags and reject before emitting any parent instructions.
-  if(select.arms.some(arm=>arm.hasGroupBy||arm.hasHaving))throw new JSQLiteError("unsupported","grouped compound table arms are not implemented",{unsupportedClassification:"temporary"});
+  const grouped=physicalGroupedCompound(select)&&!recursiveOwner;
+  if(!grouped&&select.arms.some(arm=>arm.hasGroupBy||arm.hasHaving))throw new JSQLiteError("unsupported","grouped compound table arms are not implemented",{unsupportedClassification:"temporary"});
   if(select.arms.some(arm=>!arm.from.items.length||arm.origin!=="select"))throw new JSQLiteError("unsupported","complex compound table arms are not implemented",{unsupportedClassification:"temporary"});
   // Resolve each retained SELECT producer, without the compound's outer
   // ORDER/LIMIT. Resolution and expression code generation are the same owners
   // as ordinary WHERE/result production; no token-based column admission.
-  const resolved=select.arms.map(arm=>{
+  const linkedArms=grouped?resolveLinkedTableArms(select,schema):undefined;
+  const resolved=select.arms.map((arm,index)=>{
     const standalone:SelectNode={...select,...arm,groupBy:arm.groupBy??[],having:arm.having??null,
       hasCompound:false,hasOrderBy:false,hasLimit:false,orderBy:[],limit:null,offset:null,
       arms:[{...arm,operatorFromPrior:null,prior:null,next:null}]};
     let plan:ReturnType<typeof expandAndResolveSelect>;
-    try{plan=recursiveOwner?prepareRecursiveSource(standalone,recursiveOwner,schema).expanded:resolveTransientArm(standalone,schema)}catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1});throw error;}
+    try{plan=linkedArms?.[index]??(recursiveOwner?prepareRecursiveSource(standalone,recursiveOwner,schema).expanded:resolveTransientArm(standalone,schema))}catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1});throw error;}
     const table=plan.sources[0]!.table;
     if(plan.sources.some(source=>source.table.kind!=='table'||source.table.withoutRowid||source.table.columns.some(c=>c.generatedExpr)))throw new JSQLiteError('unsupported','this table storage shape is not implemented',{unsupportedClassification:'temporary'});
-    if(plan.nested.length||selectHasAggregate(standalone)||standalone.windowDefinitions.length||standalone.from.cteDerived?.length)throw new JSQLiteError('unsupported','complex compound table arms are not implemented',{unsupportedClassification:'temporary'});
+    const aggregate=grouped&&(standalone.hasGroupBy||selectHasAggregate(standalone));
+    const producer=aggregate?{...standalone,result:plan.result.map(result=>result.expression)}:standalone;
+    if(plan.nested.length||(!aggregate&&(standalone.hasHaving||selectHasAggregate(standalone)))||standalone.windowDefinitions.length||standalone.from.cteDerived?.length)throw new JSQLiteError('unsupported','complex compound table arms are not implemented',{unsupportedClassification:'temporary'});
     const expressions=plan.result.map(result=>result.expression);
     if(plan.result.some(result=>!result.expression.reduction&&result.resolution!=='direct')||arm.where&&!arm.where.reduction)throw new JSQLiteError('unsupported','compound expression structure is not implemented',{unsupportedClassification:'temporary'});
-    return {arm,table,expressions,plan,standalone};
+    return {arm,table,expressions,plan,standalone:producer,aggregate};
   });
   const operators=select.arms.slice(1).map(arm=>arm.operatorFromPrior!),lastSetArm=operators.reduce((last,op,index)=>op==="union-all"?last:index+1,-1);
   const left=resolved[0]!,width=left.plan.result.length;
@@ -6198,8 +6205,13 @@ function compileSimpleTableCompound(select:SelectNode,schema:SchemaGraph,databas
   const orderKeyInfo=orderTerms.length?new KeyInfo({encoding:database.encoding,totalFieldCount:orderTerms.length,keyFieldCount:orderTerms.length,terms:orderTerms}):null;
 
   const haltJumps:number[]=[],emitResult=()=>{let skip:number|undefined;if(limit?.offset!==undefined){skip=ops.length;ops.push({code:"IfPos",p1:limit.offset,p2:0,p3:1});}emitSelectDestination(ops,owner?.destination??{kind:"output"},row,width);if(limit){haltJumps.push(ops.length);ops.push({code:"DecrJumpZero",p1:limit.count,p2:0});}return skip;};
+  // multiSelect calls sqlite3Select for each isolated arm on the same Parse.
+  const emitAggregateArm=(item:typeof resolved[number],destination:SelectDest,compoundLimit?:{registers:LimitRegisters|undefined;stops:number[]})=>{
+    compileAggregateSelect(item.standalone,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,
+      {builder,ops,parameters,destination,linkedPlan:item.plan,...(compoundLimit?{compoundLimit}:{})});
+  };
   const emitOrdered=()=>{for(let index=0;index<orderTerms.length;index++)ops.push({code:"Copy",p1:row+orderTerms[index]!.resultIndex,p2:keys+index});ops.push({code:"SorterInsert",p1:sorterCursor,keyStart:keys,keyCount:orderTerms.length,payload:row,payloadCount:width,...(limit?{topN:limit.capacity}:{})});};
-  const scan=(item:typeof resolved[number],destination:"result"|"order"|"set"|"aux-set"|"delete"|((first:number,count:number)=>void))=>{
+  const scan=(item:typeof resolved[number],destination:"result"|"order"|"set"|"aux-set"|"delete"|((first:number,count:number)=>void),shared?:{dest:SelectDest;registers:LimitRegisters|undefined;stops:number[]})=>{
     if(recursiveOwner&&recursiveInput){
       // select.c tag-select-0484: one lazy CteUse, independent readers per arm.
       const refs=item.plan.sources.filter(source=>sqliteIdentifierEqual(source.table.name,recursiveOwner.name));
@@ -6232,13 +6244,28 @@ function compileSimpleTableCompound(select:SelectNode,schema:SchemaGraph,databas
 if(item.table.kind!=='table')throw new JSQLiteError('internal','physical compound source lost');
     const distinct=item.arm.hasDistinct?builder.cursor():undefined; if(distinct!==undefined){const distinctTerms=resolvedResultKeyTerms(item.plan);for(const {collation} of distinctTerms)if(collation!=="binary"&&collation!=="nocase"&&collation!=="rtrim")throw new JSQLiteError("sqlite",`no such collation sequence: ${collation}`,{code:1});ops.push({code:"OpenEphemeral",p1:distinct,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:width,keyFieldCount:width,terms:distinctTerms})});}const cursor=builder.cursor();ops.push({code:"OpenRead",p1:item.table.rootPage,p2:cursor});const rewind=ops.length;ops.push({code:"Rewind",p1:cursor,p2:0});const body=ops.length;let filtered:number|undefined;
     if(item.arm.where){const predicate=bindResolvedExpression(expressionFromReduction(item.arm.where.reduction!),resolvedExpressionCarrier(item.plan,item.arm.where.reduction! as Reduction),()=>cursor,true);const condition=compileExpressionTree(predicate,ops,()=>builder.register(),parameters,undefined,'false-or-null');filtered=ops.length;ops.push({code:'IfNot',p1:condition,p2:0});}
-    item.plan.result.forEach((result,index)=>{
+    const emitProjection=()=>item.plan.result.forEach((result,index)=>{
       if(!result.expression.reduction&&result.resolution==='direct'){
         const column=result.columnIndex!;
         const value=compileExpressionTree({kind:'column',name:result.name,index:column,cursor,affinity:result.source!.table.columns[column]?.affinity??'integer'},ops,()=>builder.register(),parameters);
         ops.push({code:'Copy',p1:value,p2:row+index});
       }else ops.push({code:"Copy",p1:compileExpressionTree(bindResolvedExpression(expressionFromReduction(result.expression.reduction!),resolvedExpressionCarrier(item.plan,result.expression.reduction! as Reduction),()=>cursor,true),ops,()=>builder.register(),parameters),p2:row+index});
-    });let duplicate:number|undefined;if(distinct!==undefined){duplicate=ops.length;ops.push({code:"Found",p1:distinct,keyStart:row,keyCount:width,jump:0},{code:"IdxInsert",p1:distinct,keyStart:row,keyCount:width});}let skip:number|undefined;if(typeof destination==="function")destination(row,width);else if(destination==="result")skip=emitResult();else if(destination==="order")emitOrdered();else if(destination==="set")ops.push({code:"IdxInsert",p1:setCursor,keyStart:row,keyCount:width,replace:true});else if(destination==="delete")ops.push({code:"SetDelete",p1:setCursor,keyStart:row,keyCount:width});else ops.push({code:"IdxInsert",p1:auxCursor,keyStart:row,keyCount:width,replace:true});const next=ops.length;ops.push({code:"Next",p1:cursor,p2:body});(ops[rewind] as {p2:number}).p2=ops.length;if(skip!==undefined)(ops[skip] as {p2:number}).p2=next;if(duplicate!==undefined)(ops[duplicate] as {jump:number}).jump=next;if(filtered!==undefined)(ops[filtered] as {p2:number}).p2=next;};
+    });
+    if(shared){
+      const delivery=createSelectDelivery(builder,{
+        first:row,count:width,destination:shared.dest,limit:shared.registers,
+        compoundStops:shared.stops,distinctCursor:distinct,emitProjection,
+      },emitSelectDestination);
+      delivery.innerLoop();
+      const next=ops.length;
+      delivery.continueAt(next);
+      ops.push({code:'Next',p1:cursor,p2:body});
+      (ops[rewind] as {p2:number}).p2=delivery.finish();
+      if(filtered!==undefined)(ops[filtered] as {p2:number}).p2=next;
+      return;
+    }
+    emitProjection();
+    let duplicate:number|undefined;if(distinct!==undefined){duplicate=ops.length;ops.push({code:"Found",p1:distinct,keyStart:row,keyCount:width,jump:0},{code:"IdxInsert",p1:distinct,keyStart:row,keyCount:width});}let skip:number|undefined;if(typeof destination==="function")destination(row,width);else if(destination==="result")skip=emitResult();else if(destination==="order")emitOrdered();else if(destination==="set")ops.push({code:"IdxInsert",p1:setCursor,keyStart:row,keyCount:width,replace:true});else if(destination==="delete")ops.push({code:"SetDelete",p1:setCursor,keyStart:row,keyCount:width});else ops.push({code:"IdxInsert",p1:auxCursor,keyStart:row,keyCount:width,replace:true});const next=ops.length;ops.push({code:"Next",p1:cursor,p2:body});(ops[rewind] as {p2:number}).p2=ops.length;if(skip!==undefined)(ops[skip] as {p2:number}).p2=next;if(duplicate!==undefined)(ops[duplicate] as {jump:number}).jump=next;if(filtered!==undefined)(ops[filtered] as {p2:number}).p2=next;};
   if(select.hasOrderBy||lastSetArm>=0){
     // select.c multiSelect invents ORDER BY 1 for unordered non-ALL.
     // The shared merge completes all missing result ordinals and preserves
@@ -6246,18 +6273,30 @@ if(item.table.kind!=='table')throw new JSQLiteError('internal','physical compoun
     // multiSelectByMerge: every arm produces into its own coroutine sorter,
     // with predicate/projection and DISTINCT owned by the original scan.
     // Keep the immutable retained graph; shared merge resolution owns keys.
+    const emitTailArm=(arm:SelectNode,destination:SelectDest,registers:LimitRegisters|undefined,stops:number[])=>{
+      const item=resolved.find(item=>item.arm.prior===arm.arms[0]!.prior);
+      if(!item)throw new JSQLiteError('misuse','compound producer identity was lost');
+      if(item.aggregate)emitAggregateArm(item,destination,{registers,stops});
+      else scan(item,'result',{dest:destination,registers,stops});
+      return true;
+    };
     emitScalarCompoundMerge(expandedSelect,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,builder,parameters,owner?.destination??{kind:'output'},(arm,emitRow,destination)=>{
       const item=resolved.find(item=>item.arm.prior===arm.arms[0]!.prior);
       if(!item)throw new JSQLiteError('misuse','compound producer identity was lost');
-      scan(item,destination.kind==='coroutine'?(first,count)=>emitSelectDestination(ops,destination,first,count):emitRow);
-    },{plans:resolved.map(item=>item.plan),limit});
+      if(item.aggregate)emitAggregateArm(item,destination);
+      else scan(item,destination.kind==='coroutine'?(first,count)=>emitSelectDestination(ops,destination,first,count):emitRow);
+    },{plans:resolved.map(item=>item.plan),limit,...(grouped?{directArmDestination:true,emitTailArm}:{})});
     if(!owner)ops.push({code:'Halt'});
     if(owner)return {columns};
     return Object.freeze({ops:builder.finish(),registers:builder.registers,encoding:database.encoding,columns,parameters:Object.freeze(parameters.names.map(name=>Object.freeze({name}))),database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits});
   }
   // Only unordered UNION ALL reaches this tail. Non-ALL always uses the
   // shared merge above, as required by pinned multiSelect.
-  for(const item of resolved)scan(item,"result");
+  for(const item of resolved){
+    if(item.aggregate)emitAggregateArm(item,owner?.destination??{kind:'output'},{registers:limit,stops:haltJumps});
+    else if(grouped)scan(item,'result',{dest:owner?.destination??{kind:'output'},registers:limit,stops:haltJumps});
+    else scan(item,"result");
+  }
   const halt=ops.length;if(!owner)ops.push({code:"Halt"});if(limit){(ops[limit.ifZero] as {p2:number}).p2=halt;for(const at of haltJumps)(ops[at] as {p2:number}).p2=halt;}
   if(owner)return {columns};
   return Object.freeze({ops:builder.finish(),registers:builder.registers,encoding:database.encoding,columns,parameters:Object.freeze(parameters.names.map(name=>Object.freeze({name}))),database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits});
@@ -6486,6 +6525,9 @@ function describeArmColumns(arm:SelectNode,schema:SchemaGraph):Program['columns'
 }
 
 function compileTableCompoundProducer(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner?:{builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest}):Program|{columns:Program['columns']}|void {
+  if(physicalGroupedCompound(select))return owner
+    ?compileSimpleTableCompound(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,owner)
+    :compileSimpleTableCompound(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits);
   // Ordinary physical arms share one resolved full-row scan owner for all
   // operators. CTE/derived/AggInfo consumers keep their installed-input route.
   if(select.arms.every(arm=>arm.origin==='select'&&arm.from.items.length===1&&!arm.from.derived&&!arm.from.cteDerived?.length&&!arm.hasGroupBy&&!arm.hasHaving)&&!selectHasAggregate(select)&&!selectHasWindow(select)&&select.arms.every(arm=>{
@@ -6508,6 +6550,37 @@ function compileTableCompoundProducer(select:SelectNode,schema:SchemaGraph,datab
   rejectUnsupportedSelectClauses(select,true);
   if(owner)return compileJoinedUnionAll(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,owner)??compileSimpleTableCompound(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,owner);
   return compileJoinedUnionAll(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits)??compileSimpleTableCompound(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits);
+}
+
+// resolveSelectStep: root bounds are part of the terminal arm's name walk.
+// Visit pPrior with adjacent width checks, then resolve the linked ORDER.
+function resolveLinkedTableArms(producer:SelectNode,schema:SchemaGraph):ResolvedSelect[]{
+  if(physicalGroupedCompound(producer)){
+    try{expandPhysicalCompoundSources(producer,schema);}
+    catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}
+  }
+  const arms=producer.arms.map((arm,i)=>({...producer,...arm,hasCompound:false,
+    groupBy:arm.groupBy??[],having:arm.having??null,hasOrderBy:false,orderBy:[],
+    ...(i+1<producer.arms.length?{hasLimit:false,limit:null,offset:null}:{}),
+    arms:[{...arm,operatorFromPrior:null,prior:null,next:null}]}));
+  const plans:ResolvedSelect[]=new Array(arms.length);
+  for(let i=arms.length-1;i>=0;i--){
+    const plan=resolveTransientArm(arms[i]!,schema),next=plans[i+1];
+    if(next&&plan.result.length!==next.result.length){
+      const op=producer.arms[i+1]!.operatorFromPrior;
+      throw new JSQLiteError('sqlite',`SELECTs to the left and right of ${op==='union-all'?'UNION ALL':op?.toUpperCase()} do not have the same number of result columns`,{code:1});
+    }
+    plans[i]=plan;
+  }
+  if(producer.hasOrderBy){
+    const expanded={...producer,arms:producer.arms.map((arm,i)=>({...arm,result:plans[i]!.result.map(item=>item.expression)}))};
+    try{resolveCompoundOrderColumns(expanded,(i,expression)=>{
+      const arm=arms[i]!,result=[...arm.result,expression];
+      return resolveTransientArm({...arm,result,arms:[{...arm.arms[0]!,result}]},schema);
+    },producer.hasValues);}
+    catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}
+  }
+  return plans;
 }
 
 // select.c sqlite3SubqueryColumnTypes: names and collation of transient
@@ -6536,28 +6609,7 @@ function transientSourceTable(producer:SelectNode,name:string,schema:SchemaGraph
   // Resolve the linked ELists before any caller can omit the root ORDER.
   // SF_Converted also resolves ORDER against the inner compound (resolve.c:1919ff).
   const linkedOrder=producer.hasCompound&&producer.hasOrderBy;
-  let armPlans:ResolvedSelect[];
-  if(linkedOrder){
-    const arms=producer.arms.map((arm,i)=>({...producer,...arm,hasCompound:false,
-      groupBy:arm.groupBy??[],having:arm.having??null,hasOrderBy:false,orderBy:[],
-      ...(i+1<producer.arms.length?{hasLimit:false,limit:null,offset:null}:{}),
-      arms:[{...arm,operatorFromPrior:null,prior:null,next:null}]}));
-    armPlans=new Array(arms.length);
-    for(let i=arms.length-1;i>=0;i--){
-      const plan=resolveTransientArm(arms[i]!,schema),next=armPlans[i+1];
-      if(next&&plan.result.length!==next.result.length){
-        const op=producer.arms[i+1]!.operatorFromPrior;
-        throw new JSQLiteError('sqlite',`SELECTs to the left and right of ${op==='union-all'?'UNION ALL':op?.toUpperCase()} do not have the same number of result columns`,{code:1});
-      }
-      armPlans[i]=plan;
-    }
-    const expanded={...producer,arms:producer.arms.map((arm,i)=>({...arm,result:armPlans[i]!.result.map(item=>item.expression)}))};
-    try{resolveCompoundOrderColumns(expanded,(i,expression)=>{
-      const arm=arms[i]!,result=[...arm.result,expression];
-      return resolveTransientArm({...arm,result,arms:[{...arm.arms[0]!,result}]},schema);
-    },producer.hasValues);}
-    catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}
-  }else armPlans=ordinary?[resolveTransientArm(producer,schema)]:producer.arms.map(arm=>resolveTransientArm({...producer,result:arm.result,from:arm.from,where:arm.where,hasCompound:false,arms:Object.freeze([arm])},schema));
+  const armPlans=linkedOrder||physicalGroupedCompound(producer)?resolveLinkedTableArms(producer,schema):ordinary?[resolveTransientArm(producer,schema)]:producer.arms.map(arm=>resolveTransientArm({...producer,result:arm.result,from:arm.from,where:arm.where,hasCompound:false,arms:Object.freeze([arm])},schema));
   const metadata=ordinary?armPlans[0]!.result.map(({name})=>({name})):namingArm!==producer?namingArm.hasValues?compoundArmColumns(namingArm,schema):positionedArmColumns(namingArm,schema):compoundArmColumns(producer,schema),names=uniqueTransientColumnNames(cteNames&&producer.result.length===metadata.length?producer.result.map((item,index)=>item.alias??(item.reduction&&expressionFromReduction(item.reduction).kind==='column'?metadata[index]!.name:expressionName(item))):metadata.map(column=>column.name)),collations=ordinary||linkedOrder?resolvedTransientCollations(armPlans[0]!):transientResultCollations(producer,schema);
   const affinityPlans=producer.arms.flatMap((arm,i)=>preparedValuesAffinityTerms(producer,arm,armPlans[i]!,row=>resolveTransientArm(row,schema)));
   const columns=metadata.map((_,index)=>{
@@ -6607,7 +6659,7 @@ function compoundOrderRequiresSubquery(child:SelectNode):boolean{
 }
 
 // Bind the shared SELECT merge emitter to this caller’s resolver and leaf producers.
-function emitScalarCompoundMerge(child:SelectNode,schema:SchemaGraph|undefined,database:BtreeDatabase|undefined,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,builder:SelectProgramBuilder<Op>,parameters:ParameterBuilder,destination:SelectDest,emitArm?:CompoundArmEmitter,prepared?:{plans:readonly ReturnType<typeof expandAndResolveSelect>[];limit:LimitRegisters|undefined;encoding?:DatabaseEncoding},orderedAllPositioned=false,retainedSorters?:number[]):void{
+function emitScalarCompoundMerge(child:SelectNode,schema:SchemaGraph|undefined,database:BtreeDatabase|undefined,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,builder:SelectProgramBuilder<Op>,parameters:ParameterBuilder,destination:SelectDest,emitArm?:CompoundArmEmitter,prepared?:{plans:readonly ReturnType<typeof expandAndResolveSelect>[];limit:LimitRegisters|undefined;encoding?:DatabaseEncoding;directArmDestination?:boolean;emitTailArm?:CompoundTailEmitter},orderedAllPositioned=false,retainedSorters?:number[]):void{
     const encoding=database?.encoding??prepared?.encoding??'utf-8';
     const ops=builder.ops;
     // select.c2987-3003 invents ascending ORDER BY 1 for non-ALL; full
@@ -6625,16 +6677,17 @@ function emitScalarCompoundMerge(child:SelectNode,schema:SchemaGraph|undefined,d
       return resolveTransientArm({...source,result,hasCompound:false,hasOrderBy:false,orderBy:[],arms:[{...source.arms[0]!,result}]},schema!);
     },(orderedAllPositioned||finiteValuesProducer(child))&&child.arms.some(arm=>arm.origin==='values'));
     emitCompoundMerge(child,builder,destination,{
-      encoding,terms,keyInfo,order,hasPreparedArms:prepared!==undefined,orderedAllPositioned,...(retainedSorters?{retainedSorters}:{}),
+      encoding,terms,keyInfo,order,hasPreparedArms:prepared!==undefined,orderedAllPositioned,...(prepared?.directArmDestination?{directArmDestination:true}:{}),...(retainedSorters?{retainedSorters}:{}),
       emitBounds:()=>prepared?.limit??computeLimitRegisters(child,ops,()=>builder.register(),parameters),
       isSingletonProducer:arm=>!selectHasAggregate(arm)&&!selectHasWindow(arm),
       ...(emitArm?{emitArm}:{}),
+      ...(prepared?.emitTailArm?{emitTailArm:prepared.emitTailArm}:{}),
       emitScalarArm:(arm,emitRow)=>{
         try{expandAndResolveSelect(arm,schema!)}catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}
         compileScalarSelect(arm,encoding,maxWorkUnits,maxResultBytes,privateStateLimits,schema,database,maxRows,{builder,parameters,emitRow});
       },
       ...(compoundOrderRequiresSubquery(child)?{emitUnordered:(destination:SelectDest)=>
-        emitScalarCompoundMerge({...child,hasOrderBy:false,orderBy:Object.freeze([]),limit:null,offset:null,hasLimit:false},schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,builder,parameters,destination,emitArm,{plans:keyPlans,limit:undefined,encoding},false,retainedSorters)}:{}),
+        emitScalarCompoundMerge({...child,hasOrderBy:false,orderBy:Object.freeze([]),limit:null,offset:null,hasLimit:false},schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,builder,parameters,destination,emitArm,{...prepared,plans:keyPlans,limit:undefined,encoding},false,retainedSorters)}:{}),
     });
 }
 
@@ -8796,8 +8849,7 @@ function simpleGroupShape(select:SelectNode):boolean {
  if(!select.hasGroupBy||select.hasCompound||select.from.items.some(item=>item.joinFromLeft.error)||reductionHas(select,"over_clause ::= OVER"))return false;
  try {
   const groups=select.groupBy.map(x=>expressionFromReduction(x.reduction!));
-  const results=select.result.map(x=>expressionFromReduction(x.reduction!));
-  return results.length>0;
+  return select.result.length>0&&select.result.every(x=>!x.reduction||!!expressionFromReduction(x.reduction));
  } catch(error) {
   // Capability probing may reject an untranslated expression, but must not
   // hide expr.c:codeInteger diagnostics (or an internal compiler failure).
@@ -9194,6 +9246,8 @@ function simpleCountRoot(table:TableNode,notIndexed:boolean):{root:number;kind:'
 export function compileAggregateSelect(select:SelectNode,schema:SchemaGraph|undefined,database:BtreeDatabase,maxRows:number,maxWorkUnits=10_000_000,maxResultBytes=1_000_000_000,privateStateLimits:PrivateStateLimits=DEFAULT_PRIVATE_STATE_LIMITS, parent?:{builder:SelectProgramBuilder<Op>;ops:Op[];parameters:ParameterBuilder;destination:import("./select-program.ts").SelectDest;compoundLimit?:{registers:LimitRegisters|undefined;stops:number[]};linkedPlan?:ReturnType<typeof expandAndResolveSelect>;scalarPrepared?:boolean;sharedLimit?:LimitRegisters;emitLimit?:()=>LimitRegisters|undefined;hasLimit?:boolean;cursorFor?:(source:ResolvedSource)=>number;retainedCursors?:ReadonlySet<number>;expressionBinding?:ResolvedExpressionBinding;groupedCoroutineOrder?:(order:GroupedCoroutineOrder)=>void;input?:{first:number;sourceRegister?:(index:number)=>number;rowIdentities?:boolean;orderedResultSlots?:readonly number[];emit:(consume:()=>void)=>void}}):Program {
 
 
+ // sqlite3Select dispatches pPrior before entering arm-local AggInfo.
+ if(schema&&physicalGroupedCompound(select))return compileTableSelectProducer(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,parent);
  // select.c:updateAccumulator consumes the positioned WHERE row. Keep the
  // module's independent rowid beside its ten declared fields across AggInfo
  // saved-row and finalization phases; never enroll it as a B-tree table.
@@ -9248,9 +9302,9 @@ export function compileAggregateSelect(select:SelectNode,schema:SchemaGraph|unde
   const first=builder.range(linkedPlan.sources[0]!.table.columns.length),coroutine=builder.register(),ready=builder.label();
   builder.jump(ready,{code:'InitCoroutine',p1:coroutine,p2:0,p3:ops.length+1},(op,pc)=>({...op,p2:pc}));
   const destination:SelectDest={kind:'coroutine',register:coroutine,first,orderedResultSlots:slots=>{orderedResultSlots=slots;}};
-  // SF_Aggregate includes GROUP BY even when the EList has no aggregate call.
-  // Retain the existing group sorter/AggInfo owner and enclosing SelectDest.
-  if(selectHasAggregate(child)||child.hasGroupBy)compileAggregateSelect(child,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,ops,parameters,destination});
+  // A linked compound dispatches before arm-local AggInfo lowering.
+  if(physicalGroupedCompound(child))compileTableCompoundProducer(child,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,parameters,destination});
+  else if(selectHasAggregate(child)||child.hasGroupBy)compileAggregateSelect(child,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,ops,parameters,destination});
   else if(child.from.items.length&&!child.from.derived&&!child.hasCompound){
    const childPlan=resolveTransientArm(child,schema),cursors=new Map(childPlan.sources.map(source=>[source,builder.cursor()]));
    compileInnerTableSelect(child,childPlan,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,ops,parameters,destination,cursorFor:source=>cursors.get(source)??source.cursorId});
@@ -9437,12 +9491,12 @@ export function compileAggregateSelect(select:SelectNode,schema:SchemaGraph|unde
   throw error;
  }
  const aggregateSources=select.from.items.map((item,cursor)=>{const name=sqlName(item.tableName),found=aggregatePlan.sources[cursor]!.table;if(!found)throw new JSQLiteError("sqlite",`no such table: ${name}`,{code:1});return{item,table:found,cursor:parent?.cursorFor?parent.cursorFor(aggregatePlan.sources[cursor]!):parent?parent.builder.cursor():select.from.items.length===1?0:cursor+3,base:0}});let sourceWidth=0;for(const source of aggregateSources){source.base=sourceWidth;sourceWidth+=source.table.columns.length+(parent?.input?.rowIdentities?1:0);}if(aggregateSources.length===1)table=aggregateSources[0]!.table;
- const rawTrees=select.result.map(x=>expressionFromReduction(x.reduction!));
+ const rawTrees=select.result.map(x=>x.reduction?expressionFromReduction(x.reduction):null);
  // resolve.c resolves aggregate arguments under NC_InAggFunc and rejects a
  // second aggregate before select.c/AggInfo lowering. Keep that diagnostic at
  // prepare time instead of passing an execution-only aggregate to scalar code.
  const nestedAggregate=(e:Expression,inside=false):string|null=>{if(e.kind==="aggregate"){if(inside)return e.name;for(const arg of e.args){const nested=nestedAggregate(arg,true);if(nested)return nested;}if(e.filter){const nested=nestedAggregate(e.filter,true);if(nested)return nested;}for(const term of e.orderBy){const nested=nestedAggregate(term.expression,true);if(nested)return nested;}return null;}if(e.kind==="unary"||e.kind==="cast"||e.kind==="collate")return nestedAggregate(e.value,inside);if(e.kind==="binary")return nestedAggregate(e.left,inside)??nestedAggregate(e.right,inside);if(e.kind==="call"){for(const arg of e.args){const nested=nestedAggregate(arg,inside);if(nested)return nested;}return null;}if(e.kind==="case"){if(e.operand){const nested=nestedAggregate(e.operand,inside);if(nested)return nested;}for(const [when,then] of e.pairs){const nested=nestedAggregate(when,inside)??nestedAggregate(then,inside);if(nested)return nested;}return e.otherwise?nestedAggregate(e.otherwise,inside):null;}return null};
- for(const tree of rawTrees){const nested=nestedAggregate(tree);if(nested)throw new JSQLiteError("sqlite",`misuse of aggregate function ${nested}()`,{code:1});}
+ for(const tree of rawTrees){const nested=tree&&nestedAggregate(tree);if(nested)throw new JSQLiteError("sqlite",`misuse of aggregate function ${nested}()`,{code:1});}
  // resolve.c:resolveOrderGroupBy preserves a matching source name, then substitutes a result expression when source lookup misses.
  const columnOwner:import("./resolve.ts").AggregateColumnOwner={directMode:true,useSortingIdx:false,sortingIndexRegister:0,columns:new Map(),...(sourceRegisters===undefined?{}:{sourceRegisters}),...(parent?.input?.sourceRegister?{sourceRegister:parent.input.sourceRegister}:{})};
  const resultLocation:ResolvedExpressionBinding={policy:'ordinary-aggregate',location:reference=>{
@@ -9451,7 +9505,16 @@ export function compileAggregateSelect(select:SelectNode,schema:SchemaGraph|unde
   const payload=source.base+(reference.columnIndex<0?(parent?.input?.rowIdentities?source.table.columns.length:source.table.columns.findIndex((_,index)=>isIntegerPrimaryKeyAlias(source.table,index))):reference.columnIndex);
   return{kind:'cursor',cursor:source.cursor,payloadIndex:payload,aggregateColumn:{owner:columnOwner,iAgg:payload}};
  }};
- const trees=rawTrees.map((tree,index)=>bindResolvedExpression(tree,resolvedExpressionCarrier(aggregatePlan,select.result[index]!.reduction! as Reduction),ref=>ref.cursorId,true,resultLocation));
+ const projectionCarriers=select.result.map((expression,index)=>{
+  if(expression.reduction)return resolvedExpressionCarrier(aggregatePlan,expression.reduction as Reduction);
+  const result=aggregatePlan.result[index]!;
+  if(result.resolution!=='direct'||!result.source||result.columnIndex===null)throw new JSQLiteError('unsupported','this expanded aggregate result is not implemented',{unsupportedClassification:'temporary'});
+  return resolvedColumnCarrier(result.source,result.columnIndex);
+ });
+ const trees=rawTrees.map((tree,index)=>{
+  const result=aggregatePlan.result[index]!;
+  return bindResolvedExpression(tree??{kind:'column',name:result.name,index:result.columnIndex!},projectionCarriers[index]!,ref=>ref.cursorId,true,resultLocation);
+ });
  const where=whereConjuncts(aggregatePlan).map(term=>bindResolvedExpression(expressionFromReduction(term),resolvedExpressionCarrier(aggregatePlan,term),ref=>ref.cursorId,true,resultLocation));
  const groupCarriers=select.groupBy.map(x=>resolvedExpressionCarrier(aggregatePlan,x.reduction! as Reduction));
  const groups=groupCarriers.map(carrier=>bindResolvedExpression(expressionFromReduction(carrier.reduction as Reduction),carrier,ref=>ref.cursorId,true,resultLocation)),havingCarrier=select.having?resolvedExpressionCarrier(aggregatePlan,select.having.reduction! as Reduction):null,havingTree=select.having?bindResolvedExpression(expressionFromReduction(select.having.reduction!),havingCarrier!,ref=>ref.cursorId,true,resultLocation):null;
@@ -9625,7 +9688,7 @@ const outputStart=selectProgramBuilder.range(select.result.length);
  };
  if(!ordinaryIdentity)for(const child of aggregatePlan.nested)enrollNested(child,1);
  const outputs=trees.map((x,index)=>{
-  const carrier=resolvedExpressionCarrier(aggregatePlan,select.result[index]!.reduction! as Reduction);
+  const carrier=projectionCarriers[index]!;
   if(ordinaryIdentity)walkAggregate(aggregatePlan,carrier,0);
   return lowerResult(x,carrier);
  });
@@ -9637,7 +9700,7 @@ const outputStart=selectProgramBuilder.range(select.result.length);
   if(aliasOrOrdinal!=null)return aliasOrOrdinal;
   const order=resolvedExpressionCarrier(aggregatePlan,term.expr.reduction! as Reduction);
   for(let index=select.result.length-1;index>=0;index--){
-   if(sameLinkedAggregateExpr(order,resolvedExpressionCarrier(aggregatePlan,select.result[index]!.reduction! as Reduction),parameters.positions))return index;
+   if(sameLinkedAggregateExpr(order,projectionCarriers[index]!,parameters.positions))return index;
   }
   return -1;
  });
@@ -9738,7 +9801,7 @@ const outputStart=selectProgramBuilder.range(select.result.length);
  // resolve.c: the positional proof uses the effective Expr, not the storage
  // choice above. In particular resolveAlias adds a TK_COLLATE node even if
  // the copied result already has one. GROUP also substitutes exact matches.
- const resultCarriers=orderKeys.length?select.result.map(item=>resolvedExpressionCarrier(aggregatePlan,item.reduction! as Reduction)):[];
+ const resultCarriers=orderKeys.length?projectionCarriers:[];
  const linkedResult=(carrier:ResolvedExpressionCarrier)=>{
   for(let i=resultCarriers.length-1;i>=0;i--)if(sameLinkedAggregateExpr(carrier,resultCarriers[i]!,parameters.positions))return i;
   return -1;

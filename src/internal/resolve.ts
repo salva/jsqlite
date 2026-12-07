@@ -817,7 +817,8 @@ function expandSourceTable(item:SourceItem,schema:ResolutionSchema,transientTabl
 /** selectExpander and sqlite3WalkSelect on the ordinary ALL preparation path.
  * Use the retained semantic child, not its grammar leaves in the parent frame.
  * The root bindings feed resolution; no cursor IDs or name contexts are made here. */
-function expandOrdinaryUnionSources(select:SelectNode,schema:ResolutionSchema):readonly ResolvedSource['table'][] {
+// selectExpander's source walk precedes the linked arm NameContexts.
+export function expandPhysicalCompoundSources(select:SelectNode,schema:ResolutionSchema):readonly ResolvedSource['table'][] {
  const tables:ResolvedSource['table'][]=[];
  let wildcardError:NameResolutionError|undefined;
  const expression=(node:LemonValue<SqlToken>):void=>{
@@ -879,7 +880,7 @@ function expandOrdinaryUnionSources(select:SelectNode,schema:ResolutionSchema):r
  * textual order for the runtime scheduler. Each resolved arm owns its EList
  * and adjacent width check before resolution advances further left. */
 export function resolveOrdinaryUnionAll(select:SelectNode,schema:ResolutionSchema):ResolvedSelect {
- const tables=expandOrdinaryUnionSources(select,schema);
+ const tables=expandPhysicalCompoundSources(select,schema);
  const widths:NameResolutionError[]=[];
  const plans:ResolvedSelect[]=new Array(select.arms.length);
  let cursor=0;

@@ -371,6 +371,23 @@ live `vdbe.ts:emitScalarCompoundMerge` adapter binds resolver/collation state,
 leaf producers and `select-bounds.ts` to one builder. Ordered ALL's retained
 adapter and admitted non-ALL Output/Set/Mem/Exists/Coroutine routes use this
 entry; unordered sequential ALL and legacy one-sorter routes remain separate.
+For physical single-table GROUP arms, `vdbe.ts:compileSimpleTableCompound`
+installs the isolated SELECT's `compileAggregateSelect` on the same builder
+(`select.c:multiSelect`, `multiSelectByMerge`). The local GROUP change and
+final flush call the destination (`selectInnerLoop`): sorter delivery for
+merge leaves, or shared destination/bounds for sequential ALL including a
+mixed set/ALL tail. The merge scheduler forwards its actual destination, bound
+registers and common exit list through `emitTailArm` before the projected-row
+fallback. The physical caller resolves the leaf by its existing arm identity
+and emits GROUP or positioned scan delivery on the same builder.
+`resolveLinkedTableArms` shares terminal-bound, prior-arm
+and adjacent-width validation between public and retained callers, using
+`resolve.ts` to bind ORDER against the linked ELists. Ordinary unsorted ALL
+leaves also deliver through `select-delivery.ts`: WHERE positions the input;
+OFFSET can skip projection unless DISTINCT needs the row, and LIMIT debits
+after publication. Only published root slots prove adjacency to the consumer,
+not GROUP equality.
+See `test/conformance/derived-order-limit-aggregate.test.mjs`.
 See `test/conformance/select-compound-merge.test.mjs` and the retained joined
 fallback-owner native panel. VM dispatch and resource lifetimes remain in
 `vdbe.ts`.

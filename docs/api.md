@@ -103,8 +103,15 @@ Bounded unordered ordinary single-table UNION ALL arms with a local ungrouped
 aggregate are represented for top-level Output and a single retained derived
 source. Within that path, FROM/index and wildcard expansion visits nested SELECT
 expressions before advancing to the preceding arm; child column resolution still
-follows the owning name-resolution context. This does not admit arbitrary
-grouped, DISTINCT, ordered or derived-source compound arms.
+follows the owning name-resolution context. Physical single-table compounds in
+this path also support arm-local GROUP BY (and HAVING via the grouped SELECT
+producer), including ordered ALL and set merges. Compound ORDER and bounds
+apply to the combined stream, not the input rows of a grouped arm. For unsorted
+ALL, a skipped ordinary non-DISTINCT row does not evaluate its projection;
+grouped rows still evaluate HAVING before OFFSET. Public and retained grouped
+compounds resolve root LIMIT/OFFSET names before arm result names and resolve
+compound ORDER against the linked result lists. This does not admit arbitrary
+joined or derived-source grouped compound arms.
 The separate finite ordered ALL producer shares a live builder for standalone
 rows and admitted retained coroutine rows. It binds its leaf producers to the
 same SELECT merge emitter used by admitted UNION, EXCEPT and INTERSECT callers.
