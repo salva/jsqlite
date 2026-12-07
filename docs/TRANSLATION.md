@@ -1208,11 +1208,14 @@ resolution, parameter slots or the result-range allocation. The emitter stages
 and delivers the row and patches exits to the caller's continuation when borrowing
 a builder, or to its own Halt when standalone.
 
-The retained no-FROM DISTINCT Mem fallback that bypasses this route still applies
-OFFSET before EList: `SELECT (SELECT DISTINCT abs(-9223372036854775808) LIMIT 1 OFFSET 1)`
-returns NULL here but raises `integer overflow` in pinned SQLite. The nested
-producer and scalar-bounds correction is separate from this extraction, as is
-physical DISTINCT preparation. See [source-free evidence](research/source-free-scalar-owner.md).
+The retained no-FROM expression fallback shares a local candidate schedule
+between Mem/Exists and the IN RHS Set producer. Bounds and WHERE gate EList;
+ordinary OFFSET also gates EList, but DISTINCT UNIQUE OFFSET gates only Copy
+into initialized Mem or insertion into Set. Exists has no EList demand. Set
+uses raw LIMIT admission and probes the same cursor after the producer exit;
+Mem/Exists use normalized scalar LIMIT. This does not change linked physical
+DISTINCT preparation or widen destination admission. See
+[source-free evidence](research/source-free-scalar-owner.md).
 
 ## Ordinary ordered physical scalar/Mem composition
 

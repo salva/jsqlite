@@ -2,6 +2,31 @@ import importlib.util, os, pathlib, sys, unittest, signal
 spec=importlib.util.spec_from_file_location('runner','tools/test/integration.py')
 runner=importlib.util.module_from_spec(spec);spec.loader.exec_module(runner)
 class Runner(unittest.TestCase):
+ def test_nested_distinct_offset_oracle_selection(self):
+  import hashlib,json,tempfile
+  from unittest.mock import patch
+  consumer='test/conformance/nested-distinct-offset.test.mjs'
+  build=['sh','tools/oracle/build.sh']
+  with tempfile.TemporaryDirectory(dir=os.environ['SAIVAGE_CARD_WORK_ROOT']) as tmp:
+   root=pathlib.Path(tmp)
+   library=root/'explicit.so';library.write_bytes(b'planning test only')
+   for explicit in (False,True):
+    with self.subTest(explicit=explicit):
+     work=root/('explicit' if explicit else 'default')
+     selected=library if explicit else work/'oracle-build/build/libsqlite3-oracle.so'
+     flags=['--oracle-library',str(library)] if explicit else []
+     argv=['integration.py',*flags,consumer]
+     with patch.object(sys,'argv',argv), patch.dict(os.environ,{'SAIVAGE_CARD_WORK_ROOT':str(work),'SQLF_NATIVE_LIBRARY':'/unused/ambient.so'}), patch.object(runner,'component',side_effect=lambda *args: dict(classification='completed',exit=0)) as component:
+      self.assertEqual(runner.main(),0)
+     calls=component.call_args_list
+     self.assertEqual([call.args[0] for call in calls], ([] if explicit else [build])+[runner.test_command(consumer,work,100)])
+     self.assertTrue(all(call.args[3]['SQLF_NATIVE_LIBRARY']==str(selected) for call in calls))
+     report=json.loads((work/'integration-run/manifest.json').read_text())
+     self.assertEqual(report['fixture_environment']['SQLF_NATIVE_LIBRARY'],str(selected))
+     self.assertEqual(len(report['prerequisites']),0 if explicit else 1)
+     if explicit:
+      self.assertEqual(report['oracle_library'],dict(path=str(library),sha256=hashlib.sha256(library.read_bytes()).hexdigest()))
+
  def test_window_original_native_enrollment_and_failure(self):
   import tempfile,json
   from unittest.mock import patch

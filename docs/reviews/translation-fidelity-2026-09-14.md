@@ -71,6 +71,13 @@ its own producer and the already-open destination. See the
 [ordinary physical ORDER map](../SQLITE_SOURCE_MAP.md#ordinary-physical-order-with-local-limit).
 No native spill/quota equivalence or partial-ORDER early-out claim follows.
 
+For the source-free expression fallback, the DISTINCT UNIQUE candidate still
+evaluates EList before OFFSET, even when no Copy into Mem or insertion into Set
+follows. This is a separate demand-order correction in the fallback callers,
+not a change to the physical sorter drain or SELECT destination admission.
+The public regression pairs normalized Mem and raw Set bounds with the linked
+physical-outer controls.
+
 At Review103, ordered ordinary physical Mem could bypass sorter setup on a
 bound error and reload OFFSET-skipped payload; DISTINCT Exists could probe
 unpublished result registers and count too few rows, or be refused by the

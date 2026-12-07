@@ -499,7 +499,11 @@ admission restrictions remain; this is not general EXISTS composition certificat
 Scalar empty results are NULL. Ordinary source-free single-arm scalar/EXISTS
 children preserve enclosing references through nested and saved output locations;
 WHERE rejection skips unused projection evaluation. Non-DISTINCT OFFSET skips it
-as well; single-arm nonaggregate physical DISTINCT Mem uses shared initialized
+as well. For source-free DISTINCT scalar and IN RHS children, a qualifying row
+still evaluates the projection before OFFSET suppresses the scalar copy or Set
+insertion. EXISTS does not evaluate the projection. Scalar and EXISTS normalize
+LIMIT to a zero/nonzero test; IN retains integer row-count admission.
+Single-arm nonaggregate physical DISTINCT Mem uses shared initialized
 NULL/scalar-limit preparation (including finalized grouped callers), with separate
 projection/destination storage and DISTINCT membership before OFFSET. Ordered
 rows insert distinct payloads into the sorter, then drain/OFFSET before publishing

@@ -3597,44 +3597,43 @@ export function compileScalarSelect(select: SelectNode, encoding: DatabaseEncodi
       // expr.c rewrites Mem/Exists LIMIT X to numeric X<>0 before
       // SELECT integer admission. IN retains the original row-count LIMIT.
       const childLimit=nested.limit&&expression.kind==="scalar-subquery"?computeLimitRegisters(nested,resultOps,allocate,parameters,true,compileSubquery):undefined;
+      // where.c's zero-source candidate is UNIQUE, but DISTINCT still pulls
+      // EList before codeOffset (selectInnerLoop). Bounds and WHERE always
+      // gate the candidate; OFFSET gates delivery, and only ordinary OFFSET
+      // gates projection. Exists has no projection to demand.
+      const emitCandidate=(limit:LimitRegisters|undefined,stage:()=>()=>void)=>{
+        let whereSkip=-1;
+        if(nested.where?.reduction){const predicate=compileExpressionTree(bindCorrelated(nested,expressionFromReduction(nested.where.reduction),nested.where.reduction as Reduction),resultOps,allocate,parameters,compileSubquery,'false-or-null');whereSkip=resultOps.length;resultOps.push({code:"IfNot",p1:predicate,p2:0});}
+        const deliverDistinct=nested.hasDistinct?stage():undefined;
+        let offsetSkip=-1;
+        if(limit?.offset!==undefined){offsetSkip=resultOps.length;resultOps.push({code:"IfPos",p1:limit.offset,p2:0,p3:1});}
+        (deliverDistinct??stage())();
+        if(offsetSkip>=0)(resultOps[offsetSkip] as {p2:number}).p2=resultOps.length;
+        if(whereSkip>=0)(resultOps[whereSkip] as {p2:number}).p2=resultOps.length;
+        if(limit)(resultOps[limit.ifZero] as {p2:number}).p2=resultOps.length;
+      };
       if(expression.kind==="in-subquery"){
         // expr.c:sqlite3CodeSubselect constructs SRT_Set in the enclosing
-        // Parse/Vdbe, then sqlite3ExprCodeIN probes the set. This no-FROM
-        // producer has one candidate row; it shares this builder's cursor,
-        // register allocation, and VM budget instead of publishing a child.
+        // Parse/Vdbe, then sqlite3ExprCodeIN probes the set.
         if(!database)throw new JSQLiteError("unsupported","this expression subquery shape is not implemented",{unsupportedClassification:"temporary"});
         const cursor=selectProgramBuilder.cursor();
         resultOps.push({code:"OpenEphemeral",p1:cursor,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:1,keyFieldCount:1,terms:[{collation:collation(expression.left)}]})});
         const setLimit=nested.limit?computeLimitRegisters(nested,resultOps,allocate,parameters):undefined;
         const rhs=bindCorrelated(nested,expressionFromReduction(item.reduction),item.reduction as Reduction);
-        // select.c:codeOffset skips the single candidate before SRT_Set.
-        // LIMIT 0 branches past both the offset and destination emission.
-        // select.c's zero-source WhereBegin rejects the candidate before
-        // selectInnerLoop's OFFSET and result production.
-        let whereSkip=-1;
-        if(nested.where?.reduction){const predicate=compileExpressionTree(bindCorrelated(nested,expressionFromReduction(nested.where.reduction),nested.where.reduction as Reduction),resultOps,allocate,parameters,compileSubquery,'false-or-null');whereSkip=resultOps.length;resultOps.push({code:"IfNot",p1:predicate,p2:0});}
-        let offsetSkip=-1;
-        if(setLimit?.offset!==undefined){offsetSkip=resultOps.length;resultOps.push({code:"IfPos",p1:setLimit.offset,p2:0,p3:1});}
-        const value=compileExpressionTree(rhs,resultOps,allocate,parameters,compileSubquery);
-        emitSelectDestination(resultOps,{kind:"set",cursor,packedRegister:allocate()},value,1);
-        if(offsetSkip>=0)(resultOps[offsetSkip] as {p2:number}).p2=resultOps.length;
-        if(whereSkip>=0)(resultOps[whereSkip] as {p2:number}).p2=resultOps.length;
-        if(setLimit)(resultOps[setLimit.ifZero] as {p2:number}).p2=resultOps.length;
+        emitCandidate(setLimit,()=>{
+          const value=compileExpressionTree(rhs,resultOps,allocate,parameters,compileSubquery);
+          return ()=>emitSelectDestination(resultOps,{kind:"set",cursor,packedRegister:allocate()},value,1);
+        });
         const left=compileExpressionTree(expression.left,resultOps,allocate,parameters,compileSubquery);
         resultOps.push({code:"InSet",p1:cursor,key:left,output:destination,affinity:inComparisonAffinity(expression.left,rhs),negated:expression.negated});
         return destination;
       }
-      // The one-row no-FROM producer applies WHERE then OFFSET before Mem/Exists.
-      // It must not evaluate or emit the candidate when either skips it.
-      let whereSkip=-1;
-      if(nested.where?.reduction){const predicate=compileExpressionTree(bindCorrelated(nested,expressionFromReduction(nested.where.reduction),nested.where.reduction as Reduction),resultOps,allocate,parameters,compileSubquery,'false-or-null');whereSkip=resultOps.length;resultOps.push({code:"IfNot",p1:predicate,p2:0});}
-      const offsetSkip=childLimit?.offset===undefined?-1:resultOps.length;
-      if(offsetSkip>=0)resultOps.push({code:"IfPos",p1:childLimit!.offset!,p2:0,p3:1});
-      if(expression.exists)resultOps.push({code:"Integer",p1:1n,p2:destination});
-      else {const value=compileExpressionTree(bindCorrelated(nested,expressionFromReduction(item.reduction),item.reduction as Reduction),resultOps,allocate,parameters,compileSubquery);resultOps.push({code:"Copy",p1:value,p2:destination});}
-      if(offsetSkip>=0)(resultOps[offsetSkip] as {p2:number}).p2=resultOps.length;
-      if(whereSkip>=0)(resultOps[whereSkip] as {p2:number}).p2=resultOps.length;
-      if(childLimit)(resultOps[childLimit.ifZero] as {p2:number}).p2=resultOps.length;
+      emitCandidate(childLimit,()=>{
+        if(expression.exists)return ()=>resultOps.push({code:"Integer",p1:1n,p2:destination});
+        // expr.c keeps initialized Mem distinct from the EList registers.
+        const value=compileExpressionTree(bindCorrelated(nested,expressionFromReduction(item.reduction!),item.reduction as Reduction),resultOps,allocate,parameters,compileSubquery);
+        return ()=>resultOps.push({code:"Copy",p1:value,p2:destination});
+      });
       return destination;
     }
     if(!schema&&database&&scalarResolved){

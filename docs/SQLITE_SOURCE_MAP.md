@@ -65,11 +65,14 @@ and omits EList for Exists. `resolve.c` enclosing NameContext →
 `linkedPlan`/`expressionBinding`; `select.c` `columnType`/`TK_SELECT` → resolved
 aggregate result descriptor. Controls: `select-singleton.test.mjs`,
 `limit-offset-adjudication.test.mjs`, `select-scalar-child.test.mjs`.
-The retained no-FROM DISTINCT Mem fallback does not share the extracted schedule;
-its early OFFSET differs from `expr.c:3905–3957` plus `select.c` (excluded EList
-must still run without replacing initialized NULL). Physical DISTINCT, derived
-and compound residuals remain separate. See
-[finite evidence](research/source-free-scalar-owner.md).
+The retained no-FROM fallback in `compileScalarSelect` does not use
+`beginSingletonSelect`; it shares a local stage/deliver schedule across its
+Mem/Exists and IN RHS Set callers. `expr.c:3905–3957` → initialized Mem and
+separate EList staging; `selectInnerLoop` → DISTINCT UNIQUE EList before
+OFFSET, Copy or Set insertion after it. Set retains raw row-count admission
+and probes after the producer exit. See `nested-distinct-offset.test.mjs` and
+[finite evidence](research/source-free-scalar-owner.md). Physical DISTINCT,
+derived and compound residuals remain separate.
 
 ## Physical CASE boolean identity
 
