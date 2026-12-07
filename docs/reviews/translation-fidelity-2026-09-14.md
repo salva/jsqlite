@@ -248,8 +248,12 @@ original applicability; none is a fresh execution.
   not qualified by these controls.
   The ordinary MATERIALIZED fill now uses an integer-key table without payload
   ordering or deduplication. Repeated aliases share packed records, not scan
-  positions. The joined witness uses the shared resolved-source producer, not
-  this fallback; its outer-WHERE support is unchanged. Other materializers,
+  positions. Joined SELECTs and ordinary aggregate consumers use the shared
+  resolved-source installer in `vdbe.ts`, not this fallback. The aggregate
+  takes positioned rows from WHERE after fill rather than consuming yields.
+  The three-encoding public control checks actual inserts before first position,
+  shared backing with independent readers, skipped fills, reset and producer
+  errors before reduction. Other materializers,
   including repeated immutable views, recursive/window storage and private
   merge, are not qualified by this repair.
 

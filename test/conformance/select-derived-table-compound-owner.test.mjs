@@ -449,7 +449,9 @@ test('general transient table uses columnType producer and shared affinity norma
  const descriptor=functionOwner(resolver,'resolve.ts','resolveRetainedValuesTable');
  const links=functionOwner(resolver,'resolve.ts','resolveRetainedValuesLinks');
  const seed=functionOwner(resolver,'resolve.ts','terminalValuesSeed');
- const delivery=functionOwner(source,'vdbe.ts','compileResolvedTableProducer');
+ const delivery=functionOwner(source,'vdbe.ts','installResolvedTableSources');
+ const caller=functionOwner(source,'vdbe.ts','compileResolvedTableProducer');
+ assert.match(caller,/installResolvedTableSources\([\s\S]*?compileInnerTableSelect\(/);
  const bind=functionOwner(resolver,'resolve.ts','bindSelectNames');
  // sqlite3SelectPrep completes NameContext resolution before the FROM type-info walk.
  assert.match(table,/!cteNames&&hasRetainedValuesProducer\(producer\)&&finiteValuesProducer\(producer\)[\s\S]*?return resolveRetainedValuesTable\(producer,name,leaf=>resolveTransientArm\(leaf,schema,true\)\)/);

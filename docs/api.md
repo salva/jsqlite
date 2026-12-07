@@ -663,7 +663,11 @@ additional CTE/view producers or imply whole-product compatibility.
 
 Explicitly MATERIALIZED noncompound source-free SELECT/VALUES and single
 physical/aggregate CTE producers support linked WHERE/expression consumers,
-including LEFT completion and final ORDER/OFFSET/LIMIT. Repeated aliases share
+including LEFT completion and final ORDER/OFFSET/LIMIT. An ordinary aggregate
+reading such a CTE consumes the filled table, not a row stream: a demanded fill
+must finish before its rows are read or reduced. A producer error can therefore
+precede a consumer expression error; a skipped reader need not start a fill.
+Producer and consumer ORDER and bounds remain separate. Repeated aliases share
 materialization with independent reader positions. Window/set fallback consumers
 still reject outer WHERE with `temporary` unsupported after name resolution,
 rather than omitting it. In the bounded window-fill fallback, known child estimates

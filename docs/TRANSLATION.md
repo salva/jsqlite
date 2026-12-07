@@ -1150,10 +1150,15 @@ legacy ordinal gate is in `select-order.ts`. The joined producer passes the
 resolved left-arm plan and sorter destination to the retained FROM owner
 when needed. Like `select.c` tag-select-0488 and `where.c`'s fill call,
 materialization installs a callable fill and a reader for the same source:
-`OpenEphemeral`/`IdxInsert`, then `Gosub` before the reader's `Rewind`,
+`OpenEphemeral`/`Insert`, then `Gosub` before the reader's `Rewind`,
 `Column`, and `Next`. A transient descriptor is not a physical page to open.
 The ordinary mixed table/MATERIALIZED SELECT also uses this producer for
-its own destination and SQL bounds. Physical-only joined arms still use
+its own destination and SQL bounds. An aggregate reading an explicit
+MATERIALIZED CTE also uses this fill installer, with shared WHERE supplying
+positioned rows to AggInfo. WHERE owns the predicates; the aggregate owns its
+output ORDER and LIMIT/OFFSET. The producer’s own ORDER and bounds remain inside
+the fill. Without the explicit fence, eligible inputs still take the coroutine
+route. Physical-only joined arms still use
 the ordinary physical scan adapter. Standalone public compilation
 normally passes a builder and appends its own Halt. The no-owner dispatch
 through positioned VALUES cannot admit this fallback: its required filtered

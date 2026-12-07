@@ -85,28 +85,32 @@ test('materialized fallback preserves complete published and prefilled caller pr
  }
 });
 
-test('mixed JSON aggregate uses the materialized fallback in its real ephemeral destination',()=>{
+test('mixed JSON aggregate reads a filled table from a nested retained producer',()=>{
  const {database:owner,...program}=compileSelect(node(nested),schema,database,database.encoding,...limits,false);
  assert.equal(owner,database);
  const ops=program.ops;
- assert.equal(ops[0].code,'OpenEphemeral');assert.equal(ops[0].tableColumns,1);
- const destination=ops[0].p1;
- const guard=ops[2],fill=ops[3];
- assert.equal(guard.code,'Once');assert.equal(fill.code,'OpenEphemeral');
- assert.notEqual(fill.p1,destination);
- assert.deepEqual(ops[1],{code:'Goto',p2:guard.p2+1});
- const call=ops[guard.p2+2];
- assert.equal(call.code,'Gosub');assert.equal(call.p2,2);
- assert.deepEqual(ops[guard.p2],{code:'Return',p1:call.p1});
- const rewind=ops[guard.p2+3];
- assert.equal(rewind.code,'Rewind');assert.equal(rewind.p1,fill.p1);
- assert.equal(ops[rewind.p2].code,'AggReset');
- assert.deepEqual(ops[rewind.p2-1],{code:'Next',p1:fill.p1,p2:guard.p2+4});
- for(const cursor of [fill.p1,destination]){
-  assert.ok(ops.some(o=>o.code==='Insert'&&o.p1===cursor));
-  assert.ok(!ops.some(o=>['EphemeralSort','IdxInsert'].includes(o.code)&&o.p1===cursor));
-  assert.ok(ops.some(o=>o.code==='Column'&&o.p3===cursor));
- }
+ const fills=ops.flatMap((guard,entry)=>{
+  const open=ops[entry+1];
+  if(guard.code!=='Once'||open?.code!=='OpenEphemeral'||open.tableColumns!==1)return [];
+  const end=guard.p2;
+  assert.deepEqual(ops[entry-1],{code:'Goto',p2:end+1});
+  const call=ops.findIndex(o=>o.code==='Gosub'&&o.p2===entry);
+  assert.ok(call>end);
+  assert.deepEqual(ops[end],{code:'Return',p1:ops[call].p1});
+  const rewind=ops.findIndex((o,i)=>i>call&&o.code==='Rewind'&&o.p1===open.p1);
+  assert.ok(rewind>call);
+  const body=ops.slice(rewind+1,ops[rewind].p2);
+  assert.ok(body.some(o=>o.code==='Column'&&o.p3===open.p1));
+  assert.deepEqual(body.at(-1),{code:'Next',p1:open.p1,p2:rewind+1});
+  assert.ok(ops.slice(entry,end).some(o=>o.code==='Insert'&&o.p1===open.p1));
+  assert.ok(!ops.some(o=>['EphemeralSort','IdxInsert'].includes(o.code)&&o.p1===open.p1));
+  return [{entry,end,rewind,cursor:open.p1}];
+ });
+ assert.equal(fills.length,2);
+ const [outer,inner]=fills;
+ assert.notEqual(outer.cursor,inner.cursor);
+ assert.ok(outer.entry<inner.entry&&inner.rewind<outer.end);
+ assert.ok(ops.findIndex(o=>o.code==='AggStep')>outer.rewind);
  assert.deepEqual(ops.filter(o=>['ResultRow','Halt'].includes(o.code)).map(o=>o.code),['ResultRow','Halt']);
 });
 
