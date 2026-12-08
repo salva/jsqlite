@@ -253,6 +253,25 @@ encoding, collation, direction and NULL order are consumer-owned.
   before retained demand at the eligible FROM position. The splice fences sources
   at or before NATURAL or explicit USING: `sqlite3ProcessJoin` binds comparisons
   against the original exports, and TS re-resolution cannot transfer that domain.
+  `parse.ts:sourceList` preserves original derived exports through expansion;
+  `select.c:379–408,533–648` and `build.c:5220–5240` map to
+  `resolve.ts:resolveJoinColumns` (first eligible export, SrcList-wide RIGHT/FULL
+  branch, ordered prior-USING operands). `vdbe.ts:compileInnerTableSelect`
+  supplies those operands before match publication. The mixed table/JSON caller
+  also uses `bindResolvedExpression` for these `resolve.c:sqlite3CreateColumnExpr`
+  operands; `expr.c` column codegen and `sqlite3ColumnDefault` own the value of
+  absent trailing fields. See `test/conformance/json-mixed-using-default.test.mjs`.
+  For a retained leading plain rowid-table projection, the scalar mixed path
+  and positioned AggInfo input share `compileMixedDerivedInput`. This consumes
+  the expanded child plan rather than opening a physical table under the
+  child alias. For AggInfo `emitRetainedTableFill` provides the `select.c`
+  tag 0488 callable body with `Once`; `compileInnerTableSelect` uses the resolved
+  source's positioned call site (`where.c:7440–7452`) after the parent
+  `select.c:8257` LIMIT gate. The scalar route already gates its inline fill. Native may instead
+  flatten a legal projection after binding (tags preceding 0480). See
+  `test/conformance/json-mixed-derived-using.test.mjs` for export, cursor and LIMIT controls.
+  `resolve.c:lookupName` and `select.c` star expansion remain separate projection paths. See
+  `test/conformance/retained-using-binding.test.mjs`.
   `select-substitute.ts` maps `substExpr`/`EP_OuterON`: an explicit LEFT child's
   predicate stays in match
   processing, and substituted computed expressions bind an `IfNullRow` guard
@@ -517,7 +536,21 @@ consumed by `compileTableSelectProducer` and `compileInnerTableSelect`; local
 LIMIT/OFFSET ownership stays with each producer. Unproved comparison/order
 keeps the existing sorter route. `test/conformance/resolved-star-order.test.mjs`
 checks both consumers, bounded delivery and representative sorter controls.
-The mixed-module aggregate caller passes
+The mixed JSON RIGHT/FULL SELECT and direct AggInfo callers install retained
+operands through `installResolvedTableSources` before emitting the shared WHERE
+scan. `select.c:6002–6037` expands the ordinary subquery and CTE independently
+on their own SrcItems. `fromSourceProducers` preserves this ordering for transient
+binding and installation; materialization identity remains with the CTE use.
+`select.c` tag 0488 and `where.c:7440–7452` map the positioned fill call;
+`select.c:8257` maps the preceding AggInfo LIMIT gate. `where.c:7731` and
+`wherecode.c:sqlite3WhereRightJoinLoop` map the separate unmatched RHS scan:
+NULL the prefix, rewind the same export storage (or refilter the JSON cursor),
+and deliver through the existing continuation. See
+`test/conformance/json-mixed-retained-right.test.mjs` for both operand directions,
+completion, shared destinations and reset/demand controls. The native oracle
+can flatten some of those inputs after binding (`select.c:4667–4682,7655,7879`);
+this route does not implement that substitution.
+The ordinary mixed-module aggregate caller passes
 the real `SRT_EphemTab` result-table open to the ordinary producer for emission
 between ORDER setup and LIMIT (`select.c:8232–8236`). `flattenOrdinaryDerived`
 and `flattenImmutableView` re-enter that producer with the same pending open;

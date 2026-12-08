@@ -275,7 +275,29 @@ original applicability; none is a fresh execution.
   The original child ORDER is resolved before an inessential ORDER is dropped;
   child LIMIT still keeps ORDER live. Sources at or before NATURAL or USING
   retain their export descriptors for key binding; the splice does not transfer
-  this join domain. The explicit LEFT splice preserves child predicate
+  this join domain. The retained resolver binds the first eligible left export,
+  or an ordered prior-USING coalesce when the SrcList contains RIGHT/FULL.
+  The match program consumes those bindings rather than looking the names up again.
+  The mixed table/JSON caller lowers them as ordinary resolved column expressions,
+  not as raw storage reads: this preserves default values in older short records
+  during matching as well as in expanded star projection. The leading plain
+  derived rowid projection in the mixed JSON join uses its resolved child plan
+  and a per-execution table destination in both scalar and aggregate consumers.
+  The aggregate scan calls the retained fill after the LIMIT gate; the zero
+  bound, first-step child error and successful reset/rebind controls use all
+  three encoded images alongside the filtered and altered-export witnesses.
+  For mixed JSON RIGHT/FULL, both the SELECT caller and the direct AggInfo
+  caller install unspliced operands through the shared retained-source owner.
+  Ordinary derived and MATERIALIZED CTE terms coexist in either FROM order;
+  CTE aliases share materialization by declaration use, not by source name,
+  and each occurrence keeps its own reader.
+  The matched scan and unmatched pass share that reader; no persistent open
+  targets the transient descriptor. The three-encoding regression exposes
+  both unmatched sides and also exercises a retained RHS, a shared SELECT
+  destination, and the AggInfo LIMIT-before-demand gate.
+  This does not qualify module-input selection for explicit hidden USING
+  columns or promise native flattening.
+  The explicit LEFT splice preserves child predicate
   match ownership and guards substituted computations on NULL extension.
 
 - The bounded ordinary table aggregate ALL admission repair exercises the

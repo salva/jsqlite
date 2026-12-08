@@ -124,7 +124,10 @@ export function lowerOrdinaryCtes(root:SelectNode,context=new CtePrepareContext(
       current=Object.freeze({...current,from});
     }
     const sources:NonNullable<SourceList["cteDerived"]>[number][]=[];
+    const subqueryIndices=new Set([...(current.from.derivedSources??[]),...(current.from.derived?[current.from.derived]:[])].map(source=>source.index));
     for(let index=0;index<current.from.items.length;index++){
+      // A subquery's alias is not a FROM name to resolve in the WITH frame.
+      if(subqueryIndices.has(index))continue;
       const item=current.from.items[index]!;
       const declaration=item.databaseName===null?lookup(scope,item.tableName):null;
       if(!declaration)continue;
@@ -139,8 +142,8 @@ export function lowerOrdinaryCtes(root:SelectNode,context=new CtePrepareContext(
         // A single CTE among ordinary sources uses the existing derived-source
         // carrier so the established mixed table/subquery compiler owns join
         // execution. Keep cteDerived as the declaration/use identity carrier.
-        const only=sources.length===1?sources[0]:undefined;
-        const from=Object.freeze(Object.assign([...tokens],{items,tokens,cteDerived:Object.freeze(sources),...(only?{derived:Object.freeze({index:only.index,select:only.select,alias:only.alias})}:{})})) as SourceList;current=Object.freeze({...current,from,with:null});}
+        const only=sources.length===1&&!current.from.derived&&!current.from.derivedSources?.length?sources[0]:undefined;
+        const from=Object.freeze(Object.assign([...tokens],{...current.from,items,tokens,cteDerived:Object.freeze(sources),...(only?{derived:Object.freeze({index:only.index,select:only.select,alias:only.alias})}:{})})) as SourceList;current=Object.freeze({...current,from,with:null});}
     }
     // WITH RECURSIVE is only a scope marker. If no body re-entered its own
     // declaration, the ordinary route above remains valid.

@@ -6,6 +6,7 @@ import {builtinCollation} from './collation.ts';
 import {METADATA_MODULE_COLUMNS,metadataHiddenColumns,metadataColumnDeclaredType} from './pragma.ts';
 import {jsonTableDeclaration} from './json-table-plan.ts';
 import {SchemaGraph,integerPrimaryKeyColumn,freezeTransientTable,findSchemaTable} from './schema.ts';
+import {fromSourceProducers} from './parse.ts';
 import {chainWindow,parsedTruthSignature,constructedTruthSignature,preparedValuesSpans,hasLinkedValuesRows,valuesHasLocalWindow,findWindowDefinition,sortTermsForWindow,windowFrame,type WindowDefinitionNode,type OrderTermNode,type ExprNode,type SelectNode,type SourceItem,type WindowFrameNode} from './parse.ts';
 import type {ColumnNode,TableNode,ViewNode} from './schema.ts';
 import {sqliteAsciiFold,sqliteIdentifierEqual} from './sqlite-case.ts';
@@ -60,7 +61,8 @@ function moduleSourceSchema(name:string):JsonModuleSourceSchema|undefined {
  const declaration=jsonTableDeclaration(name);if(!declaration)return undefined;
  return Object.freeze({kind:'json-module',name:declaration.name,tableName:declaration.name,columns:Object.freeze(declaration.columns.map(column=>Object.freeze({...column,szEst:1,defaultExpr:null,generatedExpr:null,defaultIndex:null,notNull:false,primaryKeyPosition:null,unique:false,collation:'BINARY',generatedStorage:null,checks:Object.freeze([])}))) });
 }
-export interface ResolvedSource extends Omit<SourceItem,'cursorId'|'table'>{readonly cursorId:number;readonly table:TableNode|JsonModuleSourceSchema}
+export interface ResolvedSource extends Omit<SourceItem,'cursorId'|'table'>{readonly cursorId:number;readonly table:TableNode|JsonModuleSourceSchema;readonly usingComparisons?:readonly ResolvedUsingComparison[]}
+export interface ResolvedUsingComparison {readonly left:readonly ResolvedColumnRef[];readonly right:ResolvedColumnRef}
 export interface ResultColumnDescriptor {readonly name:string;readonly declaredType:string|null;readonly database:string|null;readonly table:string|null;readonly origin:string|null;readonly affinity:ColumnNode['affinity']|null;readonly collation:string}
 export interface ResolvedColumnRef {readonly source:ResolvedSource;readonly columnIndex:number;readonly name:string}
 export interface ResolvedResult {readonly name:string;readonly projectionLookupName:string;readonly expression:ExprNode;readonly source:ResolvedSource|null;readonly columnIndex:number|null;readonly mergedSources:readonly ResolvedColumnRef[]|null;readonly resolution:'direct'|'coalesce'|'expression';readonly descriptor:ResultColumnDescriptor}
@@ -338,7 +340,21 @@ function direct(expression:ExprNode,sources:readonly ResolvedSource[]):{resolved
  // lookupName/tableAndColumnIndex: an unqualified USING name denotes one
  // merged column. RIGHT selects the RHS; INNER/LEFT retain the left-most.
  let mergedSources:readonly ResolvedColumnRef[]|null=null;
- if(qualifier===null)for(let i=1;i<sources.length;i++){const rhs=sources[i]!;if(!rhs.using?.some(x=>sqliteIdentifierEqual(x,name)))continue;const members=found.filter(x=>sources.indexOf(x.source)<=i);if(members.length>1){if(rhs.joinFromLeft.left&&rhs.joinFromLeft.right){mergedSources=Object.freeze([...(mergedSources??members.slice(0,-1)),members.at(-1)!]);found=[members[0]!,...found.filter(x=>sources.indexOf(x.source)>i)];}else {if(rhs.joinFromLeft.right)mergedSources=null;found=[...(rhs.joinFromLeft.right?[members.at(-1)!]:[members[0]!]),...found.filter(x=>sources.indexOf(x.source)>i)];}}}
+ if(qualifier===null&&found.length>1){
+  let count=0,last:ResolvedColumnRef|undefined,full:ResolvedColumnRef[]=[];
+  for(const ref of found){
+   if(count){
+    const source=ref.source;
+    if(!source.using?.some(key=>sqliteIdentifierEqual(key,name)))full=[];
+    else if(!source.joinFromLeft.right)continue;
+    else if(!source.joinFromLeft.left){count=0;full=[];}
+    else full.push(last!);
+   }
+   count++;last=ref;
+  }
+  if(count===1)found=[last!];
+  else if(full.length===count-1){mergedSources=Object.freeze([...full,last!]);found=[last!];}
+ }
  const display=database?`${database}.${qualifier}.${name}`:qualifier===null?name:`${qualifier}.${name}`;if(found.length>1)throw new NameResolutionError(`ambiguous column name: ${display}`);if(!found.length){if(qualifier===null&&expressionTokens.length===1&&['current_date','current_time','current_timestamp'].includes(sqliteAsciiFold(expressionTokens[0]!.text)))return null;if(qualifier===null&&expressionTokens.length===1&&(expressionTokens[0]!.text.startsWith('"')&&expressionTokens[0]!.text.endsWith('"')||['true','false'].includes(sqliteAsciiFold(expressionTokens[0]!.text))))return null;throw new NameResolutionError(`no such column: ${display}`);}return {resolved:found[0]!,mergedSources};
 }
 /** resolve.c:lookupName: ambiguity at an inner level is final; only a true
@@ -838,10 +854,10 @@ export function expandPhysicalCompoundSources(select:SelectNode,schema:Resolutio
    const arm=node.arms[i]!,from=arm.from;
    // A derived SrcItem expands its child during source binding. Its transient
    // columns and all expression name resolution remain with the resolver.
-   const derived=from.derivedSources??(from.derived?[from.derived]:[]);
+   const producers=fromSourceProducers(from);
    if(from.flattenedDerived)expand(from.flattenedDerived.select);
    const sources=from.items.map((item,index)=>{
-    const child=from.cteDerived?.find(source=>source.index===index)??derived.find(source=>source.index===index);
+    const child=producers.find(source=>source.index===index);
     if(child){expand(child.select);return item.alias??item.tableName;}
     const table=expandSourceTable(item,schema);
     if(node===select)tables[i]=table;
@@ -1194,6 +1210,36 @@ export function resolvePostProducerPredicate(plan:ResolvedSelect,predicate:ExprN
 export function resolveSubstitutionConsumer(select:SelectNode,schema:ResolutionSchema,producer:ResolvedSelect):ResolvedSelect{
  return resolveSelect(select,schema,null,0,new Map(),undefined,undefined,producer);
 }
+// select.c:tableAndColumnIndex/sqlite3ProcessJoin. Work from original
+// exports, not the merged expression namespace (which also admits rowid).
+function resolveJoinColumns(bound:readonly ResolvedSource[]):void {
+ const hasRight=bound.some(source=>source.joinFromLeft.right);
+ const exported=(source:ResolvedSource,name:string,visible:boolean):ResolvedColumnRef|undefined=>{
+  const columnIndex=source.table.columns.findIndex(column=>(!visible||!column.hidden)&&sqliteIdentifierEqual(column.name,name));
+  if(columnIndex>=0)return Object.freeze({source,columnIndex,name:source.table.columns[columnIndex]!.name});
+ };
+ for(let i=1;i<bound.length;i++){
+  const source=bound[i]!,prefix=bound.slice(0,i),natural=source.joinFromLeft.natural;
+  if(natural&&(source.on||source.using))throw new NameResolutionError('a NATURAL join may not have an ON or USING clause');
+  const using=natural?Object.freeze(source.table.columns.filter(column=>!column.hidden&&prefix.some(candidate=>exported(candidate,column.name,true))).map(column=>column.name)):source.using;
+  if(!using?.length)continue;
+  const usingComparisons=using.map(name=>{
+   const right=exported(source,name,natural);
+   const left:ResolvedColumnRef[]=[];
+   if(right)for(const candidate of prefix){
+    const ref=exported(candidate,name,natural);
+    if(!ref)continue;
+    if(left.length&&!candidate.using?.some(key=>sqliteIdentifierEqual(key,name)))throw new NameResolutionError(`ambiguous reference to ${name} in USING()`);
+    left.push(ref);
+    if(!hasRight)break;
+   }
+   if(!right||!left.length)throw new NameResolutionError(`cannot join using column ${name} - column not present in both tables`);
+   return Object.freeze({left:Object.freeze(left),right});
+  });
+  Object.assign(source,{using,usingComparisons:Object.freeze(usingComparisons)});
+ }
+}
+
 function resolveSelect(select:SelectNode,schema:ResolutionSchema,outer:NameContext|null,cursorBase:number,transientTables:ReadonlyMap<number,TableNode>,expressionSelect?:SelectNode,preparedSources?:ResolvedSource[],preparedProducer?:ResolvedSelect,deferSubqueryWidth=false,expressionSelectToMem=false,omitProjectionTree=false,deferredWidths?:NameResolutionError[]):ResolvedSelect{
  schema.check?.();
  // The parser can splice a SrcList before resolveSelectStep. Resolve its
@@ -1201,17 +1247,20 @@ function resolveSelect(select:SelectNode,schema:ResolutionSchema,outer:NameConte
  // when the consumer discards all projected values.
  if(select.from.flattenedDerived)resolveSelect(select.from.flattenedDerived.select,schema,null,cursorBase,new Map(),undefined,undefined,undefined,false,false,false,deferredWidths);
  // selectExpander installs transient columns before each arm's NameContext.
- const derived=select.from.derived;
- if(derived&&!transientTables.has(derived.index)){
-  const retained=hasRetainedValuesProducer(derived.select)&&!select.from.cteDerived?.some(source=>source.index===derived.index)&&!derived.select.arms[0]?.result.some(item=>item.alias!==undefined);
-  const producer=preparedProducer??(!retained?resolveSelect(derived.select,schema,null,cursorBase,new Map(),undefined,undefined,undefined,omitProjectionTree,false,omitProjectionTree,deferredWidths):undefined);
+ const primary=select.from.derived;
+ const producers=fromSourceProducers(select.from);
+ for(const derived of producers){
+  if(transientTables.has(derived.index))continue;
+  const cte='use' in derived;
+  const retained=hasRetainedValuesProducer(derived.select)&&!cte&&!derived.select.arms[0]?.result.some(item=>item.alias!==undefined);
+  const producer=(primary?.index===derived.index?preparedProducer:undefined)??(!retained?resolveSelect(derived.select,schema,null,cursorBase,new Map(),undefined,undefined,undefined,omitProjectionTree,false,omitProjectionTree,deferredWidths):undefined);
   const name=select.from.items[derived.index]!.tableName;
   if(!producer){
    const leaf=(source:SelectNode,frame:NameContext|null)=>resolveSelect(source,schema,frame,cursorBase,new Map(),undefined,undefined,undefined,omitProjectionTree,false,omitProjectionTree,deferredWidths);
    const table=resolveRetainedValuesTable(derived.select,name,source=>leaf(source,outer),source=>leaf(source,null));
    transientTables=new Map([...transientTables,[derived.index,table]]);
   }else{
-   const names=(select.from.cteDerived?.some(source=>source.index===derived.index)?undefined:retainedValuesExportNames(derived.select))??transientColumnNames(producer.result.map(item=>item.name));
+   const names=(cte?undefined:retainedValuesExportNames(derived.select))??transientColumnNames(producer.result.map(item=>item.name));
    const columns=producer.result.map((item,index)=>transientSelectColumn(names[index]!,item.descriptor.declaredType,resultAffinity(item,producer),item.descriptor.collation));
    const table={integerPrimaryKey:null,szTabRow:1,nRowLogEst:200,hasStat1:false,kind:'table',name,tableName:name,rootPage:0,columns,indexes:[],withoutRowid:false,noVisibleRowid:true,primaryKey:[],primaryKeyTerms:[],storageKey:[],checks:[],foreignKeys:[],referencedBy:[],sql:''} as TableNode;
    bindTransientProducer(table,producer);
@@ -1223,11 +1272,11 @@ function resolveSelect(select:SelectNode,schema:ResolutionSchema,outer:NameConte
  // neither this SELECT's sources nor an outer correlated frame is visible.
  for(const expression of [select.limit,select.offset])if(expression)resolveAgainstSources(expression,[],[],false,true,true,[],limitContext);
  const bound=preparedSources??select.from.items.map((item,ordinal)=>{
-  const source={...item,cursorId:cursorBase+ordinal,table:expandSourceTable(item,schema,transientTables.get(ordinal),omitProjectionTree)};
+  const source:ResolvedSource={...item,cursorId:cursorBase+ordinal,table:expandSourceTable(item,schema,transientTables.get(ordinal),omitProjectionTree)};
   parsedSources.set(source,item);
   return source;
  });
- for(let i=1;i<bound.length;i++){const source=bound[i]!,left=bound.slice(0,i);if(source.joinFromLeft.natural){if(source.on||source.using)throw new NameResolutionError('a NATURAL join may not have an ON or USING clause');(source as unknown as {using:readonly string[]}).using=Object.freeze(source.table.columns.filter(column=>!column.hidden&&left.some(candidate=>candidate.table.columns.some(c=>!c.hidden&&sqliteIdentifierEqual(c.name,column.name)))).map(column=>column.name));}if(source.using)for(const name of source.using){if(!source.table.columns.some(c=>sqliteIdentifierEqual(c.name,name))||!left.some(candidate=>candidate.table.columns.some(c=>sqliteIdentifierEqual(c.name,name))))throw new NameResolutionError(`cannot join using column ${name} - column not present in both tables`);try{direct({kind:'tokens',tokens:Object.freeze([{kind:'id',text:name,startByte:0,endByte:name.length}])},left);}catch(error){if(error instanceof NameResolutionError&&error.message.startsWith('ambiguous column name:'))throw new NameResolutionError(`ambiguous reference to ${name} in USING()`);throw error;}}}
+ if(!preparedSources)resolveJoinColumns(bound);
  const sources=Object.freeze(bound.map(source=>Object.freeze(source)));
  const columnUses:ResolvedColumnUse[]=[];
  const windowUses=new Map<ExprReduction,ResolvedWindowOccurrence>();
@@ -1355,7 +1404,7 @@ function resolveSelect(select:SelectNode,schema:ResolutionSchema,outer:NameConte
  if(expressionSelect){resolveNested(expressionSelect,null);return nested[0]!;}
  const output:ResolvedResult[]=[];
  const {windowDefinitions}=select;
- for(const expression of select.result){const tokens=expression.tokens,qualifier=resultStarQualifier(expression);if(qualifier!==undefined){const selected=expandStarSources(qualifier,sources);for(const source of selected)source.table.columns.forEach((column,columnIndex)=>{if(column.hidden)return;if(qualifier===null&&source.using?.some(name=>sqliteIdentifierEqual(name,column.name)))return;const participates=sources.slice(1).some(rhs=>rhs.joinFromLeft.right&&rhs.using?.some(name=>sqliteIdentifierEqual(name,column.name)));if(participates){const match=direct({kind:'tokens',tokens:Object.freeze([{...tokens[0]!,text:column.name,kind:'id' as const}])},sources);if(match){output.push(result(expression,match.resolved,column.name,match.mergedSources));return;}}output.push(result(expression,{source,columnIndex:columnIndex===integerPrimaryKeyIndex(source.table)?-1:columnIndex,name:column.name},column.name));});continue;}const match=lookupName(expression,context,context,expression.reduction as ExprReduction|undefined);if(!match)resolveAgainstSources(expression,sources,[],false,false,false,windowDefinitions,context,resolveNested);const resolved=match?.resolved??null,name=expression.alias??(resolved&&resultMetadataIsColumn(expression)?resolvedResultColumnName(resolved):null)??expression.sourceText??tokens.map(t=>t.text).join(' ');output.push(result(expression,resolved,name,match?.mergedSources??null));}
+ for(const expression of select.result){const tokens=expression.tokens,qualifier=resultStarQualifier(expression);if(qualifier!==undefined){const selected=expandStarSources(qualifier,sources);for(const source of selected)source.table.columns.forEach((column,columnIndex)=>{if(column.hidden)return;if(qualifier===null&&source.using?.some(name=>sqliteIdentifierEqual(name,column.name)))return;const participates=source.leftOfRightJoin&&sources.slice(sources.indexOf(source)+1).some(rhs=>rhs.using?.some(name=>sqliteIdentifierEqual(name,column.name)));if(participates){const match=direct({kind:'tokens',tokens:Object.freeze([{...tokens[0]!,text:column.name,kind:'id' as const}])},sources);if(match){output.push(result(expression,match.resolved,column.name,match.mergedSources));return;}}output.push(result(expression,{source,columnIndex:columnIndex===integerPrimaryKeyIndex(source.table)?-1:columnIndex,name:column.name},column.name));});continue;}const match=lookupName(expression,context,context,expression.reduction as ExprReduction|undefined);if(!match)resolveAgainstSources(expression,sources,[],false,false,false,windowDefinitions,context,resolveNested);const resolved=match?.resolved??null,name=expression.alias??(resolved&&resultMetadataIsColumn(expression)?resolvedResultColumnName(resolved):null)??expression.sourceText??tokens.map(t=>t.text).join(' ');output.push(result(expression,resolved,name,match?.mergedSources??null));}
  const aggregateSelect=select.groupBy.length>0||context.hasAggregate===true;
  if(select.having){if(!aggregateSelect)throw new NameResolutionError('HAVING clause on a non-aggregate query');resolveAgainstSources(select.having,sources,select.result,false,false,true,windowDefinitions,context,resolveNested);}
  // resolve.c retains NC_AllowAgg after aggregate result/GROUP classification.
@@ -1440,9 +1489,11 @@ function resolveSelect(select:SelectNode,schema:ResolutionSchema,outer:NameConte
   else resolveAgainstSources(expression,sources,select.result,false,false,false,windowDefinitions,context,resolveNested);
  }
  const resolvedWindowGraph=groupResolvedWindows(select,windowUses.values(),columnUses);
- const retainedFrom=derived&&sources[derived.index]?.table;
- const retainedFromInfo=retainedFrom?.kind==='table'?retainedTypeInfo.get(retainedFrom):undefined;
- const correlated=context.nRef>0||!!(retainedFromInfo&&retainedFromInfo.select===derived?.select&&retainedFromInfo.correlated);
+ const correlated=context.nRef>0||producers.some(producer=>{
+  const table=sources[producer.index]?.table;
+  const info=table?.kind==='table'?retainedTypeInfo.get(table):undefined;
+  return info?.select===producer.select&&info.correlated;
+ });
  const plan:ResolvedSelect=Object.freeze({...(schema instanceof SchemaGraph?{metadataSchema:schema}:{}),aggregateSelect,orderByRequired:context.orderByRequired===true,aggregateUses:context.aggregateUses!,aliasUses:context.aliasUses!,orderResultColumns:Object.freeze(orderResultColumns),source:select,sources,result:Object.freeze(output),correlated,nested:Object.freeze(nested),columnUses:Object.freeze(columnUses),windowDefinitions,windows:resolvedWindowGraph.windows,multipleWindowPartitions:resolvedWindowGraph.multiple});
  const metadataResults=plan.result.map(item=>{
   const expression=item.expression.reduction;

@@ -46,7 +46,7 @@ export function createPositionedProjection({ops,allocate,range,bindColumn,compil
         // A phase binding can redirect even a direct column to a payload register.
         if(phaseBinding&&result.expression.reduction){
           emitExpression(result.expression.reduction,target);
-        }else if(result.resolution==='coalesce'&&result.mergedSources!.every(ref=>ref.columnIndex>=0)){
+        }else if(result.resolution==='coalesce'){
           const ends:number[]=[];
           for(const ref of result.mergedSources!){
             const value=allocate();

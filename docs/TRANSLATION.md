@@ -734,7 +734,15 @@ before LIMIT. Ordinary derived flattening and immutable-view substitution carry
 the same pending open through to that phase. A separate retained child producer
 still receives an already-open destination. Retained payload remains eager.
 A false pre-scan guard reaches the empty sort tail; zero LIMIT exits without
-the scan or tail.
+the scan or tail. In mixed JSON RIGHT/FULL, lexical CTE expansion preserves
+ordinary derived producers by FROM ordinal. Binding and installation walk the
+same ordered producer list, applying CTE naming and reuse only at CTE items.
+Multiple uses retain separate readers of shared CTE storage. An unspliced FROM operand has
+no pager root. Its resolved export keeps the same reader through matching,
+NULL extension and the unmatched scan. The shared WHERE producer calls its
+fill at positioning; AggInfo requests that scan after its LIMIT gate. This
+uses the retained SELECT path rather than approximating post-resolution
+flattening by rewriting names or discarding a USING export.
 For a local LIMIT and eligible non-DISTINCT destination, compute ORDER values
 (including result-owned keys) before testing admission. A losing key skips
 result-only expressions; an admitted row still loads them even if later
@@ -1041,7 +1049,25 @@ child whose order is not required can be spliced into its FROM position. Resolve
 the original ORDER first and retain its parameter slots. A bounded child's ORDER
 still determines its input rows. A source at or before a NATURAL or USING join
 stays on the retained path: re-resolving a splice would bind join keys against
-physical columns instead of the original exports. On a represented explicit
+physical columns instead of the original exports. The FROM parser also keeps
+original derived exports in that prefix. `resolveJoinColumns` binds each equality
+in FROM order over declared exports (excluding hidden columns for NATURAL).
+The first eligible left export wins unless the SrcList contains RIGHT/FULL:
+then additional matches must belong to prior USING keys and form an ordered
+coalesce with deferred affinity. The positioned join reads those exact operands
+before recording a match. The mixed table/JSON adapter uses the same resolved
+column binder for equality, selecting cursor or module register placement without
+losing expression affinity or the schema default of a missing trailing field.
+For a retained leading plain column projection over a rowid table joined to
+JSON, both the scalar and aggregate consumers fill a statement-local table
+from the resolved child through the positioned producer. Its cursor positions
+refer to the child's exports, not the physical table behind the child; the
+fill preserves repeated rows and does not change module-argument planning.
+The scalar reader fills after its bounds gate; the aggregate reader calls
+its once-per-execution fill at the positioned scan, after the AggInfo LIMIT
+zero bypass. Neither evaluates the child when the parent LIMIT is zero.
+Ordinary unqualified name lookup and star visibility
+remain separate. On a represented explicit
 LEFT join, child WHERE moves into match processing (`EP_OuterON`), and
 substituted non-column expressions use the replacement cursor's `IfNullRow`
 guard before evaluating the expression.

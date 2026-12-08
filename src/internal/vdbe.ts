@@ -26,7 +26,7 @@ import {beginPrefixLoop,emitPrefixSeek,finishPrefixLoop,type PrefixLoop} from '.
 import { RowSet } from "./rowset.ts";
 import {resolveSubstitutionConsumer,resolvePostProducerPredicate,transferredColumnName,bindTransferredColumn,transferredColumnForSources,transferOrderTerm,transferredOrderColumn,orderIntegerOrdinal,effectiveOrderTerm,expressionStructurallyEqual,bindRecursiveCurrent,bindSchemaSourceProvenance,resolvedResultColumn,resolvedProducerProjection} from "./resolve.ts";
 import {findSchemaTable,integerPrimaryKeyColumn,freezeTransientTable,tableColumnToStorage,sqliteLogEst,missingIndexCollation} from "./schema.ts";
-import {retainedValuesColumnDemand,retainedValuesRowPlan,sameLinkedAggregateExpr,resolvedColumnCarrier,resolvedGeneratedExpressionCarrier,resolvedExpressionCarrier,type ResolvedExpressionCarrier,type ResolvedSelect,type ResolvedSource,type ResolvedExpressionBinding} from './resolve.ts';
+import {retainedValuesColumnDemand,retainedValuesRowPlan,sameLinkedAggregateExpr,resolvedColumnCarrier,resolvedGeneratedExpressionCarrier,resolvedExpressionCarrier,type ResolvedExpressionCarrier,type ResolvedSelect,type ResolvedSource,type ResolvedColumnRef,type ResolvedExpressionBinding} from './resolve.ts';
 // First compiled no-FROM scalar SELECT slice. The instruction/register split
 // follows expr.c sqlite3ExprCode* and vdbe.c's opcode loop rather than evaluating
 // the parsed ExprNode directly from Statement.step().
@@ -41,7 +41,7 @@ import { beginSingletonSelect } from "./select-singleton.ts";
 import { SelectProgramBuilder, reachesOwningReturn, emitSelectDestination, publishCoroutineOrder, openSelectTable, selectTableDestination, type SelectDest } from "./select-program.ts";
 import {castTypeAffinity, columnDeclaredAffinity} from './type-affinity.ts';
 import { BorrowLifetime, Mem, type MemAffinity, memFromPublic, memFromRawRecord, memToPublicInitial } from "./mem.ts";
-import type { ExprNode, SelectNode } from "./parse.ts";
+import {fromSourceProducers,type ExprNode, type SelectNode} from "./parse.ts";
 import {integerReductionTruth,constructedTruthSignature,parsedTruthSignature,parseSql,preparedValuesSpans,hasLinkedValuesRows,valuesHasLocalWindow} from "./parse.ts";
 import { lowerOrdinaryCtes } from "./cte.ts";
 import { windowRangeTest, arithmeticBinary, bitwiseBinary, bitwiseNot, booleanValue, logicalNot } from "./vdbe-primitives.ts";
@@ -4711,6 +4711,9 @@ function resolvedScalarSubqueryEmitter(expanded:ReturnType<typeof expandAndResol
 function jsonColumnDemand(plan:ReturnType<typeof expandAndResolveSelect>,source:ResolvedSource):ReadonlySet<number>{
  const columns=new Set<number>();
  const visit=(scope:ReturnType<typeof expandAndResolveSelect>):void=>{
+  for(const rhs of scope.sources)for(const comparison of rhs.usingComparisons??[]){
+   for(const ref of [...comparison.left,comparison.right])if(ref.source===source)columns.add(ref.columnIndex);
+  }
   // selectExpander marks colUsed for expanded stars too. These resolved
   // result columns need not have a lexical columnUses entry.
   for(const result of scope.result){
@@ -4936,12 +4939,14 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
   // Ordinary snapshots keep their conservative supply contract. The copied
   // RIGHT RHS instead carries resolved demand, independently of primary supply.
   const retainedDemand=retainedValuesColumnDemand(expanded);
+  const joinDemand=expanded.sources.flatMap(rhs=>(rhs.usingComparisons??[]).flatMap(comparison=>[...comparison.left,comparison.right]));
   const neededColumns=owner?.rightJoinDrain?[owner.rightJoinDrain.neededColumns]:expanded.sources.map(source=>{
     if(source.table.kind!=='table'||!source.table.withoutRowid)return new Set([...source.table.columns,ROWID_NEEDED]);
     if(owner?.sourceRow)return new Set(source.table.columns);
     const needed=new Set(source.table.columns.filter((_,index)=>
       [...expanded.columnUses,...retainedDemand].some(use=>[use,...(use.mergedSources??[])].some(ref=>ref.source===source&&ref.columnIndex===index))||
-      (!exists&&expanded.result.some(ref=>ref.source===source&&ref.columnIndex===index))));
+      joinDemand.some(ref=>ref.source===source&&ref.columnIndex===index)||
+      (!exists&&expanded.result.some(ref=>[ref,...(ref.mergedSources??[])].some(column=>column.source===source&&column.columnIndex===index)))));
     if([...needed].some(column=>column.generatedStorage))return new Set(source.table.columns);
     return needed;
   });
@@ -5216,6 +5221,25 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
   // at LEFT/RIGHT null-extension boundaries. Deferring an outer-only WHERE
   // term until the innermost row repeats scans and correlated RHS production.
   // Preserve the existing outer-join placement below and LTORJ deferral here.
+  const bindUsingColumn=(ref:ResolvedColumnRef):Expression=>bindResolvedExpression(
+    {kind:'column',index:ref.columnIndex,name:ref.name},resolvedColumnCarrier(ref.source,ref.columnIndex),cursorFor,true,
+    {policy:'scalar',location:column=>sourceLocation(column.source,column.columnIndex)});
+  const usingAtLevel=levels.map(({iFrom},level)=>{
+    const ready=new Set(levels.slice(0,level+1).map(entry=>expanded.sources[entry.iFrom]!));
+    const prior=expanded.sources[iFrom]!;
+    return expanded.sources.flatMap(source=>(source.usingComparisons??[]).filter(comparison=>{
+      const refs=[...comparison.left,comparison.right];
+      return refs.some(ref=>ref.source===prior)&&refs.every(ref=>ready.has(ref.source));
+    }));
+  });
+  const codeUsingComparisons=(level:number):void=>{
+    for(const comparison of usingAtLevel[level]!){
+      const args=comparison.left.map(bindUsingColumn);
+      const left:Expression=args.length===1?args[0]!:{kind:'call',name:'coalesce',args,deferredAffinity:true};
+      const value=compileExpressionTree({kind:'binary',op:'=',left,right:bindUsingColumn(comparison.right)},ops,allocate,parameters);
+      jumps.push({at:ops.length,level});ops.push({code:'IfNot',p1:value,p2:0});
+    }
+  };
   const codeReadyConstraints=(level:number,ready:bigint):void=>{
     const source=expanded.sources[levels[level]!.iFrom]!;
     if(source.leftOfRightJoin)return;
@@ -5676,7 +5700,9 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
     }
     // INNER keeps its existing lowering: where.c False-WHERE-Term-Bypass
     // may reject a table-independent NULL before entering any join loop.
-  }else if(onReady){const on=compilePredicate(source.on,source.joinFromLeft.left||source.joinFromLeft.right);if(on!==undefined)jumps.push({at:on,level});}if(source.using)for(const name of source.using){const right=source.table.columns.findIndex(column=>sqliteIdentifierEqual(column.name,name)),left=expanded.sources.slice(0,level).reverse().find(candidate=>candidate.table.columns.some(column=>sqliteIdentifierEqual(column.name,name)))!,leftIndex=left.table.columns.findIndex(column=>sqliteIdentifierEqual(column.name,name));const value=compileExpressionTree(resolveTree({kind:'binary',op:'=',left:expanded.sources.some(candidate=>candidate.joinFromLeft.right)?{kind:'call',name:'coalesce',args:expanded.sources.slice(0,level).filter(candidate=>candidate.table.columns.some(column=>sqliteIdentifierEqual(column.name,name))).map(candidate=>({kind:'column',index:candidate.table.columns.findIndex(column=>sqliteIdentifierEqual(column.name,name)),name:`${candidate.alias??candidate.table.name}.${name}`}))}:{kind:'column',index:leftIndex,name:`${left.alias??left.table.name}.${name}`},right:{kind:'column',index:right,name:`${source.alias??source.table.name}.${name}`}}),ops,allocate,parameters),at=ops.length;ops.push({code:'IfNot',p1:value,p2:0});jumps.push({at,level});}if(isLeft)ops.push({code:'Integer',p1:1n,p2:levels[level]!.iLeftJoin!});const right=levels[level]!.pRJ;if(right){if(right.primary)emitPrimaryKeyRead(ops,right.primary,right.key,column=>{const physical=selected?.capability?.physicalIndex,reader=indexCursors.get(ordinal);if(physical&&reader!==undefined){const pk=right.primary!.fields.slice(0,right.count).findIndex(field=>field.column===column),field=physical.index.origin==='primary-key'?pk:physical.primaryKeyFields[pk];if(field===undefined||field<0)throw new JSQLiteError('internal','RIGHT selected WR identity is absent');return {cursor:reader,physicalColumnIndex:field};}return columnAccess(source,source.table.columns.indexOf(column));});else if(moduleRows.has(source))ops.push({code:'Copy',p1:moduleRows.get(source)!.rowid,p2:right.key});else if(indexCursors.has(ordinal)){const selected=selectedBySource.get(ordinal)!,physical=selected.capability!.physicalIndex!,tail=physical.fields.findIndex(field=>field.role==='rowid-tail');if(tail<0)throw new JSQLiteError('internal','RIGHT selected rowid identity is absent');ops.push({code:'Column',p1:tail,p2:right.key,p3:indexCursors.get(ordinal)!});}else ops.push({code:'Rowid',p1:cursorFor(source),p2:right.key});const found=ops.length;ops.push({code:'Found',p1:right.matchCursor,keyStart:right.key,keyCount:right.count,jump:0});if(right.primary)ops.push({code:'MakeRecord',p1:right.key,p2:right.count,p3:right.record},{code:'IdxInsert',p1:right.matchCursor,p2:right.record,keyStart:right.key,keyCount:right.count});else ops.push({code:'IdxInsert',p1:right.matchCursor,keyStart:right.key,keyCount:1});(ops[found] as {jump:number}).jump=ops.length;ops.push({code:'BeginSubrtn',p2:right.returnRegister});right.body.entry=ops.length;}levels[level]!.body=ops.length;codeReadyConstraints(level,readyMask|(1n<<BigInt(ordinal)));}
+  }else if(onReady){const on=compilePredicate(source.on,source.joinFromLeft.left||source.joinFromLeft.right);if(on!==undefined)jumps.push({at:on,level});}
+  codeUsingComparisons(level);
+  if(isLeft)ops.push({code:'Integer',p1:1n,p2:levels[level]!.iLeftJoin!});const right=levels[level]!.pRJ;if(right){if(right.primary)emitPrimaryKeyRead(ops,right.primary,right.key,column=>{const physical=selected?.capability?.physicalIndex,reader=indexCursors.get(ordinal);if(physical&&reader!==undefined){const pk=right.primary!.fields.slice(0,right.count).findIndex(field=>field.column===column),field=physical.index.origin==='primary-key'?pk:physical.primaryKeyFields[pk];if(field===undefined||field<0)throw new JSQLiteError('internal','RIGHT selected WR identity is absent');return {cursor:reader,physicalColumnIndex:field};}return columnAccess(source,source.table.columns.indexOf(column));});else if(moduleRows.has(source))ops.push({code:'Copy',p1:moduleRows.get(source)!.rowid,p2:right.key});else if(indexCursors.has(ordinal)){const selected=selectedBySource.get(ordinal)!,physical=selected.capability!.physicalIndex!,tail=physical.fields.findIndex(field=>field.role==='rowid-tail');if(tail<0)throw new JSQLiteError('internal','RIGHT selected rowid identity is absent');ops.push({code:'Column',p1:tail,p2:right.key,p3:indexCursors.get(ordinal)!});}else ops.push({code:'Rowid',p1:cursorFor(source),p2:right.key});const found=ops.length;ops.push({code:'Found',p1:right.matchCursor,keyStart:right.key,keyCount:right.count,jump:0});if(right.primary)ops.push({code:'MakeRecord',p1:right.key,p2:right.count,p3:right.record},{code:'IdxInsert',p1:right.matchCursor,p2:right.record,keyStart:right.key,keyCount:right.count});else ops.push({code:'IdxInsert',p1:right.matchCursor,keyStart:right.key,keyCount:1});(ops[found] as {jump:number}).jump=ops.length;ops.push({code:'BeginSubrtn',p2:right.returnRegister});right.body.entry=ops.length;}levels[level]!.body=ops.length;codeReadyConstraints(level,readyMask|(1n<<BigInt(ordinal)));}
   const joinedBodyStart=ops.length;
   // Delayed inner-join ON clauses can reference a source positioned later in
   // the chosen path. Their residual is evaluated only at the complete row.
@@ -5801,7 +5827,7 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
     }
     const materialize=owner?.sourceProducers?.get(original)?.materialize;
     if(materialize)ops.push({code:'Gosub',p1:materialize.register,p2:materialize.entry});
-    const source:ResolvedSource={...original,on:null,using:null,leftOfRightJoin:false,
+    const source:ResolvedSource={...original,on:null,using:null,usingComparisons:[],leftOfRightJoin:false,
       joinFromLeft:{inner:true,cross:false,natural:false,left:false,right:false,outer:false,error:false}};
     const residual=rightJoinResidual(expanded,levels[rightLevel]!.iFrom!).reduce<SelectNode['where']>((where,term)=>andViewPredicates(where,term.expression),null);
     const input:SelectNode={...select,result:[],where:residual,groupBy:[],having:null,
@@ -5828,6 +5854,7 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
       for(const child of plan.nested)collectUses(child);
       for(const arm of plan.compoundArms??[])collectUses(arm);
     };
+    for(const ref of joinDemand)recordUse(mapRef(ref));
     collectUses(expanded);
     const binding:ResolvedExpressionBinding={policy:'scalar',location:(ref,depth)=>
       ref.source===source?{kind:'cursor',cursor:cursorFor(original)}:nestedBinding.location(ref,depth)};
@@ -6680,9 +6707,7 @@ function transientSourceTable(producer:SelectNode,name:string,schema:SchemaGraph
 // contributes metadata. This never publishes a physical scan plan.
 function resolveTransientArm(node:SelectNode,schema:SchemaGraph,namesOnly=false):ReturnType<typeof expandAndResolveSelect>{
   const bindings=new Map<number,import('./schema.ts').TableNode>();
-  for(const source of node.from.derivedSources??[])bindings.set(source.index,transientSourceTable(source.select,node.from.items[source.index]!.tableName,schema));
-  if(node.from.derived){const source=node.from.derived;bindings.set(source.index,transientSourceTable(source.select,node.from.items[source.index]!.tableName,schema));}
-  for(const source of node.from.cteDerived??[])bindings.set(source.index,transientSourceTable(source.select,node.from.items[source.index]!.tableName,schema,true));
+  for(const source of fromSourceProducers(node.from))bindings.set(source.index,transientSourceTable(source.select,node.from.items[source.index]!.tableName,schema,'use' in source));
   try{return namesOnly?bindSelectNames(node,schema,bindings):expandAndResolveSelect(node,schema,null,0,bindings);}
   catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}
 }
@@ -6783,13 +6808,25 @@ function compileRetainedFilter(select:SelectNode,schema:SchemaGraph,database:Btr
  return compileResolvedTableProducer(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,owner);
 }
 
+// select.c tag-select-0488 / where.c: the positioned reader calls the
+// fill after its parent's LIMIT gate. Once is local to the fill and resets
+// with the statement; a skipped reader never opens the destination.
+function emitRetainedTableFill(builder:SelectProgramBuilder<Op>,fill:()=>void):{register:number;entry:number} {
+ const ops=builder.ops,register=builder.register(),skip=ops.length;
+ ops.push({code:'Goto',p2:0});const entry=ops.length,once=ops.length;
+ ops.push({code:'Once',p1:builder.register(),p2:0});
+ fill();
+ (ops[once] as {p2:number}).p2=ops.length;ops.push({code:'Return',p1:register});(ops[skip] as {p2:number}).p2=ops.length;
+ return {register,entry};
+}
+
 type RetainedSourceProducers=ReadonlyMap<ResolvedSource,{coroutine?:{register:number;first:number;entry:number};materialize?:{register:number;entry:number}}>;
 
 /** select.c tags0482/0488: install retained sources in the caller's VDBE.
  * Physical sources keep their resolved cursor identities; retained readers and
  * coroutine locations are mapped by ResolvedSource identity, not EList text. */
 function installResolvedTableSources(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,builder:SelectProgramBuilder<Op>,parameters:ParameterBuilder,destination:SelectDest,owner?:{plan?:ResolvedSelect;expressionBinding?:ResolvedExpressionBinding;scalarPrepared?:boolean;sharedLimit?:LimitRegisters;closeScan?:boolean;sourceProducers?:RetainedSourceProducers}) {
- const sources=select.from.cteDerived?.length?select.from.cteDerived:select.from.derivedSources?.length?select.from.derivedSources:select.from.derived?[select.from.derived]:[];
+ const sources=fromSourceProducers(select.from);
  const ops=builder.ops;
  const positionedValues=positionedFiniteValuesSource(select)?select.from.derived!.select:undefined;
  const tables=new Map<number,TableNode>();
@@ -6801,7 +6838,7 @@ function installResolvedTableSources(select:SelectNode,schema:SchemaGraph,databa
     destination.kind==='mem'&&destination.width===1&&owner?.scalarPrepared&&owner.sharedLimit&&positionedValuesMemSource(select)))
    positionedRows=positionedValuesRows(select,linked,owner?.expressionBinding);
   rejectCorrelatedRetainedValues(linked,source.select===positionedValues?positionedRows:undefined);
-  tables.set(source.index,linked??transientSourceTable(source.select,select.from.items[source.index]!.tableName,schema,!!select.from.cteDerived?.length));
+  tables.set(source.index,linked??transientSourceTable(source.select,select.from.items[source.index]!.tableName,schema,'use' in source));
  }
  let expanded:ReturnType<typeof expandAndResolveSelect>;
  try{expanded=owner?.plan??expandAndResolveSelect(select,schema,null,builder.cursors,tables);}catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}
@@ -6837,7 +6874,7 @@ function installResolvedTableSources(select:SelectNode,schema:SchemaGraph,databa
  const materializations=new Map<object,{cursor:number;register:number;entry:number}>();
  for(const source of sources){
   const resolved=expanded.sources[source.index]!,cursor=builder.cursor(),width=tables.get(source.index)!.columns.length;
-  const cte=select.from.cteDerived?.find(candidate=>candidate.index===source.index);
+  const cte='use' in source?source:undefined;
   const prior=cte?materializations.get(cte.use):undefined;
   if(prior){
    // select.c tag-select-0484: invoke the shared fill before OpenDup. Each
@@ -6868,17 +6905,13 @@ function installResolvedTableSources(select:SelectNode,schema:SchemaGraph,databa
    ops.push({code:'EndCoroutine',p1:register,p2:0});(ops[skip] as {p2:number}).p2=ops.length;
    sourceProducers.set(resolved,{coroutine:{register,first,entry}});
   }else{
-   // tag-select-0488: Once belongs inside the callable fill, not ahead of
-   // the parent's computeLimitRegisters or a preceding empty loop.
-   const register=builder.register(),skip=ops.length;
-   ops.push({code:'Goto',p2:0});const entry=ops.length,once=ops.length;
-   ops.push({code:'Once',p1:builder.register(),p2:0});
-   const destination=cte?.materialization==='materialized'
-     ?openSelectTable(builder,cursor,width)
-     :{kind:'ephemeral' as const,cursor};
-   if(destination.kind==='ephemeral')ops.push({code:'OpenEphemeral',p1:cursor,insertionOrder:true,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:width,keyFieldCount:width,terms:Array.from({length:width},()=>({collation:'binary' as const}))})});
-   compileChild(child,{builder,parameters,destination},prepared);
-   (ops[once] as {p2:number}).p2=ops.length;ops.push({code:'Return',p1:register});(ops[skip] as {p2:number}).p2=ops.length;
+   const {register,entry}=emitRetainedTableFill(builder,()=>{
+    const destination=cte?.materialization==='materialized'
+      ?openSelectTable(builder,cursor,width)
+      :{kind:'ephemeral' as const,cursor};
+    if(destination.kind==='ephemeral')ops.push({code:'OpenEphemeral',p1:cursor,insertionOrder:true,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:width,keyFieldCount:width,terms:Array.from({length:width},()=>({collation:'binary' as const}))})});
+    compileChild(child,{builder,parameters,destination},prepared);
+   });
    sourceProducers.set(resolved,{materialize:{register,entry}});
    if(cte)materializations.set(cte.use,{cursor,register,entry});
   }
@@ -6947,7 +6980,7 @@ function compileDerivedProducer(select:SelectNode,schema:SchemaGraph,database:Bt
  // before any parent predicate; GROUP never bypasses flattening fences.
  if(!owner?.scalarRetained&&select.from.items.length>1&&retained.length&&
     !select.hasCompound&&!select.hasGroupBy&&!select.hasHaving&&!selectHasAggregate(select)&&!selectHasWindow(select)&&
-    retained.every(({select:child})=>(child.hasDistinct||child.hasOrderBy||child.hasLimit||child.hasGroupBy||child.hasHaving||selectHasAggregate(child))&&!child.hasCompound&&!selectHasWindow(child)&&child.from.items.length===1&&!child.from.derived&&!child.from.cteDerived?.length))
+    retained.every(({index,select:child})=>(!preservesJoinColumnDomain(select.from,index)||child.hasDistinct||child.hasOrderBy||child.hasLimit||child.hasGroupBy||child.hasHaving||selectHasAggregate(child))&&!child.hasCompound&&!selectHasWindow(child)&&child.from.items.length===1&&!child.from.derived&&!child.from.cteDerived?.length))
    return compileResolvedTableProducer(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,owner);
   if(owner?.scalarRetained){
     const child=select.from.derived?.select;
@@ -7683,6 +7716,31 @@ const compileCteDerivedSourcesFallback=createMaterializedCteCompiler(
   },
  });
 
+// The mixed JSON consumer can position a plain physical projection in a
+// private table cursor. Keep this admission separate from CTE materialization
+// and from flattenSubquery: USING must still see the child's own EList.
+function mixedDerivedInput(select:SelectNode,schema:SchemaGraph) {
+ const source=select.from.derivedSources?.find(source=>source.index===0)??(select.from.derived?.index===0?select.from.derived:undefined);
+ if(!source)return undefined;
+ const child=source.select,item=child.from.items[0],rhs=select.from.items[1];
+ const table=item&&!item.arguments?findSchemaTable(schema,item.tableName):undefined;
+ if(select.from.items.length!==2||!rhs||rhs.joinFromLeft.right||!['json_each','json_tree','jsonb_each','jsonb_tree'].includes(rhs.tableName.toLowerCase())||
+    child.with||child.from.items.length!==1||child.from.derived||child.from.derivedSources?.length||child.from.cteDerived?.length||
+    !table||table.rootPage<=0||table.withoutRowid||table.columns.some(column=>column.generatedExpr)||
+    child.hasCompound||child.hasDistinct||child.hasGroupBy||child.hasHaving||child.hasOrderBy||child.hasLimit||child.hasSubquery||
+    child.result.some(result=>!result.reduction||expressionFromReduction(result.reduction).kind!=='column')){
+  throw new JSQLiteError('unsupported','this derived mixed-module source is not implemented',{unsupportedClassification:'temporary'});
+ }
+ return source;
+}
+
+function compileMixedDerivedInput(child:SelectNode,source:ResolvedSource,cursor:number,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,builder:SelectProgramBuilder<Op>,parameters:ParameterBuilder):void {
+ const plan=source.table.kind==='table'?transientProducerPlan(source.table):undefined;
+ if(!plan)throw new JSQLiteError('internal','resolved mixed derived producer missing');
+ const destination=openSelectTable(builder,cursor,plan.result.length);
+ compileResolvedTableProducer(child,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,parameters,destination,plan,closeScan:true});
+}
+
 /** Initial resolve.c/select.c-shaped single rowid-table full-scan compiler. */
 export function compileTableSelect(select: SelectNode, schema: SchemaGraph, database: BtreeDatabase, maxRows: number, maxWorkUnits = 10_000_000, maxResultBytes = 1_000_000_000, privateStateLimits:PrivateStateLimits=DEFAULT_PRIVATE_STATE_LIMITS, shared?:{builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest;scalarPrepared?:boolean;sharedLimit?:LimitRegisters;linkedPlan?:ReturnType<typeof expandAndResolveSelect>;expressionBinding?:ResolvedExpressionBinding}): Program {
   if(shared)return compileTableSelectProducer(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,shared);
@@ -7695,6 +7753,10 @@ export function compileTableSelect(select: SelectNode, schema: SchemaGraph, data
   // vdbeaux.c:sqlite3VdbeMakeReady consumes final Parse.nVar/pVList,
   // after deferred producer input emission has assigned every variable.
   return Object.freeze({...produced,ops:builder.finish(),registers:builder.registers,parameters:Object.freeze(parameters.names.map(name=>Object.freeze({name})))});
+}
+
+function hasRetainedJoinOperands(select:SelectNode):boolean {
+ return !!(select.from.derived||select.from.derivedSources?.length||select.from.cteDerived?.length);
 }
 
 function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, database: BtreeDatabase, maxRows: number, maxWorkUnits = 10_000_000, maxResultBytes = 1_000_000_000, privateStateLimits:PrivateStateLimits=DEFAULT_PRIVATE_STATE_LIMITS, shared?:{builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest;consume?:(first:number,count:number)=>void;scalarPrepared?:boolean;sharedLimit?:LimitRegisters;linkedPlan?:ReturnType<typeof expandAndResolveSelect>;expressionBinding?:ResolvedExpressionBinding}, resultTableOpen?:Extract<Op,{code:'OpenEphemeral'}>|Readonly<{code:'OpenEphemeral';p1:number;keyInfo:KeyInfo;insertionOrder:true}>): Program {
@@ -7730,6 +7792,12 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
   // RIGHT completion uses the shared per-WhereLevel owner, not the legacy
   // two-source LEFT adapter. Module rowid remains a register, never a B-tree.
   if(select.from.items.some(item=>jsonNames.has(item.tableName.toLowerCase()))&&select.from.items.some(item=>item.joinFromLeft.right)){
+    if(hasRetainedJoinOperands(select)){
+      // Keep the original bound exports. RIGHT completion and the matched scan
+      // share the positioned reader, including its demand-owned fill.
+      return compileResolvedTableProducer(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,
+        shared?{...shared,...(shared.linkedPlan?{plan:shared.linkedPlan}:{}),...(shared.consume?{projectedRow:shared.consume}:{})}:undefined);
+    }
     const plan=shared?.linkedPlan??resolveModulePlan();
     if(!shared)return compileInnerTableSelect(select,plan,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits);
     const whereAccounting=compileInnerTableSelect(select,plan,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{...shared,ops:shared.builder.ops});
@@ -7772,17 +7840,17 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
     // Use the ordinary SrcList resolver for NATURAL synthesis, USING validation,
     // merged-name preference and star expansion. The module remains a module.
     const mergedPlan=shared?.linkedPlan??resolveTransientArm(select,schema);
-    const mergedNames=mergedPlan?.sources[1]?.using??[];
+    const usingComparisons=mergedPlan?.sources[1]?.usingComparisons??[];
     // select.c SrcItem keeps its subquery/Table identity through module binding.
     // A lowered CTE is not a catalog table, even when its name shadows one.
     const retained=select.from.cteDerived?.find(source=>source.index===0);
-  // A retained derived SrcItem must not fall through to schema lookup.
-  // Its producer is not enrolled in this mixed-module destination yet.
-  if(!retained&&(select.from.derived?.index===0||select.from.derivedSources?.some(source=>source.index===0)))throw new JSQLiteError("unsupported","this derived mixed-module source is not implemented",{unsupportedClassification:"temporary"});
-    const table=retained?transientSourceTable(retained.select,retained.alias,schema,true):findSchemaTable(schema,physicalItem.tableName);
+    const derived=retained?undefined:mixedDerivedInput(select,schema);
+    const sourceTable=mergedPlan.sources[0]!.table;
+    const table=derived?(sourceTable.kind==='table'?sourceTable:undefined):retained?transientSourceTable(retained.select,retained.alias,schema,true):findSchemaTable(schema,physicalItem.tableName);
     const retainedColumns=retained?compoundArmColumns(retained.select,schema):undefined;
     if(!table)throw new JSQLiteError("sqlite",`no such table: ${physicalItem.tableName}`,{code:1});if(table.withoutRowid||!metadata&&table.columns.some(column=>column.generatedExpr))throw new JSQLiteError("unsupported","this table storage shape is not implemented",{unsupportedClassification:"temporary"});
   const parameters:ParameterBuilder=shared?.parameters??{maximum:0,names:[],named:new Map()},ops=builder.ops;let registers=builder.registers;const allocate=()=>{builder.registers=registers;return registers=builder.register()},rowStart=registers+1;registers+=sourceColumns.length;const jsonIdentity=allocate(),mixedColumns=new Set<number>();
+    if(derived)retainSelectParameters(select,parameters,[derived.select]);
     // Only table-function argv is bound before the module is positioned.
     // Resolver owns source/name identity; this adapter owns row locations.
     const bindArgument=(reduction:Reduction):Expression=>bindResolvedExpression(expressionFromReduction(reduction),resolvedExpressionCarrier(mergedPlan,reduction),()=>0,true,{policy:'scalar',positionedSources:new Set([mergedPlan.sources[0]!]),location:ref=>{
@@ -7808,16 +7876,15 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
     // result metadata and destination width. Hidden metadata arg/schema stay
     // explicitly bindable but do not occupy star result positions.
     const mergedBinding:ResolvedExpressionBinding={policy:'scalar',positionedSources:new Set(mergedPlan?.sources),location:ref=>{if(ref.source===mergedPlan?.sources[1]){if(ref.columnIndex>=0)mixedColumns.add(ref.columnIndex);return {kind:'register',register:ref.columnIndex<0?jsonIdentity:rowStart+ref.columnIndex,phase:'source-row'};}return {kind:'cursor',cursor:0};}};
-    // Keep SrcItem identity through lowering, including coincident aliases.
-    const mergedColumn=(source:ResolvedSource,index:number):Expression=>{if(source===mergedPlan!.sources[1]&&index>=0)mixedColumns.add(index);return source===mergedPlan!.sources[1]
-      ?{kind:'register',index:index<0?jsonIdentity:rowStart+index,affinity:index<0?'integer':source.table.columns[index]!.affinity}
-      :{kind:'column',name:index<0?'rowid':source.table.columns[index]!.name,cursor:0,index:index<0||isIntegerPrimaryKeyAlias(table,index)?-1:index,affinity:index<0?'integer':source.table.columns[index]!.affinity,collation:sqliteAsciiFold(index<0?'binary':source.table.columns[index]!.collation??'binary') as BuiltinCollation};};
+    const bindMixedColumn=(source:ResolvedSource,index:number):Expression=>bindResolvedExpression(
+      {kind:'column',index,name:index<0?'rowid':source.table.columns[index]!.name},
+      resolvedColumnCarrier(source,index),()=>0,true,mergedBinding);
     const projection=mergedPlan.result.map(entry=>({
       result:{...entry.expression,alias:entry.name},
       // Expanded stars have no expression reduction. Explicit expressions must
       // keep theirs (COLLATE/CAST/aliases are not bare source-column reads).
       tree:entry.source&&entry.expression.tokens.at(-1)?.text==='*'
-        ?mergedColumn(entry.source,entry.columnIndex!)
+        ?bindMixedColumn(entry.source,entry.columnIndex!)
         :entry.expression.reduction?bindResolvedExpression(expressionFromReduction(entry.expression.reduction),resolvedExpressionCarrier(mergedPlan!,entry.expression.reduction as Reduction),()=>0,true,mergedBinding):null,
     }));
     const orderTrees=select.orderBy.map((term,orderIndex)=>{
@@ -7830,7 +7897,11 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
     });
     if(sorter!==null)ops.push({code:"SorterOpen",p1:sorter,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:orderTrees.length,keyFieldCount:orderTrees.length,terms:orderTrees.map((tree,i)=>({collation:collation(tree),desc:select.orderBy[i]!.descending,nullsLarge:select.orderBy[i]!.nulls==="last"?!select.orderBy[i]!.descending:select.orderBy[i]!.nulls==="first"?select.orderBy[i]!.descending:false}))})});
     if(distinct!==null)ops.push({code:"OpenEphemeral",p1:distinct,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:projection.length,keyFieldCount:projection.length,terms:projection.map(({tree})=>{if(!tree)throw new JSQLiteError("unsupported","this mixed JSON projection is not implemented",{unsupportedClassification:"temporary"});return {collation:collation(tree)};})})});
-    if(retained){
+    if(derived){
+      builder.registers=registers;
+      compileMixedDerivedInput(derived.select,mergedPlan.sources[0]!,0,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,builder,parameters);
+      registers=builder.registers;
+    }else if(retained){
       // Materialize into the existing private cursor consumed by Rewind/Column/
       // Next below. Producer input slots belong to the enclosing Parse frontier.
       builder.registers=registers;
@@ -7881,8 +7952,10 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
     if(residualOn)residualOn=bindPredicate(residualOn,jsonItem.on!.reduction!);
     // sqlite3ProcessJoin: USING comparisons belong to ON, with the left
     // operand's affinity/collation. Keep them inside LEFT's hit barrier.
-    for(const name of mergedNames){
-      const equality:Expression={kind:'binary',op:'=',left:mergedColumn(mergedPlan!.sources[0]!,mergedPlan!.sources[0]!.table.columns.findIndex(column=>sqliteIdentifierEqual(column.name,name))),right:mergedColumn(mergedPlan!.sources[1]!,sourceColumns.findIndex(column=>sqliteIdentifierEqual(column,name)))};
+    for(const comparison of usingComparisons){
+      const operand=(ref:ResolvedColumnRef)=>bindMixedColumn(ref.source,ref.columnIndex);
+      const args=comparison.left.map(operand);
+      const equality:Expression={kind:'binary',op:'=',left:args.length===1?args[0]!:{kind:'call',name:'coalesce',args,deferredAffinity:true},right:operand(comparison.right)};
       residualOn=residualOn?{kind:'binary',op:'AND',left:residualOn,right:equality}:equality;
     }
     const childDependent=(plan:ReturnType<typeof expandAndResolveSelect>|undefined):boolean=>!plan||plan.columnUses.some(use=>use.source===moduleSource||use.mergedSources?.some(ref=>ref.source===moduleSource))||plan.nested.some(childDependent)||!!plan.compoundArms?.some(childDependent);
@@ -9356,7 +9429,10 @@ export function compileAggregateSelect(select:SelectNode,schema:SchemaGraph|unde
 
  // An explicit CTE fence (select.c 0488) owns its destination before AggInfo
  // chooses the reader. Share the retained fill and the WHERE demand sites.
- if(!parent?.input&&schema&&select.from.cteDerived?.some(source=>source.materialization==='materialized')){
+ const retainedRightJson=select.from.items.some(item=>item.joinFromLeft.right)&&
+  select.from.items.some(item=>['json_each','json_tree','jsonb_each','jsonb_tree'].includes(item.tableName.toLowerCase()))&&
+  hasRetainedJoinOperands(select);
+ if(!parent?.input&&schema&&(retainedRightJson||select.from.cteDerived?.some(source=>source.materialization==='materialized'))){
   const builder=parent?.builder??new SelectProgramBuilder<Op>(),ops=builder.ops;
   const parameters:ParameterBuilder=parent?.parameters??{maximum:0,names:[],named:new Map()};
   const destination:SelectDest=parent?.destination??{kind:'output'};
@@ -9432,14 +9508,10 @@ export function compileAggregateSelect(select:SelectNode,schema:SchemaGraph|unde
  const jsonModules=new Set(["json_each","json_tree","jsonb_each","jsonb_tree"]);
  if(!parent?.input&&schema&&select.from.items.some(item=>jsonModules.has(item.tableName.toLowerCase()))){
   const retained=select.from.cteDerived?.find(source=>source.index===0);
-  // A retained derived SrcItem must not fall through to schema lookup.
-  // Its producer is not enrolled in this mixed-module destination yet.
-  if(!retained&&(select.from.derived?.index===0||select.from.derivedSources?.some(source=>source.index===0)))throw new JSQLiteError("unsupported","this derived mixed-module source is not implemented",{unsupportedClassification:"temporary"});
+  const derived=retained?undefined:mixedDerivedInput(select,schema);
   const physical=retained?transientSourceTable(retained.select,select.from.items[0]!.tableName,schema,true):undefined;
-  // select.c enrolls a real virtual declaration, not a transient B-tree.
-  // Retained physical producers still own a genuine transient table schema.
   const transient=physical?schema.withTransientTable(physical):schema;
-  const linkedPlan=parent?.linkedPlan??(retained?resolveTransientArm(select,transient):expandAndResolveSelect(select,transient));
+  const linkedPlan=parent?.linkedPlan??(derived||retained?resolveTransientArm(select,transient):expandAndResolveSelect(select,transient));
   const builder=parent?.builder??new SelectProgramBuilder<Op>(),parameters:ParameterBuilder=parent?.parameters??{maximum:0,names:[],named:new Map()},first=builder.range(linkedPlan.sources.reduce((width,source)=>width+source.table.columns.length+1,0));
   builder.reserveCursorsThrough(1);
   // Feed AggInfo from the selected, positioned WHERE row. No SQL payload
@@ -9449,8 +9521,14 @@ export function compileAggregateSelect(select:SelectNode,schema:SchemaGraph|unde
   // select.c tag-select-0488: a retained physical SrcItem has storage only
   // after its producer has filled the enclosing ephemeral cursor. Never open
   // the resolution-only rootPage=0 descriptor against the database pager.
-  const retainedCursor=retained?builder.cursor():undefined;
-  if(retained&&physical&&retainedCursor!==undefined){
+  retainSelectParameters(select,parameters);
+  const retainedCursor=retained||derived?builder.cursor():undefined;
+  const sourceProducers:RetainedSourceProducers|undefined=derived&&retainedCursor!==undefined
+   ?new Map([[linkedPlan.sources[0]!,{materialize:emitRetainedTableFill(builder,()=>{
+    compileMixedDerivedInput(derived.select,linkedPlan.sources[0]!,retainedCursor,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,builder,parameters);
+   })}]])
+   :undefined;
+  if(retained&&physical&&retainedCursor!==undefined&&!derived){
    const width=physical.columns.length;
    if(retained.materialization==='materialized'){
     const destination=selectTableDestination(builder,retainedCursor,width);
@@ -9464,7 +9542,7 @@ export function compileAggregateSelect(select:SelectNode,schema:SchemaGraph|unde
    }
   }
   const input={first,rowIdentities:true,emit:(consume:()=>void)=>{compileInnerTableSelect(producer,producerPlan,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{
-   builder,ops:builder.ops,parameters,destination:{kind:'output'},
+   builder,ops:builder.ops,parameters,destination:{kind:'output'},...(sourceProducers?{sourceProducers}:{}),
    ...(parent?.expressionBinding?{expressionBinding:parent.expressionBinding}:{}),cursorFor:source=>retainedCursor!==undefined&&source===linkedPlan.sources[0]?retainedCursor:parent?.cursorFor?.(source)??source.cursorId,...(retainedCursor===undefined?{}:{retainedCursors:new Set([retainedCursor])}),
    sourceRow:(source,row,rowid)=>{let base=first;for(const prior of linkedPlan.sources){if(prior===source)break;base+=prior.table.columns.length+1;}for(let i=0;i<source.table.columns.length;i++)builder.ops.push({code:'Copy',p1:row+i,p2:base+i});builder.ops.push({code:'Copy',p1:rowid,p2:base+source.table.columns.length});},consumeRow:consume
   });}};

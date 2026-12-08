@@ -720,7 +720,9 @@ compatibility credit.
   ordering or work-count promise follows from this bounded optimization
   ([source and evidence](research/right-matched-evidence.md)).
   Mixed physical/JSON RIGHT/FULL also uses that owner with independent module
-  row identities and register-backed prefix NULL extension. Forward references
+  row identities and register-backed prefix NULL extension. Represented retained
+  SELECT operands keep their own reader through both matched and unmatched passes;
+  the same positioning path supplies bounded aggregate input. Forward references
   in outer-join table-function arguments reject at prepare with SQLite errors;
   preceding-source arguments remain legal. Malformed JSON errors arise at step,
   and reset reports the saved error after cleanup. Finite native tests
@@ -805,7 +807,15 @@ compatibility credit.
   an outer ORDER or join can make an unbounded child's ORDER unnecessary. The
   original ORDER still participates in prepare-time validation and binding. A
   source participating in NATURAL or USING key binding keeps its derived exports
-  on the retained route. A flattened explicit LEFT child still produces NULL for
+  on the retained route. In represented joins the first eligible left export
+  supplies the comparison, with prior-USING coalescing or prepare-time ambiguity
+  when the FROM list contains RIGHT/FULL. Represented table/JSON USING comparisons
+  read schema defaults for missing trailing table fields. For a leading retained
+  plain column projection over a rowid table, the JSON join reads the child's
+  exported columns, including aliases, rather than the underlying table's columns.
+  A zero parent LIMIT skips that input, including for an aggregate result.
+  This does not resolve an independently
+  ambiguous unqualified projection. A flattened explicit LEFT child still produces NULL for
   unmatched projected values. Arbitrary view bodies or planner identity are not
   promised. Scalar, EXISTS, IN/NOT IN and selected correlated expression-subquery
   compositions preserve empty/NULL and parent-phase semantics; deeper/transient
@@ -993,7 +1003,7 @@ The bounded physical-left/JSON-right CROSS/INNER/LEFT producer rebinds arguments
 per outer row; LEFT records ON matches before WHERE and clears every visible
 and hidden JSON field for an unmatched row. Rows feed existing AggInfo input
 registers/group sorter, including FILTER and aggregate projections, not a
-parallel evaluator. This physical-left capture does not establish reverse-route breadth. Represented mixed RIGHT/FULL uses the common barrier owner; unrepresented correlations remain temporary unsupported, not a blanket module prohibition. Cursor offsets use encoded container header widths
+parallel evaluator. This physical-left capture does not establish reverse-route breadth. Represented mixed RIGHT/FULL uses the common barrier owner, including a retained derived input alongside a MATERIALIZED CTE in either FROM order; unrepresented correlations remain temporary unsupported, not a blanket module prohibition. Cursor offsets use encoded container header widths
 and retained label encodings; binary input preserves original bounds. COLLATE
 keeps direct-column naming but has null declared type and origins, separating
 select.c naming from columnType production. [Scoped integration evidence](research/card-r-e-mixed-json-verify.md)
