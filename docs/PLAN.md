@@ -59,9 +59,13 @@ selected for verification and expected-tip delivery, keep its integration parent
 stable until it lands or the Planner explicitly defers it. Queue independent
 plan, ledger and documentation updates behind that delivery, then refresh them
 against the newly accepted tip. If a docs-only change is a prerequisite for the
-candidate, land it before selecting the candidate's verification base. Private
-preparation can continue without moving the shared tip. If a concrete priority
-requires changing the order, state the reason and recheck only the affected
+candidate, land it before selecting the candidate's verification base. Work on
+one actionable item at a time, including private preparation. Finish partially
+completed work first through its original owner. Resolve real prerequisites and
+verify delivery or acceptance; retire work only with evidence of supersession. If
+it cannot advance, record the exact blocker, responsible owner and resume
+condition before selecting another item. Keep unrelated work queued. If a concrete
+priority requires changing the order, state the reason and recheck only the affected
 overlap and evidence before delivery.
 
 1. Existing semantic owners reconcile/correct the finite submitted A1–A21,
