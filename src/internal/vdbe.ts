@@ -53,7 +53,7 @@ import { BtreeFormatError, BtreeLimitError, type BtreeDatabase, type IndexCursor
 import type { PhysicalIndex, SchemaGraph, TableNode, ViewNode } from "./schema.ts";
 import type { DatabaseEncoding } from "./record.ts";
 import { bindSelectNames } from './resolve.ts';
-import { type ResolvedAggregatePhaseCarrier, transientColumnNames as uniqueTransientColumnNames, expandAndResolveSelect, resolveExpressionSelect, resolveOrdinaryUnionAll, expandPhysicalCompoundSources, resolveCompoundOrderColumns, hasRetainedValuesProducer, resolveRetainedValuesTable, retainedValuesExportNames, resultStarQualifier, NameResolutionError, preparedValuesAffinityTerms, subqueryColumnAffinity, transientSelectColumn, columnExpressionAffinity, resolvedDerivedField, bindTransientProducer, prepareUnusedChildOrder, transientProducerPlan, resolvedExpressionDeclaredType, resolvedCompoundCollation, resolvedExpressionAffinity, resolvedExpressionCollation } from "./resolve.ts";
+import { type ResolvedAggregatePhaseCarrier, transientColumnNames as uniqueTransientColumnNames, expandAndResolveSelect, resolveExpressionSelect, resolveOrdinaryUnionAll, resolveAdjacentCompoundArms, resolvePhysicalCompoundDerived, bindCompoundDerivedProjection, expandPhysicalCompoundSources, resolveCompoundOrderColumns, hasRetainedValuesProducer, resolveRetainedValuesTable, retainedValuesExportNames, resultStarQualifier, NameResolutionError, preparedValuesAffinityTerms, subqueryColumnAffinity, transientSelectColumn, columnExpressionAffinity, resolvedDerivedField, bindTransientProducer, prepareUnusedChildOrder, transientProducerPlan, resolvedExpressionDeclaredType, resolvedCompoundCollation, resolvedExpressionAffinity, resolvedExpressionCollation } from "./resolve.ts";
 import { sqliteAsciiFold, sqliteIdentifierEqual, sqlName } from "./sqlite-case.ts";
 import type { LemonValue } from "./lemon-runtime.ts";
 import type { SqlToken } from "./tokenize.ts";
@@ -6402,12 +6402,12 @@ function compileSingleCompoundDerived(select:SelectNode,schema:SchemaGraph,datab
  // Admit only one ordinal child key until compound ORDER BY resolution and
  // collation propagation own arbitrary result expressions.
  if(derived.select.hasOrderBy&&(derived.select.orderBy.length!==1||derived.select.orderBy[0]!.nulls!==null))return undefined;
- const item=select.from.items[0]!,alias=item.alias;
- const names=select.result.map(expression=>{if(!expression.reduction)return null;let tree=expressionFromReduction(expression.reduction);while(tree.kind==='collate')tree=tree.value;if(tree.kind!=="column")return null;const parts=tree.name.split('.').map(sqlName);if(parts.length>2||(parts.length===2&&(!alias||!sqliteIdentifierEqual(parts[0]!,alias))))return null;return parts.at(-1)!;});
+ const alias=select.from.items[0]!.alias;
+ const references=select.result.map(expression=>{if(!expression.reduction)return undefined;let tree=expressionFromReduction(expression.reduction);while(tree.kind==='collate')tree=tree.value;return tree.kind==='column'?tree.identifierTokens:undefined;});
  if(derived.select.arms.slice(1).some(arm=>arm.operatorFromPrior!=='union-all'))return undefined;
  // Admit only table arms owned by the linked table loop. Keep other derived
  // and compound shapes at their existing fallback boundary, before emitting.
- if(derived.select.arms.some(arm=>arm.from.derived||arm.from.cteDerived?.length||arm.from.items.length===0||arm.hasDistinct||arm.hasGroupBy||arm.hasHaving||arm.result.length!==derived.select.arms[0]!.result.length||!arm.result.length||selectHasWindow({...derived.select,arms:Object.freeze([arm])})))return undefined;
+ if(derived.select.arms.some(arm=>arm.from.derived||arm.from.cteDerived?.length||arm.from.items.length===0||arm.hasDistinct||arm.hasGroupBy||arm.hasHaving||!arm.result.length||selectHasWindow({...derived.select,arms:Object.freeze([arm])})))return undefined;
  const arms=derived.select.arms.map(arm=>({...derived.select,result:arm.result,from:arm.from,where:arm.where,hasDistinct:false,hasGroupBy:false,hasHaving:false,groupBy:Object.freeze([]),having:null,orderBy:Object.freeze([]),limit:null,offset:null,hasOrderBy:false,hasLimit:false,hasCompound:false,arms:Object.freeze([{...arm,operatorFromPrior:null,prior:null,next:null}])} as SelectNode));
  // Aggregate ELists belong to the arm accumulator, not the physical row loop.
  if(!derived.select.hasOrderBy&&arms.some(selectHasAggregate))return undefined;
@@ -6417,20 +6417,16 @@ function compileSingleCompoundDerived(select:SelectNode,schema:SchemaGraph,datab
  const sorter=select.hasOrderBy?builder.cursor():-1;
  const flattenedOrder=!derived.select.hasOrderBy&&!derived.select.offset&&select.hasOrderBy;
  const childSorter=derived.select.hasOrderBy||flattenedOrder?builder.cursor():-1;
- const plans=arms.map(arm=>{
-  let plan:ReturnType<typeof expandAndResolveSelect>;
-  try{plan=expandAndResolveSelect(arm,schema,null,builder.cursors)}catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}
-  builder.reserveCursorsThrough(Math.max(...plan.sources.map(source=>source.cursorId)));
-  return plan;
- });
+ const {plans,indices,transientNames}=(()=>{
+  try{
+   const resolution=resolvePhysicalCompoundDerived(derived.select,arms,schema,builder.cursors);
+   builder.reserveCursorsThrough(resolution.nextCursor-1);
+   const transientNames=uniqueTransientColumnNames(resolution.plans[0]!.result.map(column=>column.name));
+   return {plans:resolution.plans,transientNames,indices:bindCompoundDerivedProjection(references,alias,transientNames)};
+  }catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}
+ })();
+ if(!indices)return undefined;
  const firstColumns=plans[0]!.result,metadataColumns=plans.at(-1)!.result;
- if(plans.some(plan=>plan.result.length!==firstColumns.length))throw new JSQLiteError('sqlite','SELECTs to the left and right of UNION ALL do not have the same number of result columns',{code:1});
- const transientNames=uniqueTransientColumnNames(derived.select.result.map((expression,index)=>expression.alias??firstColumns[index]?.name??`column${index+1}`));
- // select.c:sqlite3ColumnsFromExprList fixes first-arm names before lookupName.
- for(const name of names)if(name!==null&&!transientNames.some(column=>sqliteIdentifierEqual(column,name)))
-   throw new JSQLiteError("sqlite",`no such column: ${alias?`${alias}.`:""}${name}`,{code:1});
- if(names.some(value=>value===null))return undefined;
- const indices=names.map(name=>transientNames.findIndex(column=>sqliteIdentifierEqual(column,name!)));if(indices.some(index=>index<0))return undefined;
  // Preserve this legacy prefix's literal-only admission until the compound
  // ORDER owner can supply effective CollSeq. A constructed TRUEFALSE can
  // lower to a bigint, but must never enter the sorter as a result position.
@@ -6447,6 +6443,9 @@ function compileSingleCompoundDerived(select:SelectNode,schema:SchemaGraph,datab
  // keys require select.c:multiSelectByMerge permutation lowering.
  if(childOrder.some((index,position)=>index!==position))return undefined;
  const destination:SelectDest=childSorter>=0?{kind:'sorter',cursor:childSorter,keyCount:childOrder.length}:sorter>=0?{kind:'sorter',cursor:sorter,keyCount:ordinal.length}:parent?.destination??{kind:'output'};
+ // Bounds can emit before the first arm. Assign anonymous variables from the
+ // original parser positions before either producer or sorter emits them.
+ retainSelectParameters(select,parameters,[derived.select]);
  if(childSorter>=0)ops.push({code:'SorterOpen',p1:childSorter,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:childOrder.length,keyFieldCount:childOrder.length,terms:childTerms.map(term=>({collation:'binary',desc:term.descending,nullsLarge:term.nulls==='last'?!term.descending:term.nulls==='first'?term.descending:false}))})});
  if(sorter>=0)ops.push({code:"SorterOpen",p1:sorter,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:ordinal.length,keyFieldCount:ordinal.length,terms:select.orderBy.map(term=>({collation:'binary',desc:term.descending,nullsLarge:term.nulls==='last'?!term.descending:term.nulls==='first'?term.descending:false}))})});
  if(childSorter>=0){
@@ -6686,15 +6685,9 @@ function resolveLinkedTableArms(producer:SelectNode,schema:SchemaGraph):Resolved
     groupBy:arm.groupBy??[],having:arm.having??null,hasOrderBy:false,orderBy:[],
     ...(i+1<producer.arms.length?{hasLimit:false,limit:null,offset:null}:{}),
     arms:[{...arm,operatorFromPrior:null,prior:null,next:null}]}));
-  const plans:ResolvedSelect[]=new Array(arms.length);
-  for(let i=arms.length-1;i>=0;i--){
-    const plan=resolveTransientArm(arms[i]!,schema),next=plans[i+1];
-    if(next&&plan.result.length!==next.result.length){
-      const op=producer.arms[i+1]!.operatorFromPrior;
-      throw new JSQLiteError('sqlite',`SELECTs to the left and right of ${op==='union-all'?'UNION ALL':op?.toUpperCase()} do not have the same number of result columns`,{code:1});
-    }
-    plans[i]=plan;
-  }
+  let plans:ResolvedSelect[];
+  try{plans=resolveAdjacentCompoundArms(producer,i=>resolveTransientArm(arms[i]!,schema));}
+  catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}
   if(producer.hasOrderBy){
     const expanded={...producer,arms:producer.arms.map((arm,i)=>({...arm,result:plans[i]!.result.map(item=>item.expression)}))};
     try{resolveCompoundOrderColumns(expanded,(i,expression)=>{

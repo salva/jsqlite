@@ -800,6 +800,15 @@ GROUP still owns equality and
 independently decides whether it needs an output sort. See the
 [SELECT source map](SQLITE_SOURCE_MAP.md) and `derived-order-limit-aggregate.test.mjs`.
 
+The ordinary physical UNION ALL derived-FROM prefix uses the same adjacent
+arm walk in `resolve.ts`. Expansion visits the whole child before binding;
+`resolveSelectStep` resolves the terminal bounds and arms right-to-left, with
+an immediate expanded-width check against `pNext`, then binds compound ORDER.
+Only then does the parent bind its projection against leftmost exports. The
+terminal plan still supplies descriptors. Plans are indexed in written order:
+name-walk direction changes neither parameter slots nor the coroutine/sorter
+execution schedule. See `compound-derived-resolution.test.mjs`.
+
 The enclosing physical expression caller delegates aggregate Exists to the
 linked SELECT destination, just as for Mem. WHERE positions input rows; the
 implicit group still finalizes on empty input. HAVING and output OFFSET admit

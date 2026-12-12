@@ -1,0 +1,121 @@
+{
+  "left-name/n/False/False": {"sql": "SELECT n FROM (SELECT absent AS n FROM t UNION ALL SELECT * FROM t UNION ALL SELECT * FROM w) AS d", "native": {"prepare": [1, "SELECTs to the left and right of UNION ALL do not have the same number of result columns"]}},
+
+  "left-name/missing/False/False": {"sql": "SELECT missing FROM (SELECT absent AS n FROM t UNION ALL SELECT * FROM t UNION ALL SELECT * FROM w) AS d", "native": {"prepare": [1, "SELECTs to the left and right of UNION ALL do not have the same number of result columns"]}},
+
+  "left-name/d.missing/False/False": {"sql": "SELECT d.missing FROM (SELECT absent AS n FROM t UNION ALL SELECT * FROM t UNION ALL SELECT * FROM w) AS d", "native": {"prepare": [1, "SELECTs to the left and right of UNION ALL do not have the same number of result columns"]}},
+
+  "left-name/n/False/True": {"sql": "SELECT n FROM (SELECT absent AS n FROM t UNION ALL SELECT * FROM t UNION ALL SELECT * FROM w LIMIT 0) AS d", "native": {"prepare": [1, "SELECTs to the left and right of UNION ALL do not have the same number of result columns"]}},
+
+  "left-name/missing/False/True": {"sql": "SELECT missing FROM (SELECT absent AS n FROM t UNION ALL SELECT * FROM t UNION ALL SELECT * FROM w LIMIT 0) AS d", "native": {"prepare": [1, "SELECTs to the left and right of UNION ALL do not have the same number of result columns"]}},
+
+  "left-name/d.missing/False/True": {"sql": "SELECT d.missing FROM (SELECT absent AS n FROM t UNION ALL SELECT * FROM t UNION ALL SELECT * FROM w LIMIT 0) AS d", "native": {"prepare": [1, "SELECTs to the left and right of UNION ALL do not have the same number of result columns"]}},
+
+  "left-name/n/True/False": {"sql": "SELECT n FROM (SELECT absent AS n FROM t UNION ALL SELECT * FROM t UNION ALL SELECT * FROM w ORDER BY 1) AS d", "native": {"prepare": [1, "SELECTs to the left and right of UNION ALL do not have the same number of result columns"]}},
+
+  "left-name/missing/True/False": {"sql": "SELECT missing FROM (SELECT absent AS n FROM t UNION ALL SELECT * FROM t UNION ALL SELECT * FROM w ORDER BY 1) AS d", "native": {"prepare": [1, "SELECTs to the left and right of UNION ALL do not have the same number of result columns"]}},
+
+  "left-name/d.missing/True/False": {"sql": "SELECT d.missing FROM (SELECT absent AS n FROM t UNION ALL SELECT * FROM t UNION ALL SELECT * FROM w ORDER BY 1) AS d", "native": {"prepare": [1, "SELECTs to the left and right of UNION ALL do not have the same number of result columns"]}},
+
+  "left-name/n/True/True": {"sql": "SELECT n FROM (SELECT absent AS n FROM t UNION ALL SELECT * FROM t UNION ALL SELECT * FROM w ORDER BY 1 LIMIT 0) AS d", "native": {"prepare": [1, "SELECTs to the left and right of UNION ALL do not have the same number of result columns"]}},
+
+  "left-name/missing/True/True": {"sql": "SELECT missing FROM (SELECT absent AS n FROM t UNION ALL SELECT * FROM t UNION ALL SELECT * FROM w ORDER BY 1 LIMIT 0) AS d", "native": {"prepare": [1, "SELECTs to the left and right of UNION ALL do not have the same number of result columns"]}},
+
+  "left-name/d.missing/True/True": {"sql": "SELECT d.missing FROM (SELECT absent AS n FROM t UNION ALL SELECT * FROM t UNION ALL SELECT * FROM w ORDER BY 1 LIMIT 0) AS d", "native": {"prepare": [1, "SELECTs to the left and right of UNION ALL do not have the same number of result columns"]}},
+
+  "right-name/n/False/False": {"sql": "SELECT n FROM (SELECT * FROM w UNION ALL SELECT * FROM t UNION ALL SELECT absent AS n FROM t) AS d", "native": {"prepare": [1, "no such column: absent"]}},
+
+  "right-name/missing/False/False": {"sql": "SELECT missing FROM (SELECT * FROM w UNION ALL SELECT * FROM t UNION ALL SELECT absent AS n FROM t) AS d", "native": {"prepare": [1, "no such column: absent"]}},
+
+  "right-name/d.missing/False/False": {"sql": "SELECT d.missing FROM (SELECT * FROM w UNION ALL SELECT * FROM t UNION ALL SELECT absent AS n FROM t) AS d", "native": {"prepare": [1, "no such column: absent"]}},
+
+  "right-name/n/False/True": {"sql": "SELECT n FROM (SELECT * FROM w UNION ALL SELECT * FROM t UNION ALL SELECT absent AS n FROM t LIMIT 0) AS d", "native": {"prepare": [1, "no such column: absent"]}},
+
+  "right-name/missing/False/True": {"sql": "SELECT missing FROM (SELECT * FROM w UNION ALL SELECT * FROM t UNION ALL SELECT absent AS n FROM t LIMIT 0) AS d", "native": {"prepare": [1, "no such column: absent"]}},
+
+  "right-name/d.missing/False/True": {"sql": "SELECT d.missing FROM (SELECT * FROM w UNION ALL SELECT * FROM t UNION ALL SELECT absent AS n FROM t LIMIT 0) AS d", "native": {"prepare": [1, "no such column: absent"]}},
+
+  "right-name/n/True/False": {"sql": "SELECT n FROM (SELECT * FROM w UNION ALL SELECT * FROM t UNION ALL SELECT absent AS n FROM t ORDER BY 1) AS d", "native": {"prepare": [1, "no such column: absent"]}},
+
+  "right-name/missing/True/False": {"sql": "SELECT missing FROM (SELECT * FROM w UNION ALL SELECT * FROM t UNION ALL SELECT absent AS n FROM t ORDER BY 1) AS d", "native": {"prepare": [1, "no such column: absent"]}},
+
+  "right-name/d.missing/True/False": {"sql": "SELECT d.missing FROM (SELECT * FROM w UNION ALL SELECT * FROM t UNION ALL SELECT absent AS n FROM t ORDER BY 1) AS d", "native": {"prepare": [1, "no such column: absent"]}},
+
+  "right-name/n/True/True": {"sql": "SELECT n FROM (SELECT * FROM w UNION ALL SELECT * FROM t UNION ALL SELECT absent AS n FROM t ORDER BY 1 LIMIT 0) AS d", "native": {"prepare": [1, "no such column: absent"]}},
+
+  "right-name/missing/True/True": {"sql": "SELECT missing FROM (SELECT * FROM w UNION ALL SELECT * FROM t UNION ALL SELECT absent AS n FROM t ORDER BY 1 LIMIT 0) AS d", "native": {"prepare": [1, "no such column: absent"]}},
+
+  "right-name/d.missing/True/True": {"sql": "SELECT d.missing FROM (SELECT * FROM w UNION ALL SELECT * FROM t UNION ALL SELECT absent AS n FROM t ORDER BY 1 LIMIT 0) AS d", "native": {"prepare": [1, "no such column: absent"]}},
+
+  "width/n/False/False": {"sql": "SELECT n FROM (SELECT * FROM t UNION ALL SELECT * FROM w) AS d", "native": {"prepare": [1, "SELECTs to the left and right of UNION ALL do not have the same number of result columns"]}},
+
+  "width/missing/False/False": {"sql": "SELECT missing FROM (SELECT * FROM t UNION ALL SELECT * FROM w) AS d", "native": {"prepare": [1, "SELECTs to the left and right of UNION ALL do not have the same number of result columns"]}},
+
+  "width/d.missing/False/False": {"sql": "SELECT d.missing FROM (SELECT * FROM t UNION ALL SELECT * FROM w) AS d", "native": {"prepare": [1, "SELECTs to the left and right of UNION ALL do not have the same number of result columns"]}},
+
+  "width/n/False/True": {"sql": "SELECT n FROM (SELECT * FROM t UNION ALL SELECT * FROM w LIMIT 0) AS d", "native": {"prepare": [1, "SELECTs to the left and right of UNION ALL do not have the same number of result columns"]}},
+
+  "width/missing/False/True": {"sql": "SELECT missing FROM (SELECT * FROM t UNION ALL SELECT * FROM w LIMIT 0) AS d", "native": {"prepare": [1, "SELECTs to the left and right of UNION ALL do not have the same number of result columns"]}},
+
+  "width/d.missing/False/True": {"sql": "SELECT d.missing FROM (SELECT * FROM t UNION ALL SELECT * FROM w LIMIT 0) AS d", "native": {"prepare": [1, "SELECTs to the left and right of UNION ALL do not have the same number of result columns"]}},
+
+  "width/n/True/False": {"sql": "SELECT n FROM (SELECT * FROM t UNION ALL SELECT * FROM w ORDER BY 1) AS d", "native": {"prepare": [1, "SELECTs to the left and right of UNION ALL do not have the same number of result columns"]}},
+
+  "width/missing/True/False": {"sql": "SELECT missing FROM (SELECT * FROM t UNION ALL SELECT * FROM w ORDER BY 1) AS d", "native": {"prepare": [1, "SELECTs to the left and right of UNION ALL do not have the same number of result columns"]}},
+
+  "width/d.missing/True/False": {"sql": "SELECT d.missing FROM (SELECT * FROM t UNION ALL SELECT * FROM w ORDER BY 1) AS d", "native": {"prepare": [1, "SELECTs to the left and right of UNION ALL do not have the same number of result columns"]}},
+
+  "width/n/True/True": {"sql": "SELECT n FROM (SELECT * FROM t UNION ALL SELECT * FROM w ORDER BY 1 LIMIT 0) AS d", "native": {"prepare": [1, "SELECTs to the left and right of UNION ALL do not have the same number of result columns"]}},
+
+  "width/missing/True/True": {"sql": "SELECT missing FROM (SELECT * FROM t UNION ALL SELECT * FROM w ORDER BY 1 LIMIT 0) AS d", "native": {"prepare": [1, "SELECTs to the left and right of UNION ALL do not have the same number of result columns"]}},
+
+  "width/d.missing/True/True": {"sql": "SELECT d.missing FROM (SELECT * FROM t UNION ALL SELECT * FROM w ORDER BY 1 LIMIT 0) AS d", "native": {"prepare": [1, "SELECTs to the left and right of UNION ALL do not have the same number of result columns"]}},
+
+  "equal/n/False/False": {"sql": "SELECT n FROM (SELECT * FROM t UNION ALL SELECT * FROM t) AS d", "native": {"m": [["n", "INTEGER", "main", "t", "n"]], "bindCount": 0, "runs": [{"rows": [[["integer", "1"]], [["integer", "2"]], [["integer", "1"]], [["integer", "2"]]], "step": "done", "reset": 0}, {"rows": [[["integer", "1"]], [["integer", "2"]], [["integer", "1"]], [["integer", "2"]]], "step": "done"}], "finalize": 0}},
+
+  "equal/missing/False/False": {"sql": "SELECT missing FROM (SELECT * FROM t UNION ALL SELECT * FROM t) AS d", "native": {"prepare": [1, "no such column: missing"]}},
+
+  "equal/d.missing/False/False": {"sql": "SELECT d.missing FROM (SELECT * FROM t UNION ALL SELECT * FROM t) AS d", "native": {"prepare": [1, "no such column: d.missing"]}},
+
+  "equal/n/False/True": {"sql": "SELECT n FROM (SELECT * FROM t UNION ALL SELECT * FROM t LIMIT 0) AS d", "native": {"m": [["n", "INTEGER", "main", "t", "n"]], "bindCount": 0, "runs": [{"rows": [], "step": "done", "reset": 0}, {"rows": [], "step": "done"}], "finalize": 0}},
+
+  "equal/missing/False/True": {"sql": "SELECT missing FROM (SELECT * FROM t UNION ALL SELECT * FROM t LIMIT 0) AS d", "native": {"prepare": [1, "no such column: missing"]}},
+
+  "equal/d.missing/False/True": {"sql": "SELECT d.missing FROM (SELECT * FROM t UNION ALL SELECT * FROM t LIMIT 0) AS d", "native": {"prepare": [1, "no such column: d.missing"]}},
+
+  "equal/n/True/False": {"sql": "SELECT n FROM (SELECT * FROM t UNION ALL SELECT * FROM t ORDER BY 1) AS d", "native": {"m": [["n", "INTEGER", "main", "t", "n"]], "bindCount": 0, "runs": [{"rows": [[["integer", "1"]], [["integer", "1"]], [["integer", "2"]], [["integer", "2"]]], "step": "done", "reset": 0}, {"rows": [[["integer", "1"]], [["integer", "1"]], [["integer", "2"]], [["integer", "2"]]], "step": "done"}], "finalize": 0}},
+
+  "equal/missing/True/False": {"sql": "SELECT missing FROM (SELECT * FROM t UNION ALL SELECT * FROM t ORDER BY 1) AS d", "native": {"prepare": [1, "no such column: missing"]}},
+
+  "equal/d.missing/True/False": {"sql": "SELECT d.missing FROM (SELECT * FROM t UNION ALL SELECT * FROM t ORDER BY 1) AS d", "native": {"prepare": [1, "no such column: d.missing"]}},
+
+  "equal/n/True/True": {"sql": "SELECT n FROM (SELECT * FROM t UNION ALL SELECT * FROM t ORDER BY 1 LIMIT 0) AS d", "native": {"m": [["n", "INTEGER", "main", "t", "n"]], "bindCount": 0, "runs": [{"rows": [], "step": "done", "reset": 0}, {"rows": [], "step": "done"}], "finalize": 0}},
+
+  "equal/missing/True/True": {"sql": "SELECT missing FROM (SELECT * FROM t UNION ALL SELECT * FROM t ORDER BY 1 LIMIT 0) AS d", "native": {"prepare": [1, "no such column: missing"]}},
+
+  "equal/d.missing/True/True": {"sql": "SELECT d.missing FROM (SELECT * FROM t UNION ALL SELECT * FROM t ORDER BY 1 LIMIT 0) AS d", "native": {"prepare": [1, "no such column: d.missing"]}},
+
+  "exports/v/False/False": {"sql": "SELECT v FROM (SELECT n AS v FROM t WHERE n=?1 UNION ALL SELECT n AS other FROM w WHERE n=?2) AS d", "native": {"m": [["v", "INTEGER", "main", "w", "n"]], "bindCount": 2, "runs": [{"rows": [], "step": "done", "reset": 0}, {"rows": [], "step": "done"}], "finalize": 0}},
+
+  "exports/v/False/True": {"sql": "SELECT v FROM (SELECT n AS v FROM t WHERE n=?1 UNION ALL SELECT n AS other FROM w WHERE n=?2 LIMIT 0) AS d", "native": {"m": [["v", "INTEGER", "main", "w", "n"]], "bindCount": 2, "runs": [{"rows": [], "step": "done", "reset": 0}, {"rows": [], "step": "done"}], "finalize": 0}},
+
+  "exports/v/True/False": {"sql": "SELECT v FROM (SELECT n AS v FROM t WHERE n=?1 UNION ALL SELECT n AS other FROM w WHERE n=?2 ORDER BY 1) AS d", "native": {"m": [["v", "INTEGER", "main", "w", "n"]], "bindCount": 2, "runs": [{"rows": [], "step": "done", "reset": 0}, {"rows": [], "step": "done"}], "finalize": 0}},
+
+  "exports/v/True/True": {"sql": "SELECT v FROM (SELECT n AS v FROM t WHERE n=?1 UNION ALL SELECT n AS other FROM w WHERE n=?2 ORDER BY 1 LIMIT 0) AS d", "native": {"m": [["v", "INTEGER", "main", "w", "n"]], "bindCount": 2, "runs": [{"rows": [], "step": "done", "reset": 0}, {"rows": [], "step": "done"}], "finalize": 0}},
+
+  "write-bind-order": {"sql": "SELECT v FROM (SELECT n+? AS v FROM t WHERE n=2 UNION ALL SELECT n+? AS other FROM w) AS d", "native": {"m": [["v", null, null, null, null]], "bindCount": 2, "runs": [{"rows": [[["integer", "9"]], [["integer", "20"]]], "step": "done", "reset": 0}, {"rows": [[["integer", "11"]], [["integer", "22"]]], "step": "done"}], "finalize": 0}},
+
+  "expand-before-bind": {"sql": "SELECT n FROM (SELECT * FROM absent_table UNION ALL SELECT absent FROM t) d", "native": {"prepare": [1, "no such table: absent_table"]}},
+
+  "equal-expanded-not-syntactic-width": {"sql": "SELECT n,m FROM (SELECT * FROM w UNION ALL SELECT n,m FROM w) d", "native": {"m": [["n", "INTEGER", "main", "w", "n"], ["m", "INTEGER", "main", "w", "m"]], "bindCount": 0, "runs": [{"rows": [[["integer", "3"], ["integer", "4"]], [["integer", "3"], ["integer", "4"]]], "step": "done", "reset": 0}, {"rows": [[["integer", "3"], ["integer", "4"]], [["integer", "3"], ["integer", "4"]]], "step": "done"}], "finalize": 0}},
+
+  "child-order-after-width": {"sql": "SELECT missing FROM (SELECT * FROM t UNION ALL SELECT * FROM w ORDER BY 3) d", "native": {"prepare": [1, "SELECTs to the left and right of UNION ALL do not have the same number of result columns"]}},
+
+  "child-order-before-outer": {"sql": "SELECT missing FROM (SELECT * FROM t UNION ALL SELECT * FROM t ORDER BY 3) d", "native": {"prepare": [1, "1st ORDER BY term out of range - should be between 1 and 1"]}},
+
+  "written-quoted-qualifier": {"sql": "SELECT \"D.dot\".[Missing] FROM (SELECT * FROM t UNION ALL SELECT * FROM t) \"d.dot\"", "native": {"prepare": [1, "no such column: D.dot.Missing"]}},
+
+  "terminal-limit-name": {"sql": "SELECT n FROM (SELECT absent AS n FROM t UNION ALL SELECT * FROM t UNION ALL SELECT * FROM w LIMIT absent_limit) d", "native": {"prepare": [1, "no such column: absent_limit"]}},
+
+  "terminal-limit-bind": {"sql": "SELECT n FROM (SELECT n+? AS n FROM t UNION ALL SELECT n+? AS n FROM w LIMIT ? OFFSET 0) d", "native": {"m": [["n", null, null, null, null]], "bindCount": 3, "runs": [{"rows": [[["integer", "8"]], [["integer", "9"]], [["integer", "20"]]], "step": "done", "reset": 0}, {"rows": [[["integer", "10"]], [["integer", "11"]], [["integer", "22"]]], "step": "done"}], "finalize": 0}}
+}

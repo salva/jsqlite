@@ -1086,6 +1086,12 @@ call `select-delivery.ts:createSelectDelivery` before unsorted non-DISTINCT
 projection. The FROM consumer and its coroutine share one live builder;
 `vdbeaux.c` branch fixups correspond to builder labels and the common stop list.
 [Public caller controls](../test/conformance/union-all-caller.test.mjs).
+For the ordinary physical compound FROM prefix, `select.c` `selectExpander`
+→ `resolve.ts:expandPhysicalCompoundSources`; `resolve.c:2096–2120`
+→ `resolveAdjacentCompoundArms` (also used by ordinary ALL and linked table
+preparation), then `resolveCompoundOrderColumns`. `lookupName` diagnostics
+use the supplied identifier parts, not the transient table alias. See
+[compound FROM prepare and lifecycle controls](../test/conformance/compound-derived-resolution.test.mjs).
 For ordinary table aggregate ALL, `select.c`
 `selectExpander` (FROM/index lookup and wildcard qualification) and `walker.c`
 `sqlite3WalkSelect` (arm expressions before `pPrior`) → `resolve.ts`

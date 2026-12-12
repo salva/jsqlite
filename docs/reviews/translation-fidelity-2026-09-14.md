@@ -521,7 +521,12 @@ original applicability; none is a fresh execution.
   walk. The former shares positioned OFFSET delivery; the latter yields to a
   live consumer rather than owning a second unordered schedule. The J39
   adapters already emitted into a live builder; this is not evidence that
-  they previously relocated completed child programs.
+  they previously relocated completed child programs. Brief151 corrects two
+  inherited prepare divergences in the FROM prefix: the shared resolver checks
+  expanded width at each adjacent link before visiting the next prior arm, and
+  missing-name diagnostics preserve written qualification. Child preparation
+  remains ahead of parent lookup, including on LIMIT 0. This does not close
+  the affinity, flattening or general compound ORDER lowering findings.
 - Author-green VALUES, substitution and Window/CF03/CF04 evidence alone is not
   combined independent acceptance. Historical reds, timeouts, unrun inputs,
   package/browser gaps, refusal/resource facts and pending release gates survive.

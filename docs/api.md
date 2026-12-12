@@ -62,6 +62,11 @@ projection resolution even when the parent will never pull a row. In the admitte
 unordered ordinary-table UNION ALL paths, a qualifying row skipped by OFFSET
 need not evaluate its projection (unless needed for DISTINCT), and an exhausted
 LIMIT suppresses execution of later arms, not their prepare-time validation.
+For the ordinary table compound FROM prefix, child expansion, the right-to-left
+name walk with adjacent width checks, and child ORDER binding precede lookup of
+the outer projection. A missing-column diagnostic retains written qualification
+rather than inserting the transient alias. This prepare order does not change
+written UNION ALL delivery order or positional parameter numbering.
 After name
 resolution, preparation checks explicit collations selected by the retained
 FROM column type information, including a generated compound RHS wrapper's

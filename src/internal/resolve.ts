@@ -320,6 +320,33 @@ function rebaseTransfer(bound:TransferredColumn|undefined|null,sources:readonly 
  return {...bound.ref,source};
 }
 
+interface ColumnReference {readonly database:string|null;readonly qualifier:string|null;readonly name:string}
+
+function columnReference(tokens:readonly Pick<SqlToken,'text'>[]):ColumnReference|null {
+ const words=tokens.map(token=>token.text);
+ if(words.length===1)return {database:null,qualifier:null,name:identifier(words[0]!)};
+ if(words.length===3&&words[1]==='.')return {database:null,qualifier:identifier(words[0]!),name:identifier(words[2]!)};
+ if(words.length===5&&words[1]==='.'&&words[3]==='.')return {database:identifier(words[0]!),qualifier:identifier(words[2]!),name:identifier(words[4]!)};
+ return null;
+}
+
+function columnReferenceDisplay({database,qualifier,name}:ColumnReference):string {
+ return database!==null?`${database}.${qualifier}.${name}`:qualifier===null?name:`${qualifier}.${name}`;
+}
+
+// The physical prefix admits only direct projections of the transient row.
+// Keep the written qualifier separate from the source alias used to bind it.
+export function bindCompoundDerivedProjection(references:readonly (readonly Pick<SqlToken,'text'>[]|undefined)[],alias:string|null,names:readonly string[]):number[]|undefined {
+ const indices=references.map(tokens=>{
+  const ref=tokens&&columnReference(tokens);
+  if(!ref||ref.database!==null||ref.qualifier!==null&&(alias===null||!sqliteIdentifierEqual(alias,ref.qualifier)))return -1;
+  const index=names.findIndex(name=>sqliteIdentifierEqual(name,ref.name));
+  if(index<0)throw new NameResolutionError(`no such column: ${columnReferenceDisplay(ref)}`);
+  return index;
+ });
+ return indices.includes(-1)?undefined:indices;
+}
+
 function direct(expression:ExprNode,sources:readonly ResolvedSource[]):{resolved:ResolvedColumnRef;mergedSources:readonly ResolvedColumnRef[]|null}|null{
  const bound=transferredColumns.get(orderCore(expression,true)??expression.reduction!);
  const source=bound&&sources.find(candidate=>candidate===bound.ref.source||parsedSources.get(candidate)===parsedSources.get(bound.ref.source)&&parsedSources.has(candidate));
@@ -331,7 +358,9 @@ function direct(expression:ExprNode,sources:readonly ResolvedSource[]):{resolved
  if(reduction?.kind==='reduction'&&(reduction.signature===parsedTruthSignature||reduction.signature===constructedTruthSignature))return null;
  while(!expression.reduction&&expressionTokens.length>=3&&expressionTokens[0]!.text==='('&&expressionTokens.at(-1)!.text===')')expressionTokens=expressionTokens.slice(1,-1);
  if(expressionTokens.length===1&&['string','integer','float','blob','variable'].includes(expressionTokens[0]!.kind)||expressionTokens.length===1&&expressionTokens[0]!.kind==='keyword'&&sqliteAsciiFold(expressionTokens[0]!.text)==='null')return null;
- const words=expressionTokens.map(t=>t.text);let database:string|null=null,qualifier:string|null=null,name:string;if(words.length===1)name=identifier(words[0]!);else if(words.length===3&&words[1]==='.') {qualifier=identifier(words[0]!);name=identifier(words[2]!);}else if(words.length===5&&words[1]==='.'&&words[3]==='.') {database=identifier(words[0]!);qualifier=identifier(words[2]!);name=identifier(words[4]!);}else return null;
+ const reference=columnReference(expressionTokens);
+ if(!reference)return null;
+ const {database,qualifier,name}=reference;
  const eligible=qualifier===null?sources:sources.filter(s=>sourceNameMatches(s,qualifier!)&&(!database||(!s.alias&&!recursiveCurrentTables.has(s.table)&&sqliteIdentifierEqual(s.databaseName??'main',database))));let found:{source:ResolvedSource;columnIndex:number;name:string}[]=[];const rowidCandidates:{source:ResolvedSource;columnIndex:number;name:string}[]=[];
  for(const source of eligible){const at=source.table.columns.findIndex(c=>sqliteIdentifierEqual(c.name,name));if(at>=0)found.push({source,columnIndex:at===integerPrimaryKeyIndex(source.table)?-1:at,name:source.table.columns[at]!.name});else if((source.table.kind!=='table'||!source.table.withoutRowid)&&!source.table.noVisibleRowid&&['rowid','_rowid_','oid'].some(x=>sqliteIdentifierEqual(x,name))&&!source.table.columns.some(c=>sqliteIdentifierEqual(c.name,name)))rowidCandidates.push({source,columnIndex:-1,name});}
  // resolve.c:lookupName retains rowid candidates only when no real column
@@ -355,7 +384,7 @@ function direct(expression:ExprNode,sources:readonly ResolvedSource[]):{resolved
   if(count===1)found=[last!];
   else if(full.length===count-1){mergedSources=Object.freeze([...full,last!]);found=[last!];}
  }
- const display=database?`${database}.${qualifier}.${name}`:qualifier===null?name:`${qualifier}.${name}`;if(found.length>1)throw new NameResolutionError(`ambiguous column name: ${display}`);if(!found.length){if(qualifier===null&&expressionTokens.length===1&&['current_date','current_time','current_timestamp'].includes(sqliteAsciiFold(expressionTokens[0]!.text)))return null;if(qualifier===null&&expressionTokens.length===1&&(expressionTokens[0]!.text.startsWith('"')&&expressionTokens[0]!.text.endsWith('"')||['true','false'].includes(sqliteAsciiFold(expressionTokens[0]!.text))))return null;throw new NameResolutionError(`no such column: ${display}`);}return {resolved:found[0]!,mergedSources};
+ const display=columnReferenceDisplay({database,qualifier,name});if(found.length>1)throw new NameResolutionError(`ambiguous column name: ${display}`);if(!found.length){if(qualifier===null&&expressionTokens.length===1&&['current_date','current_time','current_timestamp'].includes(sqliteAsciiFold(expressionTokens[0]!.text)))return null;if(qualifier===null&&expressionTokens.length===1&&(expressionTokens[0]!.text.startsWith('"')&&expressionTokens[0]!.text.endsWith('"')||['true','false'].includes(sqliteAsciiFold(expressionTokens[0]!.text))))return null;throw new NameResolutionError(`no such column: ${display}`);}return {resolved:found[0]!,mergedSources};
 }
 /** resolve.c:lookupName: ambiguity at an inner level is final; only a true
  * miss advances through NameContext.pNext. The originating frame records an
@@ -893,30 +922,68 @@ export function expandPhysicalCompoundSources(select:SelectNode,schema:Resolutio
  return tables;
 }
 
-/** Resolve ordinary unordered UNION ALL from pNext to pPrior, retaining
- * textual order for the runtime scheduler. Each resolved arm owns its EList
- * and adjacent width check before resolution advances further left. */
+/** resolve.c:2096–2120. Compare each bound, expanded EList with pNext
+ * before visiting pPrior. Index results by written position for codegen. */
+export function resolveAdjacentCompoundArms(select:SelectNode,resolveArm:(index:number)=>ResolvedSelect):ResolvedSelect[] {
+ const plans:ResolvedSelect[]=new Array(select.arms.length);
+ for(let i=plans.length-1;i>=0;i--){
+  const plan=resolveArm(i),next=plans[i+1];
+  if(next&&plan.result.length!==next.result.length){
+   const op=select.arms[i+1]!.operatorFromPrior;
+   throw new NameResolutionError(`SELECTs to the left and right of ${op==='union-all'?'UNION ALL':op?.toUpperCase()} do not have the same number of result columns`);
+  }
+  plans[i]=plan;
+ }
+ return plans;
+}
+
+/** Resolve ordinary unordered UNION ALL, retaining textual execution order. */
 export function resolveOrdinaryUnionAll(select:SelectNode,schema:ResolutionSchema):ResolvedSelect {
  const tables=expandPhysicalCompoundSources(select,schema);
  const widths:NameResolutionError[]=[];
- const plans:ResolvedSelect[]=new Array(select.arms.length);
  let cursor=0;
- for(let i=select.arms.length-1;i>=0;i--){
-  const arm=select.arms[i]!,right=plans[i+1];
+ const plans=resolveAdjacentCompoundArms(select,i=>{
+  const arm=select.arms[i]!;
   const single:SelectNode={...select,result:arm.result,from:arm.from,where:arm.where,
    hasDistinct:arm.hasDistinct,hasGroupBy:arm.hasGroupBy,groupBy:arm.groupBy??[],
    hasHaving:arm.hasHaving,having:arm.having??null,arms:Object.freeze([arm]),
    hasCompound:false,hasOrderBy:false,orderBy:[],
-   ...(right?{hasLimit:false,limit:null,offset:null}:{})};
+   ...(i+1<select.arms.length?{hasLimit:false,limit:null,offset:null}:{})};
   const plan=resolveSelect(single,schema,null,cursor,new Map(),undefined,[{...arm.from.items[0]!,cursorId:cursor,table:tables[i]!}],undefined,false,false,false,widths);
-  if(right&&plan.result.length!==right.result.length)
-   throw new NameResolutionError('SELECTs to the left and right of UNION ALL do not have the same number of result columns');
-  plans[i]=plan;
   const after=(p:ResolvedSelect):number=>Math.max(cursor,...p.sources.map(source=>source.cursorId+1),...p.nested.map(after));
   cursor=after(plan);
- }
+  return plan;
+ });
  const plan=Object.freeze({...plans.at(-1)!,source:select,compoundArms:Object.freeze(plans)});
  return finishSelectResolution(plan,widths,schema);
+}
+
+// Physical derived FROM: expansion is a separate walk. Bind the terminal
+// LIMIT in its empty context, then check each expanded adjacent EList. The
+// returned plans retain written positions and are not an execution schedule.
+export function resolvePhysicalCompoundDerived(select:SelectNode,arms:readonly SelectNode[],schema:ResolutionSchema,cursorBase:number):{plans:ResolvedSelect[];nextCursor:number} {
+ expandPhysicalCompoundSources(select,schema);
+ const widths:NameResolutionError[]=[];
+ let nextCursor=cursorBase;
+ const after=(p:ResolvedSelect):number=>Math.max(nextCursor,...p.sources.map(source=>source.cursorId+1),...p.nested.map(after));
+ const boundArm=(i:number)=>{
+  const arm=arms[i]!;
+  return i+1===arms.length?{...arm,hasLimit:select.hasLimit,limit:select.limit,offset:select.offset}:arm;
+ };
+ const plans=resolveAdjacentCompoundArms(select,i=>{
+  const plan=resolveSelect(boundArm(i),schema,null,nextCursor,new Map(),undefined,undefined,undefined,false,false,false,widths);
+  nextCursor=after(plan);
+  return plan;
+ });
+ if(select.hasOrderBy){
+  const expanded={...select,arms:select.arms.map((arm,i)=>({...arm,result:plans[i]!.result.map(slot=>slot.expression)}))};
+  resolveCompoundOrderColumns(expanded,(i,expression)=>{
+   const arm=boundArm(i),result=[...arm.result,expression];
+   return resolveSelect({...arm,result},schema,null,nextCursor,new Map());
+  });
+ }
+ finishSelectResolution(Object.freeze({...plans.at(-1)!,source:select,compoundArms:Object.freeze([...plans])}),widths,schema);
+ return {plans,nextCursor};
 }
 
 // resolve.c:1616ff tests outstanding ORDER terms against each resolved EList,
