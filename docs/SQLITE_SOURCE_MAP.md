@@ -547,7 +547,32 @@ binding and installation; materialization identity remains with the CTE use.
 NULL the prefix, rewind the same export storage (or refilter the JSON cursor),
 and deliver through the existing continuation. See
 `test/conformance/json-mixed-retained-right.test.mjs` for both operand directions,
-completion, shared destinations and reset/demand controls. The native oracle
+completion, shared destinations and reset/demand controls. Resolved explicit
+hidden USING equalities from `select.c:623–649` enter `json-table-plan.ts`
+alongside split WHERE/ON and positional terms (`whereexpr.c:exprAnalyze`);
+`where-json-loops.ts` separates eligibility from readiness and selects argv in
+`json.c:jsonEachBestIndex` order. `vdbe.ts` uses those argv in the fixed-prefix
+projection and shared scan; the copied RHS plans independently. Omission
+is separate from argv: `where.c:whereLoopAddVirtualOne` only honors an omit
+request for constraint indexes below 16 in the represented inventory.
+`whereexpr.c:allowedOp` distinguishes unary `WO_ISNULL` from binary `WO_IS`;
+`allocateIndexInfo` counts eligible unary terms without allocating them argv.
+`json.ts` maps `jsonEachFilter` and `jsonEachColumn(JEACH_JSON)` separately:
+the admitted text representation is exposed as TEXT even for legacy text BLOB inputs. See
+`test/conformance/select-json-using-positioned.test.mjs`. For a supported
+linked prefix comparison, `resolve.ts` supplies effective flags for the
+RIGHT-to-INNER or FULL-to-LEFT decision (`select.c:7742–7784`,
+`expr.c:sqlite3ExprImpliesNonNullRow`); planning and lowering use those flags
+without rebinding the SELECT. A bounded TEXT literal with a BINARY founding
+comparison can supply selected argv without replacing the founding predicate.
+Native `where.c:termCanDriveIndex` and `constructAutomaticIndex` can place a
+transient prefix index after JSON Filter. The shared `vdbe.ts` WhereLevels
+lower that ordering for the positioned materialized CTE prefix; candidate,
+descriptor and build-predicate checks in `where-plan.ts` use the effective
+join flags rather than the unreduced SrcItem flags. `wherePathSatisfiesOrderBy`
+maps to the joined ORDER proof in `where-plan.ts`: ready scalar WHERE terms
+can satisfy a direct ORDER column independently of the selected access keys.
+The native oracle
 can flatten some of those inputs after binding (`select.c:4667–4682,7655,7879`);
 this route does not implement that substitution.
 The ordinary mixed-module aggregate caller passes

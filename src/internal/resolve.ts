@@ -1955,6 +1955,41 @@ export function resolvedExpressionCarrier(plan:Pick<ResolvedSelect,'columnUses'|
  return build(reduction);
 }
 
+// select.c outer-join simplification runs after name resolution. Keep the
+// original SrcItem identities for USING exports, cursor bindings and metadata.
+// This tranche covers the prefix of a positioned, two-source JSON RIGHT/FULL
+// consumer. A plain comparison operand must have an unmerged linked column.
+const reducedJsonRight = new WeakMap<ResolvedSelect,ReadonlySet<ResolvedSource>|null>();
+function jsonRightReduction(plan:ResolvedSelect):ReadonlySet<ResolvedSource>|null {
+ const cached=reducedJsonRight.get(plan);
+ if(cached!==undefined)return cached;
+ const [prefix,rhs]=plan.sources;
+ const where=plan.source.where?.reduction;
+ let reduced:ReadonlySet<ResolvedSource>|null=null;
+ if(plan.sources.length===2&&prefix?.table.kind==='table'&&rhs?.table.kind==='json-module'&&rhs.joinFromLeft.right&&where?.kind==='reduction'){
+  const rejects=(node:ResolvedExpressionCarrier,topLevel:boolean):boolean=>{
+   const signature=node.reduction.signature;
+   if(signature==='expr ::= expr AND expr')return topLevel?node.children.some(child=>rejects(child,true)):node.children.length===2&&node.children.every(child=>rejects(child,false));
+   if(signature==='expr ::= expr OR expr')return node.children.length===2&&node.children.every(child=>rejects(child,false));
+   if(signature==='expr ::= expr COLLATE ID|STRING')return node.children.length===1&&rejects(node.children[0]!,false);
+   if(!['expr ::= expr EQ|NE expr','expr ::= expr LT|GT|GE|LE expr'].includes(signature)||node.children.length!==2)return false;
+   // expr.c does not infer non-null rows through a vtab comparison operand.
+   if(node.children.some(({column})=>column&&column.source.table.kind!=='table'))return false;
+   return node.children.some(({column})=>column?.source===prefix&&!column.mergedSources?.length);
+  };
+  if(rejects(resolvedExpressionCarrier(plan,where),true))reduced=new Set([prefix,rhs]);
+ }
+ reducedJsonRight.set(plan,reduced);
+ return reduced;
+}
+export function effectiveSourceJoin(plan:ResolvedSelect,source:ResolvedSource):ResolvedSource['joinFromLeft'] {
+ const join=source.joinFromLeft;
+ return join.right&&jsonRightReduction(plan)?.has(source)?{...join,right:false,outer:false,inner:!join.left}:join;
+}
+export function effectiveLeftOfRightJoin(plan:ResolvedSelect,source:ResolvedSource):boolean {
+ return !!source.leftOfRightJoin&&!jsonRightReduction(plan)?.has(source);
+}
+
 // expr.c sqlite3ExprCompare(...,-1)==0 after resolve.c, for ordinary
 // AggInfo/ORDER only. Compare semantic reductions, never rederive IN rewrites.
 export function sameLinkedAggregateExpr(a:ResolvedExpressionCarrier,b:ResolvedExpressionCarrier,slots:ReadonlyMap<number,number>|undefined):boolean {

@@ -1058,6 +1058,32 @@ coalesce with deferred affinity. The positioned join reads those exact operands
 before recording a match. The mixed table/JSON adapter uses the same resolved
 column binder for equality, selecting cursor or module register placement without
 losing expression affinity or the schema default of a missing trailing field.
+For explicit hidden `USING(json)` or `USING(root)`, the resolved equality is
+also an input to module planning. The eligible orientation competes with the
+positional equalities before Filter. Selected argv and predicate omission are
+separate: within the translated constraint inventory, a selected constraint
+at index 16 or later still supplies argv but remains a predicate. Eligible
+visible comparisons, including unary IS NULL, count toward that index.
+Unary IS NULL has no RHS to commute or pass as argv. Hidden `json` reads expose
+admitted JSONB as BLOB and text-parsed input as TEXT, including text in a BLOB;
+this conversion does not change the argument supplied to Filter. The fixed-prefix
+projection adapter consumes a plan only when it positions that prefix first.
+The RIGHT/FULL unmatched pass plans the copied module against the NULL prefix
+and eligible WHERE terms, not against the matched pass's argument registers.
+For a two-source table/JSON join, a linked prefix comparison that rejects the
+NULL-extended row can reduce RIGHT to INNER or FULL to LEFT. The effective
+join flags and ON origin apply before WHERE planning; the original linked
+columns, USING exports and metadata remain unchanged. A string literal fixed
+by BINARY equality on a TEXT prefix column can supply the selected input;
+the founding equality and competing positional arguments still filter rows.
+This is not general fixed-column propagation. For the materialized CTE prefix
+and a JSON hidden USING term, the shared WHERE producer can position Filter
+before the prefix automatic index. Candidate and build eligibility use the
+same effective join flags as argument planning; the fill remains owned by the
+selected prefix level. The ordered path solver also credits a compatible,
+ready scalar equality on an ORDER column even when it is a residual rather
+than an access key. An empty prefix scan can therefore reject all rows before
+Filter; a fixed hidden input may still legitimately reach Filter first.
 For a retained leading plain column projection over a rowid table joined to
 JSON, both the scalar and aggregate consumers fill a statement-local table
 from the resolved child through the positioned producer. Its cursor positions

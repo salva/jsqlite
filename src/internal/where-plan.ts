@@ -8,7 +8,7 @@ import type {ReprepareContext} from './reprepare.ts';
 // publishes no opcodes: lowering consumes the retained admissions unchanged.
 import {whereOrCollect,whereOrInsert,whereOrAccumulate,type WhereOrSet} from "./where-or-cost.ts";
 import {SqlParseError,constructedTruthSignature,type ExprNode,type SelectNode} from "./parse.ts";
-import {effectiveOrderTerm,retainedValuesRowPlan,resolvedExpressionAffinity,resolvedExpressionCollation,type ResolvedSelect,type ResolvedSource} from "./resolve.ts";
+import {effectiveSourceJoin,effectiveLeftOfRightJoin,effectiveOrderTerm,retainedValuesRowPlan,resolvedExpressionAffinity,resolvedExpressionCollation,type ResolvedSelect,type ResolvedSource} from "./resolve.ts";
 import type {LemonValue} from "./lemon-runtime.ts";
 import type {SqlToken} from "./tokenize.ts";
 import {sqliteAsciiFold} from "./sqlite-case.ts";
@@ -90,15 +90,16 @@ export function columnIsGoodAutomaticIndexCandidate(table:IndexNode["table"],col
 }
 /** where.c:termCanDriveIndex. Candidate enumeration uses notReady=0 and
  * separately excludes self-dependent RHS; construction uses its real frontier. */
-export function termCanDriveAutomaticIndex(term:WhereTerm,source:ResolvedSource,ordinal:number,notReady:SourceMask):boolean {
+export function termCanDriveAutomaticIndex(term:WhereTerm,source:ResolvedSource,ordinal:number,notReady:SourceMask,resolved?:ResolvedSelect):boolean {
  const left=term.left;
+ const join=resolved?effectiveSourceJoin(resolved,source):source.joinFromLeft;
  if(source.table.kind!=="table"||left?.source!==source||left.sourceOrdinal!==ordinal)return false;
  if(term.operator!=="eq"&&term.operator!=="is")return false;
- if(source.joinFromLeft.right)return false;
- if(source.joinFromLeft.left||source.leftOfRightJoin){
+ if(join.right)return false;
+ if(join.left||(resolved?effectiveLeftOfRightJoin(resolved,source):source.leftOfRightJoin)){
   const on=term.outerOn===true||term.origin.kind==="join-on"||term.origin.kind==="using";
   if(!on||term.joinOwner!==ordinal)return false;
-  if(source.joinFromLeft.left&&!term.outerOn)return false;
+  if(join.left&&!term.outerOn)return false;
  }
  if(!term.outerJoinSafe.mayDrive||(term.prereqRight&notReady)!==0n)return false;
  if(left.columnIndex<0||left.rowid||left.column===null||source.table.columns[left.columnIndex]!==left.column)return false;
@@ -132,12 +133,12 @@ export interface AutomaticIndexContext {
 /** whereLoopAddBtree automatic proposals precede ordinary Btree proposals.
  * This returns immutable cost templates, not executable WhereLoops: until the
  * lowering owner opts in they cannot displace an executable scan. */
-export function automaticIndexCandidates(source:ResolvedSource,ordinal:number,clause:WhereClause,context:AutomaticIndexContext):readonly AutomaticIndexCandidate[] {
- if(!context.enabled||context.orOptimization||context.rightJoinDrain||context.orSubclause||context.correlated||context.recursive||source.indexedBy!==null||source.notIndexed||source.joinFromLeft.right||source.table.kind!=="table")return Object.freeze([]);
+export function automaticIndexCandidates(source:ResolvedSource,ordinal:number,clause:WhereClause,context:AutomaticIndexContext,resolved?:ResolvedSelect):readonly AutomaticIndexCandidate[] {
+ if(!context.enabled||context.orOptimization||context.rightJoinDrain||context.orSubclause||context.correlated||context.recursive||source.indexedBy!==null||source.notIndexed||(resolved?effectiveSourceJoin(resolved,source):source.joinFromLeft).right||source.table.kind!=="table")return Object.freeze([]);
  const result:AutomaticIndexCandidate[]=[],self=sourceBit(ordinal);
  const costs=automaticIndexCosts(BigInt(source.table.nRowLogEst),context.ephemeral,context.costMultiplier);
  for(const term of clause.terms){
-  if((term.prereqRight&self)!==0n||!termCanDriveAutomaticIndex(term,source,ordinal,0n))continue;
+  if((term.prereqRight&self)!==0n||!termCanDriveAutomaticIndex(term,source,ordinal,0n,resolved))continue;
   result.push(freeze({kind:"automatic-index-candidate",source,sourceOrdinal:ordinal,seed:term,prereq:context.sourcePrereq|term.prereqRight,...costs}));
  }
  return Object.freeze(result);
@@ -164,11 +165,15 @@ export interface AutomaticIndexDescriptor {
  * eCode=3 table-constant walker. Masks alone cannot exclude SELECT/random(). */
 export function automaticIndexBuildPredicate(term:WhereTerm,resolved:ResolvedSelect,ordinal:number):boolean {
  const source=resolved.sources[ordinal];
- if(!source||term.virtual||source.leftOfRightJoin)return false;
- if(source.joinFromLeft.left){if(!term.outerOn||term.joinOwner!==ordinal)return false;}
+ if(!source||term.virtual||effectiveLeftOfRightJoin(resolved,source))return false;
+ if(effectiveSourceJoin(resolved,source).left){if(!term.outerOn||term.joinOwner!==ordinal)return false;}
  else if(term.outerOn)return false;
  const on=term.outerOn||term.origin.kind==="join-on"||term.origin.kind==="using";
- if(on&&term.joinOwner!==null&&term.joinOwner!==undefined&&term.joinOwner<ordinal&&resolved.sources[term.joinOwner]?.leftOfRightJoin)return false;
+ const joinOwner=term.joinOwner;
+ if(on&&joinOwner!=null&&joinOwner<ordinal){
+  const onSource=resolved.sources[joinOwner];
+  if(onSource&&effectiveLeftOfRightJoin(resolved,onSource))return false;
+ }
  const visit=(tree:ExprReduction):boolean=>{
   const alias=resolved.aliasUses?.get(tree);if(alias)return visit(alias);
   if(tree.signature.startsWith("select ::=")||resolved.aggregateUses?.has(tree)||resolved.windows.some(window=>window.owner.reduction===tree))return false;
@@ -229,12 +234,12 @@ export function physicalPreLoopTerms(terms:readonly WhereTerm[],resolved:Resolve
 export function automaticIndexDescriptor(candidate:AutomaticIndexCandidate,clause:WhereClause,notReady:SourceMask,needed:ReadonlySet<NeededColumn>,encoding:DatabaseEncoding,resolved?:ResolvedSelect):AutomaticIndexDescriptor|null {
  const {source,sourceOrdinal}=candidate,table=source.table;
  notReady|=sourceBit(sourceOrdinal);
- if(table.kind!=="table"||(candidate.prereq&notReady)!==0n||!clause.terms.includes(candidate.seed)||!termCanDriveAutomaticIndex(candidate.seed,source,sourceOrdinal,notReady))return null;
+ if(table.kind!=="table"||(candidate.prereq&notReady)!==0n||!clause.terms.includes(candidate.seed)||!termCanDriveAutomaticIndex(candidate.seed,source,sourceOrdinal,notReady,resolved))return null;
  const keys:AutomaticIndexKey[]=[],seen=new Set<ColumnNode>();let prereq=candidate.prereq;
  // Native idxCols aliases columns>=63 to bit63 for driving-key dedup.
  let highColumn=false;
  for(const term of clause.terms){
-  if(!termCanDriveAutomaticIndex(term,source,sourceOrdinal,notReady))continue;
+  if(!termCanDriveAutomaticIndex(term,source,sourceOrdinal,notReady,resolved))continue;
   const left=term.left!,column=left.column!;
   if(seen.has(column)||(left.columnIndex>=63&&highColumn))continue;
   if(term.effectiveCollation===null)return null;
@@ -804,7 +809,7 @@ export function btreeLoops(source:ResolvedSource,sourceOrdinal:number,clause:Whe
  // whereLoopFindLesser's SETUP-INVARIANT requires auto before zero-setup
  // scans/indexes. Cost-only OR builders must never inherit this capability.
  if(options.automaticIndex&&!options.rightJoinDrain&&!options.orSet&&!options.forcedIndex&&!options.notIndexed){
-  for(const automatic of automaticIndexCandidates(source,sourceOrdinal,clause,{...options.automaticIndex,sourcePrereq:sourcePrereq|options.automaticIndex.sourcePrereq})){
+  for(const automatic of automaticIndexCandidates(source,sourceOrdinal,clause,{...options.automaticIndex,sourcePrereq:sourcePrereq|options.automaticIndex.sourcePrereq},options.resolved)){
    const loop:BtreeWhereLoop=freeze({source,sourceOrdinal,prereq:automatic.prereq,kind:"automatic-index",automatic,capability:null,sortIdentity:0,setupCost:automatic.setupCost,runCost:automatic.runCost,outputRows:automatic.outputRows,terms:Object.freeze([automatic.seed])});
    if(!whereLoopInsert(loops,loop,budget,options.ordinaryLoops))return Object.freeze(loops);
   }
@@ -1159,13 +1164,27 @@ export function wherePathChoiceWidth(sourceCount:number):1|5|12{return sourceCou
 /** wherePathSatisfiesOrderBy: direct-column ORDER proof for physical rowid
  * loops. Keep the matched mask and order-distinct state across loop boundaries;
  * a unique rowid prefix may be followed by an ordered inner loop. */
-function joinedOrder(loops:readonly WhereLoop[],order:readonly OrderRequirement[]):number|null {
- let matched=0n,distinct=true;
+function joinedOrder(loops:readonly WhereLoop[],order:readonly OrderRequirement[],clause?:WhereClause):number|null {
+ let matched=0n,distinct=true,ready=0n;
  const done=(1n<<BigInt(order.length))-1n;
  for(const loop of loops){
   if(!distinct||matched===done)break;
   const cap=loop.capability;
   if(!cap||loop.source.table.kind!=="table"||loop.source.table.withoutRowid||cap.index?.unordered){distinct=false;break;}
+  // wherePathSatisfiesOrderBy credits ready scalar equalities even when
+  // the current loop did not use them as search keys. In particular a
+  // residual can make a materialized prefix's ORDER column constant.
+  for(let i=0;i<order.length;i++){
+   const term=order[i]!;
+   if(term.sourceOrdinal!==loop.sourceOrdinal||matched&(1n<<BigInt(i)))continue;
+   const fixed=clause?.terms.find(t=>t.left?.source===loop.source&&t.left.column===term.column
+    && (t.prereqRight&~ready)===0n&&t.outerJoinSafe.mayDrive
+    &&leftTargetCompatible(t,loop.source,loop.sourceOrdinal)
+    &&(t.operator==='eq'||t.operator==='is'||t.operator==='is-null'));
+   if(fixed&&(fixed.operator==='is-null'||term.column===null||term.collation===fixed.effectiveCollation))matched|=1n<<BigInt(i);
+  }
+  ready|=sourceBit(loop.sourceOrdinal);
+  if(matched===done)break;
   const table=loop.source.table;
   const same=(term:OrderRequirement,column:ColumnNode|null)=>term.sourceOrdinal===loop.sourceOrdinal&&(term.column===column||isIntegerPrimaryKeyAlias(table,term.column)&&isIntegerPrimaryKeyAlias(table,column));
   const fixed=cap.rowidEquality?[{column:null,operator:cap.rowidEquality.operator,collation:"binary"}]:cap.equalitySlots.flatMap(a=>a&&!a.field.expression&&a.operator!=="in"?[{column:a.field.column,operator:a.operator,collation:a.field.collation}]:[]);
@@ -1199,7 +1218,7 @@ function joinedOrder(loops:readonly WhereLoop[],order:readonly OrderRequirement[
  if(distinct)return null;
  let prefix=0;while(matched&(1n<<BigInt(prefix)))prefix++;return prefix;
 }
-export function wherePathSolver(candidates:readonly (readonly WhereLoop[])[],sourceCount:number,maxChoices=wherePathChoiceWidth(sourceCount),orderTerms=0,resultColumns=1,sortRows:bigint|null=null,initialReady=0n,order:readonly OrderRequirement[]=[]):WherePath {
+export function wherePathSolver(candidates:readonly (readonly WhereLoop[])[],sourceCount:number,maxChoices=wherePathChoiceWidth(sourceCount),orderTerms=0,resultColumns=1,sortRows:bigint|null=null,initialReady=0n,order:readonly OrderRequirement[]=[],clause?:WhereClause):WherePath {
  if(!Number.isSafeInteger(maxChoices)||maxChoices<1)throw new RangeError("invalid WHERE choice width");
  let paths:WherePath[]=[freeze({loops:Object.freeze([]),ready:initialReady,reverse:0n,rows:0n,cost:0n,unsortedCost:0n,orderTermsSatisfied:orderTerms&&sourceCount?null:0})];
  // where.c:5812: indexed production loops always carry their immutable width.
@@ -1220,7 +1239,7 @@ export function wherePathSolver(candidates:readonly (readonly WhereLoop[])[],sou
    // Partial joined proofs remain conservative.
    const singleton=(item:WhereLoop)=>item.kind==="rowid"&&item.capability?.rowidEquality!==null&&item.capability?.rowidEquality!==undefined;
    const ordered=path.orderTermsSatisfied===null
-    ? order.length?joinedOrder([...path.loops,loop],order): (path.loops.every(singleton)
+    ? order.length?joinedOrder([...path.loops,loop],order,clause): (path.loops.every(singleton)
        ? (loop.capability?.orderTermsSatisfied??0)>0&&(depth===sourceCount-1||(loop.capability?.orderTermsSatisfied??0)===orderTerms)?(loop.capability?.orderTermsSatisfied??0):singleton(loop)&&depth<sourceCount-1?null:0
        : 0)
     : path.orderTermsSatisfied;
@@ -1441,7 +1460,7 @@ function termEquivalence(resolved:ResolvedSelect,draft:{node:ExprReduction;origi
   return node.signature.startsWith("expr ::= expr COLLATE")||node.children.some(child=>child.kind==="reduction"&&(child.signature.startsWith("expr ::=")||child.signature.startsWith("exprlist ::=")||child.signature.startsWith("nexprlist ::="))&&hasCollate(child));
  };
  if(hasCollate(draft.node))return false;
- if(draft.operator==="is"&&resolved.sources.length>=2&&resolved.sources[0]?.leftOfRightJoin)return false;
+ if(draft.operator==="is"&&resolved.sources.length>=2&&effectiveLeftOfRightJoin(resolved,resolved.sources[0]!))return false;
  const children=exprChildren(draft.node),lhs=children[0],rhs=children[1];
  if(!lhs||!rhs)return false;
  const left=aliasOperand(lhs),right=aliasOperand(rhs);
@@ -1593,9 +1612,9 @@ export interface WhereAnalysis {readonly clause:WhereClause;readonly plannerElig
  * expression identity and is the only production constructor for WhereTerm. */
 export function analyzeWhere(resolved:ResolvedSelect,includeRightTerms=false,likePrefixes=true,reprepare?:ReprepareContext):WhereAnalysis {return analyzeClause(resolved,includeRightTerms,undefined,null,'and',null,likePrefixes,reprepare);}
 function analyzeClause(resolved:ResolvedSelect,includeRightTerms:boolean,input?:readonly {node:ExprReduction;origin:TermOrigin}[],outer:WhereClause|null=null,split:"and"|"or"="and",orOwner:WhereClause|null=null,likePrefixes=false,reprepare?:ReprepareContext):WhereAnalysis {
- if(!includeRightTerms&&resolved.sources.some(source=>source.joinFromLeft.right||source.joinFromLeft.outer||source.leftOfRightJoin))return freeze({clause:whereClause([]),plannerEligible:false,fallback:"right-full"});
+ if(!includeRightTerms&&resolved.sources.some(source=>effectiveSourceJoin(resolved,source).right||effectiveSourceJoin(resolved,source).outer||effectiveLeftOfRightJoin(resolved,source)))return freeze({clause:whereClause([]),plannerEligible:false,fallback:"right-full"});
  const specs:{node:ExprReduction;origin:TermOrigin}[]=[];for(const node of whereConjuncts(resolved))specs.push({node,origin:{kind:"where"}});
- resolved.sources.forEach((source,index)=>{if(source.on?.reduction?.kind!=="reduction")return;const parts:ExprReduction[]=[];splitAnd(source.on.reduction as ExprReduction,parts,resolved);for(const node of parts)specs.push({node,origin:{kind:"join-on",rightSource:index,join:source.joinFromLeft.left||source.joinFromLeft.right?"left":"inner"}});});
+ resolved.sources.forEach((source,index)=>{if(source.on?.reduction?.kind!=="reduction")return;const parts:ExprReduction[]=[];splitAnd(source.on.reduction as ExprReduction,parts,resolved);for(const node of parts)specs.push({node,origin:{kind:"join-on",rightSource:index,join:effectiveSourceJoin(resolved,source).left||effectiveSourceJoin(resolved,source).right?"left":"inner"}});});
  if(input){specs.length=0;specs.push(...input);}
  type Draft={predicate?:NonNullable<WhereTerm['predicate']>;rowValueRole?:WhereTerm['rowValueRole'];likePrefix?:WhereTerm['likePrefix'];inField?:number;inRhs?:SelectInLoopRhs;virtualNull?:boolean;node:ExprReduction;origin:TermOrigin;operator:WhereOperator|null;left:ColumnBinding|null;rightNode:ExprReduction;orientation:"left"|"right";prereqAll:SourceMask;prereqRight:SourceMask;collation:BuiltinCollation|null;parentId:number|null;childIds:number[];virtual:boolean;outerJoinSafe:{mayDrive:boolean;mayOmitResidual:boolean}};
  const fields=(value:ExprReduction):readonly ExprReduction[]|null=>{
@@ -2037,7 +2056,7 @@ function analyzeClause(resolved:ResolvedSelect,includeRightTerms:boolean,input?:
  * at the first virtual term or slice, except for the exact ROWVAL whole.
  * ON/USING ownership never becomes an unmatched residual. */
 export function rightJoinResidual(resolved:ResolvedSelect,ordinal:number):readonly WhereTerm[] {
- if(resolved.sources[ordinal]!.leftOfRightJoin)return Object.freeze([]);
+ if(effectiveLeftOfRightJoin(resolved,resolved.sources[ordinal]!))return Object.freeze([]);
  const ready=(1n<<BigInt(ordinal+1))-1n,out:WhereTerm[]=[];
  for(const term of analyzeWhere(resolved,true,false).clause.terms){
   if((term.virtual||term.rowValueRole==='slice')&&term.rowValueRole!=='whole')break;
@@ -2080,9 +2099,9 @@ function planWhereInvocation(resolved:ResolvedSelect,request:WherePlanRequest):W
  // two-table pair with a WITHOUT ROWID RHS. Neither mPrior nor the B-tree
  // builder's mPrereq depends on the LHS record layout. Wider layouts keep
  // fallback; repeated RIGHT barriers are not admitted here.
- const hasRightFull=resolved.sources.some(source=>source.joinFromLeft.right||source.joinFromLeft.outer||source.leftOfRightJoin);
- const boundedWrRight=resolved.sources.length===2&&resolved.sources[0]!.table.kind==='table'&&resolved.sources[1]!.table.kind==='table'&&resolved.sources[1]!.table.withoutRowid&&resolved.sources[1]!.joinFromLeft.right;
- const matchedRight=hasRightFull&&resolved.sources.length<=3&&resolved.sources.filter(source=>source.joinFromLeft.right).length===1&&(resolved.sources.every(source=>source.table.kind==='table'&&!source.table.withoutRowid)||boundedWrRight)&&!resolved.sources.some(source=>source.using);
+ const hasRightFull=resolved.sources.some(source=>effectiveSourceJoin(resolved,source).right||effectiveSourceJoin(resolved,source).outer||effectiveLeftOfRightJoin(resolved,source));
+ const boundedWrRight=resolved.sources.length===2&&resolved.sources[0]!.table.kind==='table'&&resolved.sources[1]!.table.kind==='table'&&resolved.sources[1]!.table.withoutRowid&&effectiveSourceJoin(resolved,resolved.sources[1]!).right;
+ const matchedRight=hasRightFull&&resolved.sources.length<=3&&resolved.sources.filter(source=>effectiveSourceJoin(resolved,source).right).length===1&&(resolved.sources.every(source=>source.table.kind==='table'&&!source.table.withoutRowid)||boundedWrRight)&&!resolved.sources.some(source=>source.using);
  if(hasRightFull&&!matchedRight){const analysis=analyzeWhere(resolved);return freeze({analysis,truth:publishTruth(planBudget.truth),path:null,plannerCandidates:0,plannerPaths:0});}
  // Represented WITHOUT ROWID layouts participate through their synthetic
  // primary-index owner and physical secondary descriptors.
@@ -2103,11 +2122,11 @@ function planWhereInvocation(resolved:ResolvedSelect,request:WherePlanRequest):W
  let joinBarrier=0n,firstPastRight=false,hasRightCross=false;return resolved.sources.map((source,ordinal)=>{planBudget.remaining+=1000n;const prefix=(1n<<BigInt(ordinal))-1n;if(matchedRight){
  // whereLoopAddAll: mPrereq/mPrior and bFirstPastRJ retain the
  // semantic RIGHT operand and LTORJ/CROSS ordering restrictions.
- if(firstPastRight||source.joinFromLeft.left||source.joinFromLeft.right||source.joinFromLeft.cross||source.leftOfRightJoin){
-  if(source.leftOfRightJoin||source.joinFromLeft.cross)hasRightCross=true;
-  joinBarrier|=prefix;firstPastRight=source.joinFromLeft.right;
+ if(firstPastRight||effectiveSourceJoin(resolved,source).left||effectiveSourceJoin(resolved,source).right||effectiveSourceJoin(resolved,source).cross||effectiveLeftOfRightJoin(resolved,source)){
+  if(effectiveLeftOfRightJoin(resolved,source)||effectiveSourceJoin(resolved,source).cross)hasRightCross=true;
+  joinBarrier|=prefix;firstPastRight=effectiveSourceJoin(resolved,source).right;
  }else if(!hasRightCross)joinBarrier=0n;
- }else{if(source.joinFromLeft.left)joinBarrier|=prefix|sourceBit(ordinal);if(source.joinFromLeft.cross)joinBarrier|=prefix;}const sourcePrereq=joinBarrier&~sourceBit(ordinal); const scanPopulation=request.materializedScans?.get(source);
+ }else{if(effectiveSourceJoin(resolved,source).left)joinBarrier|=prefix|sourceBit(ordinal);if(effectiveSourceJoin(resolved,source).cross)joinBarrier|=prefix;}const sourcePrereq=joinBarrier&~sourceBit(ordinal); const scanPopulation=request.materializedScans?.get(source);
  if(scanPopulation!==undefined){
   // whereLoopAddBtree full scan only: this caller cannot position a rowid,
   // declared index or automatic index on its retained ephemeral cursor.
@@ -2121,7 +2140,14 @@ function planWhereInvocation(resolved:ResolvedSelect,request:WherePlanRequest):W
  // whereLoopAddVirtualOne inserts every successful BestIndex template via
  // whereLoopInsert, just like AddBtree. Share dominance and builder budget;
  // raw virtual templates are not automatically retained path candidates.
- const added=whereLoopInsertCandidates(jsonWhereLoops(resolved,source,request.externalAvailable??new Set(),sourcePrereq),planBudget);
+ // whereLoopAddAll: later sources at and beyond the first outer/CROSS
+ // boundary are not advertised to xBestIndex at all, not merely unready.
+ let unusable=0n;
+ for(let i=ordinal+1;i<resolved.sources.length;i++){
+  const join=effectiveSourceJoin(resolved,resolved.sources[i]!);
+  if(unusable!==0n||join.outer||join.left||join.right||join.cross)unusable|=sourceBit(i);
+ }
+ const added=whereLoopInsertCandidates(jsonWhereLoops(resolved,source,request.externalAvailable??new Set(),sourcePrereq,unusable),planBudget);
  ordinaryLoops.push(...added);return added;
  }if(source.table.kind!=='table')throw new WherePlanningUnsupportedError('module requires its Filter producer');const forced=source.indexedBy===null?null:source.table.indexes.find(index=>sqliteAsciiFold(index.name)===sqliteAsciiFold(source.indexedBy!))??null;if(source.indexedBy!==null&&!forced)throw new WherePlanningUnsupportedError(`no such index: ${source.indexedBy}`);const added=btreeLoops(source,ordinal,analysis.clause,{...(request.automaticIndex?{automaticIndex:{...request.automaticIndex,ephemeral:request.automaticIndex.ephemeral||request.automaticIndexEphemeralSources?.has(source)===true}}:{}),forcedIndex:forced,...(request.rightJoinDrain?{rightJoinDrain:true as const}:{}),notIndexed:source.notIndexed||request.excludedIndexSources?.has(ordinal)===true,sourcePrereq,neededColumns:request.neededColumns[ordinal]??new Set(),orderBy:request.orderBy,resolved,planBudget,ordinaryLoops});ordinaryLoops.push(...added);return added;});};
  let groups=buildAll();
@@ -2135,7 +2161,7 @@ function planWhereInvocation(resolved:ResolvedSelect,request:WherePlanRequest):W
   if(!(loop.capability?.nEq||loop.capability?.rowidEquality))break;
   groups=groups.map((group,ordinal)=>ordinal===loop.sourceOrdinal?group.filter(candidate=>candidate.kind!=="table-scan"&&(candidate.kind!=="index"||candidate.capability!.constrainedFields!==0)):group);
  }
- const path=request.orderBy.length?wherePathSolver(groups,resolved.sources.length,wherePathChoiceWidth(resolved.sources.length),request.orderBy.length,resolved.result.length,unsorted.rows+1n,0n,request.orderBy):unsorted;
+ const path=request.orderBy.length?wherePathSolver(groups,resolved.sources.length,wherePathChoiceWidth(resolved.sources.length),request.orderBy.length,resolved.result.length,unsorted.rows+1n,0n,request.orderBy,analysis.clause):unsorted;
  // whereShortCut publishes the whole ORDER list as satisfied for a rowid
  // EQ/IS lookup, independent of whether its expressions match physical keys.
  // Publish the bounded proof only for the selected one-source point seek.

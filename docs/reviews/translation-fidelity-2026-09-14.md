@@ -295,8 +295,14 @@ original applicability; none is a fresh execution.
   targets the transient descriptor. The three-encoding regression exposes
   both unmatched sides and also exercises a retained RHS, a shared SELECT
   destination, and the AggInfo LIMIT-before-demand gate.
-  This does not qualify module-input selection for explicit hidden USING
-  columns or promise native flattening.
+  The positioned hidden USING tests selected inputs and copied RHS scans.
+  Bounded prefix null-rejection fixes the tested RIGHT/FULL error ordering,
+  and a fixed TEXT literal can supply the selected hidden input while competing
+  terms remain predicates. Reached traces distinguish the early fixed-input
+  Filter from a prefix scan that rejects all rows before Filter. Legacy text
+  BLOB and JSONB controls distinguish hidden output types; the range and unary
+  IS NULL controls cover the constraint-index cutoff independently of argv
+  selection. General hidden USING selection and native flattening are not qualified.
   The explicit LEFT splice preserves child predicate
   match ownership and guards substituted computations on NULL extension.
 

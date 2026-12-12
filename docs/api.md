@@ -1008,7 +1008,19 @@ and retained label encodings; binary input preserves original bounds. COLLATE
 keeps direct-column naming but has null declared type and origins, separating
 select.c naming from columnType production. [Scoped integration evidence](research/card-r-e-mixed-json-verify.md)
 bounds typed public/oracle comparisons and lifecycle schedules; it is not
-exhaustive JSON or virtual-table-planning parity.
+exhaustive JSON or virtual-table-planning parity. In the positioned hidden
+`USING` draft, the producer consumes planner-selected arguments rather than
+always using the positional syntax, and the unmatched RIGHT/FULL scan selects
+its own arguments. A supported null-rejecting prefix comparison can reduce
+RIGHT to INNER or FULL to LEFT. For the tested materialized prefix, a fixed
+hidden input can reach Filter before a lookup that finds no rows. A scan
+with a ready equality on an ORDER column can instead reject the empty prefix
+before Filter. Errors from a reached Filter are not suppressed. Hidden `json` returns TEXT
+for text-parsed documents (including legacy text BLOBs), and BLOB for JSONB.
+Passing an argument to Filter does not by itself remove its SQL predicate:
+eligible visible terms such as unary `IS NULL` count toward the native
+constraint-index cutoff for omitting the selected predicate.
+This is not expanded admission.
 
 ### Review27 mixed row identity and delivery state
 
