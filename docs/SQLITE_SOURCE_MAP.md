@@ -1086,6 +1086,12 @@ call `select-delivery.ts:createSelectDelivery` before unsorted non-DISTINCT
 projection. The FROM consumer and its coroutine share one live builder;
 `vdbeaux.c` branch fixups correspond to builder labels and the common stop list.
 [Public caller controls](../test/conformance/union-all-caller.test.mjs).
+For ordinary unordered single-source physical Output, the same expansion and
+adjacent resolver are reached through `vdbe.ts:resolveLinkedTableArms` from
+both `compileSimpleTableCompound` (factory entry) and
+`compileTableCompoundProducer` (bounded admission). The latter passes its
+resolved written-index plans to lowering without a second binding walk.
+[Compound Output prepare and lifecycle controls](../test/conformance/compound-output-resolution.test.mjs).
 For the ordinary physical compound FROM prefix, `select.c` `selectExpander`
 → `resolve.ts:expandPhysicalCompoundSources`; `resolve.c:2096–2120`
 → `resolveAdjacentCompoundArms` (also used by ordinary ALL and linked table

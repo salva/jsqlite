@@ -800,6 +800,15 @@ GROUP still owns equality and
 independently decides whether it needs an output sort. See the
 [SELECT source map](SQLITE_SOURCE_MAP.md) and `derived-order-limit-aggregate.test.mjs`.
 
+For ordinary unordered single-source physical UNION ALL, the Output factory
+and the bounded physical admission path share linked preparation. Expansion
+precedes right-to-left binding with an immediate expanded-width check against
+`pNext`. Bounded admission inspects the resolved plans for nested producers
+and passes admitted plans to the compiler without rebinding. LIMIT 0 does not
+bypass preparation. Emission consumes those plans in written order. See
+`compound-output-resolution.test.mjs`; set, merge and mixed grouped factory
+validation are separate.
+
 The ordinary physical UNION ALL derived-FROM prefix uses the same adjacent
 arm walk in `resolve.ts`. Expansion visits the whole child before binding;
 `resolveSelectStep` resolves the terminal bounds and arms right-to-left, with

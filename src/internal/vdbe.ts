@@ -6183,17 +6183,26 @@ function physicalGroupedCompound(select:SelectNode):boolean {
     arm.origin==='select'&&arm.from.items.length===1&&!arm.from.items[0]!.arguments&&!arm.from.derived&&!arm.from.cteDerived?.length);
 }
 
+// The unordered physical prefix shares preparation between the factory entry
+// and the bounded admission check. Other compound routes keep their owners.
+function ordinaryPhysicalUnionAll(select:SelectNode):boolean {
+  return select.hasCompound&&!select.hasOrderBy&&select.arms.slice(1).every(arm=>arm.operatorFromPrior==='union-all')&&
+    select.arms.every(arm=>arm.origin==='select'&&arm.from.items.length===1&&!arm.from.derived&&!arm.from.cteDerived?.length&&!arm.hasGroupBy&&!arm.hasHaving)&&
+    !selectHasAggregate(select)&&!selectHasWindow(select);
+}
+
 function compileSimpleTableCompound(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner:undefined,recursiveOwner:NonNullable<SelectNode['with']>['ctes'][number]):Program;
-function compileSimpleTableCompound(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits):Program;
-function compileSimpleTableCompound(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner:{builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest}): {columns:Program['columns']};
-function compileSimpleTableCompound(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner?:{builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest},recursiveOwner?:NonNullable<SelectNode['with']>['ctes'][number]):Program|{columns:Program['columns']} {
+function compileSimpleTableCompound(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner?:undefined,recursiveOwner?:undefined,prepared?:readonly ResolvedSelect[]):Program;
+function compileSimpleTableCompound(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner:{builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest},recursiveOwner?:undefined,prepared?:readonly ResolvedSelect[]): {columns:Program['columns']};
+function compileSimpleTableCompound(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner?:{builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest},recursiveOwner?:NonNullable<SelectNode['with']>['ctes'][number],prepared?:readonly ResolvedSelect[]):Program|{columns:Program['columns']} {
   const grouped=physicalGroupedCompound(select)&&!recursiveOwner;
   if(!grouped&&select.arms.some(arm=>arm.hasGroupBy||arm.hasHaving))throw new JSQLiteError("unsupported","grouped compound table arms are not implemented",{unsupportedClassification:"temporary"});
   if(select.arms.some(arm=>!arm.from.items.length||arm.origin!=="select"))throw new JSQLiteError("unsupported","complex compound table arms are not implemented",{unsupportedClassification:"temporary"});
   // Resolve each retained SELECT producer, without the compound's outer
   // ORDER/LIMIT. Resolution and expression code generation are the same owners
   // as ordinary WHERE/result production; no token-based column admission.
-  const linkedArms=grouped?resolveLinkedTableArms(select,schema):undefined;
+  const ordinary=!recursiveOwner&&ordinaryPhysicalUnionAll(select);
+  const linkedArms=prepared??(grouped||ordinary?resolveLinkedTableArms(select,schema):undefined);
   const resolved=select.arms.map((arm,index)=>{
     const standalone:SelectNode={...select,...arm,groupBy:arm.groupBy??[],having:arm.having??null,
       hasCompound:false,hasOrderBy:false,hasLimit:false,orderBy:[],limit:null,offset:null,
@@ -6211,8 +6220,8 @@ function compileSimpleTableCompound(select:SelectNode,schema:SchemaGraph,databas
   });
   const operators=select.arms.slice(1).map(arm=>arm.operatorFromPrior!),lastSetArm=operators.reduce((last,op,index)=>op==="union-all"?last:index+1,-1);
   const left=resolved[0]!,width=left.plan.result.length;
-  // resolveSelectStep checks expanded EList arity before multiSelect emits arms.
-  for(const item of resolved)if(item.plan.result.length!==width)throw new JSQLiteError('sqlite',`SELECTs to the left and right of ${item.arm.operatorFromPrior==='union-all'?'UNION ALL':item.arm.operatorFromPrior?.toUpperCase()} do not have the same number of result columns`,{code:1});
+  // Linked preparation has already checked each expanded EList against pNext.
+  if(!linkedArms)for(const item of resolved)if(item.plan.result.length!==width)throw new JSQLiteError('sqlite',`SELECTs to the left and right of ${item.arm.operatorFromPrior==='union-all'?'UNION ALL':item.arm.operatorFromPrior?.toUpperCase()} do not have the same number of result columns`,{code:1});
   if(!recursiveOwner&&resolved.some(item=>item.plan.sources.length>1||item.standalone.from.derived)&&width!==2&&width!==3)throw new JSQLiteError('unsupported','joined compound result width is not implemented',{unsupportedClassification:'temporary'});
   for(const item of resolved){
     const retained=item.standalone.from.derivedSources??(item.standalone.from.derived?[item.standalone.from.derived]:[]);
@@ -6650,9 +6659,16 @@ function compileTableCompoundProducer(select:SelectNode,schema:SchemaGraph,datab
   if(physicalGroupedCompound(select))return owner
     ?compileSimpleTableCompound(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,owner)
     :compileSimpleTableCompound(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits);
-  // Ordinary physical arms share one resolved full-row scan owner for all
-  // operators. CTE/derived/AggInfo consumers keep their installed-input route.
-  if(select.arms.every(arm=>arm.origin==='select'&&arm.from.items.length===1&&!arm.from.derived&&!arm.from.cteDerived?.length&&!arm.hasGroupBy&&!arm.hasHaving)&&!selectHasAggregate(select)&&!selectHasWindow(select)&&select.arms.every(arm=>{
+  // Resolve the ordinary unordered prefix once. Admission inspects the bound
+  // plans without another term walk; the compiler consumes them in SQL order.
+  const ordinary=ordinaryPhysicalUnionAll(select);
+  const prepared=ordinary?resolveLinkedTableArms(select,schema):undefined;
+  if(prepared?.every(plan=>plan.nested.length===0)){
+    if(owner)return compileSimpleTableCompound(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,owner,undefined,prepared);
+    return compileSimpleTableCompound(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,undefined,undefined,prepared);
+  }
+  // The other operators keep their existing admission pending their own repair.
+  if(!ordinary&&select.arms.every(arm=>arm.origin==='select'&&arm.from.items.length===1&&!arm.from.derived&&!arm.from.cteDerived?.length&&!arm.hasGroupBy&&!arm.hasHaving)&&!selectHasAggregate(select)&&!selectHasWindow(select)&&select.arms.every(arm=>{
     try{return expandAndResolveSelect({...select,...arm,groupBy:arm.groupBy??[],having:arm.having??null,hasCompound:false,hasOrderBy:false,hasLimit:false,orderBy:[],limit:null,offset:null,arms:[{...arm,operatorFromPrior:null,prior:null,next:null}]},schema).nested.length===0;}
     catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}
   })){
@@ -6677,7 +6693,7 @@ function compileTableCompoundProducer(select:SelectNode,schema:SchemaGraph,datab
 // resolveSelectStep: root bounds are part of the terminal arm's name walk.
 // Visit pPrior with adjacent width checks, then resolve the linked ORDER.
 function resolveLinkedTableArms(producer:SelectNode,schema:SchemaGraph):ResolvedSelect[]{
-  if(physicalGroupedCompound(producer)){
+  if(physicalGroupedCompound(producer)||ordinaryPhysicalUnionAll(producer)){
     try{expandPhysicalCompoundSources(producer,schema);}
     catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}
   }

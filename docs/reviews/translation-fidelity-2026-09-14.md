@@ -527,6 +527,11 @@ original applicability; none is a fresh execution.
   missing-name diagnostics preserve written qualification. Child preparation
   remains ahead of parent lookup, including on LIMIT 0. This does not close
   the affinity, flattening or general compound ORDER lowering findings.
+  Brief152 corrects the inherited ordinary unordered physical Output prepare
+  divergence at both entries: the factory compiler and bounded admission use
+  the expanded adjacent resolver, and admitted bounded plans are reused for
+  written-order lowering. This does not resolve the separately observed set,
+  merge or mixed grouped ALL factory discrepancies.
 - Author-green VALUES, substitution and Window/CF03/CF04 evidence alone is not
   combined independent acceptance. Historical reds, timeouts, unrun inputs,
   package/browser gaps, refusal/resource facts and pending release gates survive.

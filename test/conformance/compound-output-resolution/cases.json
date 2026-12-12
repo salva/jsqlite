@@ -1,0 +1,385 @@
+{
+  "left-bad": {
+    "sql": "SELECT absent AS n FROM t UNION ALL SELECT * FROM t UNION ALL SELECT * FROM w",
+    "native": {
+      "prepare": [
+        1,
+        "SELECTs to the left and right of UNION ALL do not have the same number of result columns"
+      ]
+    }
+  },
+  "left-bad-zero": {
+    "sql": "SELECT absent AS n FROM t UNION ALL SELECT * FROM t UNION ALL SELECT * FROM w LIMIT 0",
+    "native": {
+      "prepare": [
+        1,
+        "SELECTs to the left and right of UNION ALL do not have the same number of result columns"
+      ]
+    }
+  },
+  "right-bad": {
+    "sql": "SELECT * FROM w UNION ALL SELECT * FROM t UNION ALL SELECT absent AS n FROM t",
+    "native": {
+      "prepare": [
+        1,
+        "no such column: absent"
+      ]
+    }
+  },
+  "right-bad-zero": {
+    "sql": "SELECT * FROM w UNION ALL SELECT * FROM t UNION ALL SELECT absent AS n FROM t LIMIT 0",
+    "native": {
+      "prepare": [
+        1,
+        "no such column: absent"
+      ]
+    }
+  },
+  "written": {
+    "sql": "SELECT n+? AS n FROM t UNION ALL SELECT n+? AS terminal FROM w",
+    "native": {
+      "m": [
+        [
+          "n",
+          null,
+          null,
+          null,
+          null
+        ]
+      ],
+      "bindCount": 2,
+      "runs": [
+        {
+          "rows": [
+            [
+              [
+                "integer",
+                "8"
+              ]
+            ],
+            [
+              [
+                "integer",
+                "9"
+              ]
+            ],
+            [
+              [
+                "integer",
+                "20"
+              ]
+            ]
+          ],
+          "step": "done",
+          "reset": 0
+        },
+        {
+          "rows": [
+            [
+              [
+                "integer",
+                "10"
+              ]
+            ],
+            [
+              [
+                "integer",
+                "11"
+              ]
+            ],
+            [
+              [
+                "integer",
+                "22"
+              ]
+            ]
+          ],
+          "step": "done"
+        }
+      ],
+      "finalize": 0
+    }
+  },
+  "written-zero": {
+    "sql": "SELECT n+? AS n FROM t UNION ALL SELECT n+? AS terminal FROM w LIMIT 0",
+    "native": {
+      "m": [
+        [
+          "n",
+          null,
+          null,
+          null,
+          null
+        ]
+      ],
+      "bindCount": 2,
+      "runs": [
+        {
+          "rows": [],
+          "step": "done",
+          "reset": 0
+        },
+        {
+          "rows": [],
+          "step": "done"
+        }
+      ],
+      "finalize": 0
+    }
+  },
+  "written-bound": {
+    "sql": "SELECT n+? AS n FROM t UNION ALL SELECT n+? AS terminal FROM w LIMIT ? OFFSET 0",
+    "native": {
+      "m": [
+        [
+          "n",
+          null,
+          null,
+          null,
+          null
+        ]
+      ],
+      "bindCount": 3,
+      "runs": [
+        {
+          "rows": [
+            [
+              [
+                "integer",
+                "8"
+              ]
+            ],
+            [
+              [
+                "integer",
+                "9"
+              ]
+            ],
+            [
+              [
+                "integer",
+                "20"
+              ]
+            ]
+          ],
+          "step": "done",
+          "reset": 0
+        },
+        {
+          "rows": [
+            [
+              [
+                "integer",
+                "10"
+              ]
+            ],
+            [
+              [
+                "integer",
+                "11"
+              ]
+            ],
+            [
+              [
+                "integer",
+                "22"
+              ]
+            ]
+          ],
+          "step": "done"
+        }
+      ],
+      "finalize": 0
+    }
+  },
+  "expanded": {
+    "sql": "SELECT * FROM w UNION ALL SELECT n, n+1 FROM t",
+    "native": {
+      "m": [
+        [
+          "n",
+          "INTEGER",
+          "main",
+          "w",
+          "n"
+        ],
+        [
+          "m",
+          "INTEGER",
+          "main",
+          "w",
+          "m"
+        ]
+      ],
+      "bindCount": 0,
+      "runs": [
+        {
+          "rows": [
+            [
+              [
+                "integer",
+                "3"
+              ],
+              [
+                "integer",
+                "4"
+              ]
+            ],
+            [
+              [
+                "integer",
+                "1"
+              ],
+              [
+                "integer",
+                "2"
+              ]
+            ],
+            [
+              [
+                "integer",
+                "2"
+              ],
+              [
+                "integer",
+                "3"
+              ]
+            ]
+          ],
+          "step": "done",
+          "reset": 0
+        },
+        {
+          "rows": [
+            [
+              [
+                "integer",
+                "3"
+              ],
+              [
+                "integer",
+                "4"
+              ]
+            ],
+            [
+              [
+                "integer",
+                "1"
+              ],
+              [
+                "integer",
+                "2"
+              ]
+            ],
+            [
+              [
+                "integer",
+                "2"
+              ],
+              [
+                "integer",
+                "3"
+              ]
+            ]
+          ],
+          "step": "done"
+        }
+      ],
+      "finalize": 0
+    }
+  },
+  "expanded-bound": {
+    "sql": "SELECT * FROM w UNION ALL SELECT n, n+1 FROM t LIMIT 2",
+    "native": {
+      "m": [
+        [
+          "n",
+          "INTEGER",
+          "main",
+          "w",
+          "n"
+        ],
+        [
+          "m",
+          "INTEGER",
+          "main",
+          "w",
+          "m"
+        ]
+      ],
+      "bindCount": 0,
+      "runs": [
+        {
+          "rows": [
+            [
+              [
+                "integer",
+                "3"
+              ],
+              [
+                "integer",
+                "4"
+              ]
+            ],
+            [
+              [
+                "integer",
+                "1"
+              ],
+              [
+                "integer",
+                "2"
+              ]
+            ]
+          ],
+          "step": "done",
+          "reset": 0
+        },
+        {
+          "rows": [
+            [
+              [
+                "integer",
+                "3"
+              ],
+              [
+                "integer",
+                "4"
+              ]
+            ],
+            [
+              [
+                "integer",
+                "1"
+              ],
+              [
+                "integer",
+                "2"
+              ]
+            ]
+          ],
+          "step": "done"
+        }
+      ],
+      "finalize": 0
+    }
+  },
+  "bound-name": {
+    "sql": "SELECT absent AS n FROM t UNION ALL SELECT * FROM t UNION ALL SELECT * FROM w LIMIT unresolved",
+    "native": {
+      "prepare": [
+        1,
+        "no such column: unresolved"
+      ]
+    }
+  },
+  "middle-name": {
+    "sql": "SELECT * FROM w UNION ALL SELECT absent FROM t UNION ALL SELECT * FROM w LIMIT 0",
+    "native": {
+      "prepare": [
+        1,
+        "no such column: absent"
+      ]
+    }
+  }
+}
