@@ -53,7 +53,7 @@ def main():
     cases = json.loads((here/'setup-cases.json').read_text())
     assert tuple(c['id'] for c in cases) == SETUP_IDS
     limit = subprocess.check_output([node,'--input-type=module','-e',
-        "import {limitCases} from './test/conformance/limit-offset-adjudication-cases.mjs';console.log(JSON.stringify(limitCases))"],cwd=root,text=True)
+        "import {originalA8LimitCases} from './test/conformance/limit-offset-adjudication-cases.mjs';console.log(JSON.stringify(originalA8LimitCases))"],cwd=root,text=True)
     limit = json.loads(limit)
     assert len(limit) == 33, 'A8 original workload membership changed'
     cases += [dict(id='A8-'+str(i), fixture='storage', sql=c['sql'], **({'bindings':c['bindings']} if 'bindings' in c else {})) for i,c in enumerate(limit)]

@@ -1,5 +1,5 @@
 // Shared cases consumed by the public lifecycle check and pinned ctypes oracle.
-export const limitCases = [
+export const originalA8LimitCases = [
   // parse.y: only the direct COMMA separator swaps LIMIT/OFFSET roles.
   {sql:'SELECT 1 LIMIT max(0,0)',rows:[]},
   {sql:'SELECT 1 LIMIT min(1,2) OFFSET 0',rows:[[1]]},
@@ -30,6 +30,11 @@ export const limitCases = [
   {sql:"SELECT v FROM (SELECT 1 AS v LIMIT 0 OFFSET NULL)",rows:[]},
   {sql:"SELECT count(*) OVER () FROM storage_values LIMIT 0 OFFSET 'x'",rows:[]},
   {sql:"SELECT 1 UNION ALL SELECT 2 LIMIT 0 OFFSET 'x'",rows:[]},
+];
+
+// Full conformance includes controls beyond the fixed original A8 cohort.
+export const limitCases = [
+  ...originalA8LimitCases,
   // Positioned multi-source delivery: both WHERE continuation and sorter drain.
   ...['', ' ORDER BY b.k COLLATE BINARY,a.k COLLATE BINARY'].flatMap(order=>{
    const sql=`SELECT a.k='min' AS matched FROM storage_values a CROSS JOIN storage_values b WHERE a.k='min' AND b.k IN ('min','max')${order} LIMIT ? OFFSET ?`;
