@@ -8,6 +8,7 @@ assert d.sqlite3_sourceid().decode()==expected;print('verified sourceID',expecte
 d.sqlite3_bind_int64.argtypes=[C.c_void_p,C.c_int,C.c_int64];d.sqlite3_bind_text.argtypes=[C.c_void_p,C.c_int,C.c_char_p,C.c_int,C.c_void_p]
 cases=json.loads(subprocess.check_output(['node','--input-type=module','-e',"import {limitCases} from './test/conformance/limit-offset-adjudication-cases.mjs';console.log(JSON.stringify(limitCases))"],cwd=root))
 current=json.loads((root/'test/fixtures/CURRENT.json').read_text())
+completed_cases=completed_executions=0
 for fixture in ['storage-p4096','storage-p4096-utf16le','storage-p4096-utf16be']:
  h=C.c_void_p();assert d.sqlite3_open(str(root/'test/fixtures/generations'/current['generationId']/'generated'/f'{fixture}.db').encode(),C.byref(h))==0
  for c in cases:
@@ -42,5 +43,7 @@ for fixture in ['storage-p4096','storage-p4096-utf16le','storage-p4096-utf16be']
    traces.append({'step':rc,'rows':rows,'reset':reset})
   final=d.sqlite3_finalize(st);assert final==c.get('error',0)
   print(json.dumps({'fixture':fixture,'sql':c['sql'],'bindings':c.get('bindings'),'prepare':0,'executions':traces,'finalize':final}))
+  completed_cases+=1
+  completed_executions+=len(traces)
  assert d.sqlite3_close(h)==0
-print('48 cases / 96 executions matched including error reset/finalize phases')
+print(f'{completed_cases} cases / {completed_executions} executions matched including error reset/finalize phases')
