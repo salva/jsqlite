@@ -58,7 +58,11 @@ VALUES/UNION ALL/UNION child can feed the positioned parent SELECT. Child ORDER,
 LIMIT and OFFSET act before the parent projection or IN insertion; UNION identity
 is computed on the child result keys, before parent Set affinity. Child bound,
 result-width and compound ORDER result-term validation still precede parent
-projection resolution even when the parent will never pull a row. After name
+projection resolution even when the parent will never pull a row. In the admitted
+unordered ordinary-table UNION ALL paths, a qualifying row skipped by OFFSET
+need not evaluate its projection (unless needed for DISTINCT), and an exhausted
+LIMIT suppresses execution of later arms, not their prepare-time validation.
+After name
 resolution, preparation checks explicit collations selected by the retained
 FROM column type information, including a generated compound RHS wrapper's
 own FROM projection, even with `LIMIT 0`. A missing name wins

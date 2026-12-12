@@ -1079,8 +1079,14 @@ than omitting it. [Containment](research/cf01-containment.md),
 [retained composition](research/retained-constant-composition.md).
 `expr.c` `sqlite3CodeSubselect` → `compileWideSubquery` (Mem/Exists and
 LIMIT); `select.c` unordered `multiSelect` / `TK_ALL` → `select-union-all.ts`
-`compileCteUnionAll` and `emitDerivedUnionAll` (common destination and stop,
-including coroutine Yield). For ordinary table aggregate ALL, `select.c`
+`compileCteUnionAll`, `emitDerivedUnionAll` and `emitPreparedUnionAll`
+(common destination and stop, including coroutine Yield). The last adapter
+accepts preflighted physical Output and ordinary FROM arms; their WHERE loops
+call `select-delivery.ts:createSelectDelivery` before unsorted non-DISTINCT
+projection. The FROM consumer and its coroutine share one live builder;
+`vdbeaux.c` branch fixups correspond to builder labels and the common stop list.
+[Public caller controls](../test/conformance/union-all-caller.test.mjs).
+For ordinary table aggregate ALL, `select.c`
 `selectExpander` (FROM/index lookup and wildcard qualification) and `walker.c`
 `sqlite3WalkSelect` (arm expressions before `pPrior`) → `resolve.ts`
 `expandOrdinaryUnionSources`; `resolve.c` `resolveSelectStep` (LIMIT, then arm

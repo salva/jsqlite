@@ -515,7 +515,13 @@ original applicability; none is a fresh execution.
   Per-arm compilation, ordered and narrow compound routes, and statement
   execution remain in the VM module. The extraction itself did not repair
   the bounded top-level or derived ungrouped aggregate ALL admission gaps;
-  see the separate bounded semantic repair above.
+  see the separate bounded semantic repair above. Brief150 on J39 addresses
+  the still-reached physical callers: the physical Output owner and ordinary
+  compound FROM prefix keep preflight but dispatch into the common TK_ALL
+  walk. The former shares positioned OFFSET delivery; the latter yields to a
+  live consumer rather than owning a second unordered schedule. The J39
+  adapters already emitted into a live builder; this is not evidence that
+  they previously relocated completed child programs.
 - Author-green VALUES, substitution and Window/CF03/CF04 evidence alone is not
   combined independent acceptance. Historical reds, timeouts, unrun inputs,
   package/browser gaps, refusal/resource facts and pending release gates survive.

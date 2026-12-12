@@ -487,8 +487,13 @@ adjacent-width checks. It returns plans in publication order. The retained corou
 Output consume those plans with live scan IDs and one set of compound bounds.
 The accumulator finalizes and tests HAVING before OFFSET; a qualified offset
 skip does not evaluate the result expressions. Older derived routes retain
-their separate preflight. `vdbe.ts` supplies compile-time per-arm
-adapters and caller bindings (including positioned sources and saved AggInfo).
+their separate preflight. The ordinary physical Output adapter and the
+single-compound FROM prefix keep their expanded-width and name checks, then
+pass positioned arm emitters to the same TK_ALL walk. Output skips qualifying
+unsorted, non-DISTINCT rows before projection; the unordered FROM prefix yields
+to a shared consumer in the same builder. Ordered/flattened sorting keeps its
+separate drain. `vdbe.ts` supplies compile-time per-arm adapters and caller
+bindings (including positioned sources and saved AggInfo).
 `select-ordered-union-all.ts` owns the finite ordered ALL producer: it isolates
 and flattens arms, checks the identity ORDER prefix, and composes arm emission
 and destination delivery on the live builder. It supplies arm dispatch to the

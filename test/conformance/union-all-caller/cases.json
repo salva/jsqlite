@@ -1,0 +1,647 @@
+{
+  "output": {
+    "sql": "SELECT ?1 AS v FROM t WHERE n=1 UNION ALL SELECT n FROM t WHERE n=2",
+    "native": {
+      "m": [
+        [
+          "v",
+          null,
+          null,
+          null,
+          null
+        ]
+      ],
+      "bindCount": 1,
+      "runs": [
+        {
+          "rows": [
+            [
+              [
+                "integer",
+                "7"
+              ]
+            ],
+            [
+              [
+                "integer",
+                "2"
+              ]
+            ]
+          ],
+          "step": "done",
+          "reset": 0
+        },
+        {
+          "rows": [
+            [
+              [
+                "integer",
+                "9"
+              ]
+            ],
+            [
+              [
+                "integer",
+                "2"
+              ]
+            ]
+          ],
+          "step": "done"
+        }
+      ],
+      "finalize": 0
+    }
+  },
+  "bounded": {
+    "sql": "SELECT n AS v FROM t UNION ALL SELECT abs(-9223372036854775808) FROM t LIMIT 1 OFFSET 1",
+    "native": {
+      "m": [
+        [
+          "v",
+          "INTEGER",
+          "main",
+          "t",
+          "n"
+        ]
+      ],
+      "bindCount": 0,
+      "runs": [
+        {
+          "rows": [
+            [
+              [
+                "integer",
+                "2"
+              ]
+            ]
+          ],
+          "step": "done",
+          "reset": 0
+        },
+        {
+          "rows": [
+            [
+              [
+                "integer",
+                "2"
+              ]
+            ]
+          ],
+          "step": "done"
+        }
+      ],
+      "finalize": 0
+    }
+  },
+  "zero": {
+    "sql": "SELECT abs(-9223372036854775808) AS v FROM t UNION ALL SELECT n FROM t LIMIT 0",
+    "native": {
+      "m": [
+        [
+          "v",
+          null,
+          null,
+          null,
+          null
+        ]
+      ],
+      "bindCount": 0,
+      "runs": [
+        {
+          "rows": [],
+          "step": "done",
+          "reset": 0
+        },
+        {
+          "rows": [],
+          "step": "done"
+        }
+      ],
+      "finalize": 0
+    }
+  },
+  "reached-error": {
+    "sql": "SELECT n AS v FROM t UNION ALL SELECT abs(-9223372036854775808) FROM t LIMIT 1 OFFSET 2",
+    "native": {
+      "m": [
+        [
+          "v",
+          "INTEGER",
+          "main",
+          "t",
+          "n"
+        ]
+      ],
+      "bindCount": 0,
+      "runs": [
+        {
+          "rows": [],
+          "step": [
+            1,
+            "integer overflow"
+          ],
+          "reset": 1
+        },
+        {
+          "rows": [],
+          "step": [
+            1,
+            "integer overflow"
+          ]
+        }
+      ],
+      "finalize": 1
+    }
+  },
+  "bad-width": {
+    "sql": "SELECT n AS v FROM t UNION ALL SELECT n,n FROM t LIMIT 0",
+    "native": {
+      "prepare": [
+        1,
+        "SELECTs to the left and right of UNION ALL do not have the same number of result columns"
+      ]
+    }
+  },
+  "derived": {
+    "sql": "SELECT q.v FROM (SELECT n AS v FROM t WHERE n=1 UNION ALL SELECT n FROM t WHERE n=2) q",
+    "native": {
+      "m": [
+        [
+          "v",
+          "INTEGER",
+          "main",
+          "t",
+          "n"
+        ]
+      ],
+      "bindCount": 0,
+      "runs": [
+        {
+          "rows": [
+            [
+              [
+                "integer",
+                "1"
+              ]
+            ],
+            [
+              [
+                "integer",
+                "2"
+              ]
+            ]
+          ],
+          "step": "done",
+          "reset": 0
+        },
+        {
+          "rows": [
+            [
+              [
+                "integer",
+                "1"
+              ]
+            ],
+            [
+              [
+                "integer",
+                "2"
+              ]
+            ]
+          ],
+          "step": "done"
+        }
+      ],
+      "finalize": 0
+    }
+  },
+  "derived-bounds": {
+    "sql": "SELECT q.v FROM (SELECT n AS v FROM t UNION ALL SELECT abs(-9223372036854775808) FROM t LIMIT 1 OFFSET 1) q",
+    "native": {
+      "m": [
+        [
+          "v",
+          null,
+          null,
+          null,
+          null
+        ]
+      ],
+      "bindCount": 0,
+      "runs": [
+        {
+          "rows": [
+            [
+              [
+                "integer",
+                "2"
+              ]
+            ]
+          ],
+          "step": "done",
+          "reset": 0
+        },
+        {
+          "rows": [
+            [
+              [
+                "integer",
+                "2"
+              ]
+            ]
+          ],
+          "step": "done"
+        }
+      ],
+      "finalize": 0
+    }
+  },
+  "mem": {
+    "sql": "SELECT (SELECT ?1 UNION ALL SELECT abs(-9223372036854775808)) AS v",
+    "native": {
+      "m": [
+        [
+          "v",
+          null,
+          null,
+          null,
+          null
+        ]
+      ],
+      "bindCount": 1,
+      "runs": [
+        {
+          "rows": [
+            [
+              [
+                "integer",
+                "7"
+              ]
+            ]
+          ],
+          "step": "done",
+          "reset": 0
+        },
+        {
+          "rows": [
+            [
+              [
+                "integer",
+                "9"
+              ]
+            ]
+          ],
+          "step": "done"
+        }
+      ],
+      "finalize": 0
+    }
+  },
+  "ordered": {
+    "sql": "SELECT n AS v FROM t UNION ALL SELECT n FROM t ORDER BY 1 DESC",
+    "native": {
+      "m": [
+        [
+          "v",
+          "INTEGER",
+          "main",
+          "t",
+          "n"
+        ]
+      ],
+      "bindCount": 0,
+      "runs": [
+        {
+          "rows": [
+            [
+              [
+                "integer",
+                "2"
+              ]
+            ],
+            [
+              [
+                "integer",
+                "2"
+              ]
+            ],
+            [
+              [
+                "integer",
+                "1"
+              ]
+            ],
+            [
+              [
+                "integer",
+                "1"
+              ]
+            ]
+          ],
+          "step": "done",
+          "reset": 0
+        },
+        {
+          "rows": [
+            [
+              [
+                "integer",
+                "2"
+              ]
+            ],
+            [
+              [
+                "integer",
+                "2"
+              ]
+            ],
+            [
+              [
+                "integer",
+                "1"
+              ]
+            ],
+            [
+              [
+                "integer",
+                "1"
+              ]
+            ]
+          ],
+          "step": "done"
+        }
+      ],
+      "finalize": 0
+    }
+  },
+  "set-op": {
+    "sql": "SELECT n AS v FROM t UNION SELECT n FROM t",
+    "native": {
+      "m": [
+        [
+          "v",
+          "INTEGER",
+          "main",
+          "t",
+          "n"
+        ]
+      ],
+      "bindCount": 0,
+      "runs": [
+        {
+          "rows": [
+            [
+              [
+                "integer",
+                "1"
+              ]
+            ],
+            [
+              [
+                "integer",
+                "2"
+              ]
+            ]
+          ],
+          "step": "done",
+          "reset": 0
+        },
+        {
+          "rows": [
+            [
+              [
+                "integer",
+                "1"
+              ]
+            ],
+            [
+              [
+                "integer",
+                "2"
+              ]
+            ]
+          ],
+          "step": "done"
+        }
+      ],
+      "finalize": 0
+    }
+  },
+  "values": {
+    "sql": "VALUES(2),(1)",
+    "native": {
+      "m": [
+        [
+          "column1",
+          null,
+          null,
+          null,
+          null
+        ]
+      ],
+      "bindCount": 0,
+      "runs": [
+        {
+          "rows": [
+            [
+              [
+                "integer",
+                "2"
+              ]
+            ],
+            [
+              [
+                "integer",
+                "1"
+              ]
+            ]
+          ],
+          "step": "done",
+          "reset": 0
+        },
+        {
+          "rows": [
+            [
+              [
+                "integer",
+                "2"
+              ]
+            ],
+            [
+              [
+                "integer",
+                "1"
+              ]
+            ]
+          ],
+          "step": "done"
+        }
+      ],
+      "finalize": 0
+    }
+  },
+  "offset-skips-left": {
+    "sql": "SELECT abs(-9223372036854775808) AS v FROM t WHERE n=1 UNION ALL SELECT n FROM t WHERE n=2 LIMIT 1 OFFSET 1",
+    "native": {
+      "m": [
+        [
+          "v",
+          null,
+          null,
+          null,
+          null
+        ]
+      ],
+      "bindCount": 0,
+      "runs": [
+        {
+          "rows": [
+            [
+              [
+                "integer",
+                "2"
+              ]
+            ]
+          ],
+          "step": "done",
+          "reset": 0
+        },
+        {
+          "rows": [
+            [
+              [
+                "integer",
+                "2"
+              ]
+            ]
+          ],
+          "step": "done"
+        }
+      ],
+      "finalize": 0
+    }
+  },
+  "aggregate-output": {
+    "sql": "SELECT count(*) AS v FROM t HAVING count(*)>0 UNION ALL SELECT n FROM t LIMIT 1 OFFSET 1",
+    "native": {
+      "m": [
+        [
+          "v",
+          null,
+          null,
+          null,
+          null
+        ]
+      ],
+      "bindCount": 0,
+      "runs": [
+        {
+          "rows": [
+            [
+              [
+                "integer",
+                "1"
+              ]
+            ]
+          ],
+          "step": "done",
+          "reset": 0
+        },
+        {
+          "rows": [
+            [
+              [
+                "integer",
+                "1"
+              ]
+            ]
+          ],
+          "step": "done"
+        }
+      ],
+      "finalize": 0
+    }
+  },
+  "aggregate-derived": {
+    "sql": "SELECT q.v FROM (SELECT count(*) AS v FROM t HAVING count(*)>0 UNION ALL SELECT n FROM t LIMIT 1 OFFSET 1) q",
+    "native": {
+      "m": [
+        [
+          "v",
+          "INTEGER",
+          "main",
+          "t",
+          "n"
+        ]
+      ],
+      "bindCount": 0,
+      "runs": [
+        {
+          "rows": [
+            [
+              [
+                "integer",
+                "1"
+              ]
+            ]
+          ],
+          "step": "done",
+          "reset": 0
+        },
+        {
+          "rows": [
+            [
+              [
+                "integer",
+                "1"
+              ]
+            ]
+          ],
+          "step": "done"
+        }
+      ],
+      "finalize": 0
+    }
+  },
+  "cte-mem": {
+    "sql": "WITH c AS MATERIALIZED (SELECT n FROM t) SELECT (SELECT count(*) FROM c HAVING count(*)>0 UNION ALL SELECT n FROM t LIMIT 1) AS v",
+    "native": {
+      "m": [
+        [
+          "v",
+          "INTEGER",
+          "main",
+          "t",
+          "n"
+        ]
+      ],
+      "bindCount": 0,
+      "runs": [
+        {
+          "rows": [
+            [
+              [
+                "integer",
+                "2"
+              ]
+            ]
+          ],
+          "step": "done",
+          "reset": 0
+        },
+        {
+          "rows": [
+            [
+              [
+                "integer",
+                "2"
+              ]
+            ]
+          ],
+          "step": "done"
+        }
+      ],
+      "finalize": 0
+    }
+  }
+}

@@ -60,6 +60,37 @@ function sharedPublication(ops:Op[],destination:SelectDest,limit:LimitRegisters|
   return {emitRow,patchStops};
 }
 
+// multiSelect TK_ALL: carry one destination and continuation across arms.
+function emitUnionAllArms<T>(
+  ops: Op[], arms: readonly T[], destination: SelectDest,
+  limit: LimitRegisters | undefined,
+  emitArm: (arm: T, index: number, bounds: CompoundLimit, emitRow: (first: number,count: number) => void) => void,
+  gateTail = false,
+): void {
+  const stops: number[] = [];
+  const {emitRow,patchStops} = sharedPublication(ops, destination, limit, stops);
+  for (const [index, arm] of arms.entries()) {
+    if (gateTail && index && limit) {
+      stops.push(ops.length);
+      ops.push({code:'IfNot',p1:limit.count,p2:0});
+    }
+    emitArm(arm,index,{registers:limit,stops},emitRow);
+  }
+  patchStops(ops.length);
+}
+
+// The physical callers have already preflighted each arm; only the
+// positioned sqlite3Select bodies are supplied here.
+export function emitPreparedUnionAll<T>(
+  builder: SelectProgramBuilder<Op>, arms: readonly T[], destination: SelectDest,
+  limit: LimitRegisters | undefined,
+  emitArm: (arm: T, destination: SelectDest, bounds: CompoundLimit) => void,
+): void {
+  // Physical callers expose the native tail gate. Retained adapters already
+  // jump directly to the shared continuation from every bounded publication.
+  emitUnionAllArms(builder.ops,arms,destination,limit,(arm,_index,bounds)=>emitArm(arm,destination,bounds),true);
+}
+
 export function createUnionAllCompiler({
   selectHasAggregate,selectHasWindow,flattenOrdinaryDerived,compileOrderedCteUnionAll,
   compileSimpleTableCompound,retainSelectParameters,computeLimitRegisters,
@@ -105,8 +136,7 @@ export function createUnionAllCompiler({
     const builder=owner?.builder??new SelectProgramBuilder<Op>(),ops=builder.ops;
     const parameters:ParameterBuilder=owner?.parameters??{maximum:0,names:[],named:new Map()};retainSelectParameters(select,parameters);
     const destination:SelectDest=owner?.destination??{kind:'output'};
-    const limit=owner?.sharedLimit??(owner?.scalarPrepared?undefined:computeLimitRegisters(select,ops,()=>builder.register(),parameters)),stops:number[]=[];
-    const {emitRow,patchStops}=sharedPublication(ops,destination,limit,stops);
+    const limit=owner?.sharedLimit??(owner?.scalarPrepared?undefined:computeLimitRegisters(select,ops,()=>builder.register(),parameters));
     let columns:Program['columns']|undefined;
     // Resolve and emit each producer in order into the same VDBE. Errors from
     // any arm abort prepare before a partially constructed Program is published.
@@ -114,7 +144,7 @@ export function createUnionAllCompiler({
     // Lowered CTEs are not schema tables; materialize the represented producer
     // in this builder, then scan an independent reader for each arm.
     const cteCursors=new Map<object,number>();
-    for(const [armIndex,arm] of arms.entries()){
+    emitUnionAllArms(ops,arms,destination,limit,(arm,armIndex,{stops},emitRow)=>{
       // resolveSelectStep keeps pOuterNC across pPrior; consume the linked arm
       // instead of resolving its EList/WHERE in an empty outer NameContext.
       const linkedArm=owner?.linkedPlan?.compoundArms?.[armIndex];
@@ -134,7 +164,7 @@ export function createUnionAllCompiler({
         const compiled=compileWindowSelectLowering(expanded,database.encoding,database,maxWorkUnits,maxResultBytes,privateStateLimits,schema,undefined,{builder,parameters,destination});
         if(compiled.program.columns.length!==width)throw new JSQLiteError('unsupported','window compound arm is not fully represented',{unsupportedClassification:'temporary'});
         columns??=compiled.program.columns;
-        continue;
+        return;
       }
       const sources=arm.from.cteDerived;
       if(sources?.length){
@@ -144,7 +174,7 @@ export function createUnionAllCompiler({
         if(sources.length===1&&arm.from.items.length===1&&sources[0]!.materialization==='not-materialized'){
           const produced=compileDerivedProducer(arm,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,parameters,destination,emitRow});
           if(!produced)throw new JSQLiteError('unsupported','non-materialized compound CTE producer is not represented',{unsupportedClassification:'temporary'});
-          columns??=produced.columns;continue;
+          columns??=produced.columns;return;
         }
         const unsupported=()=>new JSQLiteError('unsupported','this compound CTE arm is not implemented',{unsupportedClassification:'temporary'});
         const aggregate=selectHasAggregate(arm)||arm.hasGroupBy||arm.hasHaving;
@@ -211,7 +241,7 @@ export function createUnionAllCompiler({
             emitRow(output,positions.length);
           });
         }
-        continue;
+        return;
       }
       if(selectHasAggregate(arm)||arm.hasGroupBy||arm.hasHaving){
         const result=compileAggregateSelect(arm,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,ops,parameters,destination,...(linkedArm?{linkedPlan:linkedArm,...scanBindings(linkedArm)}:{}),...(owner?.expressionBinding?{expressionBinding:owner.expressionBinding}:{}),scalarPrepared:true,compoundLimit:{registers:limit,stops}});
@@ -253,9 +283,7 @@ export function createUnionAllCompiler({
         const compiled=compileScalarSelect(arm,database.encoding,maxWorkUnits,maxResultBytes,privateStateLimits,schema,database,maxRows,scalarOwner);
         columns??=compiled.columns;
       }
-    }
-    const end=ops.length;
-    patchStops(end);
+    });
     if(owner)return {columns:columns!};
     ops.push({code:'Halt'});
     return Object.freeze({ops:builder.finish(),registers:builder.registers,encoding:database.encoding,columns:columns!,parameters:Object.freeze(parameters.names.map(name=>Object.freeze({name}))),database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits});
@@ -272,9 +300,7 @@ export function createUnionAllCompiler({
     const {builder,parameters,destination:dest}=owner,ops=builder.ops;
     retainSelectParameters(child,parameters);
     const limit=computeLimitRegisters(child,ops,()=>builder.register(),parameters);
-    const stops:number[]=[];
-    const {emitRow,patchStops}=sharedPublication(ops,dest,limit,stops);
-    for(const [index,arm] of child.arms.entries()){
+    emitUnionAllArms(ops,child.arms,dest,limit,(arm,index,{stops},emitRow)=>{
       const linkedPlan=owner.linkedPlan?.compoundArms?.[index];
       const cursors=linkedPlan&&new Map(linkedPlan.sources.map(source=>[source,builder.cursor()]));
       const bindings=cursors?{cursorFor:(source:ResolvedSource)=>cursors.get(source)??source.cursorId}:{};
@@ -283,17 +309,17 @@ export function createUnionAllCompiler({
         // multiSelect TK_ALL: each accumulator owns WHERE (including the
         // empty-input count row), then forwards its output to shared limits.
         compileAggregateSelect(armSelect,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,ops,parameters,destination:dest,...(linkedPlan?{linkedPlan,...bindings}:{}),compoundLimit:{registers:limit,stops}});
-        continue;
+        return;
       }
       if(tableAggregateAllProducer){
         let plan:ReturnType<typeof expandAndResolveSelect>;
         try{plan=linkedPlan??expandAndResolveSelect(armSelect,schema,null,builder.cursors)}catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}
         compileInnerTableSelect(armSelect,plan,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{schema,builder,ops,parameters,destination:dest,...bindings,compoundLimit:{registers:limit,stops}});
-        continue;
+        return;
       }
       if(arm.origin==='select'&&!arm.valuesRows){
         compileScalarSelect(armSelect,database.encoding,maxWorkUnits,maxResultBytes,privateStateLimits,schema,database,maxRows,{builder,parameters,emitRow});
-        continue;
+        return;
       }
       // multiSelectValues visits each VALUES EList in source order and
       // invokes selectInnerLoop on each one-row node. The shared scalar
@@ -302,9 +328,8 @@ export function createUnionAllCompiler({
         const rowSelect={...armSelect,result:expressions,hasValues:false,arms:Object.freeze([{...arm,result:expressions,origin:'select' as const,valuesRows:null}])};
         compileScalarSelect(rowSelect,database.encoding,maxWorkUnits,maxResultBytes,privateStateLimits,schema,database,maxRows,{builder,parameters,emitRow});
       }
-    }
-    const end=ops.length;endJumps.push(end);ops.push({code:'EndCoroutine',p1:dest.register,p2:0});
-    patchStops(end);
+    });
+    endJumps.push(ops.length);ops.push({code:'EndCoroutine',p1:dest.register,p2:0});
   }
 
   return {compileCteUnionAll,emitDerivedUnionAll};

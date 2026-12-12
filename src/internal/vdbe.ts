@@ -5,7 +5,7 @@ import {emitCompoundMerge, type CompoundArmEmitter, type CompoundTailEmitter} fr
 import {createJoinedUnionAllCompiler} from './select-joined-union-all.ts';
 import {legacyLiteralOrderOrdinal, legacyOrderPosition as legacyOrderPositionForReduction} from './select-order.ts';
 import {createOrderedUnionAllCompiler, supportsRetainedJoinedOrder} from './select-ordered-union-all.ts';
-import {createUnionAllCompiler} from './select-union-all.ts';
+import {createUnionAllCompiler,emitPreparedUnionAll} from './select-union-all.ts';
 import {createExpressionCompiler, simplifyBoolean, booleanRhsFirst, expressionVectorWidth, comparisonAffinity, expressionCollation, collation, explicitCollation, binaryCollation, functionArgumentCollation, derivedSemanticField, columnDefault, type Expression, type SubqueryExpression, type AggregateOrderTerm} from './expression-compiler.ts';
 import type {Op, ParameterBuilder, Program} from './program.ts';
 export type {Op, ParameterDescriptor, Program} from './program.ts';
@@ -6301,6 +6301,11 @@ function compileSimpleTableCompound(select:SelectNode,schema:SchemaGraph,databas
       return;
     }
     if(item.plan.sources.length>1||item.standalone.from.derived){
+      if(shared){
+        const {dest,registers,stops}=shared;
+        compileResolvedTableProducer(item.standalone,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,parameters,destination:dest,plan:item.plan,compoundLimit:{registers,stops}});
+        return;
+      }
       compileResolvedTableProducer(item.standalone,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,parameters,destination:{kind:'output'},plan:item.plan,projectedRow:(first,count)=>{
         if(typeof destination==='function'){destination(first,count);return;}
         for(let i=0;i<count;i++)ops.push({code:'Copy',p1:first+i,p2:row+i});
@@ -6358,14 +6363,19 @@ if(item.table.kind!=='table')throw new JSQLiteError('internal','physical compoun
     if(owner)return {columns};
     return Object.freeze({ops:builder.finish(),registers:builder.registers,encoding:database.encoding,columns,parameters:Object.freeze(parameters.names.map(name=>Object.freeze({name}))),database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits});
   }
-  // Only unordered UNION ALL reaches this tail. Non-ALL always uses the
-  // shared merge above, as required by pinned multiSelect.
-  for(const item of resolved){
-    if(item.aggregate)emitAggregateArm(item,owner?.destination??{kind:'output'},{registers:limit,stops:haltJumps});
-    else if(grouped)scan(item,'result',{dest:owner?.destination??{kind:'output'},registers:limit,stops:haltJumps});
-    else scan(item,"result");
+  // Keep the recursive consumer's lazy-fill adapter separate. Ordinary
+  // positioned arms use the common TK_ALL walk and its compound continuation.
+  const destination=owner?.destination??{kind:'output'};
+  if(recursiveOwner){
+    for(const item of resolved)scan(item,'result');
+    if(limit){(ops[limit.ifZero] as {p2:number}).p2=ops.length;for(const at of haltJumps)(ops[at] as {p2:number}).p2=ops.length;}
+  }else{
+    emitPreparedUnionAll(builder,resolved,destination,limit,(item,dest,bounds)=>{
+      if(item.aggregate)emitAggregateArm(item,dest,bounds);
+      else scan(item,'result',{dest,...bounds});
+    });
   }
-  const halt=ops.length;if(!owner)ops.push({code:"Halt"});if(limit){(ops[limit.ifZero] as {p2:number}).p2=halt;for(const at of haltJumps)(ops[at] as {p2:number}).p2=halt;}
+  if(!owner)ops.push({code:"Halt"});
   if(owner)return {columns};
   return Object.freeze({ops:builder.finish(),registers:builder.registers,encoding:database.encoding,columns,parameters:Object.freeze(parameters.names.map(name=>Object.freeze({name}))),database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits});
 }
@@ -6382,10 +6392,8 @@ export function supportsUngroupedTableAggregateAll(select:SelectNode):boolean {
    ...select,result:arm.result,where:arm.where,groupBy:[],having:arm.having??null}));
 }
 
-/** select.c SRT_EphemTab destination for a single compound FROM producer.
- * The child Program is spliced into this Program and every SRT_Output row is
- * redirected to the consumer sorter. This retains one VDBE, work counter and
- * private-state budget rather than executing a nested public Statement. */
+/** Bounded compound FROM adapter. Unordered arms use the common TK_ALL
+ * continuation; the ordered prefix retains its own sorter and drain. */
 function compileSingleCompoundDerived(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,parent?:{builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest}):Program|{columns:Program['columns']}|undefined {
  const derived=select.from.derived;
  if(!derived||derived.index!==0||select.from.items.length!==1||!derived.select.hasCompound||select.where||select.hasDistinct||select.hasGroupBy||select.hasHaving||select.limit||select.offset)return undefined;
@@ -6416,6 +6424,7 @@ function compileSingleCompoundDerived(select:SelectNode,schema:SchemaGraph,datab
   return plan;
  });
  const firstColumns=plans[0]!.result,metadataColumns=plans.at(-1)!.result;
+ if(plans.some(plan=>plan.result.length!==firstColumns.length))throw new JSQLiteError('sqlite','SELECTs to the left and right of UNION ALL do not have the same number of result columns',{code:1});
  const transientNames=uniqueTransientColumnNames(derived.select.result.map((expression,index)=>expression.alias??firstColumns[index]?.name??`column${index+1}`));
  // select.c:sqlite3ColumnsFromExprList fixes first-arm names before lookupName.
  for(const name of names)if(name!==null&&!transientNames.some(column=>sqliteIdentifierEqual(column,name)))
@@ -6440,19 +6449,10 @@ function compileSingleCompoundDerived(select:SelectNode,schema:SchemaGraph,datab
  const destination:SelectDest=childSorter>=0?{kind:'sorter',cursor:childSorter,keyCount:childOrder.length}:sorter>=0?{kind:'sorter',cursor:sorter,keyCount:ordinal.length}:parent?.destination??{kind:'output'};
  if(childSorter>=0)ops.push({code:'SorterOpen',p1:childSorter,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:childOrder.length,keyFieldCount:childOrder.length,terms:childTerms.map(term=>({collation:'binary',desc:term.descending,nullsLarge:term.nulls==='last'?!term.descending:term.nulls==='first'?term.descending:false}))})});
  if(sorter>=0)ops.push({code:"SorterOpen",p1:sorter,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:ordinal.length,keyFieldCount:ordinal.length,terms:select.orderBy.map(term=>({collation:'binary',desc:term.descending,nullsLarge:term.nulls==='last'?!term.descending:term.nulls==='first'?term.descending:false}))})});
- // select.c:multiSelect(TK_ALL) forwards iLimit/iOffset to both arms in one
- // Vdbe, and tests exhausted LIMIT before the right arm. Compute once in the
- // parent so the table loop does not reset the shared count or OFFSET.
- const sharedLimit=computeLimitRegisters(derived.select,ops,()=>builder.register(),parameters);
- // Ordered merge limits output after combining both arm streams.
- const scanLimit=childSorter>=0?undefined:sharedLimit;
- // Each arm owns its wherecode loop exits; no finished-child PCs are copied.
- const tailStops:number[]=[];
- for(let i=0;i<arms.length;i++){
-  if(i>0&&scanLimit){tailStops.push(ops.length);ops.push({code:'IfNot',p1:scanLimit.count,p2:0});}
-  compileInnerTableSelect(arms[i]!,plans[i]!,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,ops,parameters,destination,...(scanLimit?{sharedLimit:scanLimit}:{})});
- }
  if(childSorter>=0){
+  const sharedLimit=computeLimitRegisters(derived.select,ops,()=>builder.register(),parameters);
+  // Ordered/flattened sorting owns delivery after the producer scans.
+  for(let i=0;i<arms.length;i++)compileInnerTableSelect(arms[i]!,plans[i]!,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,ops,parameters,destination});
   const output=builder.range(firstColumns.length),sortAt=ops.length;
   ops.push({code:'SorterSort',p1:childSorter,emptyJump:0},{code:'SorterData',p1:childSorter,p2:output,count:firstColumns.length});
   const offsetAt=sharedLimit?.offset===undefined?-1:ops.length;
@@ -6464,9 +6464,22 @@ function compileSingleCompoundDerived(select:SelectNode,schema:SchemaGraph,datab
   const done=ops.length;(ops[sortAt] as {emptyJump:number}).emptyJump=done;
   if(offsetAt>=0)(ops[offsetAt] as {p2:number}).p2=next;
   if(limitAt>=0)(ops[limitAt] as {p2:number}).p2=done;
+  if(sharedLimit)(ops[sharedLimit.ifZero] as {p2:number}).p2=ops.length;
+ }else{
+  const first=builder.range(firstColumns.length),register=builder.register();
+  const ready=builder.label(),loop=builder.label(),done=builder.label();
+  builder.jump(ready,{code:'InitCoroutine',p1:register,p2:0,p3:ops.length+1},(op,pc)=>({...op,p2:pc}));
+  const sharedLimit=computeLimitRegisters(derived.select,ops,()=>builder.register(),parameters);
+  emitPreparedUnionAll(builder,arms.map((arm,index)=>({arm,plan:plans[index]!})),{kind:'coroutine',register,first},sharedLimit,({arm,plan},dest,bounds)=>{
+   compileInnerTableSelect(arm,plan,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,ops,parameters,destination:dest,compoundLimit:bounds});
+  });
+  ops.push({code:'EndCoroutine',p1:register,p2:0});
+  builder.mark(ready);builder.mark(loop);
+  builder.jump(done,{code:'Yield',p1:register,p2:0},(op,pc)=>({...op,p2:pc}));
+  emitSelectDestination(ops,destination,first,indices.length);
+  if(destination.kind!=='mem'&&destination.kind!=='exists')builder.jump(loop,{code:'Goto',p2:0},(op,pc)=>({...op,p2:pc}));
+  builder.mark(done);
  }
- const producerEnd=ops.length;
- if(sharedLimit){(ops[sharedLimit.ifZero] as {p2:number}).p2=producerEnd;for(const at of tailStops)(ops[at] as {p2:number}).p2=producerEnd;}
 
  if(sorter>=0){const output=builder.range(indices.length),sortAt=ops.length;ops.push({code:'SorterSort',p1:sorter,emptyJump:0},{code:'SorterData',p1:sorter,p2:output,count:indices.length} );emitSelectDestination(ops,parent?.destination??{kind:'output'},output,indices.length);ops.push({code:'SorterNext',p1:sorter,p2:sortAt+1});(ops[sortAt] as {emptyJump:number}).emptyJump=ops.length;}
  if(!parent)ops.push({code:'Halt'});
