@@ -71,7 +71,8 @@ ORDER match. LIMIT 0 does not bypass preparation; delivery order and
 parameter numbering are unchanged.
 For the ordinary table compound FROM prefix, child expansion, the right-to-left
 name walk with adjacent width checks, and child ORDER binding precede lookup of
-the outer projection. A missing-column diagnostic retains written qualification
+the outer projection. When the literal prefix declines, the coroutine uses the
+same prepared arms and matched ORDER slots. A missing-column diagnostic retains written qualification
 rather than inserting the transient alias. This prepare order does not change
 written UNION ALL delivery order or positional parameter numbering.
 After name

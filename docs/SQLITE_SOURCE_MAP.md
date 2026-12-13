@@ -1096,7 +1096,9 @@ prefix decline passes prepared ELists to the table owner without a second
 `resolveSelectStep` term walk. `resolve.c:1541–1580,1614ff` maps to
 `resolveCompoundOrderColumns` and `resolveCompoundOrderProbe`: match against
 prepared ELists in written order, binding only copied terms still unmatched
-by ordinal or alias. The table path passes the resolved ORDER key into merge;
+by ordinal or alias. `resolvePhysicalCompoundDerived` retains those same
+written-index plans and matched slots across literal sorter admission and
+coroutine delivery. The table path passes the resolved ORDER key into merge;
 a recursive unordered set coroutine intentionally receives no ORDER key.
 [Compound Output prepare and lifecycle controls](../test/conformance/compound-output-resolution.test.mjs).
 For the ordinary physical compound FROM prefix, `select.c` `selectExpander`

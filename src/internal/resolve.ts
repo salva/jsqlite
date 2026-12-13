@@ -972,7 +972,7 @@ export function resolveOrdinaryUnionAll(select:SelectNode,schema:ResolutionSchem
 // Physical derived FROM: expansion is a separate walk. Bind the terminal
 // LIMIT in its empty context, then check each expanded adjacent EList. The
 // returned plans retain written positions and are not an execution schedule.
-export function resolvePhysicalCompoundDerived(select:SelectNode,arms:readonly SelectNode[],schema:ResolutionSchema,cursorBase:number):{plans:ResolvedSelect[];nextCursor:number} {
+export function resolvePhysicalCompoundDerived(select:SelectNode,arms:readonly SelectNode[],schema:ResolutionSchema,cursorBase:number) {
  expandPhysicalCompoundSources(select,schema);
  const widths:NameResolutionError[]=[];
  let nextCursor=cursorBase;
@@ -981,14 +981,14 @@ export function resolvePhysicalCompoundDerived(select:SelectNode,arms:readonly S
   const arm=arms[i]!;
   return i+1===arms.length?{...arm,hasLimit:select.hasLimit,limit:select.limit,offset:select.offset}:arm;
  };
- const plans=resolveAdjacentCompoundArms(select,i=>{
+ const plans=Object.freeze(resolveAdjacentCompoundArms(select,i=>{
   const plan=resolveSelect(boundArm(i),schema,null,nextCursor,new Map(),undefined,undefined,undefined,false,false,false,widths);
   nextCursor=after(plan);
   return plan;
- });
- if(select.hasOrderBy)resolveCompoundOrderColumns(select,plans);
- finishSelectResolution(Object.freeze({...plans.at(-1)!,source:select,compoundArms:Object.freeze([...plans])}),widths,schema);
- return {plans,nextCursor};
+ }));
+ const orderColumns=select.hasOrderBy?Object.freeze(resolveCompoundOrderColumns(select,plans)):Object.freeze([]);
+ const plan=finishSelectResolution(Object.freeze({...plans.at(-1)!,source:select,compoundArms:plans}),widths,schema);
+ return Object.freeze({plan,plans,nextCursor,orderColumns});
 }
 
 // resolve.c:1541–1580 binds only a copied term, using the arm's prepared

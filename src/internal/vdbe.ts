@@ -6167,9 +6167,9 @@ function retainSelectParameters(select:SelectNode,parameters:ParameterBuilder,ad
 }
 
 // Bind resolved ORDER result slots to this merge's key and sort flags.
-function resolveCompoundMergeOrder(select:SelectNode,collations:readonly BuiltinCollation[],plans:readonly ResolvedSelect[],generatedValuesNames=false){
+function resolveCompoundMergeOrder(select:SelectNode,collations:readonly BuiltinCollation[],plans:readonly ResolvedSelect[],generatedValuesNames=false,matchedColumns?:readonly number[]){
  let columns:readonly number[];
- try{columns=resolveCompoundOrderColumns(select,plans,generatedValuesNames);}
+ try{columns=matchedColumns??resolveCompoundOrderColumns(select,plans,generatedValuesNames);}
  catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}
  return select.orderBy.map((term,index)=>{
   const resultIndex=columns[index]!;
@@ -6200,9 +6200,9 @@ function ordinaryPhysicalUnionAll(select:SelectNode):boolean {
 }
 
 function compileSimpleTableCompound(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner:undefined,recursiveOwner:NonNullable<SelectNode['with']>['ctes'][number]):Program;
-function compileSimpleTableCompound(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner?:undefined,recursiveOwner?:undefined,prepared?:readonly ResolvedSelect[]):Program;
-function compileSimpleTableCompound(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner:{builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest},recursiveOwner?:undefined,prepared?:readonly ResolvedSelect[]): {columns:Program['columns']};
-function compileSimpleTableCompound(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner?:{builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest},recursiveOwner?:NonNullable<SelectNode['with']>['ctes'][number],prepared?:readonly ResolvedSelect[]):Program|{columns:Program['columns']} {
+function compileSimpleTableCompound(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner?:undefined,recursiveOwner?:undefined,prepared?:readonly ResolvedSelect[],matchedColumns?:readonly number[]):Program;
+function compileSimpleTableCompound(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner:{builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest},recursiveOwner?:undefined,prepared?:readonly ResolvedSelect[],matchedColumns?:readonly number[]): {columns:Program['columns']};
+function compileSimpleTableCompound(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner?:{builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest},recursiveOwner?:NonNullable<SelectNode['with']>['ctes'][number],prepared?:readonly ResolvedSelect[],matchedColumns?:readonly number[]):Program|{columns:Program['columns']} {
   const grouped=physicalGroupedCompound(select)&&!recursiveOwner;
   if(!grouped&&select.arms.some(arm=>arm.hasGroupBy||arm.hasHaving))throw new JSQLiteError("unsupported","grouped compound table arms are not implemented",{unsupportedClassification:"temporary"});
   if(select.arms.some(arm=>!arm.from.items.length||arm.origin!=="select"))throw new JSQLiteError("unsupported","complex compound table arms are not implemented",{unsupportedClassification:"temporary"});
@@ -6272,7 +6272,7 @@ function compileSimpleTableCompound(select:SelectNode,schema:SchemaGraph,databas
     return {collation:collation as BuiltinCollation};
   });
   const plans=resolved.map(item=>item.plan);
-  const orderTerms=resolveCompoundMergeOrder(expandedSelect,keyTerms.map(term=>term.collation),plans);
+  const orderTerms=resolveCompoundMergeOrder(expandedSelect,keyTerms.map(term=>term.collation),plans,false,matchedColumns);
   // select.c:multiSelect copies the caller SelectDest and codes arm scans into
   // the same Vdbe. This bounded table-set owner keeps its typed ephemeral
   // transition but allocates scan cursors, row/key registers and result
@@ -6407,18 +6407,18 @@ export function supportsUngroupedTableAggregateAll(select:SelectNode):boolean {
    ...select,result:arm.result,where:arm.where,groupBy:[],having:arm.having??null}));
 }
 
+type PhysicalCompoundResolution=ReturnType<typeof resolvePhysicalCompoundDerived>;
+
 /** Bounded compound FROM adapter. Unordered arms use the common TK_ALL
  * continuation; the ordered prefix retains its own sorter and drain. */
-function compileSingleCompoundDerived(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,parent?:{builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest}):Program|{columns:Program['columns']}|undefined {
+function prepareSingleCompoundDerived(select:SelectNode,schema:SchemaGraph) {
  const derived=select.from.derived;
  if(!derived||derived.index!==0||select.from.items.length!==1||!derived.select.hasCompound||select.where||select.hasDistinct||select.hasGroupBy||select.hasHaving||select.limit||select.offset)return undefined;
  // Table-arm-only lowering does not own no-FROM or ordered child arms.
  if(derived.select.arms.some(arm=>arm.from.items.length===0))return undefined;
- // Admit only one ordinal child key until compound ORDER BY resolution and
- // collation propagation own arbitrary result expressions.
+ // Preserve the bounded physical prefix's key shape; resolution also serves
+ // the fallback when the particular term is not a literal ordinal.
  if(derived.select.hasOrderBy&&(derived.select.orderBy.length!==1||derived.select.orderBy[0]!.nulls!==null))return undefined;
- const alias=select.from.items[0]!.alias;
- const references=select.result.map(expression=>{if(!expression.reduction)return undefined;let tree=expressionFromReduction(expression.reduction);while(tree.kind==='collate')tree=tree.value;return tree.kind==='column'?tree.identifierTokens:undefined;});
  if(derived.select.arms.slice(1).some(arm=>arm.operatorFromPrior!=='union-all'))return undefined;
  // Admit only table arms owned by the linked table loop. Keep other derived
  // and compound shapes at their existing fallback boundary, before emitting.
@@ -6426,20 +6426,18 @@ function compileSingleCompoundDerived(select:SelectNode,schema:SchemaGraph,datab
  const arms=derived.select.arms.map(arm=>({...derived.select,result:arm.result,from:arm.from,where:arm.where,hasDistinct:false,hasGroupBy:false,hasHaving:false,groupBy:Object.freeze([]),having:null,orderBy:Object.freeze([]),limit:null,offset:null,hasOrderBy:false,hasLimit:false,hasCompound:false,arms:Object.freeze([{...arm,operatorFromPrior:null,prior:null,next:null}])} as SelectNode));
  // Aggregate ELists belong to the arm accumulator, not the physical row loop.
  if(!derived.select.hasOrderBy&&arms.some(selectHasAggregate))return undefined;
- const builder=parent?.builder??new SelectProgramBuilder<Op>(),ops=builder.ops,parameters:ParameterBuilder=parent?.parameters??{maximum:0,names:[],named:new Map()};
- // Allocate the sorter before resolving arm cursors: all producer cursor and
- // register identities now belong to this one Parse/Vdbe analogue.
- const sorter=select.hasOrderBy?builder.cursor():-1;
- const flattenedOrder=!derived.select.hasOrderBy&&!derived.select.offset&&select.hasOrderBy;
- const childSorter=derived.select.hasOrderBy||flattenedOrder?builder.cursor():-1;
- const {plans,indices,transientNames}=(()=>{
-  try{
-   const resolution=resolvePhysicalCompoundDerived(derived.select,arms,schema,builder.cursors);
-   builder.reserveCursorsThrough(resolution.nextCursor-1);
-   const transientNames=uniqueTransientColumnNames(resolution.plans[0]!.result.map(column=>column.name));
-   return {plans:resolution.plans,transientNames,indices:bindCompoundDerivedProjection(references,alias,transientNames)};
-  }catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}
- })();
+ try{return {arms,resolution:resolvePhysicalCompoundDerived(derived.select,arms,schema,0)};}
+ catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}
+}
+
+function compileSingleCompoundDerived(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,prepared:NonNullable<ReturnType<typeof prepareSingleCompoundDerived>>,parent?:{builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest}):Program|{columns:Program['columns']}|undefined {
+ const derived=select.from.derived!,{arms,resolution}=prepared,{plans}=resolution;
+ const alias=select.from.items[0]!.alias;
+ const references=select.result.map(expression=>{if(!expression.reduction)return undefined;let tree=expressionFromReduction(expression.reduction);while(tree.kind==='collate')tree=tree.value;return tree.kind==='column'?tree.identifierTokens:undefined;});
+ const transientNames=uniqueTransientColumnNames(plans[0]!.result.map(column=>column.name));
+ let indices:number[]|undefined;
+ try{indices=bindCompoundDerivedProjection(references,alias,transientNames);}
+ catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}
  if(!indices)return undefined;
  const firstColumns=plans[0]!.result,metadataColumns=plans.at(-1)!.result;
  // Preserve this legacy prefix's literal-only admission until the compound
@@ -6452,21 +6450,30 @@ function compileSingleCompoundDerived(select:SelectNode,schema:SchemaGraph,datab
  };
  const ordinal=select.orderBy.map(term=>prefixPosition(term,indices.length));
  if(ordinal.some(index=>index<0)||indices.some((index,i)=>index!==i)||ordinal.some((index,i)=>index!==i))return undefined;
+ const flattenedOrder=!derived.select.hasOrderBy&&!derived.select.offset&&select.hasOrderBy;
  const childTerms=flattenedOrder?select.orderBy:derived.select.orderBy;
- const childOrder=childTerms.map(term=>prefixPosition(term,firstColumns.length));
- // The sorter destination reads a prefix of the result row; non-prefix
- // keys require select.c:multiSelectByMerge permutation lowering.
+ const childOrder=flattenedOrder?childTerms.map(term=>prefixPosition(term,firstColumns.length)):resolution.orderColumns;
+ // A matched name is not literal-prefix admission. Read the match for the
+ // slot but leave nonliteral keys to multiSelectByMerge.
+ if(!flattenedOrder&&childTerms.some(term=>prefixPosition(term,firstColumns.length)<0))return undefined;
  if(childOrder.some((index,position)=>index!==position))return undefined;
+ const childCollations=childOrder.map((slot,i)=>sqliteAsciiFold(explicitCollation(expressionFromReduction(childTerms[i]!.expr.reduction!))??(flattenedOrder?'binary':resolvedCompoundCollation(plans,slot)??'binary')));
+ if(childCollations.some(name=>name!=='binary'&&name!=='nocase'&&name!=='rtrim'))return undefined;
+ const builder=parent?.builder??new SelectProgramBuilder<Op>(),ops=builder.ops,parameters:ParameterBuilder=parent?.parameters??{maximum:0,names:[],named:new Map()};
+ const sorter=select.hasOrderBy?builder.cursor():-1;
+ const childSorter=derived.select.hasOrderBy||flattenedOrder?builder.cursor():-1;
+ const cursorBase=builder.cursors,cursorFor=(source:ResolvedSource)=>cursorBase+source.cursorId;
+ builder.reserveCursorsThrough(cursorBase+resolution.nextCursor-1);
  const destination:SelectDest=childSorter>=0?{kind:'sorter',cursor:childSorter,keyCount:childOrder.length}:sorter>=0?{kind:'sorter',cursor:sorter,keyCount:ordinal.length}:parent?.destination??{kind:'output'};
  // Bounds can emit before the first arm. Assign anonymous variables from the
  // original parser positions before either producer or sorter emits them.
  retainSelectParameters(select,parameters,[derived.select]);
- if(childSorter>=0)ops.push({code:'SorterOpen',p1:childSorter,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:childOrder.length,keyFieldCount:childOrder.length,terms:childTerms.map(term=>({collation:'binary',desc:term.descending,nullsLarge:term.nulls==='last'?!term.descending:term.nulls==='first'?term.descending:false}))})});
+ if(childSorter>=0)ops.push({code:'SorterOpen',p1:childSorter,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:childOrder.length,keyFieldCount:childOrder.length,terms:childTerms.map((term,index)=>({collation:childCollations[index] as BuiltinCollation,desc:term.descending,nullsLarge:term.nulls==='last'?!term.descending:term.nulls==='first'?term.descending:false}))})});
  if(sorter>=0)ops.push({code:"SorterOpen",p1:sorter,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:ordinal.length,keyFieldCount:ordinal.length,terms:select.orderBy.map(term=>({collation:'binary',desc:term.descending,nullsLarge:term.nulls==='last'?!term.descending:term.nulls==='first'?term.descending:false}))})});
  if(childSorter>=0){
   const sharedLimit=computeLimitRegisters(derived.select,ops,()=>builder.register(),parameters);
   // Ordered/flattened sorting owns delivery after the producer scans.
-  for(let i=0;i<arms.length;i++)compileInnerTableSelect(arms[i]!,plans[i]!,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,ops,parameters,destination});
+  for(let i=0;i<arms.length;i++)compileInnerTableSelect(arms[i]!,plans[i]!,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,ops,parameters,destination,cursorFor});
   const output=builder.range(firstColumns.length),sortAt=ops.length;
   ops.push({code:'SorterSort',p1:childSorter,emptyJump:0},{code:'SorterData',p1:childSorter,p2:output,count:firstColumns.length});
   const offsetAt=sharedLimit?.offset===undefined?-1:ops.length;
@@ -6485,7 +6492,7 @@ function compileSingleCompoundDerived(select:SelectNode,schema:SchemaGraph,datab
   builder.jump(ready,{code:'InitCoroutine',p1:register,p2:0,p3:ops.length+1},(op,pc)=>({...op,p2:pc}));
   const sharedLimit=computeLimitRegisters(derived.select,ops,()=>builder.register(),parameters);
   emitPreparedUnionAll(builder,arms.map((arm,index)=>({arm,plan:plans[index]!})),{kind:'coroutine',register,first},sharedLimit,({arm,plan},dest,bounds)=>{
-   compileInnerTableSelect(arm,plan,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,ops,parameters,destination:dest,compoundLimit:bounds});
+   compileInnerTableSelect(arm,plan,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,ops,parameters,destination:dest,compoundLimit:bounds,cursorFor});
   });
   ops.push({code:'EndCoroutine',p1:register,p2:0});
   builder.mark(ready);builder.mark(loop);
@@ -6661,15 +6668,16 @@ function describeArmColumns(arm:SelectNode,schema:SchemaGraph):Program['columns'
   try{return expandAndResolveSelect(arm,schema).result.map(result=>Object.freeze({name:result.name,declaredType:result.descriptor.declaredType,database:result.descriptor.database,table:result.descriptor.table,origin:result.descriptor.origin}));}catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}
 }
 
-function compileTableCompoundProducer(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner?:{builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest;prepareCompoundArms?:()=>readonly ResolvedSelect[]|undefined}):Program|{columns:Program['columns']}|void {
+function compileTableCompoundProducer(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner?:{builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest;prepareCompoundArms?:()=>readonly ResolvedSelect[]|undefined;matchedCompoundOrder?:readonly number[]}):Program|{columns:Program['columns']}|void {
   if(physicalGroupedCompound(select))return owner
     ?compileSimpleTableCompound(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,owner)
     :compileSimpleTableCompound(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits);
   // Admission inspects the bound plans; lowering consumes them in SQL order.
   // Set lowering owns compound ORDER matching after the linked term walk.
   const prepared=owner?.prepareCompoundArms ? owner.prepareCompoundArms() : prepareOrderedPhysicalCompoundArms(select,schema);
+  const matched=owner?.matchedCompoundOrder;
   if(prepared?.every(plan=>plan.nested.length===0)){
-    if(owner)return compileSimpleTableCompound(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,owner,undefined,prepared);
+    if(owner)return compileSimpleTableCompound(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,owner,undefined,prepared,matched);
     return compileSimpleTableCompound(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,undefined,undefined,prepared);
   }
   if(select.orderBy.length){
@@ -6684,7 +6692,7 @@ function compileTableCompoundProducer(select:SelectNode,schema:SchemaGraph,datab
     :compileCteUnionAll(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits);
   if(all)return all;
   rejectUnsupportedSelectClauses(select,true);
-  if(owner)return compileJoinedUnionAll(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,owner)??compileSimpleTableCompound(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,owner,undefined,prepared);
+  if(owner)return compileJoinedUnionAll(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,owner)??compileSimpleTableCompound(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,owner,undefined,prepared,matched);
   return compileJoinedUnionAll(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits)??compileSimpleTableCompound(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,undefined,undefined,prepared);
 }
 
@@ -6781,7 +6789,7 @@ function compoundOrderRequiresSubquery(child:SelectNode):boolean{
 }
 
 // Bind the shared SELECT merge emitter to this caller’s resolver and leaf producers.
-function emitScalarCompoundMerge(child:SelectNode,schema:SchemaGraph|undefined,database:BtreeDatabase|undefined,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,builder:SelectProgramBuilder<Op>,parameters:ParameterBuilder,destination:SelectDest,emitArm?:CompoundArmEmitter,prepared?:{plans:readonly ReturnType<typeof expandAndResolveSelect>[];order?:ReturnType<typeof resolveCompoundMergeOrder>;limit:LimitRegisters|undefined;encoding?:DatabaseEncoding;directArmDestination?:boolean;emitTailArm?:CompoundTailEmitter},orderedAllPositioned=false,retainedSorters?:number[]):void{
+function emitScalarCompoundMerge(child:SelectNode,schema:SchemaGraph|undefined,database:BtreeDatabase|undefined,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,builder:SelectProgramBuilder<Op>,parameters:ParameterBuilder,destination:SelectDest,emitArm?:CompoundArmEmitter,prepared?:{plans:readonly ReturnType<typeof expandAndResolveSelect>[];matchedColumns?:readonly number[];order?:ReturnType<typeof resolveCompoundMergeOrder>;limit:LimitRegisters|undefined;encoding?:DatabaseEncoding;directArmDestination?:boolean;emitTailArm?:CompoundTailEmitter},orderedAllPositioned=false,retainedSorters?:number[]):void{
     const encoding=database?.encoding??prepared?.encoding??'utf-8';
     const ops=builder.ops;
     // select.c2987-3003 invents ascending ORDER BY 1 for non-ALL; full
@@ -6794,7 +6802,7 @@ function emitScalarCompoundMerge(child:SelectNode,schema:SchemaGraph|undefined,d
       return {collation:normalized as BuiltinCollation};
     });
     const keyInfo=new KeyInfo({encoding,totalFieldCount:width,keyFieldCount:width,terms});
-    const order=prepared?.order??resolveCompoundMergeOrder(child,terms.map(term=>term.collation!),keyPlans,(orderedAllPositioned||finiteValuesProducer(child))&&child.arms.some(arm=>arm.origin==='values'));
+  const order=prepared?.order??resolveCompoundMergeOrder(child,terms.map(term=>term.collation!),keyPlans,(orderedAllPositioned||finiteValuesProducer(child))&&child.arms.some(arm=>arm.origin==='values'),prepared?.matchedColumns);
     emitCompoundMerge(child,builder,destination,{
       encoding,terms,keyInfo,order,hasPreparedArms:prepared!==undefined,orderedAllPositioned,...(prepared?.directArmDestination?{directArmDestination:true}:{}),...(retainedSorters?{retainedSorters}:{}),
       emitBounds:()=>prepared?.limit??computeLimitRegisters(child,ops,()=>builder.register(),parameters),
@@ -7013,7 +7021,7 @@ function positionedArmColumns(arm:SelectNode,schema:SchemaGraph):Program['column
  return Object.freeze(resolveTransientArm(arm,schema).result.map(({name,descriptor:{declaredType,database,table,origin}})=>Object.freeze({name,declaredType,database,table,origin})));
 }
 
-function compileDerivedProducer(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner?:{builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest;linkedPlan?:ReturnType<typeof expandAndResolveSelect>;expressionBinding?:ResolvedExpressionBinding;scalarPrepared?:boolean;sharedLimit?:LimitRegisters;scalarRetained?:boolean;closeScan?:boolean;emitRow?:(first:number,count:number)=>void}):Program|undefined {
+function compileDerivedProducer(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner?:{builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest;linkedPlan?:ReturnType<typeof expandAndResolveSelect>;expressionBinding?:ResolvedExpressionBinding;scalarPrepared?:boolean;sharedLimit?:LimitRegisters;scalarRetained?:boolean;closeScan?:boolean;emitRow?:(first:number,count:number)=>void},preparedChild?:PhysicalCompoundResolution):Program|undefined {
  const retained=select.from.derivedSources?.length?select.from.derivedSources:select.from.derived?[select.from.derived]:[];
  // select.c restrictions (4), (8)/(9), (11), (19) retain DISTINCT and
  // ORDER/LIMIT children. Retention is not rejection: tags0482/0488 install
@@ -7186,7 +7194,9 @@ function compileDerivedProducer(select:SelectNode,schema:SchemaGraph,database:Bt
   let mixedPhysicalPlan:ReturnType<typeof expandAndResolveSelect>|undefined;
   if(mixedPhysicalAllProducer){const last=derived.select.arms.at(-1)!;try{mixedPhysicalPlan=expandAndResolveSelect({...derived.select,result:last.result,from:last.from,where:last.where,hasCompound:false,arms:Object.freeze([last]),hasOrderBy:false,orderBy:Object.freeze([])},schema)}catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}}
   let tableCompoundPlan:ReturnType<typeof expandAndResolveSelect>|undefined;
-  if(ungroupedTableAggregateAll){
+  if(preparedChild&&tableCompoundProducer){
+    tableCompoundPlan=preparedChild.plan;
+  }else if(ungroupedTableAggregateAll){
     // Resolve the linked child before using its rightmost type descriptors.
     // The resolver owns expanded width and diagnostic ordering.
     try{tableCompoundPlan=resolveOrdinaryUnionAll(derived.select,schema);}
@@ -7199,8 +7209,11 @@ function compileDerivedProducer(select:SelectNode,schema:SchemaGraph,database:Bt
   // no output-name/index reconstruction is needed for ordinary table rows.
   if(tablePlan&&!select.hasOrderBy&&!owner?.scalarRetained)
     return compileResolvedTableProducer(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,owner?{...owner,...(owner.linkedPlan?{plan:owner.linkedPlan}:{}),...(owner.emitRow?{projectedRow:owner.emitRow}:{})}:undefined);  const orderedAggregateProducer=derived.select.hasCompound&&selectHasAggregate(derived.select)&&derived.select.hasOrderBy;
+  const preparedColumns=preparedChild&&preparedChild.plan.result.map(({descriptor:{declaredType,database,table,origin}},index)=>Object.freeze({name:preparedChild.plans[0]!.result[index]!.name,declaredType,database,table,origin}));
   let orderedAggregateColumns:Program['columns']|undefined;
-  if(orderedAggregateProducer){
+  if(orderedAggregateProducer&&preparedColumns){
+    orderedAggregateColumns=preparedColumns;
+  }else if(orderedAggregateProducer){
     const first=derived.select.arms[0]!;
     try{orderedAggregateColumns=expandAndResolveSelect({...derived.select,result:first.result,from:first.from,where:first.where,hasCompound:false,hasOrderBy:false,orderBy:Object.freeze([]),arms:Object.freeze([first])},schema).result.map(result=>Object.freeze({name:result.name,declaredType:result.descriptor.declaredType,database:result.descriptor.database,table:result.descriptor.table,origin:result.descriptor.origin}));}catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}
   }
@@ -7213,13 +7226,17 @@ function compileDerivedProducer(select:SelectNode,schema:SchemaGraph,database:Bt
     return !from.derived||!!from.cteDerived?.length||from.items.length===1;
   });
   let residualCompoundColumns:Program['columns']|undefined;
+  const preparedOwner=preparedChild?{prepareCompoundArms:()=>preparedChild.plans,matchedCompoundOrder:preparedChild.orderColumns}:{};
   if(compoundDestinationProducer){
-    // Producer payload width is independent of parent projection width.
-    // columnTypeImpl follows current EList; transient names remain leftmost.
-    const armNode=(arm:typeof derived.select.arms[number]):SelectNode=>({...derived.select,result:arm.result,from:arm.from,where:arm.where,hasCompound:false,hasOrderBy:false,orderBy:Object.freeze([]),arms:Object.freeze([arm])});
-    const names=compoundArmColumns(armNode(derived.select.arms[0]!),schema);
-    const current=compoundArmColumns(armNode(derived.select.arms.at(-1)!),schema);
-    residualCompoundColumns=current.map((column,index)=>Object.freeze({...column,name:names[index]!.name}));
+    if(preparedColumns)residualCompoundColumns=preparedColumns;
+    else {
+      // Producer payload width is independent of parent projection width.
+      // columnTypeImpl follows current EList; transient names remain leftmost.
+      const armNode=(arm:typeof derived.select.arms[number]):SelectNode=>({...derived.select,result:arm.result,from:arm.from,where:arm.where,hasCompound:false,hasOrderBy:false,orderBy:Object.freeze([]),arms:Object.freeze([arm])});
+      const names=compoundArmColumns(armNode(derived.select.arms[0]!),schema);
+      const current=compoundArmColumns(armNode(derived.select.arms.at(-1)!),schema);
+      residualCompoundColumns=current.map((column,index)=>Object.freeze({...column,name:names[index]!.name}));
+    }
   }
   const inner=nestedProducer?{columns:compoundArmColumns(derived.select,schema),registers:0,parameters:[] as {name:string|null}[]}:residualCompoundColumns?{columns:residualCompoundColumns,registers:0,parameters:[] as {name:string|null}[]}:orderedAggregateColumns?{columns:orderedAggregateColumns,registers:0,parameters:[] as {name:string|null}[]}:values?{columns:values[0]!.map((_,index)=>({name:`column${index+1}`,declaredType:null,database:null,table:null,origin:null})),registers:0,parameters:[] as {name:string|null}[]}:ordered?{columns:derived.select.arms[0]!.result.map(result=>({name:expressionName(result),declaredType:null,database:null,table:null,origin:null})),registers:0,parameters:[] as {name:string|null}[]}:setProducer||mixedProducer?{columns:derived.select.arms[0]!.result.map(result=>({name:expressionName(result),declaredType:null,database:null,table:null,origin:null})),registers:0,parameters:[] as {name:string|null}[]}:tableCompoundPlan?{columns:tableCompoundPlan.result.map((result,index)=>({name:tableCompoundPlan.compoundArms?.[0]?.result[index]?.name??expressionName(derived.select.arms[0]!.result[index]!),declaredType:result.descriptor.declaredType,database:result.descriptor.database,table:result.descriptor.table,origin:result.descriptor.origin})),registers:0,parameters:[] as {name:string|null}[]}:mixedPhysicalPlan?{columns:mixedPhysicalPlan.result.map((result,index)=>({name:expressionName(derived.select.arms[0]!.result[index]!),declaredType:result.descriptor.declaredType,database:result.descriptor.database,table:result.descriptor.table,origin:result.descriptor.origin})),registers:0,parameters:[] as {name:string|null}[]}:tablePlan?{columns:tablePlan.result.map(result=>({name:result.name,declaredType:result.descriptor.declaredType,database:result.descriptor.database,table:result.descriptor.table,origin:result.descriptor.origin})),registers:0,parameters:[] as {name:string|null}[]}:unionProducer||tableAggregateAllProducer?{columns:derived.select.arms[0]!.result.map((result,index)=>({name:derived.select.arms[0]!.origin==='values'?`column${index+1}`:expressionName(result),declaredType:null,database:null,table:null,origin:null})),registers:0,parameters:[] as {name:string|null}[]}:scalarProducer||aggregateProducer?{columns:derived.select.result.map(result=>({name:expressionName(result),declaredType:null,database:null,table:null,origin:null})),registers:0,parameters:[] as {name:string|null}[]}:{columns:compoundArmColumns(derived.select,schema),registers:0,parameters:[] as {name:string|null}[]};
   const alias=select.from.items[0]!.alias,expandedValuesNames=select.from.cteDerived?.length?undefined:retainedValuesExportNames(derived.select),firstNames=expandedValuesNames??(owner?.scalarRetained&&derived.select.hasCompound?compoundArmColumns({...derived.select,result:derived.select.arms[0]!.result,from:derived.select.arms[0]!.from,where:derived.select.arms[0]!.where,hasCompound:false,hasGroupBy:derived.select.arms[0]!.hasGroupBy,groupBy:derived.select.arms[0]!.groupBy??Object.freeze([]),hasHaving:derived.select.arms[0]!.hasHaving,having:derived.select.arms[0]!.having??null,hasOrderBy:false,orderBy:Object.freeze([]),arms:Object.freeze([derived.select.arms[0]!])},schema).map(column=>column.name):tablePlan?tablePlan.result.map(result=>result.name):derived.select.result.map((expression,index)=>expression.alias??inner.columns[index]?.name??`column${index+1}`)),names=expandedValuesNames??uniqueTransientColumnNames(firstNames);
@@ -7230,11 +7247,16 @@ function compileDerivedProducer(select:SelectNode,schema:SchemaGraph,database:Bt
   // that EList for prepare errors, but do not require a projection index or
   // evaluate it when the consumer only observes whether a row exists.
   const exists=owner?.destination.kind==='exists';
-  if(exists&&!owner.linkedPlan)resolveTransientArm(select,schema);
+  const bindParent=()=>{
+    if(!preparedChild)return resolveTransientArm(select,schema);
+    try{return resolveSubstitutionConsumer(select,schema,preparedChild.plan);}
+    catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}
+  };
+  if(exists&&!owner.linkedPlan)bindParent();
   const indices=exists?[0]:projectionStar?inner.columns.map((_,index)=>index):select.result.map(expression=>{if(!expression.reduction)return -1;let tree=expressionFromReduction(expression.reduction);while(tree.kind==='collate')tree=tree.value;if(tree.kind!=='column')return -1;const parts=tree.name.split('.').map(sqlName);if(parts.length>2||(parts.length===2&&(!alias||!sqliteIdentifierEqual(parts[0]!,alias))))return -1;return names.findIndex(name=>sqliteIdentifierEqual(name,parts.at(-1)!));});if(indices.some(index=>index<0)){
     // Resolve expressions in the transient NameContext before capability rejection.
     // A valid non-column expression is not a missing identifier.
-    if(!owner?.linkedPlan)resolveTransientArm(select,schema);
+    if(!owner?.linkedPlan)bindParent();
     if(values||ordered||setProducer||mixedProducer||tableCompoundPlan||tablePlan||scalarProducer||unionProducer||aggregateProducer)throw new JSQLiteError('unsupported','retained derived parent expression destination is not implemented',{unsupportedClassification:'temporary'});
     return undefined;
   }
@@ -7317,15 +7339,15 @@ function compileDerivedProducer(select:SelectNode,schema:SchemaGraph,database:Bt
     endJumps.push(ops.length);ops.push({code:'EndCoroutine',p1:returnRegister,p2:0});
   }else if(orderedAggregateProducer){
     builder.reserveCursorsThrough(sorterCursor);
-    compileAggregateSelect(derived.select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,ops,parameters,destination:{kind:'coroutine',register:returnRegister,first:producerOutput}});
+    compileAggregateSelect(derived.select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,ops,parameters,destination:{kind:'coroutine',register:returnRegister,first:producerOutput}},preparedChild);
     endJumps.push(ops.length);ops.push({code:'EndCoroutine',p1:returnRegister,p2:0});
   }else if(tableCompoundProducer){
     builder.reserveCursorsThrough(sorterCursor);
-    compileSimpleTableCompound(derived.select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,parameters,destination:{kind:'coroutine',register:returnRegister,first:producerOutput}});
+    compileSimpleTableCompound(derived.select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,parameters,destination:{kind:'coroutine',register:returnRegister,first:producerOutput}},undefined,preparedChild?.plans,preparedChild?.orderColumns);
     endJumps.push(ops.length);ops.push({code:'EndCoroutine',p1:returnRegister,p2:0});
   }else if(compoundDestinationProducer){
     builder.reserveCursorsThrough(sorterCursor);
-    compileTableCompoundProducer(derived.select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,parameters,destination:{kind:'coroutine',register:returnRegister,first:producerOutput}});
+    compileTableCompoundProducer(derived.select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,parameters,destination:{kind:'coroutine',register:returnRegister,first:producerOutput},...preparedOwner});
     endJumps.push(ops.length);ops.push({code:'EndCoroutine',p1:returnRegister,p2:0});
   }else{
     // select.c sqlite3Select dispatches semantic SELECT owners on the same
@@ -8351,11 +8373,12 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
   const retainedFilter=compileRetainedFilter(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,shared);if(retainedFilter)return retainedFilter;
   const cteSources=compileCteDerivedSources(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,shared);if(cteSources){if("ops" in cteSources)return cteSources;return Object.freeze({ops:shared!.builder.ops,registers:shared!.builder.registers,encoding:database.encoding,columns:cteSources.columns,parameters:Object.freeze(shared!.parameters.names.map(name=>Object.freeze({name}))),database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits});}
   const repeatedView=compileRepeatedImmutableView(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,shared);if(repeatedView){if("ops" in repeatedView)return repeatedView;return Object.freeze({ops:shared!.builder.ops,registers:shared!.builder.registers,encoding:database.encoding,columns:repeatedView.columns,parameters:Object.freeze(shared!.parameters.names.map(name=>Object.freeze({name}))),database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits});}
-  const compoundDerived=compileSingleCompoundDerived(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,shared);if(compoundDerived){if("ops" in compoundDerived)return compoundDerived;return Object.freeze({ops:shared!.builder.ops,registers:shared!.builder.registers,encoding:database.encoding,columns:compoundDerived.columns,parameters:Object.freeze(shared!.parameters.names.map(name=>Object.freeze({name}))),database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits});}
+  const preparedDerived=prepareSingleCompoundDerived(select,schema);
+  const compoundDerived=preparedDerived&&compileSingleCompoundDerived(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,preparedDerived,shared);if(compoundDerived){if("ops" in compoundDerived)return compoundDerived;return Object.freeze({ops:shared!.builder.ops,registers:shared!.builder.registers,encoding:database.encoding,columns:compoundDerived.columns,parameters:Object.freeze(shared!.parameters.names.map(name=>Object.freeze({name}))),database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits});}
   // A retained LIMIT child must keep its source identity while the parent
   // WHERE/EList/ORDER is lowered by the positioned consumer.
   if(derived?.select.hasLimit){
-    const retained=compileDerivedProducer(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,shared);
+    const retained=compileDerivedProducer(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,shared,preparedDerived?.resolution);
     if(retained)return retained;
   }
   // Keep specialized derived-table ORDER boundaries ahead of flattening.
@@ -8372,7 +8395,7 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
     builder.ops.push(resultTableOpen);
     resultTableOpen=undefined;
   }
-  const materialized=compileDerivedProducer(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,shared);if(materialized)return materialized;
+  const materialized=compileDerivedProducer(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,shared,preparedDerived?.resolution);if(materialized)return materialized;
   // select.c resolves a CTE SrcItem to its Select before ordinary schema-table
   // lookup. If a represented derived/CTE owner reaches this point, none of the
   // translated coroutine/materialization consumers accepted its complete
@@ -9448,7 +9471,7 @@ function simpleCountRoot(table:TableNode,notIndexed:boolean):{root:number;kind:'
  return best.rootPage>0?{root:best.rootPage,kind:'index'}:undefined;
 }
 
-export function compileAggregateSelect(select:SelectNode,schema:SchemaGraph|undefined,database:BtreeDatabase,maxRows:number,maxWorkUnits=10_000_000,maxResultBytes=1_000_000_000,privateStateLimits:PrivateStateLimits=DEFAULT_PRIVATE_STATE_LIMITS, parent?:{builder:SelectProgramBuilder<Op>;ops:Op[];parameters:ParameterBuilder;destination:import("./select-program.ts").SelectDest;compoundLimit?:{registers:LimitRegisters|undefined;stops:number[]};linkedPlan?:ReturnType<typeof expandAndResolveSelect>;scalarPrepared?:boolean;sharedLimit?:LimitRegisters;emitLimit?:()=>LimitRegisters|undefined;hasLimit?:boolean;cursorFor?:(source:ResolvedSource)=>number;retainedCursors?:ReadonlySet<number>;expressionBinding?:ResolvedExpressionBinding;groupedCoroutineOrder?:(order:GroupedCoroutineOrder)=>void;input?:{first:number;sourceRegister?:(index:number)=>number;rowIdentities?:boolean;whereOwned?:boolean;orderedResultSlots?:readonly number[];emit:(consume:()=>void)=>void}}):Program {
+export function compileAggregateSelect(select:SelectNode,schema:SchemaGraph|undefined,database:BtreeDatabase,maxRows:number,maxWorkUnits=10_000_000,maxResultBytes=1_000_000_000,privateStateLimits:PrivateStateLimits=DEFAULT_PRIVATE_STATE_LIMITS, parent?:{builder:SelectProgramBuilder<Op>;ops:Op[];parameters:ParameterBuilder;destination:import("./select-program.ts").SelectDest;compoundLimit?:{registers:LimitRegisters|undefined;stops:number[]};linkedPlan?:ReturnType<typeof expandAndResolveSelect>;scalarPrepared?:boolean;sharedLimit?:LimitRegisters;emitLimit?:()=>LimitRegisters|undefined;hasLimit?:boolean;cursorFor?:(source:ResolvedSource)=>number;retainedCursors?:ReadonlySet<number>;expressionBinding?:ResolvedExpressionBinding;groupedCoroutineOrder?:(order:GroupedCoroutineOrder)=>void;input?:{first:number;sourceRegister?:(index:number)=>number;rowIdentities?:boolean;whereOwned?:boolean;orderedResultSlots?:readonly number[];emit:(consume:()=>void)=>void}},preparedCompound?:PhysicalCompoundResolution):Program {
 
 
  // sqlite3Select dispatches pPrior before entering arm-local AggInfo.
@@ -9708,9 +9731,9 @@ export function compileAggregateSelect(select:SelectNode,schema:SchemaGraph|unde
   ops.push({code:"SorterOpen",p1:sorter,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:1,keyFieldCount:1,terms:[{collation:"binary",desc:order!.descending,nullsLarge:order!.nulls==="last"?!order!.descending:order!.nulls==="first"?order!.descending:false}]})});
   let columns:Program['columns']=[];
   const beforeParameters=parameters.maximum;
-  for(const arm of select.arms){
+  for(const [index,arm] of select.arms.entries()){
     const single:SelectNode={...select,result:arm.result,from:arm.from,where:arm.where,hasDistinct:arm.hasDistinct,hasGroupBy:arm.hasGroupBy,hasHaving:arm.hasHaving,groupBy:Object.freeze([]),having:null,orderBy:Object.freeze([]),limit:null,offset:null,hasOrderBy:false,hasLimit:false,hasCompound:false,arms:Object.freeze([{...arm,operatorFromPrior:null,prior:null,next:null}])};
-    const metadata=compileAggregateSelect(single,schema!,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,ops,parameters,destination:{kind:"sorter",cursor:sorter,keyCount:1}});
+    const metadata=compileAggregateSelect(single,schema!,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,ops,parameters,destination:{kind:"sorter",cursor:sorter,keyCount:1},...(preparedCompound?{linkedPlan:preparedCompound.plans[index]!}:{})});
     if(!columns.length)columns=metadata.columns;
   }
   if(parameters.maximum!==beforeParameters)throw new JSQLiteError("unsupported","parameters in aggregate compounds are not implemented",{unsupportedClassification:"temporary"});

@@ -12,7 +12,7 @@ import type {LimitRegisters} from './select-bounds.ts';
 import {legacyOrderPosition} from './select-order.ts';
 import type {PrivateStateLimits} from './private-state.ts';
 
-type DestinationOwner={builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest;prepareCompoundArms?:()=>readonly Plan[]|undefined};
+type DestinationOwner={builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest;prepareCompoundArms?:()=>readonly Plan[]|undefined;matchedCompoundOrder?:readonly number[]};
 type CompileArgs=[select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits];
 type RowEmitter=(first:number,count:number)=>void;
 type Result=SelectNode['result'][number];
@@ -33,7 +33,7 @@ interface OrderedArmCompilers {
   positionedRetainedLimitArm(select:SelectNode,schema:SchemaGraph,allowDistinct?:boolean):boolean;
   compileResolvedTableProducer(...args:[...CompileArgs,DestinationOwner&{closeScan:true}]):Program;
   positionedArmColumns(select:SelectNode,schema:SchemaGraph):Program['columns'];
-  emitScalarCompoundMerge(...args:[...CompileArgs,SelectProgramBuilder<Op>,ParameterBuilder,SelectDest,(arm:SelectNode,emitRow:RowEmitter,destination:SelectDest,armIndex:number)=>void,{plans:readonly Plan[];limit:undefined}?,boolean?]):void;
+  emitScalarCompoundMerge(...args:[...CompileArgs,SelectProgramBuilder<Op>,ParameterBuilder,SelectDest,(arm:SelectNode,emitRow:RowEmitter,destination:SelectDest,armIndex:number)=>void,{plans:readonly Plan[];limit:undefined;matchedColumns?:readonly number[]}?,boolean?]):void;
   selectHasAggregate(select:SelectNode):boolean;
   selectHasWindow(select:SelectNode):boolean;
   compileDerivedProducer(...args:[...CompileArgs,DestinationOwner&{linkedPlan?:Plan;scalarRetained?:true;closeScan?:boolean;emitRow?:RowEmitter}]):Program|undefined;
@@ -192,7 +192,7 @@ export function createOrderedUnionAllCompiler({
           // candidate. Retain lexical resolution above; omit only dedup state.
           compileScalarSelect({...arm,hasDistinct:false,arms:Object.freeze(arm.arms.map(item=>({...item,hasDistinct:false})))},database.encoding,maxWorkUnits,maxResultBytes,privateStateLimits,schema,database,maxRows,{builder,parameters,emitRow:destination.kind==='coroutine'?(first,count)=>emitSelectDestination(builder.ops,destination,first,count):emitRow});
         }
-      },linkedArms?{plans:linkedArms,limit:undefined}:undefined,positioned);
+      },linkedArms?{plans:linkedArms,limit:undefined,...(owner?.matchedCompoundOrder?{matchedColumns:owner.matchedCompoundOrder}:{})}:undefined,positioned);
       if(owner)return {columns};
       builder.ops.push({code:'Halt'});
       return Object.freeze({database,maxRows,ops:Object.freeze(builder.ops),registers:builder.registers,encoding:database.encoding,maxWorkUnits,maxResultBytes,privateStateLimits,parameters:Object.freeze(parameters.names.map(name=>Object.freeze({name}))),columns});

@@ -534,8 +534,10 @@ original applicability; none is a fresh execution.
   including when the ordered ALL prefix probe declines to the table owner;
   Brief154 addresses the remaining duplicate ORDER matching at that fallback:
   the matcher uses copied probes over prepared arms and merge consumes the
-  table owner's decision. An alternative-collation sorter retains its unordered
-  set child. Broader ordered, joined, retained, and aggregate shapes remain separate.
+  table owner's decision. Brief155 carries that decision and the same resolved
+  arms from physical derived preparation into coroutine delivery when the
+  literal prefix declines. The alternative-collation sorter still retains an
+  unordered set child. Broader ordered, joined, retained, and aggregate shapes remain separate.
 - Author-green VALUES, substitution and Window/CF03/CF04 evidence alone is not
   combined independent acceptance. Historical reds, timeouts, unrun inputs,
   package/browser gaps, refusal/resource facts and pending release gates survive.
