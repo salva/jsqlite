@@ -19,13 +19,19 @@
   Public comparison, WHERE/HAVING and compound projection controls:
   `test/conformance/select-derived-table-compound-owner.test.mjs`.
 
-- `expr.c:4516` (`sqlite3ExprToRegister`), `4950` (`sqlite3ExprCodeTarget`),
-  `5683` (TK_CASE), `6048` (`exprCodeBetween`), and `6120/6286`
-  (`sqlite3ExprIfTrue/False`) → `expression-compiler.ts` `compileExpressionTree`:
-  saved registers retain affinity and independent collation provenance;
-  simple CASE lowers via EQ and false-or-NULL rejection, and BETWEEN via GE/LE
-  under AND. `test/conformance/saved-case-comparison.test.mjs` checks public
-  CASE paths and saved-register/branch provenance. Outer-ON propagation
+- `expr.c:538–551` (`sqlite3VectorFieldSubexpr`), `659ff`/`697ff`
+  (`exprVectorRegister`/`codeVectorCompare`), `4516` (`sqlite3ExprToRegister`),
+  `4950` (`sqlite3ExprCodeTarget`), `5683` (TK_CASE), `6048`
+  (`exprCodeBetween`), and `6120/6286` (`sqlite3ExprIfTrue/False`) →
+  `expression-compiler.ts` `compileExpressionTree`: save the scalar or all
+  vector fields once; comparisons use the original list or linked EList
+  fields for affinity and independent collation provenance. Simple CASE
+  lowers via EQ and false-or-NULL rejection, and BETWEEN via GE/LE under AND.
+  `resolve.ts` retains direct SELECT widths until CASE emission so the base and
+  WHEN comparisons can consume vectors and scalar arm errors follow code order.
+  Public and branch-provenance controls:
+  `test/conformance/saved-case-comparison.test.mjs` and
+  `test/conformance/row-vector/saved-case.test.mjs`. Outer-ON propagation
   stops at the attached SELECT. The TS register-valued branch adaptation emits
   `ShortCircuit`/`Boolean`; these are not native opcode sequence equivalents.
 - `select.c:688/720/1285` → projection and deferred row consumption by

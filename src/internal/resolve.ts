@@ -721,6 +721,19 @@ function resolveAgainstSources(expression:ExprNode,sources:readonly ResolvedSour
   // Ordinary semantic expressions take resolve.c's default exit. Grammar
   // parentheses and argument/list carriers introduce no callback of their own.
   if(isOperand(node)&&node.signature!=='expr ::= LP expr RP')defaultExit();
+  // parse.y keeps the CASE base separate from the alternating WHEN/THEN
+  // list. Retain direct SELECT widths until TK_CASE codes its operands in
+  // order: only the simple CASE base and synthetic EQ can consume vectors.
+  // Searched predicates and THEN/ELSE still go through scalar emission.
+  if(node.signature==='expr ::= CASE case_operand case_exprlist case_else END'){
+   const walkArms=(part:LemonValue<SqlToken>):void=>{
+    if(part.kind!=='reduction')return;
+    if(part.signature.startsWith('expr ::='))walk(part,null,boundLeaf);
+    else for(const child of part.children)walkArms(child);
+   };
+   for(const child of node.children)walkArms(child);
+   return;
+  }
   // expr.c AddCollateToken annotates; comparator consumers validate availability.
   if(node.signature.startsWith('expr ::= expr COLLATE ')){node.children.forEach(child=>walk(child,1,boundLeaf));return;}
   // expr.c codeVectorCompare consumes all fields of a SELECT operand;

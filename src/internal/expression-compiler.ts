@@ -195,6 +195,10 @@ export function createExpressionCompiler(expressionFromReduction:(node:LemonValu
    // sqlite3ExprToRegister after exprCodeVector: save the value once and
    // retain its expression affinity and independent collation provenance.
    const saveField=(field:Expression)=>savedRegister(field,emit(field));
+   const saveOperand=(value:Expression):Expression=>{
+     const operand=vectorOperand(value);
+     return operand.kind==='vector'?{kind:'vector',fields:operand.fields.map(saveField)}:saveField(operand);
+   };
    if(expression.kind==="register") { const r=allocate();ops.push({code:"Copy",p1:expression.index,p2:r});return r; }
    if(expression.kind==="variable") { if(!parameters)throw new JSQLiteError("internal","missing parameter builder");const spelling=expression.spelling;let index:number;const retained=expression.startByte===undefined?undefined:parameters.positions?.get(expression.startByte);if(retained!==undefined)index=retained;else if(spelling==="?")index=parameters.maximum+1;else if(spelling[0]==="?")index=Number(spelling.slice(1));else index=parameters.named.get(spelling)??parameters.maximum+1;if(!Number.isSafeInteger(index)||index<1||index>32766)throw new JSQLiteError("sqlite","variable number must be between ?1 and ?32766",{code:1});if(spelling!=="?"&&!parameters.named.has(spelling))parameters.named.set(spelling,index);while(parameters.names.length<index)parameters.names.push(null);if(spelling!=="?"&&parameters.names[index-1]===null)parameters.names[index-1]=spelling;parameters.maximum=Math.max(parameters.maximum,index);const r=allocate();ops.push({code:"Variable",p1:index,p2:r});return r; }
    if(expression.kind==="literal") { const r=allocate(),v=expression.value;if(v===null)ops.push({code:"Null",p2:r});else if(typeof v==="bigint")ops.push({code:"Integer",p1:v,p2:r});else if(typeof v==="number")ops.push({code:"Real",p1:v,p2:r});else if(typeof v==="string")ops.push({code:"String8",p1:new TextEncoder().encode(v),p2:r});else ops.push({code:"Blob",p1:v,p2:r});return r; }
@@ -224,8 +228,7 @@ export function createExpressionCompiler(expressionFromReduction:(node:LemonValu
      // expr.c:exprCodeBetween saves exprCodeVector's entire left before either
      // comparison. Registers keep each field's affinity and EP_Collate carrier;
      // the ordinary binary/AND owners then handle width, NULL and branch order.
-     const operand=vectorOperand(expression.value);
-     const left:Expression=operand.kind==='vector'?{kind:'vector',fields:operand.fields.map(saveField)}:saveField(operand);
+     const left=saveOperand(expression.value);
      const context=expression.negated?invertContext(predicateContext):predicateContext;
      const result=emit({kind:'binary',op:'AND',left:{kind:'binary',op:'>=',left,right:expression.lower},right:{kind:'binary',op:'<=',left,right:expression.upper}},context);
      if(!expression.negated)return result;
@@ -444,10 +447,14 @@ export function createExpressionCompiler(expressionFromReduction:(node:LemonValu
    // A resolved call without that binding (e.g. in WHERE) is a SQL error.
    if(expression.kind==="aggregate")throw new JSQLiteError("sqlite",`misuse of aggregate: ${expression.name}()`,{code:1});
    if(expression.kind==="mem")throw new JSQLiteError("internal","execution-only expression reached scalar lowering");
-   const result=allocate(),endJumps:number[]=[],base=expression.operand?saveField(expression.operand):null;
+   const result=allocate(),endJumps:number[]=[],base=expression.operand?saveOperand(expression.operand):null;
    // expr.c TK_CASE: compare each WHEN against the saved base via normal EQ.
    // IfNot rejects both false and NULL; only a matching THEN reaches the result.
    for(const [when,then] of expression.pairs){
+     // ExprIfFalse uses scalar operand coding for a width-one base. A
+     // wider SELECT on that path reports the scalar destination diagnostic.
+     if(base&&expressionVectorWidth(base)===1&&when.kind==='scalar-subquery'&&expressionVectorWidth(when)>1)
+       throw new JSQLiteError('sqlite',`sub-select returns ${expressionVectorWidth(when)} columns - expected 1`,{code:1});
      const test=emit(base===null?when:{kind:'binary',op:'=',left:base,right:when},'false-or-null');
      const skip=ops.length;ops.push({code:"IfNot",p1:test,p2:0});
      const value=emit(then);ops.push({code:"Copy",p1:value,p2:result});
