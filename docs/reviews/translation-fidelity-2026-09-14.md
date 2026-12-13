@@ -215,6 +215,11 @@ original applicability; none is a fresh execution.
   The controls distinguish actual BLOB affinity from NONE on unaffined seeds,
   raw singletons and linked fallbacks in all three encodings. See also the
   `sqlite3SubqueryColumnTypes` and `sqlite3CodeRhsOfIN` source-map entry.
+  The transient FROM path now prepares unordered and ordered child compounds
+  before parent lookup, following resolve.c's expanded adjacent checks and final
+  ORDER lookup. The focused Output regression distinguishes recursive and retained
+  materialized callers by actual prepare and finish counts; this is not a claim
+  that the residual delivery schedules are native-equivalent.
   A literal RHS VALUES with ORDER BY
   is a prepare refusal, not a reverse merge. Residual collectors, including specialized mixed
   arms and other retained shapes, are not evidence of merge fidelity. In the

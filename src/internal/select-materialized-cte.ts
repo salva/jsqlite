@@ -20,7 +20,7 @@ type EmitChild=(child:SelectNode,context:CompileContext,owner:FillOwner)=>void;
 type ChildProducers={
  hasWindow:(child:SelectNode)=>boolean;
  hasAggregate:(child:SelectNode)=>boolean;
- compound:EmitChild;
+ compound:(child:SelectNode,context:CompileContext,owner:FillOwner,source:ResolvedSource)=>void;
  window:(plan:ResolvedSelect,context:CompileContext,owner:FillOwner)=>bigint|undefined;
  aggregate:EmitChild;
  physical:(child:SelectNode,plan:ResolvedSelect,context:CompileContext,owner:FillOwner,cursorFor:(source:ResolvedSource)=>number)=>void;
@@ -32,7 +32,7 @@ type ChildProducers={
 type Fill = {cursor:number; entry:number; returnRegister:number; outputRowLogEst?:bigint};
 export function createMaterializedCteCompiler(
  decode:(reduction:NonNullable<ExprNode['reduction']>)=>Expression,
- describe:(child:SelectNode,schema:SchemaGraph)=>Program['columns'],
+ describe:(child:SelectNode,schema:SchemaGraph,source:ResolvedSource)=>Program['columns'],
  resolve:(select:SelectNode,schema:SchemaGraph)=>ResolvedSelect,
  producers:ChildProducers,
 ){
@@ -43,11 +43,9 @@ export function createMaterializedCteCompiler(
   // for forced/repeated materialization. The CteUse object is shared across all
   // references and has its final prepare-time nUse before compilation begins.
   if(sources.length===1){const source=sources[0]!,item=select.from.items[source.index]!;if(fromClauseTermCanBeCoroutine({sourceCount:select.from.items.length,index:source.index,joinFromLeft:item.joinFromLeft,nextCross:false,leftOfRightJoin:select.from.items[0]!.leftOfRightJoin,updateFrom:false,coroutineOptimization:true,isCte:true,cteMaterialized:source.materialization==='materialized',cteUseCount:source.use.nUse,cteNotMaterialized:source.materialization==='not-materialized',earlierSubquery:precedingFromCoroutineBarrier(select,source.index,schema),selfJoinView:false}))return undefined;}
-  const descriptors=new Map<CteUseCarrier,Program['columns']>(),names:(readonly string[])[]=[];
-  for(const source of sources){let columns=descriptors.get(source.use);if(!columns){columns=describe(source.select,schema);descriptors.set(source.use,columns);}names[source.index]=transientColumnNames(source.select.result.map((e,i)=>e.alias??columns[i]?.name??`column${i+1}`));}
-  // resolve.c owns source/column selection. This owner only adapts linked
-  // logical columns to the materialized row registers allocated below.
   const plan=resolve(select,schema);
+  const descriptors=new Map<CteUseCarrier,Program['columns']>(),names:(readonly string[])[]=[];
+  for(const source of sources){let columns=descriptors.get(source.use);if(!columns){columns=describe(source.select,schema,plan.sources[source.index]!);descriptors.set(source.use,columns);}names[source.index]=transientColumnNames(columns.map((column,i)=>source.select.result.length===columns.length?source.select.result[i]!.alias??column.name:column.name));}
   // select.c materializes before the outer sqlite3WhereBegin. These legacy
   // loops implement ON only, not wherecode.c residual WHERE. Preserve resolver
   // diagnostics, then reject atomically rather than silently dropping filters.
@@ -86,7 +84,7 @@ export function createMaterializedCteCompiler(
    const fill:Fill={cursor:ownerCursor,entry,returnRegister:ret};
    owners.set(source.use,fill);readFills[source.index]=fill;
    const child=source.select,owner:FillOwner={builder,parameters,destination};
-   if(child.hasCompound)producers.compound(child,context,owner);
+   if(child.hasCompound)producers.compound(child,context,owner,plan.sources[source.index]!);
    else if(producers.hasWindow(child)){
     const rows=producers.window(resolve(child,schema),context,owner);
     if(rows!==undefined)fill.outputRowLogEst=rows;

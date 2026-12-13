@@ -410,9 +410,11 @@ mixed set/ALL tail. The merge scheduler forwards its actual destination, bound
 registers and common exit list through `emitTailArm` before the projected-row
 fallback. The physical caller resolves the leaf by its existing arm identity
 and emits GROUP or positioned scan delivery on the same builder.
-`resolveLinkedTableArms` shares terminal-bound, prior-arm
-and adjacent-width validation between public and retained callers, using
-`resolve.ts` to bind ORDER against the linked ELists. Ordinary unsorted ALL
+`prepareLinkedTableArms` shares terminal-bound, prior-arm and adjacent-width
+validation with transient FROM and retained fill callers. `resolveSelectStep`
+(resolve.c:1943ff, 2098–2122) prepares the child before parent lookup and
+checks each expanded EList against `pNext` before visiting `pPrior`;
+`resolve.ts` binds compound ORDER after those checks. Ordinary unsorted ALL
 leaves also deliver through `select-delivery.ts`: WHERE positions the input;
 OFFSET can skip projection unless DISTINCT needs the row, and LIMIT debits
 after publication. Only published root slots prove adjacency to the consumer,
@@ -862,9 +864,9 @@ the caller builder. `build.c:4924–4938` assigns SrcItem cursors from shared
 `select.c:8075–8086,8100–8139` corresponds to retained readers and guarded fill
 into the backing cursor in the same allocation space. See
 `test/conformance/cte-linked-all-cursors.test.mjs` for value and Program controls.
-`resolve.c:1909–1935,2096–2122` → `transientSourceTable` resolves ordered
-compound arms, checks expanded widths, and binds root ORDER against the linked
-ELists with `resolveCompoundOrderColumns`, before the caller can omit ORDER.
+`resolve.c:1909–1935,1943–1980,2096–2122` → `transientSourceTable` prepares
+linked compound arms (including unordered arms), checks expanded widths, and
+binds root ORDER when present against the linked ELists before parent lookup.
 This lookup does not demand an ORDER comparator. The converted set case also
 binds against the inner compound even though code generation may sort a wrapper.
 `select.c:7837–7848,8055ff,2989–3006,3454–3495` → retained aggregate input

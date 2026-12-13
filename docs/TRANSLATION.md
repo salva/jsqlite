@@ -486,8 +486,11 @@ resolution pass resolves LIMIT and arm expressions with immediate expanded
 adjacent-width checks. It returns plans in publication order. The retained coroutine and bounded
 Output consume those plans with live scan IDs and one set of compound bounds.
 The accumulator finalizes and tests HAVING before OFFSET; a qualified offset
-skip does not evaluate the result expressions. Older derived routes retain
-their separate preflight. The ordinary physical Output adapter and the
+skip does not evaluate the result expressions. Retained transient compound sources
+prepare the linked child before looking up the parent projection, even for unordered
+arms and zero bounds. The table identity carries the first-arm exports, terminal
+metadata plan and matched ORDER slots to admitted consumers; it is not proof of
+physical scan eligibility. The ordinary physical Output adapter and the
 single-compound FROM prefix keep their expanded-width and name checks, then
 pass positioned arm emitters to the same TK_ALL walk. Output skips qualifying
 unsorted, non-DISTINCT rows before projection; the unordered FROM prefix yields

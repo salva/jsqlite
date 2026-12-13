@@ -64,7 +64,37 @@ preparedChildCases['expanded-width-priority'] = {
   expected:{prepare:[1,'SELECTs to the left and right of UNION ALL do not have the same number of result columns']},
   calls:{resolveCompoundOrderColumns:0},
 };
+const nestedCases = {};
+for (const equal of [false,true]) for (const key of ['', '1', 'missing']) {
+  for (const limit of ['', ' LIMIT 0']) for (const name of ['n','missing']) {
+    const child = `SELECT * FROM t UNION ALL SELECT ${equal ? 'n' : '*'} FROM w${key ? ` ORDER BY ${key}` : ''}${limit}`;
+    const error = !equal ? 'SELECTs to the left and right of UNION ALL do not have the same number of result columns'
+      : key === 'missing' ? '1st ORDER BY term does not match any column in the result set'
+      : name === 'missing' ? 'no such column: z.missing' : null;
+    const rows = {rows:limit ? [] : [...physicalRows.rows,[['integer','3']]],step:'done'};
+    nestedCases[`nested-${equal}-${key}-${!!limit}-${name}`] = {
+      sql:`SELECT z.${name} FROM (SELECT * FROM (${child}) d) z`,
+      native:error ? {prepare:[1,error]} : {bindCount:0,m:[['n','INTEGER','main','w','n']],runs:[{...rows,reset:0},rows],finalize:0},
+      calls:{resolvePhysicalCompoundDerived:0,resolveCompoundOrderColumns:equal && key ? 1 : 0,
+        resolveCompoundOrderProbe:equal && key === 'missing' ? 2 : 0,resolveTransientArm:3},
+    };
+  }
+}
+const retainedCases = {};
+for (const equal of [false,true]) for (const ordered of [false,true]) {
+  const child = `SELECT * FROM t UNION ALL SELECT ${equal ? 'n' : '*'} FROM w${ordered ? ' ORDER BY 1' : ''}`;
+  const rows = {rows:[...physicalRows.rows,[['integer','3']]],step:'done'};
+  retainedCases[`retained-${equal}-${ordered}`] = {
+    sql:`WITH d AS MATERIALIZED (${child}) SELECT d.n FROM d`,
+    native:equal ? {bindCount:0,m:[['n','INTEGER','main','w','n']],runs:[{...rows,reset:0},rows],finalize:0}
+      : {prepare:[1,'SELECTs to the left and right of UNION ALL do not have the same number of result columns']},
+    calls:{resolvePhysicalCompoundDerived:0,resolveCompoundOrderColumns:equal && ordered ? 1 : 0,
+      resolveTransientArm:3,compileTableCompoundProducer:equal ? 1 : 0},
+  };
+}
 const cases = {
+  ...retainedCases,
+  ...nestedCases,
   ...preparedChildCases,
   ...physicalCases,
   'physical-key': {

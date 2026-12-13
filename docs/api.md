@@ -72,7 +72,9 @@ parameter numbering are unchanged.
 For the ordinary table compound FROM prefix, child expansion, the right-to-left
 name walk with adjacent width checks, and child ORDER binding precede lookup of
 the outer projection. When the literal prefix declines, the coroutine uses the
-same prepared arms and matched ORDER slots. A missing-column diagnostic retains written qualification
+same prepared arms and matched ORDER slots. Nested transient compounds also
+check each expanded adjacent width before parent projection lookup, whether or
+not the child has ORDER BY or LIMIT 0. A missing-column diagnostic retains written qualification
 rather than inserting the transient alias. This prepare order does not change
 written UNION ALL delivery order or positional parameter numbering.
 After name
