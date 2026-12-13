@@ -12,7 +12,7 @@ import type {LimitRegisters} from './select-bounds.ts';
 import {legacyOrderPosition} from './select-order.ts';
 import type {PrivateStateLimits} from './private-state.ts';
 
-type DestinationOwner={builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest};
+type DestinationOwner={builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest;prepareCompoundArms?:()=>readonly Plan[]|undefined};
 type CompileArgs=[select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits];
 type RowEmitter=(first:number,count:number)=>void;
 type Result=SelectNode['result'][number];
@@ -102,7 +102,7 @@ export function createOrderedUnionAllCompiler({
     }
 
     if(arms.some(arm=>arm.hasGroupBy&&!arm.groupBy.length||arm.hasHaving&&!arm.having))throw new JSQLiteError('unsupported','unrepresented compound GROUP/HAVING carrier',{unsupportedClassification:'temporary'});
-    const linkedArms=prepareOrderedPhysicalArms(select,schema);
+    const linkedArms=owner?.prepareCompoundArms ? owner.prepareCompoundArms() : prepareOrderedPhysicalArms(select,schema);
     const width=linkedArms?.[0]?.result.length??arms[0]!.result.length;
     if(!linkedArms&&arms.some(arm=>arm.result.length!==width))throw new JSQLiteError('sqlite','SELECTs to the left and right of UNION ALL do not have the same number of result columns',{code:1});
     // Preserve the legacy merge when no filtered arm needs positioned reads.

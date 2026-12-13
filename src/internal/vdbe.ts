@@ -6127,7 +6127,7 @@ export const compileOrderedCteUnionAll = createOrderedUnionAllCompiler({
   flattenOrdinaryDerived,substituteViewExpression,andViewPredicates,
   retainSelectParameters,computeLimitRegisters,compoundArmColumns,positionedRetainedLimitArm,positionedArmColumns,compileResolvedTableProducer,emitScalarCompoundMerge,
   selectHasAggregate,selectHasWindow,compileDerivedProducer,
-  prepareOrderedPhysicalArms:(select,schema)=>ordinaryPhysicalCompound(select)?resolveLinkedTableArms(select,schema,false):undefined,
+  prepareOrderedPhysicalArms:prepareOrderedPhysicalCompoundArms,
   compileWindowSelectLowering,compileAggregateSelect,compileInnerTableSelect,compileScalarSelect,
 });
 
@@ -6189,6 +6189,10 @@ function physicalGroupedCompound(select:SelectNode):boolean {
 function ordinaryPhysicalCompound(select:SelectNode):boolean {
   return select.hasCompound&&select.arms.every(arm=>arm.origin==='select'&&arm.from.items.length===1&&!arm.from.derived&&!arm.from.cteDerived?.length&&!arm.hasGroupBy&&!arm.hasHaving)&&
     !selectHasAggregate(select)&&!selectHasWindow(select);
+}
+
+export function prepareOrderedPhysicalCompoundArms(select:SelectNode,schema:SchemaGraph):readonly ResolvedSelect[]|undefined {
+  return ordinaryPhysicalCompound(select)?resolveLinkedTableArms(select,schema,false):undefined;
 }
 
 function ordinaryPhysicalUnionAll(select:SelectNode):boolean {
@@ -6659,19 +6663,20 @@ function describeArmColumns(arm:SelectNode,schema:SchemaGraph):Program['columns'
   try{return expandAndResolveSelect(arm,schema).result.map(result=>Object.freeze({name:result.name,declaredType:result.descriptor.declaredType,database:result.descriptor.database,table:result.descriptor.table,origin:result.descriptor.origin}));}catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}
 }
 
-function compileTableCompoundProducer(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner?:{builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest}):Program|{columns:Program['columns']}|void {
+function compileTableCompoundProducer(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner?:{builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest;prepareCompoundArms?:()=>readonly ResolvedSelect[]|undefined}):Program|{columns:Program['columns']}|void {
   if(physicalGroupedCompound(select))return owner
     ?compileSimpleTableCompound(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,owner)
     :compileSimpleTableCompound(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits);
   // Admission inspects the bound plans; lowering consumes them in SQL order.
   // Set lowering owns compound ORDER matching after the linked term walk.
-  const prepared=ordinaryPhysicalCompound(select)?resolveLinkedTableArms(select,schema,false):undefined;
+  const prepared=owner?.prepareCompoundArms ? owner.prepareCompoundArms() : prepareOrderedPhysicalCompoundArms(select,schema);
   if(prepared?.every(plan=>plan.nested.length===0)){
     if(owner)return compileSimpleTableCompound(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,owner,undefined,prepared);
     return compileSimpleTableCompound(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,undefined,undefined,prepared);
   }
   if(select.orderBy.length){
-    const ordered=owner?compileOrderedCteUnionAll(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,owner):compileOrderedCteUnionAll(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits);
+    const orderedOwner=owner&&prepared?{...owner,prepareCompoundArms:()=>prepared}:owner;
+    const ordered=orderedOwner?compileOrderedCteUnionAll(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,orderedOwner):compileOrderedCteUnionAll(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits);
     if(ordered)return ordered;
   }
   // select.c multiSelect dispatches complete arm SELECTs before the simple
@@ -6681,8 +6686,8 @@ function compileTableCompoundProducer(select:SelectNode,schema:SchemaGraph,datab
     :compileCteUnionAll(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits);
   if(all)return all;
   rejectUnsupportedSelectClauses(select,true);
-  if(owner)return compileJoinedUnionAll(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,owner)??compileSimpleTableCompound(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,owner);
-  return compileJoinedUnionAll(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits)??compileSimpleTableCompound(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits);
+  if(owner)return compileJoinedUnionAll(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,owner)??compileSimpleTableCompound(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,owner,undefined,prepared);
+  return compileJoinedUnionAll(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits)??compileSimpleTableCompound(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,undefined,undefined,prepared);
 }
 
 // resolveSelectStep: root bounds are part of the terminal arm's name walk.
@@ -7788,12 +7793,12 @@ function compileMixedDerivedInput(child:SelectNode,source:ResolvedSource,cursor:
 }
 
 /** Initial resolve.c/select.c-shaped single rowid-table full-scan compiler. */
-export function compileTableSelect(select: SelectNode, schema: SchemaGraph, database: BtreeDatabase, maxRows: number, maxWorkUnits = 10_000_000, maxResultBytes = 1_000_000_000, privateStateLimits:PrivateStateLimits=DEFAULT_PRIVATE_STATE_LIMITS, shared?:{builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest;scalarPrepared?:boolean;sharedLimit?:LimitRegisters;linkedPlan?:ReturnType<typeof expandAndResolveSelect>;expressionBinding?:ResolvedExpressionBinding}): Program {
+export function compileTableSelect(select: SelectNode, schema: SchemaGraph, database: BtreeDatabase, maxRows: number, maxWorkUnits = 10_000_000, maxResultBytes = 1_000_000_000, privateStateLimits:PrivateStateLimits=DEFAULT_PRIVATE_STATE_LIMITS, shared?:{builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest;scalarPrepared?:boolean;sharedLimit?:LimitRegisters;linkedPlan?:ReturnType<typeof expandAndResolveSelect>;expressionBinding?:ResolvedExpressionBinding;prepareCompoundArms?:()=>readonly ResolvedSelect[]|undefined}, preparedCompoundArms?:readonly ResolvedSelect[]): Program {
   if(shared)return compileTableSelectProducer(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,shared);
   const builder=new SelectProgramBuilder<Op>();
   builder.reserveCursorsThrough(30);
   const parameters:ParameterBuilder={maximum:0,names:[],named:new Map()};
-  const produced=compileTableSelectProducer(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,parameters,destination:{kind:"output"}});
+  const produced=compileTableSelectProducer(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,parameters,destination:{kind:"output"},...(preparedCompoundArms?{prepareCompoundArms:()=>preparedCompoundArms}:{})});
   if(produced.ops!==builder.ops)throw new JSQLiteError("internal","table producer did not consume enclosing builder");
   builder.ops.push({code:"Halt"});
   // vdbeaux.c:sqlite3VdbeMakeReady consumes final Parse.nVar/pVList,
@@ -7811,7 +7816,7 @@ function hasRetainedJoinOperands(select:SelectNode):boolean {
  return !!(select.from.derived||select.from.derivedSources?.length||select.from.cteDerived?.length);
 }
 
-function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, database: BtreeDatabase, maxRows: number, maxWorkUnits = 10_000_000, maxResultBytes = 1_000_000_000, privateStateLimits:PrivateStateLimits=DEFAULT_PRIVATE_STATE_LIMITS, shared?:{builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest;consume?:(first:number,count:number)=>void;scalarPrepared?:boolean;sharedLimit?:LimitRegisters;linkedPlan?:ReturnType<typeof expandAndResolveSelect>;expressionBinding?:ResolvedExpressionBinding}, resultTableOpen?:Extract<Op,{code:'OpenEphemeral'}>|Readonly<{code:'OpenEphemeral';p1:number;keyInfo:KeyInfo;insertionOrder:true}>): Program {
+function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, database: BtreeDatabase, maxRows: number, maxWorkUnits = 10_000_000, maxResultBytes = 1_000_000_000, privateStateLimits:PrivateStateLimits=DEFAULT_PRIVATE_STATE_LIMITS, shared?:{builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest;consume?:(first:number,count:number)=>void;scalarPrepared?:boolean;sharedLimit?:LimitRegisters;linkedPlan?:ReturnType<typeof expandAndResolveSelect>;expressionBinding?:ResolvedExpressionBinding;prepareCompoundArms?:()=>readonly ResolvedSelect[]|undefined}, resultTableOpen?:Extract<Op,{code:'OpenEphemeral'}>|Readonly<{code:'OpenEphemeral';p1:number;keyInfo:KeyInfo;insertionOrder:true}>): Program {
   const builder=shared?.builder??new SelectProgramBuilder<Op>();
   // The parser's bounded flattenSubquery translation retains the generated
   // child in flattenedDerived even though its SrcList has already been spliced.

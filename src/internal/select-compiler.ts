@@ -8,7 +8,7 @@ import type { SchemaGraph } from "./schema.ts";
 import type { BtreeDatabase } from "./btree.ts";
 import type { Program } from './program.ts';
 import { SelectProgramBuilder, emitSelectDestination, type SelectDest } from "./select-program.ts";
-import { compileRecursiveCompoundSelect, compileAggregateSelect, compileCteUnionAll, compileOrderedCteUnionAll, compileMultipleRecursiveCtes, compileRecursiveJoinedSelect, compileRecursiveAggregateSelect, compileRecursiveCteSelect, compileRecursiveWindowSelect, compileScalarSelect, compileTableSelect, selectHasAggregate, selectHasWindow, supportsUngroupedTableAggregateAll } from "./vdbe.ts";
+import { compileRecursiveCompoundSelect, compileAggregateSelect, compileCteUnionAll, compileOrderedCteUnionAll, compileMultipleRecursiveCtes, compileRecursiveJoinedSelect, compileRecursiveAggregateSelect, compileRecursiveCteSelect, compileRecursiveWindowSelect, compileScalarSelect, compileTableSelect, selectHasAggregate, selectHasWindow, supportsUngroupedTableAggregateAll, prepareOrderedPhysicalCompoundArms } from "./vdbe.ts";
 
 /**
  * Production SELECT program entry. The graph has already passed public parse,
@@ -125,16 +125,19 @@ function compileSelectInner(
     const builder = new SelectProgramBuilder<Program["ops"][number]>(progressCheck,reprepare);
     const parameters = { maximum: 0, names: [] as (string | null)[], named: new Map<string, number>() };
     const destination: SelectDest = { kind: "output" };
-    // Compound ORDER resolution belongs to the selected composer, not token
-    // admission. Invalid ordinals must reach its native code-1 diagnostics.
-    const compiled = compileOrderedCteUnionAll(select, schema, database, maxRows, maxWorkUnits, maxResultBytes, privateStateLimits, { builder, parameters, destination });
+    // Admission may decline on ORDER shape after preparing the terms. The
+    // table fallback consumes the same bound ELists, not a second name walk.
+    let compoundArms: ReturnType<typeof prepareOrderedPhysicalCompoundArms>;
+    const prepareCompoundArms = () => compoundArms ??= prepareOrderedPhysicalCompoundArms(select, schema);
+    const owner = { builder, parameters, destination, prepareCompoundArms };
+    const compiled = compileOrderedCteUnionAll(select, schema, database, maxRows, maxWorkUnits, maxResultBytes, privateStateLimits, owner);
     if (compiled) {
       builder.ops.push({ code: "Halt" });
       return Object.freeze({ ops: builder.finish(), registers: builder.registers, encoding,
         columns: compiled.columns, parameters: Object.freeze(parameters.names.map(name => Object.freeze({ name }))),
         database, maxRows, maxWorkUnits, maxResultBytes, privateStateLimits });
     }
-    return compileTableSelect(select, schema, database, maxRows, maxWorkUnits, maxResultBytes, privateStateLimits);
+    return compileTableSelect(select, schema, database, maxRows, maxWorkUnits, maxResultBytes, privateStateLimits, undefined, compoundArms);
   }
   // Existing transient/window/set entry owners still prepare their own graphs.
   // For physical ordinary entry, resolved aggregate depth—not nested spelling—

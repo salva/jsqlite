@@ -65,7 +65,8 @@ LIMIT suppresses execution of later arms, not their prepare-time validation.
 For admitted single-source physical Output, preparation checks adjacent widths
 from right to left, after wildcard expansion and each term's name resolution.
 This includes ordinary UNION ALL, the physical set and ordered ALL merge paths,
-and mixed grouped ALL. LIMIT 0 does not bypass preparation; delivery order and
+and mixed grouped ALL. Named ORDER BY in the physical table fallback uses the
+same prepared arms. LIMIT 0 does not bypass preparation; delivery order and
 parameter numbering are unchanged.
 For the ordinary table compound FROM prefix, child expansion, the right-to-left
 name walk with adjacent width checks, and child ORDER binding precede lookup of

@@ -495,5 +495,70 @@
       ],
       "finalize": 0
     }
+  },
+  "merge-expanded-named": {
+    "sql": "SELECT * FROM t UNION ALL SELECT n FROM w ORDER BY n",
+    "native": {
+      "m": [
+        [
+          "n",
+          "INTEGER",
+          "main",
+          "t",
+          "n"
+        ]
+      ],
+      "bindCount": 0,
+      "runs": [
+        {
+          "rows": [
+            [
+              [
+                "integer",
+                "1"
+              ]
+            ],
+            [
+              [
+                "integer",
+                "2"
+              ]
+            ],
+            [
+              [
+                "integer",
+                "3"
+              ]
+            ]
+          ],
+          "step": "done",
+          "reset": 0
+        },
+        {
+          "rows": [
+            [
+              [
+                "integer",
+                "1"
+              ]
+            ],
+            [
+              [
+                "integer",
+                "2"
+              ]
+            ],
+            [
+              [
+                "integer",
+                "3"
+              ]
+            ]
+          ],
+          "step": "done"
+        }
+      ],
+      "finalize": 0
+    }
   }
 }

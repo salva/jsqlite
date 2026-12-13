@@ -806,7 +806,9 @@ sources before binding right to left, checking each bound EList against
 the written-index plans without rebinding. Ordered ALL merge uses the same
 plans for projection metadata and merge keys, assigning live reader cursors
 at leaf emission; mixed grouped ALL uses them before shared publication and
-arm-local aggregate lowering. ORDER matching stays with its lowering owner.
+arm-local aggregate lowering. If the ordered ALL identity-prefix probe declines,
+table admission reuses the already bound ELists. ORDER matching stays with its
+lowering owner; this does not change the merge/sorter admission split.
 LIMIT 0 does not bypass preparation, and parameter slots and written emission
 remain independent of bind order. See `compound-output-resolution.test.mjs`.
 

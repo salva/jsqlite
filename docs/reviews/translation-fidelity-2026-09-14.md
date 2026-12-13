@@ -530,7 +530,8 @@ original applicability; none is a fresh execution.
   Brief152 corrects the inherited ordinary unordered physical Output prepare
   divergence at both entries. Brief153 extends expanded adjacent preparation
   to physical set admission, ordered ALL merge projection, and mixed grouped
-  ALL publication. The affected callers consume written-index bound plans;
+  ALL publication. The affected callers consume written-index bound plans,
+  including when the ordered ALL prefix probe declines to the table owner;
   broader ordered, joined, retained, and aggregate shapes remain separate.
 - Author-green VALUES, substitution and Window/CF03/CF04 evidence alone is not
   combined independent acceptance. Historical reds, timeouts, unrun inputs,

@@ -1091,7 +1091,9 @@ combines source expansion and the adjacent resolver. `vdbe.ts:resolveLinkedTable
 connects it to the simple factory and table compound admission (including set),
 the ordered ALL factory's merge projection, and the mixed grouped ALL factory
 before shared publication. Written-index plans carry result metadata and bindings
-into the respective set, merge and aggregate lowering paths.
+into the respective set, merge and aggregate lowering paths. An ordered ALL
+prefix decline passes prepared ELists to the table owner without a second
+`resolveSelectStep` term walk.
 [Compound Output prepare and lifecycle controls](../test/conformance/compound-output-resolution.test.mjs).
 For the ordinary physical compound FROM prefix, `select.c` `selectExpander`
 → `resolve.ts:expandPhysicalCompoundSources`; `resolve.c:2096–2120`
