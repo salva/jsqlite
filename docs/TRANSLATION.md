@@ -503,9 +503,13 @@ Compound ORDER resolves outstanding terms against prepared written-index arms:
 ordinal and alias matches need no expression probe; other terms bind only a
 copy against the existing sources and result expressions. The physical derived
 resolver retains the matched slots and written-index plans when literal sorter
-admission declines. The coroutine consumes that decision through the table and
-merge owners. An unordered set coroutine below an alternative-collation sorter
-does not inherit the parent's key.
+admission declines. A prepared transient parent binds the first arm's exports
+while descriptors still come from the terminal result. The ordinary prefix does
+not emit aggregate arms: the bounded ordered aggregate owner consumes the same
+prepared arms and delivers its sorted rows to the parent's coroutine. The table
+and merge owners still consume the single ORDER decision for ordinary arms. An
+unordered set coroutine below an alternative-collation sorter does not inherit
+the parent's key.
 Neither compound emitter imports the VM. `vdbe.ts` still hosts shared merge
 mechanics, distinct scalar/set and narrow compound routes, per-arm lowering,
 and statement execution.

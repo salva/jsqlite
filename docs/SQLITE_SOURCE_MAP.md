@@ -1098,7 +1098,12 @@ prefix decline passes prepared ELists to the table owner without a second
 prepared ELists in written order, binding only copied terms still unmatched
 by ordinal or alias. `resolvePhysicalCompoundDerived` retains those same
 written-index plans and matched slots across literal sorter admission and
-coroutine delivery. The table path passes the resolved ORDER key into merge;
+coroutine delivery. `select.c:5884–5902` maps to the transient names taken
+from the first resolved EList in `resolveSelect`, independently of the terminal
+descriptor context. `select.c:3574ff` dispatches sorted arms through
+`sqlite3Select`; `compileSingleCompoundDerived` declines aggregate arms before
+ordinary emission, leaving the prepared plans to the bounded aggregate sorter
+and coroutine. The table path passes the resolved ORDER key into merge;
 a recursive unordered set coroutine intentionally receives no ORDER key.
 [Compound Output prepare and lifecycle controls](../test/conformance/compound-output-resolution.test.mjs).
 For the ordinary physical compound FROM prefix, `select.c` `selectExpander`

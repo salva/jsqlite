@@ -17,7 +17,42 @@ const physicalCases = Object.fromEntries(['named','alias','ordinal'].map(route =
     native:{bindCount:0,m:[[name,'INTEGER','main','w','n']],runs:[{...physicalRows,reset:0},physicalRows],finalize:0},
   }];
 }));
+const preparedChildCases = {};
+for (const [kind,child,values,descriptor] of [
+  ['ordinary','SELECT n AS a FROM t UNION ALL SELECT m FROM w',[1,2,4],['INTEGER','main','w','m']],
+  ['aggregate','SELECT count(n) AS a FROM t UNION ALL SELECT count(n) AS m FROM w',[1,2],[null,null,null,null]],
+]) {
+  const rows = {rows:values.map(value => [['integer',String(value)]]),step:'done'};
+  const success = {bindCount:0,m:[['a',...descriptor]],runs:[{...rows,reset:0},rows],finalize:0};
+  const missing = {prepare:[1,'no such column: d.m']};
+  const expression = {prepare:['unsupported','retained derived parent expression destination is not implemented']};
+  const add = (name,projection,key,expected,calls) => {
+    preparedChildCases[`${kind}-${name}`] = {sql:`SELECT ${projection} FROM (${child} ORDER BY ${key}) d`, expected, calls};
+  };
+  add('direct','d.a','1',success,kind === 'aggregate' ? {compileAggregateSelect:3,compileDerivedProducer:1} : {compileInnerTableSelect:2});
+  add('terminal-direct','d.m','1',missing,{});
+  add('expression','d.a+0 AS a','1',expression,{compileDerivedProducer:1});
+  add('terminal-expression','d.m+0 AS a','1',missing,{compileDerivedProducer:1});
+  add('bad-child-key','d.m+0 AS a','missing LIMIT 0',{prepare:[1,'1st ORDER BY term does not match any column in the result set']},{resolveCompoundOrderProbe:2});
+  if (kind === 'aggregate') {
+    add('star','*','1',success,{compileAggregateSelect:3,compileDerivedProducer:1});
+    add('zero-expression','d.a+0 AS a','1 LIMIT 0',expression,{compileDerivedProducer:1});
+    add('zero-terminal-expression','d.m+0 AS a','1 LIMIT 0',missing,{compileDerivedProducer:1});
+    add('named','d.a','a',{prepare:['unsupported','this aggregate form is not implemented']},{compileAggregateSelect:1,compileDerivedProducer:1});
+  }
+}
+// Preserve the original witnesses, with the terminal count expression unaliased.
+for (const name of ['direct','star','expression','zero-expression','named']) {
+  const original = preparedChildCases[`aggregate-${name}`];
+  preparedChildCases[`aggregate-j45-${name}`] = {...original,sql:original.sql.replace('count(n) AS m','count(n)')};
+}
+preparedChildCases['expanded-width-priority'] = {
+  sql:'SELECT d.m+0 AS a FROM (SELECT * FROM t UNION ALL SELECT * FROM w ORDER BY 1 LIMIT 0) d',
+  expected:{prepare:[1,'SELECTs to the left and right of UNION ALL do not have the same number of result columns']},
+  calls:{resolveCompoundOrderColumns:0},
+};
 const cases = {
+  ...preparedChildCases,
   ...physicalCases,
   'physical-key': {
     sql:'SELECT d.y FROM (SELECT n AS x, n+10 AS y FROM t UNION ALL SELECT n, m FROM w ORDER BY y LIMIT 2) d',
@@ -58,13 +93,38 @@ for (const encoding of ['UTF-8','UTF-16le','UTF-16be']) test(`compound Output re
     db = await open('https://fixture.invalid/compound-output-resolution');
   } finally { globalThis.fetch = fetch; }
   try {
-    for (const [name,{sql,native}] of Object.entries(cases)) {
-      let s, actual;
+    for (const [name,{sql,native,expected:expectedPublic,calls:expectedCalls}] of Object.entries(cases)) {
+      let s, actual, program;
       let finished = 0;
       const finish = SelectProgramBuilder.prototype.finish;
       try {
-        SelectProgramBuilder.prototype.finish = function () { finished++; return finish.call(this); };
-        if (name.startsWith('physical-')) {
+        SelectProgramBuilder.prototype.finish = function () { finished++; return program = finish.call(this); };
+        if (expectedCalls) {
+          const session = new Session();
+          session.connect();
+          let prepareError, calls;
+          try { calls = await orderCalls(session, () => {
+            try { s = db.prepare(sql).statement; } catch (error) { prepareError = error; }
+          }); } finally { session.disconnect(); }
+          const counts = {resolvePhysicalCompoundDerived:1, resolveAdjacentCompoundArms:1,
+            resolveCompoundOrderColumns:1, resolveCompoundOrderProbe:0, resolveTransientArm:0,
+            compileInnerTableSelect:0, compileAggregateSelect:0, ...expectedCalls};
+          for (const [fn,count] of Object.entries(counts)) assert.equal(calls.get(fn) ?? 0,count,`${name}: ${fn}`);
+          if (prepareError) throw prepareError;
+          if (expectedCalls.compileAggregateSelect === 3) {
+            const ops = code => program.filter(op => op.code === code);
+            const resets = ops('AggReset').map(op => op.registers[0]);
+            assert.equal(new Set(resets).size,2,name);
+            assert.deepEqual(ops('AggStep').map(op => op.p2),resets,name);
+            assert.deepEqual(ops('AggFinal').map(op => op.p1),resets,name);
+            assert.equal(new Set(ops('OpenRead').map(op => op.p2)).size,2,name);
+            const [sorter] = ops('SorterOpen');
+            assert.deepEqual(ops('SorterInsert').map(op => op.p1),[sorter.p1,sorter.p1],name);
+            assert.deepEqual(ops('SorterSort').map(op => op.p1),[sorter.p1],name);
+            assert.equal(ops('Yield').length,2,name);
+            assert.equal(ops('EndCoroutine').length,1,name);
+          }
+        } else if (name.startsWith('physical-')) {
           const session = new Session();
           session.connect();
           let calls, prepareError;
@@ -98,7 +158,7 @@ for (const encoding of ['UTF-8','UTF-16le','UTF-16be']) test(`compound Output re
           for (const [fn,count] of Object.entries(expected)) assert.equal(calls.get(fn) ?? 0,count,`${name}: ${fn}`);
           if (prepareError) throw prepareError;
         } else s = db.prepare(sql).statement;
-      } catch (e) { if (s || e.code === 'ERR_ASSERTION') { s?.finalize(); throw e; } actual = {prepare:[e.code,e.message]}; }
+      } catch (e) { if (s || e.code === 'ERR_ASSERTION') { s?.finalize(); throw e; } actual = {prepare:[e.code ?? e.kind,e.message]}; }
       finally { SelectProgramBuilder.prototype.finish = finish; }
       try {
         if (s) {
@@ -119,8 +179,8 @@ for (const encoding of ['UTF-8','UTF-16le','UTF-16be']) test(`compound Output re
           actual.finalize = 0;
         }
       } finally { s?.finalize(); }
-      assert.deepEqual(actual,native,name);
-      assert.equal(finished,native.prepare ? 0 : 1,name);
+      assert.deepEqual(actual,expectedPublic ?? native,name);
+      assert.equal(finished,(expectedPublic ?? native).prepare ? 0 : 1,name);
     }
   } finally { await db.close(); }
 });

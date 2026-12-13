@@ -536,8 +536,12 @@ original applicability; none is a fresh execution.
   the matcher uses copied probes over prepared arms and merge consumes the
   table owner's decision. Brief155 carries that decision and the same resolved
   arms from physical derived preparation into coroutine delivery when the
-  literal prefix declines. The alternative-collation sorter still retains an
-  unordered set child. Broader ordered, joined, retained, and aggregate shapes remain separate.
+  literal prefix declines. Brief156 separates first-arm transient lookup from
+  terminal origin metadata and declines ordinary prefix emission for aggregate
+  arms, reusing the bounded aggregate sorter and coroutine. Expression delivery
+  and named aggregate ordering remain separate admission gaps. The alternative-
+  collation sorter still retains an unordered set child. Broader ordered,
+  joined, retained, and aggregate shapes remain separate.
 - Author-green VALUES, substitution and Window/CF03/CF04 evidence alone is not
   combined independent acceptance. Historical reds, timeouts, unrun inputs,
   package/browser gaps, refusal/resource facts and pending release gates survive.

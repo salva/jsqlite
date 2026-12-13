@@ -6439,6 +6439,9 @@ function compileSingleCompoundDerived(select:SelectNode,schema:SchemaGraph,datab
  try{indices=bindCompoundDerivedProjection(references,alias,transientNames);}
  catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}
  if(!indices)return undefined;
+ // select.c:multiSelectOrderBy dispatches each arm through sqlite3Select.
+ // This prefix emits ordinary rows only; retain preparation for aggregate delivery.
+ if(arms.some(selectHasAggregate))return undefined;
  const firstColumns=plans[0]!.result,metadataColumns=plans.at(-1)!.result;
  // Preserve this legacy prefix's literal-only admission until the compound
  // ORDER owner can supply effective CollSeq. A constructed TRUEFALSE can

@@ -689,6 +689,13 @@ result aliases and ordinals retaining precedence. This correction does not admit
 additional CTE/view producers or imply whole-product compatibility.
 [G44 focused evidence](research/g44-compound-evidence.md).
 
+A prepared physical compound derived table exposes its first arm's column names;
+column origin metadata remains tied to the terminal arm. The bounded ordered
+aggregate ALL producer also serves direct column projections, in addition to
+`*`, with the existing literal `ORDER BY 1` shape. Named aggregate ordering
+and the retained expression destination in this path still report temporary
+unsupported; a valid name does not imply expression delivery is admitted.
+
 Explicitly MATERIALIZED noncompound source-free SELECT/VALUES and single
 physical/aggregate CTE producers support linked WHERE/expression consumers,
 including LEFT completion and final ORDER/OFFSET/LIMIT. An ordinary aggregate

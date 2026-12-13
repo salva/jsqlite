@@ -1350,7 +1350,10 @@ function resolveSelect(select:SelectNode,schema:ResolutionSchema,outer:NameConte
    const table=resolveRetainedValuesTable(derived.select,name,source=>leaf(source,outer));
    transientTables=new Map([...transientTables,[derived.index,table]]);
   }else{
-   const names=(cte?undefined:retainedValuesExportNames(derived.select))??transientColumnNames(producer.result.map(item=>item.name));
+   // select.c:sqlite3ExpandSubquery takes names from the leftmost EList.
+   // Keep the terminal result and its source context for column descriptors.
+   const exports=producer.compoundArms?.[0]?.result??producer.result;
+   const names=(cte?undefined:retainedValuesExportNames(derived.select))??transientColumnNames(exports.map(item=>item.name));
    const columns=producer.result.map((item,index)=>transientSelectColumn(names[index]!,item.descriptor.declaredType,resultAffinity(item,producer),item.descriptor.collation));
    const table={integerPrimaryKey:null,szTabRow:1,nRowLogEst:200,hasStat1:false,kind:'table',name,tableName:name,rootPage:0,columns,indexes:[],withoutRowid:false,noVisibleRowid:true,primaryKey:[],primaryKeyTerms:[],storageKey:[],checks:[],foreignKeys:[],referencedBy:[],sql:''} as TableNode;
    bindTransientProducer(table,producer);
