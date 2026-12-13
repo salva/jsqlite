@@ -995,6 +995,13 @@ by HAVING does not consume OFFSET, and an OFFSET-skipped row does not evaluate
 its result expressions. This is not wider admission of ordered, DISTINCT,
 window, or arbitrary retained parent expressions.
 
+Both ordinary physical and retained grouped ALL use common
+bounds and arm-specific GROUP/HAVING. The retained grouped delivery reuses
+its prepared linked plans rather than walking detached arms again. The
+finite grouped/table ordinal ALL with a bounded parent uses the ordered
+merge; the bounded singleton inner ORDER/LIMIT uses a retained scan. Neither
+implies general derived ORDER support.
+
 ## Schema, vectors and selected consumers
 
 Retained immutable triggers do not authorize write execution. STORED/VIRTUAL

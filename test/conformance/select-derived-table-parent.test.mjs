@@ -23,8 +23,17 @@ test('table-backed derived coroutine rows/type/names/limits/reset/error/lifecycl
     }
    }finally{stmt.finalize()}
   }
-  // Ordered grouped compounds still lack their merge producer.
-  assert.throws(()=>db.prepare('SELECT d.x FROM (SELECT x FROM t2 GROUP BY x UNION ALL SELECT x FROM t2 ORDER BY 1) d LIMIT 8'),error=>error.kind==='unsupported'&&error.unsupportedClassification==='temporary');
+  // J47 pinned native: retained grouped/table ordinal ALL, bounded parent.
+  const grouped=db.prepare('SELECT d.x FROM (SELECT x FROM t2 GROUP BY x UNION ALL SELECT x FROM t2 ORDER BY 1) d LIMIT 8').statement;
+  try{
+   assert.equal(grouped.columnCount,1);assert.equal(grouped.parameterCount,0);
+   assert.deepEqual(grouped.columnMetadata(0),{name:'x',declaredType:'INTEGER',database:'main',table:'t2',origin:'x'});
+   for(let replay=0;replay<2;replay++){
+    const values=[];let state;
+    while((state=await grouped.step())==='row'){assert.equal(grouped.columnType(0),'integer');values.push(grouped.column(0));}
+    assert.equal(state,'done');assert.deepEqual(values,[1n,1n,1n,3n,3n,9n,9n]);grouped.reset();
+   }
+  }finally{grouped.finalize();}
   for(const [sql,expected] of [
    ["SELECT 'a' COLLATE nocase AS x FROM t1 WHERE a=1 UNION ALL SELECT 'B' ORDER BY 1",['a','B']],
    ["SELECT 'a' AS x FROM t1 WHERE a=1 UNION ALL SELECT 'B' COLLATE nocase ORDER BY 1",['a','B']],

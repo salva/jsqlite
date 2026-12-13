@@ -43,9 +43,13 @@ test('table-backed compound arms consume the enclosing builder and destination',
 // shared SelectDest. A completed Program/Halt relocation is not that contract.
 test('unordered UNION ALL arm consumer emits into its enclosing destination',()=>{
  const source=fs.readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');
- const owner=source.slice(source.indexOf('function compileCteUnionAll('),source.indexOf('function compileSimpleTableCompound('));
- assert.ok(owner.startsWith('function compileCteUnionAll('));
- assert.doesNotMatch(owner,/const children=select\.arms\.map\(|for\(const child of children\)|const base=ops\.length|original\.code==='Halt'/);
+ const union=fs.readFileSync(new URL('../../src/internal/select-union-all.ts',import.meta.url),'utf8');
+ const table=source.slice(source.indexOf('function compileSimpleTableCompound('),source.indexOf('function compileSingleCompoundDerived('));
+ assert.match(union,/compileSimpleTableCompound\(select,schema,database/);
+ assert.match(source,/function compileTableCompoundProducer\([\s\S]*?return compileSimpleTableCompound\(/);
+ assert.match(table,/emitPreparedUnionAll\(builder,resolved,destination,limit/);
+ assert.match(union,/function emitPreparedUnionAll[\s\S]*?emitUnionAllArms\(builder.ops,/);
+ for(const owner of [union,table])assert.doesNotMatch(owner,/const children=select\.arms\.map\(|for\(const child of children\)|const base=ops\.length|original\.code==='Halt'/);
 });
 
 // Pinned 3.53.4 sqlite3_prepare_v2/step/reset, source-ID-checked oracle.py

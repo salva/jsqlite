@@ -1272,10 +1272,11 @@ and verify that a zero enclosing limit does not start either arm.
 
 `select-joined-union-all.ts` owns that narrower fallback: one joined left
 result, source-free scalar tails, a legacy ordinal `1`, and no compound
-LIMIT/OFFSET. It resolves the left against the caller's cursor base, emits one
-typed sorter and drains into the caller's `SelectDest` (or publishes its own
-Program with one Halt). The caller's builder and parameter identities pass
-through unchanged. The compile-time adapters still bind reduction decoding,
+LIMIT/OFFSET. It resolves the left against the caller's cursor base and
+hands the live builder and destination to `emitCompoundMerge`. The joined
+leaf feeds its own sorter; each scalar tail yields without a sorter. The
+merge publishes to the caller's `SelectDest` and closes the arm sorter on
+completion; the standalone wrapper adds one Halt. The compile-time adapters still bind reduction decoding,
 expression lowering and joined row production in `vdbe.ts`; the shared
 legacy ordinal gate is in `select-order.ts`. The joined producer passes the
 resolved left-arm plan and sorter destination to the retained FROM owner

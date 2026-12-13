@@ -225,9 +225,10 @@ original applicability; none is a fresh execution.
   A literal RHS VALUES with ORDER BY
   is a prepare refusal, not a reverse merge. Residual collectors, including specialized mixed
   arms and other retained shapes, are not evidence of merge fidelity. In the
-  separate joined-first/scalar-tail fallback, admission, resolution and the
-  eager drain are now in `select-joined-union-all.ts`, not VDBE dispatch.
-  The residual eager schedule is not native merge. The live row adapter uses
+  separate joined-first/scalar-tail fallback, `select-joined-union-all.ts`
+  retains admission and resolution but passes its arm adapters to the shared
+  A/B merge: A sorts joined rows, B yields a singleton directly, and the merge
+  closes its sorter at completion. The live row adapter uses
   the shared retained-source producer instead of physically opening a transient
   descriptor; its fill precedes WHERE positioning. The physical and bounded
   MATERIALIZED joined witnesses now both reach the existing A/B merge. The

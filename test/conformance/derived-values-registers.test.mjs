@@ -66,9 +66,19 @@ test('table-derived producer rejects unfaithful child scan shapes atomically',()
     [[3n,4n],[5n,6n]],
     'rowid bound omits only its own term and retains the flattened residual',
   );
+  // J47 pinned native: the bounded inner scan is retained, not flattened.
+  const ordered=db.prepare('SELECT * FROM (SELECT a FROM t1 ORDER BY a DESC LIMIT 2)').statement;
+  try{
+    assert.equal(ordered.columnCount,1);assert.equal(ordered.parameterCount,0);
+    assert.deepEqual(ordered.columnMetadata(0),{name:'a',declaredType:'INTEGER',database:'main',table:'t1',origin:'a'});
+    for(let replay=0;replay<2;replay++){
+      const values=[];let state;
+      while((state=await ordered.step())==='row'){assert.equal(ordered.columnType(0),'integer');values.push(ordered.column(0));}
+      assert.equal(state,'done');assert.deepEqual(values,[7n,5n]);ordered.reset();
+    }
+  }finally{ordered.finalize();}
   for(const sql of [
     'SELECT * FROM (SELECT a FROM t1 ORDER BY a DESC)',
-    'SELECT * FROM (SELECT a FROM t1 ORDER BY a DESC LIMIT 2)',
     'SELECT * FROM (SELECT a FROM t1 WHERE a>1 ORDER BY a DESC)',
     'SELECT a FROM (SELECT a FROM t1) ORDER BY a LIMIT 1',
   ])assert.throws(()=>db.prepare(sql),/derived table scan shape is not implemented/,sql);

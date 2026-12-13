@@ -10,9 +10,9 @@ import {parseSql} from '../../src/internal/parse.ts';
 import {loadSchemaGraph} from '../../src/internal/schema.ts';
 import {compileSelect} from '../../src/internal/select-compiler.ts';
 import {createJoinedUnionAllCompiler} from '../../src/internal/select-joined-union-all.ts';
-import {SelectProgramBuilder} from '../../src/internal/select-program.ts';
+import {emitSelectDestination,SelectProgramBuilder} from '../../src/internal/select-program.ts';
 import {ImmutableStorage,storageOwner} from '../../src/internal/storage.ts';
-import {compileTableSelect} from '../../src/internal/vdbe.ts';
+import {compileTableSelect,VdbeStatement} from '../../src/internal/vdbe.ts';
 import {startFixtureServer} from './fixture-server.mjs';
 import {openFixture} from './public-api-adapter.mjs';
 
@@ -229,7 +229,7 @@ test('joined ALL decline and compiler diagnostics preserve the shared prefix',()
 
 // No SQL caller can reach the no-owner fallback through positioned VALUES.
 // Exercise that publication contract directly with a physical-row emitter double.
-test('joined ALL owner can publish a standalone program',()=>{
+test('joined ALL owner can publish a standalone program',async()=>{
  let decoded=0;
  const compile=createJoinedUnionAllCompiler(
   ()=>({kind:'literal',value:++decoded===1?1n:9n}),
@@ -244,8 +244,15 @@ test('joined ALL owner can publish a standalone program',()=>{
    assert.equal(left.hasCompound,false);
    assert.equal(plan.sources.length,2);
    assert.equal(ops,builder.ops);
-   assert.deepEqual(destination,{kind:'sorter',cursor:ops[0].p1});
+   assert.equal(destination.kind,'sorter');
+   assert.deepEqual(destination.keys.indexes,[0]);
+   assert.ok(ops.some(op=>op.code==='SorterOpen'&&op.p1===destination.cursor));
    parameters.maximum=1;parameters.names.push(':left');parameters.named.set(':left',1);
+   const first=builder.range(1);
+   for(const value of [12n,9n,1n]){
+    ops.push({code:'Integer',p1:value,p2:first});
+    emitSelectDestination(ops,destination,first,1);
+   }
   },
  );
  const query=sql.replace('SELECT ?2','SELECT 9');
@@ -258,9 +265,27 @@ test('joined ALL owner can publish a standalone program',()=>{
  assert.deepEqual(p.columns,[metadata]);
  assert.deepEqual(p.parameters,[{name:':left'}]);
  assert.deepEqual([p.maxRows,p.maxWorkUnits,p.maxResultBytes,p.privateStateLimits],limits);
- assert.deepEqual(p.ops.map(op=>op.code),['SorterOpen','Integer','SorterInsert','SorterSort','SorterData','ResultRow','SorterNext','Halt']);
- assert.equal(p.ops[3].emptyJump,7);
- assert.equal(p.ops[6].p2,4);
+ const inits=p.ops.filter(op=>op.code==='InitCoroutine');
+ const [left,right]=inits;
+ assert.equal(inits.length,2);
+ const leftOps=p.ops.slice(left.p3,left.p2),rightOps=p.ops.slice(right.p3,right.p2);
+ assert.equal(leftOps.filter(op=>op.code==='SorterOpen').length,1);
+ assert.deepEqual(rightOps.map(op=>op.code),['Integer','Copy','Yield','EndCoroutine']);
+ assert.ok(p.ops.slice(right.p2).some(op=>op.code==='CompareJump'));
+ assert.equal(p.ops.filter(op=>op.code==='SorterOpen').length,1);
+ assert.equal(p.ops.at(-2).code,'PrivateCursorClose');
+ assert.equal(p.ops.at(-1).code,'Halt');
+ const stmt=new VdbeStatement(p,()=>{},()=>()=>{},()=>{});
+ try{
+  assert.equal(stmt.parameterCount,1);assert.equal(stmt.parameterName(1),':left');
+  for(let run=0;run<2;run++){
+   const rows=[];
+   while(await stmt.step()==='row')rows.push([stmt.columnType(0),stmt.column(0)]);
+   assert.deepEqual(rows,[1n,9n,9n,12n].map(value=>['integer',value]));
+   assert.equal(stmt.privateAccounting().openCursors,0);
+   if(run===0)stmt.reset();
+  }
+ }finally{stmt.finalize();}
  assert.ok([p,p.ops,p.columns,p.columns[0],p.parameters,p.parameters[0]].every(Object.isFrozen));
 });
 

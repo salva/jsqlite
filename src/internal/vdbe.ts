@@ -6109,7 +6109,7 @@ function sqlite3WhereEnd(ops: Op[], plan: FullScanPlan, continueAt: number): voi
   for(const op of ops)if((op.code==="RowidLowerBound"||op.code==="RowidUpperBound"||op.code==="IndexPrefixEnd"||op.code==="IndexRangeEnd")&&op.p2===0)(op as {p2:number}).p2=exit;
 }
 
-// Compile-time binding only: the SELECT owner emits the eager sorter schedule.
+// Compile-time binding only: the SELECT owner emits the arm merge schedule.
 const compileJoinedUnionAll = createJoinedUnionAllCompiler(expressionFromReduction,compileExpressionTree,
   (select,plan,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,owner)=>{
     // Resolution gives derived FROM terms logical columns, not a physical
@@ -7324,7 +7324,7 @@ function compileDerivedProducer(select:SelectNode,schema:SchemaGraph,database:Bt
     endJumps.push(ops.length);ops.push({code:'EndCoroutine',p1:returnRegister,p2:0});
   }else if(unionProducer||tableAggregateAllProducer){
     emitDerivedUnionAll(derived.select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,
-      {builder,parameters,destination:{kind:'coroutine',register:returnRegister,first:producerOutput},...(ungroupedTableAggregateAll&&tableCompoundPlan?{linkedPlan:tableCompoundPlan}:{})},tableAggregateAllProducer,endJumps);
+      {builder,parameters,destination:{kind:'coroutine',register:returnRegister,first:producerOutput},...(tableAggregateAllProducer&&tableCompoundPlan?.compoundArms?{linkedPlan:tableCompoundPlan}:{})},tableAggregateAllProducer,endJumps);
   }else if(scalarProducer){
     // select.c tag-select-0482 composes child sqlite3Select with SRT_Coroutine;
     // expr.c owns nested result/predicate subqueries on that same builder.

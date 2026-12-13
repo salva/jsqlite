@@ -14,14 +14,14 @@ function commonBreakOwners(source,create=createSelectDelivery){
   assert.ok(node,`missing implementation ${name}`);return node.getText(parsed);
  };
  const scan=body('compileInnerTableSelect'),derived=body('compileDerivedProducer');
- const start=derived.indexOf('}else if(unionProducer||groupedAllProducer){');
- assert.ok(start>=0);
- const compound=derived.slice(start,derived.indexOf('}else if(scalarProducer)',start));
- assert.match(compound,/compileInnerTableSelect\(armSelect,plan[^\n]*\{builder,ops,parameters,destination:dest,compoundLimit:\{registers:limit,stops\}/);
- assert.ok(compound.indexOf('const limit=computeLimitRegisters(')>=0);
- assert.ok(compound.indexOf('const limit=computeLimitRegisters(')<compound.indexOf('for(const arm of child.arms)'));
- assert.match(compound,/const end=ops.length;endJumps.push\(end\);ops.push\(\{code:'EndCoroutine'/);
- assert.match(compound,/for\(const stop of stops\)\(ops\[stop\] as \{p2:number\}\).p2=end/);
+ const union=fs.readFileSync(new URL('../../src/internal/select-union-all.ts',import.meta.url),'utf8');
+ const compound=union.slice(union.indexOf('function emitDerivedUnionAll('));
+ assert.match(derived,/else if\(unionProducer\|\|tableAggregateAllProducer\)\{\s*emitDerivedUnionAll\(/);
+ assert.match(compound,/compileInnerTableSelect\(armSelect,plan[^\n]*\{schema,builder,ops,parameters,destination:dest,.*compoundLimit:\{registers:limit,stops\}/);
+ assert.match(compound,/const limit=computeLimitRegisters\([^\n]*\n\s*emitUnionAllArms\(ops,child.arms,dest,limit/);
+ assert.match(compound,/endJumps.push\(ops.length\);ops.push\(\{code:'EndCoroutine'/);
+ assert.match(union,/const \{emitRow,patchStops\} = sharedPublication\(/);
+ assert.match(union,/patchStops\(ops.length\)/);
  assert.match(scan,/createSelectDelivery\(builder,\{\s*first:resultStart,count:expanded.result.length,destination:owner\?\.destination\?\?\{kind:'output'\},limit,\s*compoundStops:owner\?\.compoundLimit\?\.stops/);
  assert.match(scan,/delivery.innerLoop\(\)/);
  assert.match(scan,/if\(limit&&!owner\?\.compoundLimit\)\(ops\[limit.ifZero\]/);
@@ -250,12 +250,11 @@ test('aggregate ALL HAVING preserves semantic arm identity and destination owner
  const parser=fs.readFileSync(new URL('../../src/internal/parse.ts',import.meta.url),'utf8');
  assert.match(parser,/having:havingExpr\?Object.freeze/);
  const source=fs.readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');
- const begin=source.indexOf('function compileDerivedProducer(');
- const start=source.indexOf('  }else if(unionProducer||groupedAllProducer)',begin);
- const branch=source.slice(start,source.indexOf('  }else if(scalarProducer)',start));
+ const branch=fs.readFileSync(new URL('../../src/internal/select-union-all.ts',import.meta.url),'utf8').split('function emitDerivedUnionAll(')[1];
+ assert.match(source,/else if\(unionProducer\|\|tableAggregateAllProducer\)\{\s*emitDerivedUnionAll\([^\n]*\n\s*\{builder,parameters,destination:\{kind:'coroutine'/);
  assert.match(branch,/hasHaving:arm.hasHaving,having:arm.having\?\?null/);
  assert.match(branch,/compileAggregateSelect\(armSelect/);
- assert.match(branch,/destination:dest,compoundLimit:\{registers:limit,stops\}/);
+ assert.match(branch,/destination:dest,[^\n]*compoundLimit:\{registers:limit,stops\}/);
  assert.doesNotMatch(branch,/OpenEphemeral|EphemeralRewind/);
  assert.doesNotMatch(branch,/relocateControlTargets|child\.ops/);
 });
@@ -295,8 +294,9 @@ test('physical compound scan rejects unrepresented GROUP/HAVING before emission'
 
 test('grouped ALL owns per-arm GROUP carrier and common exhaustion',()=>{
  const source=fs.readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');
- assert.match(source,/const groupedAllProducer=.*hasCompound/);
- assert.match(source,/groupBy:arm.groupBy\?\?Object.freeze\(\[\]\)/);
+ const union=fs.readFileSync(new URL('../../src/internal/select-union-all.ts',import.meta.url),'utf8');
+ assert.match(source,/const tableAggregateAllProducer=.*hasCompound/);
+ assert.match(union,/groupBy:arm.groupBy\?\?Object.freeze\(\[\]\)/);
  assert.match(source,/if\(parent\?\.compoundLimit\)parent.compoundLimit.stops.push\(\.\.\.groupLimitJumps\)/);
  assert.match(source,/if\(groupLimit&&!parent\?\.compoundLimit\)\(ops\[groupLimit.ifZero\]/);
  const parser=fs.readFileSync(new URL('../../src/internal/parse.ts',import.meta.url),'utf8');
@@ -320,25 +320,30 @@ test('mixed grouped ALL ordinary arm uses parent producer and common break',()=>
 
 test('grouped compound descriptor production resolves rightmost arm carriers',()=>{
  const source=fs.readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');
- assert.match(source,/if\(tableCompoundProducer\|\|groupedAllProducer\)\{const first=derived.select.arms\[derived.select.arms.length-1\]/);
- assert.match(source,/where:first.where,hasGroupBy:first.hasGroupBy,groupBy:first.groupBy\?\?Object.freeze\(\[\]\),hasHaving:first.hasHaving,having:first.having\?\?null/);
+ const union=fs.readFileSync(new URL('../../src/internal/select-union-all.ts',import.meta.url),'utf8');
+ assert.match(source,/if\(preparedChild&&\(tableCompoundProducer\|\|tableAggregateAllProducer\)\)\{\s*tableCompoundPlan=preparedChild.plan/);
+ assert.match(source,/emitDerivedUnionAll\([^\n]*\n[^\n]*tableAggregateAllProducer&&tableCompoundPlan\?\.compoundArms\?\{linkedPlan:tableCompoundPlan\}/);
+ assert.match(union,/const linkedPlan=owner.linkedPlan\?\.compoundArms\?\.\[index\]/);
+ assert.match(union,/compileAggregateSelect\(armSelect[^\n]*\{linkedPlan,...bindings\}/);
+ assert.match(union,/linkedPlan\?\?expandAndResolveSelect\(armSelect/);
 });
 
 test('physical compound derived names and origins have separate semantic owners',()=>{
  const source=fs.readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');
- const start=source.indexOf('if(tableCompoundProducer||groupedAllProducer)');
- assert.match(source.slice(start,start+1100),/arms\[derived.select.arms.length-1\]/);
- assert.match(source,/tableCompoundPlan\?\{columns:tableCompoundPlan.result.map\(\(result,index\)=>\(\{name:expressionName\(derived.select.arms\[0\]!.result\[index\]!\),declaredType:result.descriptor.declaredType/);
+ assert.match(source,/const preparedColumns=prepared&&prepared.plan.result.map[^\n]*name:prepared.plans\[0\]!.result\[index\]!.name/);
+ assert.match(source,/tableCompoundPlan\?\{columns:tableCompoundPlan.result.map[^\n]*name:tableCompoundPlan.compoundArms\?\.\[0\]\?\.result\[index\]\?\.name\?\?expressionName[^\n]*declaredType:result.descriptor.declaredType/);
+ assert.match(source,/firstNames=expandedValuesNames\?\?[^\n]*preparedColumns!.map\(column=>column.name\)/);
 });
 
-test('specialized joined ordered ALL emits first scan into parent sorter destination',()=>{
+test('specialized joined ordered ALL supplies the first scan to the arm merge',()=>{
  const binding=fs.readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');
  const branch=fs.readFileSync(new URL('../../src/internal/select-joined-union-all.ts',import.meta.url),'utf8');
- assert.match(binding,/createJoinedUnionAllCompiler\(expressionFromReduction,compileExpressionTree,compileInnerTableSelect\)/);
+ assert.match(binding,/createJoinedUnionAllCompiler\(expressionFromReduction,compileExpressionTree,[\s\S]*?compileResolvedTableProducer\(select[^\n]*\{\.\.\.owner,plan\}[\s\S]*?else\{\s*compileInnerTableSelect\(select,plan/);
  assert.doesNotMatch(binding,/function compileJoinedUnionAll\(/);
- assert.match(branch,/new SelectProgramBuilder<Op>/);
- assert.match(branch,/emitJoinedRows\(leftSelect[\s\S]*?\{builder,ops,parameters,destination:\{kind:'sorter',cursor:sorterCursor\}\}/);
- assert.doesNotMatch(branch,/producer\.ops|producer\.registers|producerEnd|relocateControlTargets|p2:op.p2\+1/);
+ assert.match(branch,/parent\?\.builder\?\?new SelectProgramBuilder<Op>/);
+ assert.match(branch,/emitCompoundMerge\(select,builder,parent\?\.destination/);
+ assert.match(branch,/emitJoinedRows\(leftSelect[\s\S]*?\{builder,ops,parameters,destination\}/);
+ assert.doesNotMatch(branch,/SorterInsert|producer\.ops|producer\.registers|producerEnd|relocateControlTargets|p2:op.p2\+1/);
 });
 
 test('live ordered ALL composer emits every VALUES row to its destination',()=>{

@@ -4,7 +4,8 @@ import type {ExprNode, SelectNode} from './parse.ts';
 import type {ParameterBuilder, Op, Program} from './program.ts';
 import {expandAndResolveSelect, NameResolutionError, type ResolvedSelect} from './resolve.ts';
 import {legacyOrderPosition} from './select-order.ts';
-import {emitSelectDestination, publishCoroutineOrder, SelectProgramBuilder, type SelectDest} from './select-program.ts';
+import {emitCompoundMerge} from './select-compound-merge.ts';
+import {emitSelectDestination, SelectProgramBuilder, type SelectDest} from './select-program.ts';
 import {sqliteAsciiFold} from './sqlite-case.ts';
 import {JSQLiteError} from './sqlite-error.ts';
 import type {BtreeDatabase} from './btree.ts';
@@ -21,8 +22,8 @@ type EmitJoinedRows = (
   owner:DestinationOwner & {ops:Op[]},
 )=>void;
 
-// select.c multiSelectByMerge orders the arms independently. This legacy
-// fallback instead feeds one eager sorter; move construction, not scheduling.
+// select.c multiSelectByMerge: the joined scan feeds its arm's sorter;
+// source-free singleton arms yield directly to the shared merge owner.
 // The row producer adapter installs FROM inputs before lowering the scan.
 export function createJoinedUnionAllCompiler(decode:DecodeExpression, emitExpression:EmitExpression, emitJoinedRows:EmitJoinedRows) {
   function compileJoinedUnionAll(...args:CompileArgs):Program|undefined;
@@ -50,33 +51,33 @@ export function createJoinedUnionAllCompiler(decode:DecodeExpression, emitExpres
     }
 
     const builder=parent?.builder??new SelectProgramBuilder<Op>(),ops=builder.ops;
-    const allocate=()=>builder.register();
     const parameters:ParameterBuilder=parent?.parameters??{maximum:0,names:[],named:new Map()};
-    const sorterCursor=Math.max(builder.cursors,...expanded.sources.map(source=>source.cursorId))+3;
     const collation=sqliteAsciiFold(expanded.result[0]!.descriptor.collation) as BuiltinCollation;
-    builder.reserveCursorsThrough(sorterCursor);
-    ops.push({code:'SorterOpen',p1:sorterCursor,keyInfo:new KeyInfo({
-      encoding:database.encoding,totalFieldCount:1,keyFieldCount:1,
-      terms:[{collation,desc:term.descending,nullsLarge:term.nulls==='last'?!term.descending:term.nulls==='first'?term.descending:false}],
-    })});
-    emitJoinedRows(leftSelect,expanded,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,
-      {builder,ops,parameters,destination:{kind:'sorter',cursor:sorterCursor}});
-    for(const arm of select.arms.slice(1)){
-      const value=emitExpression(decode(arm.result[0]!.reduction!),ops,allocate,parameters);
-      ops.push({code:'SorterInsert',p1:sorterCursor,keyStart:value,keyCount:1,payload:value,payloadCount:1});
-    }
-
-    const output=allocate(),sortAt=ops.length;
-    const sort={code:'SorterSort' as const,p1:sorterCursor,emptyJump:0};
-    ops.push(sort,{code:'SorterData',p1:sorterCursor,p2:output,count:1});
-    emitSelectDestination(ops,parent?.destination??{kind:'output'},output,1);
-    ops.push({code:'SorterNext',p1:sorterCursor,p2:sortAt+1});
-    sort.emptyJump=ops.length;
+    const order=[{resultIndex:0,collation,desc:term.descending,nullsLarge:term.nulls==='last'?!term.descending:term.nulls==='first'?term.descending:false}];
+    // Resolution assigns the joined scan cursors before the merge allocates
+    // its leaf sorters or the scan adapter allocates retained FROM inputs.
+    builder.reserveCursorsThrough(Math.max(...expanded.sources.map(source=>source.cursorId)));
+    emitCompoundMerge(select,builder,parent?.destination??{kind:'output'},{
+      encoding:database.encoding,terms:order,order,
+      keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:1,keyFieldCount:1,terms:order}),
+      hasPreparedArms:false,orderedAllPositioned:false,directArmDestination:true,
+      emitBounds:()=>undefined,isSingletonProducer:()=>true,
+      emitArm(arm,_emitRow,destination,index){
+        if(index===0){
+          emitJoinedRows(leftSelect,expanded,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,
+            {builder,ops,parameters,destination});
+        }else{
+          const value=emitExpression(decode(arm.result[0]!.reduction!),ops,()=>builder.register(),parameters);
+          emitSelectDestination(ops,destination,value,1);
+        }
+      },
+      emitScalarArm(){throw new Error('joined ALL requires its arm adapter');},
+    });
     if(!parent)ops.push({code:'Halt'});
     const columns=Object.freeze(expanded.result.map(({name,descriptor:{declaredType,database,table,origin}})=>
       Object.freeze({name,declaredType,database,table,origin})));
-    if(parent){publishCoroutineOrder(parent.destination,[0]);return {columns};}
-    return Object.freeze({ops:Object.freeze(ops),registers:builder.registers,encoding:database.encoding,columns,
+    if(parent)return {columns};
+    return Object.freeze({ops:builder.finish(),registers:builder.registers,encoding:database.encoding,columns,
       parameters:Object.freeze(parameters.names.map(name=>Object.freeze({name}))),database,
       maxRows,maxWorkUnits,maxResultBytes,privateStateLimits});
   }
