@@ -228,7 +228,14 @@ export function createExpressionCompiler(expressionFromReduction:(node:LemonValu
    const vectorOperand=(value:Expression):Expression=>{
      if(value.kind!=='scalar-subquery'||value.exists||expressionVectorWidth(value)<=1)return value;
      if(!compileSubquery)throw new JSQLiteError('unsupported','vector SELECT destination is not implemented',{unsupportedClassification:'temporary'});
-     const first=compileSubquery(value);
+     // exprCodeSubselect shares Parse with the enclosing vector comparison or
+     // saved operand. After nErr, a second SELECT is not entered, but the
+     // caller can still visit inline fields. Reserve only scratch registers.
+     const width=expressionVectorWidth(value);
+     let first:number;
+     if(diagnostics.immediate||(atInit&&diagnostics.init)){
+       first=allocate();for(let i=1;i<width;i++)allocate();
+     }else first=compileSubquery(value,diagnostics);
      const fields=value.resolved?.result??value.select.result.map(expression=>({expression}));
      return {kind:'vector',fields:fields.map((item,i)=>{
        const field=subquerySemanticField(item.expression,value.resolved,i);

@@ -40,8 +40,12 @@
   `codeVectorCompare` and `sqlite3CodeSubselect` check for pending errors at
   their own entry points, not as CASE-wide or EList-wide aborts. The retained
   no-FROM scalar fallback passes the enclosing diagnostic into WHERE and EList.
-  Other SELECT producers and statement-wide phase ordering are not covered by
-  these local boundaries.
+  `expr.c:631ff,717ff,3854ff` → `vectorOperand` and SELECT adapters in `vdbe.ts`:
+  the entered child can contribute to the enclosing EList; a pending error
+  skips a second SELECT without skipping inline fields of the current comparison.
+  Singleton and positioned/ordinary physical projection owners can borrow that
+  state. Other SELECT producers and statement-wide phase ordering are not covered
+  by these local boundaries.
   `resolve.c:814–833` and `where.c:4194` → `resolve.ts:resolvedSourceColumnDemand`
   and the physical SELECT covering checks: linked lexical references contribute
   demand to the matched FROM occurrence before selecting its reader.

@@ -104,6 +104,15 @@ const siblingErrors=[
  ['pending main-body error skips valid-width scalar child','SELECT CASE 1 WHEN (SELECT 1,2) THEN 7 END, (SELECT CASE 1 WHEN 1 THEN (3,4) END)',expectedOne],
  ['arithmetic temp containing a call still codes inline','SELECT CASE 1 WHEN (SELECT 1,2) THEN 7 END + CASE 1 WHEN abs(1) THEN (3,4) END',rowMisuse],
  ['bounded sorter codes ORDER-referenced vector before payload','SELECT CASE 1 WHEN (SELECT 1,2) THEN 7 END, CASE (1,2) WHEN 1 THEN 7 END FROM o NOT INDEXED ORDER BY 2 LIMIT 1',rowMisuse],
+ ['linked vector comparison reports into enclosing EList','SELECT (SELECT CASE 1 WHEN (SELECT 1,2) THEN 7 END, 2) = (1,2), (3,4)',rowMisuse],
+ ['saved linked CASE base reports into enclosing EList','SELECT CASE (SELECT CASE 1 WHEN (SELECT 1,2) THEN 7 END, 2) WHEN (1,2) THEN 7 END, (3,4)',rowMisuse],
+ ['saved linked BETWEEN base reports into enclosing EList','SELECT (SELECT CASE 1 WHEN (SELECT 1,2) THEN 7 END, 2) BETWEEN (1,2) AND (2,3), (3,4)',rowMisuse],
+ ['pending width skips the next linked vector SELECT','SELECT (SELECT CASE 1 WHEN (SELECT 1,2) THEN 7 END, 2) = (SELECT (3,4),2)',expectedOne],
+ ['pending width does not skip an entered inline vector field','SELECT (SELECT CASE 1 WHEN (SELECT 1,2) THEN 7 END, 2) = (+(abs(3),4),2)',rowMisuse],
+ ['entered physical scalar child reports into enclosing EList','SELECT (SELECT CASE 1 WHEN (SELECT 1,2) THEN 7 END FROM o NOT INDEXED), (3,4)',rowMisuse],
+ ['linked vector child shares physical outer EList diagnostics','SELECT (SELECT CASE 1 WHEN (SELECT 1,2) THEN 7 END, 2) = (1,2), (3,4) FROM o NOT INDEXED',rowMisuse],
+ ['physical scalar child shares physical outer EList diagnostics','SELECT (SELECT CASE 1 WHEN (SELECT 1,2) THEN 7 END FROM o NOT INDEXED), (3,4) FROM o NOT INDEXED',rowMisuse],
+ ['physical vector child shares singleton outer EList diagnostics','SELECT (SELECT CASE 1 WHEN (SELECT 1,2) THEN 7 END,o.a FROM o NOT INDEXED) = (1,2), (3,4)',rowMisuse],
  ['physical EList shares diagnostics','SELECT CASE 1 WHEN (SELECT 1,2) THEN 7 END, CASE 1 WHEN 1 THEN (3,4) END FROM o NOT INDEXED',rowMisuse],
 ];
 const siblingRows=[

@@ -8,6 +8,7 @@ type SingletonOwner = {
   destination?: SelectDest;
   sharedLimit?: LimitRegisters;
   scalarPrepared?: boolean;
+  widthDiagnostics?: WidthDiagnostics | undefined;
   unorderedArmOffset?: number | undefined;
   emitRow: (first: number, count: number) => void;
 };
@@ -35,9 +36,10 @@ export function beginSingletonSelect(builder: SelectProgramBuilder<Op>) {
     const { result, distinct, owner, compileProjection, projectionName, compileBounds, compileWhere } = options;
     const exists = owner?.destination?.kind === 'exists';
     // Resolution and parameter retention already ran even for Exists.
+    const project = (diagnostics: WidthDiagnostics) => result.map(expression => compileProjection(expression, diagnostics));
     const expressions = exists
       ? result.map(expression => ({ register: 0, name: projectionName(expression) }))
-      : withWidthDiagnostics(diagnostics => result.map(expression => compileProjection(expression, diagnostics)));
+      : owner?.widthDiagnostics ? project(owner.widthDiagnostics) : withWidthDiagnostics(project);
     const bodyExit = ops.length;
     ops.push({ code: 'Goto', p2: 0 });
     patch(setup, ops.length);

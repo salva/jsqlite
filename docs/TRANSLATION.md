@@ -1388,8 +1388,11 @@ then emits the setup that executes bounds and WHERE before entering EList. Its
 ordered projections share one pending width diagnostic: a scalar SELECT width
 error only fills an empty diagnostic, while an inline scalar tuple can replace
 it. Main-body diagnostics take precedence over deferred-constant diagnostics.
-This is an EList boundary, not statement-wide prepare state across clauses and
-producers. It
+These are EList boundaries, not statement-wide prepare state across clauses and
+producers. An entered scalar or linked-vector SELECT on the represented singleton
+and physical projection routes can borrow the enclosing EList state. A pending
+main-body error prevents entry to the next linked SELECT, but does not stop
+inline field coding in an already-entered vector comparison. The singleton owner
 uses prepared child bounds or a borrowed arm OFFSET where supplied. Ordinary
 OFFSET skips EList; for DISTINCT UNIQUE on this route, EList runs before OFFSET
 but excluded rows do not reach delivery. Exists omits EList and copies, not
