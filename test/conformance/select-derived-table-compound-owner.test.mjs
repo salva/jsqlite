@@ -459,8 +459,24 @@ test('general transient table uses columnType producer and shared affinity norma
  assert.match(bind,/const plan=resolveSelect\(select,schema,null,0,transientTables,[^;]*,widths\);[\s\S]*?return plan;/);
  assert.doesNotMatch(bind,/finishSelectResolution\(/);
  assert.match(table,/node\?resolvedExpressionDeclaredType\(node,firstPlan\):resolvedResultColumn\(item\)\?\.declaredType/);
- assert.match(table,/preparedValuesAffinityTerms\([\s\S]*?transientSelectColumn\(names\[index\]!,declaredType,subqueryColumnAffinity\(affinityPlans,index\),collations\[index\]!\)/);
- assert.match(table,/bindTransientProducer\(table,armPlans.at\(-1\)!\)/);
+ const linked=functionOwner(source,'vdbe.ts','prepareLinkedTableArms');
+ // The adjacent walk supplies the written plans; the terminal root keeps
+ // both its descriptor provenance and the ELists needed by delivery.
+ assert.match(linked,/const plans=expand\?resolveExpandedPhysicalCompoundArms\(producer,schema,bind\):resolveAdjacentCompoundArms\(producer,bind\);/);
+ assert.match(linked,/const plan=Object.freeze\(\{\.\.\.plans\.at\(-1\)!,source:producer,compoundArms:Object.freeze\(\[\.\.\.plans\]\)\}\);\s*return \{plans,plan,orderColumns\};/);
+ // The noncompound fallback resolves just one arm; the affinity callback
+ // resolves VALUES rows, not a second copy of the compound descriptor.
+ assert.match(table,/const prepared=producer.hasCompound\?prepareLinkedTableArms\(producer,schema\):undefined;\s*const armPlans=prepared\?\.plans\?\?\[resolveTransientArm\(producer,schema\)\];/);
+ assert.match(table,/const firstResults=armPlans\[0\]!\.result;\s*const metadata=ordinary\|\|prepared&&namingArm===producer\?firstResults.map\(/);
+ assert.match(table,/collations=resolvedTransientCollations\(armPlans\[0\]!\)/);
+ assert.match(table,/const affinityPlans=producer.arms.flatMap\(\(arm,i\)=>preparedValuesAffinityTerms\(producer,arm,armPlans\[i\]!,row=>resolveTransientArm\(row,schema\)\)\);/);
+ assert.match(table,/transientSelectColumn\(names\[index\]!,declaredType,subqueryColumnAffinity\(affinityPlans,index\),collations\[index\]!\)/);
+ assert.equal([...table.matchAll(/\bresolveTransientArm\(/g)].length,3,'only retained VALUES name/row callbacks and the single-arm fallback may resolve here');
+ assert.equal([...table.matchAll(/\bbindTransientProducer\(/g)].length,1,'no separate detached descriptor bind');
+ assert.match(table,/bindTransientProducer\(table,prepared\?\.plan\?\?armPlans.at\(-1\)!\);\s*if\(prepared\)transientCompoundPreparations.set\(table,prepared\);/);
+ assert.match(delivery,/const compound=transientCompoundPreparations.get\(tables.get\(source.index\)!\);\s*compileChild\(source.select,undefined,undefined,compound\);/);
+ assert.match(delivery,/compileChild\(child,\{builder,parameters,destination:\{kind:'coroutine',register,first\}\},prepared,compound\);/);
+ assert.match(delivery,/const delivery=compound&&ordinaryPhysicalCompound\(child\)\?compound:undefined;[\s\S]*?compileTableSelect\(child,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,shared,delivery\?\.plans,delivery\?\.orderColumns\)/);
  assert.match(descriptor,/retainedValuesExportNames\(select\)[\s\S]*?resolveRetainedValuesLinks\(/);
  assert.match(descriptor,/transientSelectColumn\(names\[index\]!,\s*node\?resolvedExpressionDeclaredType\(node,first\):slot.descriptor.declaredType,\s*subqueryColumnAffinity\(affinityPlans,index\),resolvedDerivedField\(\[first\],index\).collation\)/);
  assert.match(links,/terminalValuesSeed\(lastArm,lastRows\)[\s\S]*?preparedValuesAffinityTerms\(/);
