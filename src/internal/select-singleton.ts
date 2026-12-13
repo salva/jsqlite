@@ -1,4 +1,5 @@
 import type { Op } from './program.ts';
+import { withWidthDiagnostics, type WidthDiagnostics } from './expression-compiler.ts';
 import type { LimitRegisters } from './select-bounds.ts';
 import { emitSelectDestination, type SelectDest, type SelectProgramBuilder } from './select-program.ts';
 
@@ -26,7 +27,7 @@ export function beginSingletonSelect(builder: SelectProgramBuilder<Op>) {
     result: readonly T[];
     distinct: boolean;
     owner: SingletonOwner | undefined;
-    compileProjection: (expression: T) => Projection;
+    compileProjection: (expression: T, diagnostics: WidthDiagnostics) => Projection;
     projectionName: (expression: T) => string;
     compileBounds: () => LimitRegisters | undefined;
     compileWhere: (() => number) | undefined;
@@ -36,7 +37,7 @@ export function beginSingletonSelect(builder: SelectProgramBuilder<Op>) {
     // Resolution and parameter retention already ran even for Exists.
     const expressions = exists
       ? result.map(expression => ({ register: 0, name: projectionName(expression) }))
-      : result.map(expression => compileProjection(expression));
+      : withWidthDiagnostics(diagnostics => result.map(expression => compileProjection(expression, diagnostics)));
     const bodyExit = ops.length;
     ops.push({ code: 'Goto', p2: 0 });
     patch(setup, ops.length);

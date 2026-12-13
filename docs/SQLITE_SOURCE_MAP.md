@@ -33,8 +33,15 @@
   `5797ff`/`5875ff`, `util.c:242ff` and `build.c:145ff`/`243ff` map to scalar
   SELECT versus row-misuse diagnostics and main-body versus deferred constant
   diagnostics in `expression-compiler.ts` (no change to executable factoring).
-  `codeVectorCompare` checks for pending errors before width and operand coding;
-  that guard is local to the comparison, not a CASE-wide abort.
+  `expr.c:5234ff` and `5876ff` code binary operands as temporaries, not as
+  sibling projections. `select.c:687–694` and `expr.c:5973ff` share a pending
+  diagnostic over the ordered EList; see `select-singleton.ts`, ordinary
+  physical row delivery in `vdbe.ts`, and `row-vector/saved-case.test.mjs`.
+  `codeVectorCompare` and `sqlite3CodeSubselect` check for pending errors at
+  their own entry points, not as CASE-wide or EList-wide aborts. The retained
+  no-FROM scalar fallback passes the enclosing diagnostic into WHERE and EList.
+  Other SELECT producers and statement-wide phase ordering are not covered by
+  these local boundaries.
   `resolve.c:814–833` and `where.c:4194` → `resolve.ts:resolvedSourceColumnDemand`
   and the physical SELECT covering checks: linked lexical references contribute
   demand to the matched FROM occurrence before selecting its reader.

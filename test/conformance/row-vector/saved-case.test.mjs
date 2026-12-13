@@ -86,6 +86,30 @@ test('linked capture contributes physical demand without changing lexical owners
  }finally{db.close();}
 });
 const sqliteError=(message,extendedCode=1)=>({name:'JSQLiteError',kind:'sqlite',code:1,extendedCode,message});
+const rowMisuse='row value misused', expectedOne='sub-select returns 2 columns - expected 1';
+const siblingErrors=[
+ ['I-C86 e: CASE and scalar tuple','SELECT CASE 1 WHEN (SELECT 1,2) THEN 7 END, (3,4)',rowMisuse],
+ ['I-C86 f: CASE and CASE','SELECT CASE WHEN 1 THEN 7 ELSE +(SELECT 1,2) END, CASE 1 WHEN 1 THEN (3,4) END',rowMisuse],
+ ['I-C86 a: wrapped base and CASE','SELECT CASE +(1,2) WHEN (SELECT 1,2) THEN 7 END, CASE 1 WHEN 1 THEN (3,4) END',rowMisuse],
+ ['I-C86 b: vector guard only','SELECT CASE (1,2) WHEN (1,2) THEN +(SELECT 1,2) END, CASE (1,2) WHEN 1 THEN 7 END',expectedOne],
+ ['I-C86 c: nested CASE','SELECT CASE CASE +(1,2) WHEN (SELECT 1,2) THEN 7 END WHEN 0 THEN (3,4) END',rowMisuse],
+ ['I-C86 d: arithmetic temp, not siblings','SELECT CASE +(1,2) WHEN (SELECT 1,2) THEN 7 END + CASE 1 WHEN 1 THEN (3,4) END',expectedOne],
+ ['I-C86 g: standalone width','SELECT CASE (1,2) WHEN (1,2) THEN +(SELECT 1,2) END',expectedOne],
+ ['main body wins over queued init, init first','SELECT CASE +(1,2) WHEN 1 THEN 7 END, CASE 1 WHEN 1 THEN (SELECT 1,2,3) END','sub-select returns 3 columns - expected 1'],
+ ['main body wins over queued init, init last','SELECT CASE 1 WHEN 1 THEN (SELECT 1,2,3) END, CASE +(1,2) WHEN 1 THEN 7 END','sub-select returns 3 columns - expected 1'],
+ ['queued init does not trigger main-body vector guard','SELECT CASE +(1,2) WHEN 1 THEN 7 END, CASE (1,2) WHEN 1 THEN 7 ELSE +(SELECT 1,2) END',rowMisuse],
+ ['later SELECT width cannot replace the earlier message','SELECT CASE 1 WHEN (SELECT 1,2) THEN 7 END, CASE 1 WHEN 1 THEN (SELECT 1,2,3) END',expectedOne],
+ ['nested scalar child reports into its enclosing list','SELECT (SELECT CASE 1 WHEN (SELECT 1,2) THEN 7 END), (3,4)',rowMisuse],
+ ['nested WHERE shares the enclosing main-body state','SELECT (SELECT CASE 1 WHEN 1 THEN 7 END WHERE CASE 1 WHEN (SELECT 1,2) THEN 0 END), (3,4)',rowMisuse],
+ ['pending main-body error skips valid-width scalar child','SELECT CASE 1 WHEN (SELECT 1,2) THEN 7 END, (SELECT CASE 1 WHEN 1 THEN (3,4) END)',expectedOne],
+ ['arithmetic temp containing a call still codes inline','SELECT CASE 1 WHEN (SELECT 1,2) THEN 7 END + CASE 1 WHEN abs(1) THEN (3,4) END',rowMisuse],
+ ['bounded sorter codes ORDER-referenced vector before payload','SELECT CASE 1 WHEN (SELECT 1,2) THEN 7 END, CASE (1,2) WHEN 1 THEN 7 END FROM o NOT INDEXED ORDER BY 2 LIMIT 1',rowMisuse],
+ ['physical EList shares diagnostics','SELECT CASE 1 WHEN (SELECT 1,2) THEN 7 END, CASE 1 WHEN 1 THEN (3,4) END FROM o NOT INDEXED',rowMisuse],
+];
+const siblingRows=[
+ ['guarded CASE values','SELECT CASE (1,2) WHEN (1,2) THEN 7 END AS x, CASE WHEN 1 THEN 9 ELSE abs(-9223372036854775808) END AS y',7n],
+ ['EXISTS skips the erroneous EList','SELECT EXISTS(SELECT CASE 1 WHEN (SELECT 1,2) THEN 7 END, (3,4)) AS x, 9 AS y',1n],
+];
 async function fixture(encoding,header){
  const bytes=readFileSync(new URL(`../../fixtures/or-rowid/${encoding}.db`,import.meta.url));
  assert.equal(bytes.readUInt32BE(56),header);
@@ -97,6 +121,23 @@ for(const [encoding,header] of [['utf8',1],['utf16le',2],['utf16be',3]]){
  test(`${encoding}: saved vector CASE`,async t=>{
   const db=await fixture(encoding,header);
   try{
+   await t.test('ordered SELECT result-list diagnostics',async list=>{
+    for(const [name,sql,message] of siblingErrors)await list.test(name,()=>{
+     assert.throws(()=>db.prepare(sql),sqliteError(message));
+    });
+    for(const [name,sql,x] of siblingRows)await list.test(name,async()=>{
+     const {statement:stmt}=db.prepare(sql);
+     try{
+      assert.equal(stmt.columnCount,2);
+      assert.deepEqual([0,1].map(i=>{const m=stmt.columnMetadata(i);return [m.name,m.declaredType,m.database,m.table,m.origin];}),[['x',null,null,null,null],['y',null,null,null,null]]);
+      for(let cycle=0;cycle<2;cycle++){
+       assert.equal(await stmt.step(),'row');
+       assert.deepEqual([0,1].map(i=>[stmt.columnType(i),stmt.column(i)]),[['integer',x],['integer',9n]]);
+       assert.equal(await stmt.step(),'done');stmt.reset();
+      }
+     }finally{stmt.finalize();}
+    });
+   });
    for(const [name,sql,wanted,binds,rebound,extendedCode] of cases)await t.test(name,async()=>{
     if(typeof wanted==='string'){
      assert.throws(()=>db.prepare(sql),sqliteError(wanted,extendedCode));return;

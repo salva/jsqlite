@@ -6,7 +6,7 @@ import {createJoinedUnionAllCompiler} from './select-joined-union-all.ts';
 import {legacyLiteralOrderOrdinal, legacyOrderPosition as legacyOrderPositionForReduction} from './select-order.ts';
 import {createOrderedUnionAllCompiler, supportsRetainedJoinedOrder} from './select-ordered-union-all.ts';
 import {createUnionAllCompiler,emitPreparedUnionAll} from './select-union-all.ts';
-import {createExpressionCompiler, simplifyBoolean, booleanRhsFirst, expressionVectorWidth, comparisonAffinity, expressionCollation, collation, explicitCollation, binaryCollation, functionArgumentCollation, derivedSemanticField, columnDefault, type Expression, type SubqueryExpression, type AggregateOrderTerm} from './expression-compiler.ts';
+import {createExpressionCompiler, withWidthDiagnostics, type WidthDiagnostics, simplifyBoolean, booleanRhsFirst, expressionVectorWidth, comparisonAffinity, expressionCollation, collation, explicitCollation, binaryCollation, functionArgumentCollation, derivedSemanticField, columnDefault, type Expression, type SubqueryExpression, type AggregateOrderTerm} from './expression-compiler.ts';
 import type {Op, ParameterBuilder, Program} from './program.ts';
 export type {Op, ParameterDescriptor, Program} from './program.ts';
 import {codeIntegerValue,decOrHexToI64} from './integer-literal.ts';
@@ -2768,9 +2768,9 @@ function compileWhereConjuncts(terms:readonly Expression[],ops:Op[],allocate:()=
 
 const {compileExpressionTree, expressionAffinity, inComparisonAffinity, subquerySemanticField} = createExpressionCompiler(expressionFromReduction);
 
-function compileExpression(expression: SelectNode["result"][number], ops: Op[], allocate: () => number, parameters: ParameterBuilder, compileSubquery?:(expression:SubqueryExpression)=>number): { register: number; name: string } {
+function compileExpression(expression: SelectNode["result"][number], ops: Op[], allocate: () => number, parameters: ParameterBuilder, compileSubquery?:(expression:SubqueryExpression)=>number, diagnostics?:WidthDiagnostics): { register: number; name: string } {
   const tokens = expression.tokens;
-  if (expression.reduction) { const register=compileExpressionTree(expressionFromReduction(expression.reduction),ops,allocate,parameters,compileSubquery); return {register,name:expressionName(expression)}; }
+  if (expression.reduction) { const register=compileExpressionTree(expressionFromReduction(expression.reduction),ops,allocate,parameters,compileSubquery,false,false,diagnostics); return {register,name:expressionName(expression)}; }
   let at = 0;
   const unary: string[] = [];
   while (at < tokens.length && (["+", "-", "~"].includes(tokens[at]!.text) || tokens[at]!.text.toUpperCase() === "NOT")) unary.push(tokens[at++]!.text.toUpperCase());
@@ -3347,7 +3347,7 @@ export function compileScalarSelect(select: SelectNode, encoding: DatabaseEncodi
   };
   const enclosingBinding=owner?.expressionBinding;
   const sharedScalarOwner=owner;
-  const compileSubquery=(incoming:SubqueryExpression):number=>{
+  const compileSubquery=(incoming:SubqueryExpression, diagnostics?:WidthDiagnostics):number=>{
     // The resolver's expanded SrcList and transient Table belong to the same
     // SELECT. Never pair its linked columns with the earlier flattened carrier.
     const expression=incoming.resolved?{...incoming,select:incoming.resolved.source}:incoming;
@@ -3609,7 +3609,7 @@ export function compileScalarSelect(select: SelectNode, encoding: DatabaseEncodi
       // gates projection. Exists has no projection to demand.
       const emitCandidate=(limit:LimitRegisters|undefined,stage:()=>()=>void)=>{
         let whereSkip=-1;
-        if(nested.where?.reduction){const predicate=compileExpressionTree(bindCorrelated(nested,expressionFromReduction(nested.where.reduction),nested.where.reduction as Reduction),resultOps,allocate,parameters,compileSubquery,'false-or-null');whereSkip=resultOps.length;resultOps.push({code:"IfNot",p1:predicate,p2:0});}
+        if(nested.where?.reduction){const predicate=compileExpressionTree(bindCorrelated(nested,expressionFromReduction(nested.where.reduction),nested.where.reduction as Reduction),resultOps,allocate,parameters,compileSubquery,'false-or-null',false,diagnostics);whereSkip=resultOps.length;resultOps.push({code:"IfNot",p1:predicate,p2:0});}
         const deliverDistinct=nested.hasDistinct?stage():undefined;
         let offsetSkip=-1;
         if(limit?.offset!==undefined){offsetSkip=resultOps.length;resultOps.push({code:"IfPos",p1:limit.offset,p2:0,p3:1});}
@@ -3637,7 +3637,7 @@ export function compileScalarSelect(select: SelectNode, encoding: DatabaseEncodi
       emitCandidate(childLimit,()=>{
         if(expression.exists)return ()=>resultOps.push({code:"Integer",p1:1n,p2:destination});
         // expr.c keeps initialized Mem distinct from the EList registers.
-        const value=compileExpressionTree(bindCorrelated(nested,expressionFromReduction(item.reduction!),item.reduction as Reduction),resultOps,allocate,parameters,compileSubquery);
+        const value=compileExpressionTree(bindCorrelated(nested,expressionFromReduction(item.reduction!),item.reduction as Reduction),resultOps,allocate,parameters,compileSubquery,false,false,diagnostics);
         return ()=>resultOps.push({code:"Copy",p1:value,p2:destination});
       });
       return destination;
@@ -4355,9 +4355,9 @@ export function compileScalarSelect(select: SelectNode, encoding: DatabaseEncodi
   const where=select.where;
   const expressions=emitSingletonSelect({
     result:select.result,distinct:select.hasDistinct,owner,projectionName,
-    compileProjection:expression=>scalarResolved&&expression.reduction
-      ?{register:compileExpressionTree(bindScalar(expression),resultOps,allocate,parameters,compileSubquery),name:projectionName(expression)}
-      :compileExpression(expression,resultOps,allocate,parameters,compileSubquery),
+    compileProjection:(expression,diagnostics)=>scalarResolved&&expression.reduction
+      ?{register:compileExpressionTree(bindScalar(expression),resultOps,allocate,parameters,compileSubquery,false,false,diagnostics),name:projectionName(expression)}
+      :compileExpression(expression,resultOps,allocate,parameters,compileSubquery,diagnostics),
     compileBounds:()=>computeLimitRegisters(select,ops,allocate,parameters,false,compileSubquery),
     compileWhere:where?()=>{
       if(!where.reduction)throw new JSQLiteError('unsupported','scalar WHERE expression is not implemented',{unsupportedClassification:'temporary'});
@@ -9031,14 +9031,14 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
       builder.jump(scanNext,{code:"IfNot",p1:output,p2:0,residual:true},(op,pc)=>({...op,p2:pc} as Op));
     }
   }
-  const loadResult=(x:typeof projected[number],i:number)=>{if(x.rowid)ops.push({code:"Rowid",p2:resultStart+i});else if(x.column===undefined){const expression=x.expression!,source=compileExpressionTree(expression,ops,()=>builder.register(),parameters,compileExpressionSubquery);ops.push({code:"Copy",p1:source,p2:resultStart+i})}else{const physicalField=readsOrdinaryPrimary?undefined:selectedPhysical?.fields.findIndex(field=>field.column===table.columns[x.column!]);if(selectedPhysical&&physicalField!==undefined&&physicalField>=0)ops.push({code:"Column",...columnDefault(table.columns[x.column!]),p1:physicalField,p2:resultStart+i,p3:accessCursor});else ops.push({code:"Column",...columnDefault(table.columns[x.column!]),p1:tableStorageColumn(x.column),p2:resultStart+i});if(x.realAffinity)ops.push({code:"RealAffinity",p1:resultStart+i});}};
+  const loadResult=(x:typeof projected[number],i:number,diagnostics:WidthDiagnostics)=>{if(x.rowid)ops.push({code:"Rowid",p2:resultStart+i});else if(x.column===undefined){const expression=x.expression!,source=compileExpressionTree(expression,ops,()=>builder.register(),parameters,compileExpressionSubquery,false,false,diagnostics);ops.push({code:"Copy",p1:source,p2:resultStart+i})}else{const physicalField=readsOrdinaryPrimary?undefined:selectedPhysical?.fields.findIndex(field=>field.column===table.columns[x.column!]);if(selectedPhysical&&physicalField!==undefined&&physicalField>=0)ops.push({code:"Column",...columnDefault(table.columns[x.column!]),p1:physicalField,p2:resultStart+i,p3:accessCursor});else ops.push({code:"Column",...columnDefault(table.columns[x.column!]),p1:tableStorageColumn(x.column),p2:resultStart+i});if(x.realAffinity)ops.push({code:"RealAffinity",p1:resultStart+i});}};
   const delivery={sorterCursor,resultStart,count:projected.length,limit,producerExit,
     publish:()=>emitSelectDestination(ops,destination,resultStart,projected.length)};
-  emitPhysicalScanRow(builder,delivery,{
+  withWidthDiagnostics(diagnostics=>emitPhysicalScanRow(builder,delivery,{
     scanNext,direct:!keyInfo,distinct:select.hasDistinct,distinctCursor,destinationKind:destination.kind,order:orderTerms,
-    loadResult:i=>loadResult(projected[i]!,i),
-    loadOrderExpression:expression=>compileExpressionTree(expression,ops,()=>builder.register(),parameters,compileExpressionSubquery),
-  });
+    loadResult:i=>loadResult(projected[i]!,i,diagnostics),
+    loadOrderExpression:expression=>compileExpressionTree(expression,ops,()=>builder.register(),parameters,compileExpressionSubquery,false,false,diagnostics),
+  }));
   builder.mark(scanNext);
   // Every advance re-enters WHERE positioning/termination and deferred lookup,
   // even when no residual WHERE predicate exists (where.c sqlite3WhereEnd).
