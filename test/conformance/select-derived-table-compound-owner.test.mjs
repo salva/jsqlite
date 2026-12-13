@@ -389,12 +389,56 @@ test('ordered compound implicit collation consumes resolver-linked source primit
  assert.match(resolver,/terminals\[0\]==='\+'/);
 });
 
-test('comparison default does not mask right implicit collation or inherit through every child',()=>{
- const source=fs.readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');
- const start=source.indexOf('const expressionCollation='),branch=source.slice(start,source.indexOf('const collation=',start));
- assert.match(branch,/x.kind==='cast'\|\|x.kind==='unary'&&x.op==='\+'/);
- assert.doesNotMatch(branch,/x.args.map|expressionCollation\(x.left\)/);
- assert.match(source,/expressionCollation\(left\)\?\?expressionCollation\(right\)\?\?"binary"/);
+test('comparison chooses an EP_Collate path before looking up its sequence',async()=>{
+ const {open}=await import('../../src/index.ts');
+ const fixture=new URL('../fixtures/generations/g-fee22cf861600cad6529c65e4a6561aeedca2a0405e64643575b7752aa9d2fd0/generated/',import.meta.url);
+ const cases=[
+  ["CASE WHEN 1 BETWEEN 0 AND 2 COLLATE nocase THEN 'a' ELSE 'z' COLLATE binary END='A'",1n],
+  ["CASE WHEN 1 IN (1,2 COLLATE nocase) THEN 'a' ELSE 'z' COLLATE binary END='A'",1n],
+  ["CASE WHEN (1,2 COLLATE rtrim)=(1,2) THEN 'a' ELSE 'z' COLLATE nocase END='A'",0n],
+  ["(CASE WHEN (1,2 COLLATE rtrim)=(1,2) THEN 'a' ELSE 'z' END)=('A' COLLATE nocase)",0n],
+  ["'A' IN ('a' COLLATE nocase,'b')",0n],
+  ["'A' IN ('a' COLLATE nocase)",1n],
+  ["'A' IN (SELECT 'a' COLLATE nocase)",1n],
+  ["(SELECT 'a' COLLATE nocase) IN (SELECT 'A')",0n],
+  ["CASE 'a' WHEN 'A' COLLATE nocase THEN 1 ELSE 0 END",1n],
+  ["CASE (CASE WHEN (1,2 COLLATE rtrim)=(1,2) THEN 'a' ELSE 'z' END) WHEN 'A' COLLATE nocase THEN 1 ELSE 0 END",0n],
+  ["(CASE WHEN (1,2 COLLATE rtrim)=(1,2) THEN 'a' ELSE 'z' END) BETWEEN ('Z' COLLATE nocase) AND 'z'",1n],
+  ["('a',2) IN (SELECT CASE WHEN (1,2 COLLATE rtrim)=(1,2) THEN 'A' ELSE 'z' END,2)",0n],
+ ];
+ const queries=cases.map(([expression,value])=>[`SELECT ${expression} AS hit`,[value],['hit',null,null,null,null]]);
+ queries.push(
+  ["SELECT a FROM t1 WHERE (CASE WHEN c IS NOT NULL AND 1 BETWEEN 0 AND 2 COLLATE nocase THEN c ELSE 'z' COLLATE binary END)='ALPHA' ORDER BY a",[1n,3n],['a','INTEGER','main','t1','a']],
+  ["SELECT count(*) AS hit FROM t1 GROUP BY c HAVING (CASE WHEN c IS NOT NULL AND 1 IN (1,2 COLLATE nocase) THEN c ELSE 'z' COLLATE binary END)='ALPHA'",[2n],['hit',null,null,null,null]],
+  ["SELECT (CASE WHEN 1 BETWEEN 0 AND 2 COLLATE nocase THEN c ELSE 'z' COLLATE binary END)='ALPHA' AS hit FROM t1 WHERE a=1 UNION ALL SELECT c='ALPHA' FROM t1 WHERE a=7",[1n,0n],['hit',null,null,null,null]],
+ );
+ for(const encoding of ['utf8','utf16le','utf16be']){
+  const fetch=globalThis.fetch;
+  let db;
+  try{
+   globalThis.fetch=async()=>new Response(fs.readFileSync(new URL(`subquery-${encoding}.db`,fixture)));
+   db=await open('https://fixture.invalid/comparison-collation.db');
+  }finally{globalThis.fetch=fetch;}
+  try{
+   for(const [sql,values,metadata] of queries){
+    const {statement}=db.prepare(sql);
+    try{
+     assert.equal(statement.columnCount,1);
+     const m=statement.columnMetadata(0);
+     assert.deepEqual([m.name,m.declaredType,m.database,m.table,m.origin],metadata);
+     for(let run=0;run<2;run++){
+      for(const value of values){
+       assert.equal(await statement.step(),'row',sql);
+       assert.equal(statement.columnType(0),'integer',sql);
+       assert.equal(statement.column(0),value,`${encoding}: ${sql}`);
+      }
+      assert.equal(await statement.step(),'done',sql);
+      statement.reset();
+     }
+    }finally{statement.finalize();}
+   }
+  }finally{db.close();}
+ }
 });
 
 test('scalar NEEDCOLL producer and constant consumer share first available argument contract',()=>{

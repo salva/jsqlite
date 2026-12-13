@@ -2,6 +2,14 @@
 
 ## Expression bytecode ownership
 
+- `expr.c:248–442` (`sqlite3ExprCollSeq`, `sqlite3BinaryCompareCollSeq`) →
+  optional sequence and separate explicit flag in `expression-compiler.ts` and
+  linked reduction semantics in `resolve.ts`. `expr.c:3738–3755,4109ff` →
+  IN(SELECT) field comparisons and scalar list's left-only sequence;
+  `vdbe.ts:compileWideSubquery` preserves scalar versus vector SELECT identity.
+  Public comparison, WHERE/HAVING and compound projection controls:
+  `test/conformance/select-derived-table-compound-owner.test.mjs`.
+
 - `expr.c:4950` (`sqlite3ExprCodeTarget`), `6048` (`exprCodeBetween`),
   `6120/6286` (`sqlite3ExprIfTrue/False`) → `expression-compiler.ts`
   `compileExpressionTree`: value registers, saved vector fields, ordered

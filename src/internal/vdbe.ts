@@ -2379,7 +2379,7 @@ function bindResolvedExpression(value:Expression,carrier:ResolvedExpressionCarri
           // expr.c TK_REGISTER keeps op2=TK_COLUMN: changing storage does
           // not remove the semantic column affinity or inherited collation.
           const affinity=index<0?'integer':columnExpressionAffinity(column??undefined);
-          if(location?.kind==='register')return {kind:'register',index:location.register,...(affinity?{affinity}:{}),collation:named};
+          if(location?.kind==='register')return {kind:'register',index:location.register,...(affinity?{affinity}:{}),...(index>=0?{collation:named}:{})};
           let generated:Expression|undefined;
           if(location?.kind==='cursor'&&location.physicalColumnIndex!==undefined&&location.physicalColumnIndex>=0&&column?.generatedStorage==='virtual')return {...value,defaultColumn:column,resolvedSource:ref.source,index,cursor:location.cursor,physicalColumnIndex:location.physicalColumnIndex,affinity:column.affinity,collation:named};
           if(column?.generatedStorage==='virtual'){
@@ -4486,16 +4486,15 @@ function compileWideSubquery(expression:SubqueryExpression,plan:ReturnType<typeo
  const isIn=expression.kind==='in-subquery',isExists=expression.kind==='scalar-subquery'&&expression.exists,width=isIn?expressionVectorWidth(expression.left):selected.result.length;
  if(!isExists&&selected.result.length!==width)throw new JSQLiteError('sqlite',`sub-select returns ${selected.result.length} columns - expected ${width}`,{code:1});
  if(!plan&&!expression.select.hasValues&&expression.select.from.items.length)throw new JSQLiteError('internal','wide SELECT lost linked plan');
- const leftSelect=isIn&&expression.left.kind==='scalar-subquery'&&!expression.left.exists?expression.left:undefined;
+ const leftSelect=isIn&&width>1&&expression.left.kind==='scalar-subquery'&&!expression.left.exists?expression.left:undefined;
  // sqlite3VectorFieldSubexpr unwraps TK_SELECT only for a multi-field
  // operand. Width-one TK_SELECT has affinity but no Expr CollSeq of its own.
- const scalarValuesLeft=width===1&&!!leftSelect?.resolved?.valuesResultPlan;
  const semanticField=subquerySemanticField;
  // Mem publishes the retained metadata independently. Do not lower the
  // terminal EList as an affinity probe when the linked producer omits it.
  const linkedValuesFirst=!isIn&&!isExists&&hasLinkedValuesRows(selected)&&
    plan?.valuesRowPlans?.length===selected.arms[0]!.valuesRows!.length;
- const fields=isIn&&expression.left.kind==='vector'?expression.left.fields:leftSelect&&!scalarValuesLeft?(leftSelect.resolved?.result.map(item=>item.expression)??leftSelect.select.result).map((item,i)=>semanticField(item,leftSelect.resolved,i)):isIn?[expression.left]:[],right=linkedValuesFirst?[]:selected.result.map((item,i)=>(isIn?preparedCompoundResultField(expression.select,i,environment.schema,plan):undefined)??semanticField(item,plan,i));
+ const fields=isIn&&expression.left.kind==='vector'?expression.left.fields:leftSelect?(leftSelect.resolved?.result.map(item=>item.expression)??leftSelect.select.result).map((item,i)=>semanticField(item,leftSelect.resolved,i)):isIn?[expression.left]:[],right=linkedValuesFirst?[]:selected.result.map((item,i)=>(isIn?preparedCompoundResultField(expression.select,i,environment.schema,plan):undefined)??semanticField(item,plan,i));
  const affinities=fields.map((field,i)=>comparisonAffinity(expressionAffinity(field),right[i]?expressionAffinity(right[i]!):undefined));
  const result=selectedDestination?0:builder.range(isIn||isExists?1:width),cursor=selectedDestination?.cursor??(isIn?builder.cursor():-1),once=selectedDestination||plan?.correlated?undefined:builder.register(),onceAt=once===undefined?-1:ops.length;
  if(once!==undefined)ops.push({code:'Once',p1:once,p2:0});

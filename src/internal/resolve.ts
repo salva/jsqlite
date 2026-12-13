@@ -1849,13 +1849,38 @@ function expressionCollation(expression:LemonValue<SqlToken>,plan:ResolvedSelect
  }
  const implicit=resolvedImplicitCollation(expression,plan);
  if(implicit)return explicitOnly?undefined:implicit;
- const flagged=(value:LemonValue<SqlToken>):string|undefined=>{
-  if(value.kind!=='reduction'||value.signature.startsWith('select ::=')||value.signature==='expr ::= LP select RP')return undefined;
-  if(value.signature.startsWith('expr ::= expr COLLATE'))return resolvedExpressionCollation(value,plan);
-  for(const child of value.children){const found=flagged(child);if(found)return found;}
-  return undefined;
- };
- return flagged(expression);
+ const selected=collationReductionChildren(expression).find(child=>resolvedCollationFlag(child,plan));
+ return selected?expressionCollation(selected,plan,explicitOnly):undefined;
+}
+
+// Follow the attached Expr children/list entries, not arbitrary reductions
+// such as SELECTs, FILTER, or the VALUES select produced for row IN.
+function collationReductionChildren(node:ExprReduction):ExprReduction[]{
+ const collect=(children:readonly LemonValue<SqlToken>[]):ExprReduction[]=>children.flatMap(child=>{
+  if(child.kind!=='reduction')return [];
+  if(child.signature.startsWith('expr ::='))return [child];
+  if(/^(n?exprlist|case_operand|case_exprlist|case_else) ::=/.test(child.signature))return collect(child.children);
+  return [];
+ });
+ if(isResolvedNullRow(node))return [];
+ if(node.signature==='expr ::= expr in_op LP exprlist RP'){
+  const left=node.children[0]!;
+  let value=left;
+  while(value.kind==='reduction'&&value.signature==='expr ::= LP expr RP')value=value.children[1]!;
+  if(value.kind==='reduction'&&value.signature==='expr ::= LP nexprlist COMMA expr RP')return collect([left]);
+ }
+ const children=collect(node.children);
+ // parse.y constructs infix LIKE/GLOB as function(pattern, value, escape).
+ if(node.signature.startsWith('expr ::= expr likeop expr'))return [children[1]!,children[0]!,...children.slice(2)];
+ return children;
+}
+
+export function resolvedCollationFlag(expression:LemonValue<SqlToken>,plan:ResolvedSelect):boolean{
+ if(expression.kind!=='reduction')return false;
+ const alias=plan.aliasUses?.get(expression);
+ if(alias)return resolvedCollationFlag(alias,plan);
+ if(resolvedDeferredCoalesce(expression,plan)?.mergedSources?.[0])return false;
+ return expression.signature.startsWith('expr ::= expr COLLATE')||collationReductionChildren(expression).some(child=>resolvedCollationFlag(child,plan));
 }
 
 // Parser representation of Expr.x.pList->a[0], shared by affinity/collation.

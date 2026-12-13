@@ -310,6 +310,17 @@ Descriptor-owned lookup and shared SELECT entry/destination must be consumed by
 the real callers, not exist beside manual evaluators.
 [Finite SELECT seam matrix](research/card-t-a-select-seams.md).
 
+Comparison collation separates `EP_Collate` from the optional selected sequence.
+An explicit operand wins even when its walk ends without a sequence; only when
+neither operand is explicit may a missing left sequence fall back to the right.
+Within a flagged expression, follow one flagged child path, with CAST/unary plus,
+vector field zero and deferred-affinity first argument handled by their own
+rules. Saved values retain the flag and sequence independently. Scalar IN-list
+membership uses the left sequence, although its list contributes flags to the
+surrounding expression. IN(SELECT) compares against the prepared result fields;
+a width-one scalar SELECT on the left does not inherit its projection collation.
+Default BINARY at comparison emission is distinct from an actual BINARY operand.
+
 Empty `IN ()` / `NOT IN ()` is a Lemon construction action, not empty
 subquery membership or a WHERE-only rewrite (`parse.y:1491ff`). The
 semantic reduction drops a function-free operand before name resolution.
