@@ -64,5 +64,13 @@
  ["wrapped SELECT does not preempt column resolution", "SELECT CASE (1,2) WHEN +(SELECT 1,2) THEN no_column END AS x", "no such column: no_column"],
  ["wide left bypasses scalar function argument coding", "SELECT CASE (1,2) WHEN coalesce((SELECT 1,2),1) THEN 7 END AS x", "row value misused"],
  ["ordinary comparison retains parsed width check", "SELECT (1,2)=+(SELECT 1,2) AS x", "row value misused"],
- ["ordinary BETWEEN retains parsed width check", "SELECT 1 BETWEEN 0 AND (SELECT 1,2) AS x", "row value misused"]
+ ["ordinary BETWEEN retains parsed width check", "SELECT 1 BETWEEN 0 AND (SELECT 1,2) AS x", "row value misused"],
+ ["inline unary-plus base field prevents later vector width check", "SELECT CASE (+(SELECT 1,2),3) WHEN 1 THEN 7 ELSE 9 END AS x", "sub-select returns 2 columns - expected 1"],
+ ["inline collated base field prevents later vector width check", "SELECT CASE ((SELECT 1,2) COLLATE nocase,3) WHEN 1 THEN 7 ELSE 9 END AS x", "sub-select returns 2 columns - expected 1"],
+ ["earlier THEN diagnostic survives mismatched vector comparison", "SELECT CASE (1,2) WHEN (1,2) THEN +(SELECT 1,2) WHEN 1 THEN 7 ELSE 9 END AS x", "sub-select returns 2 columns - expected 1"],
+ ["earlier THEN diagnostic skips equal-width vector field coding", "SELECT CASE (1,2) WHEN (1,2) THEN (SELECT 1,2) COLLATE nocase WHEN (+(random(),4),2) THEN 7 ELSE 9 END AS x", "sub-select returns 2 columns - expected 1"],
+ ["deferred base field does not prevent main vector width check", "SELECT CASE (+(1,2),3) WHEN (SELECT 1,2,3) THEN 7 ELSE 9 END AS x", "row value misused"],
+ ["later THEN can replace an error even after skipped vector comparison", "SELECT CASE (1,2) WHEN (1,2) THEN +(SELECT 1,2) WHEN 1 THEN (3,4) ELSE 9 END AS x", "row value misused"],
+ ["parsed vector predicate shares pending error guard", "SELECT CASE WHEN +(SELECT 1,2) THEN 7 WHEN (1,2)=(+(random(),4),2) THEN 8 ELSE 9 END AS x", "sub-select returns 2 columns - expected 1"],
+ ["vector fields continue after error within the same comparison", "SELECT CASE (1,2) WHEN (+(SELECT 1,2),+(random(),4)) THEN 7 ELSE 9 END AS x", "row value misused"]
 ]

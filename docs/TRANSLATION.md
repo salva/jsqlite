@@ -344,6 +344,8 @@ values. Resolution links names first; the synthetic EQ selects its path by
 saved left width. The compiler tracks immediate versus deferred constant
 width diagnostics without moving executable code: an immediate error prevents
 init coding, and scalar SELECT width errors do not replace an earlier error.
+Vector comparison checks for a pending coding error before checking widths or
+producing operands; this does not stop CASE from coding subsequent arms.
 WHERE access analysis uses the same flag-first selection as expression emission;
 commuted constraints keep original operand precedence, virtual BETWEEN bounds
 use their own operand pairs, and vector IN(SELECT) slices use the two linked

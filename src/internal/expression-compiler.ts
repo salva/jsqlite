@@ -366,7 +366,10 @@ export function createExpressionCompiler(expressionFromReduction:(node:LemonValu
        // expr.c codeVectorCompare: fields are scalar Mem values, not a new
        // storage class. Compare in order, retaining NULL until a later definite
        // mismatch. Ordering continues only on equal non-NULL fields (ElseEq).
-       // codeVectorCompare checks widths before generating either child.
+       // codeVectorCompare returns on a pending parse error before checking
+       // widths or coding either operand. A queued init-only error does not
+       // prevent main-body coding; the other CASE arms still get visited.
+       if(diagnostics?.immediate||(atInit&&diagnostics?.init))return allocate();
        if(expressionVectorWidth(expression.left)!==expressionVectorWidth(expression.right))
          return reportWidth();
        const left=vectorOperand(expression.left),right=vectorOperand(expression.right);

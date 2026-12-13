@@ -33,6 +33,8 @@
   `5797ff`/`5875ff`, `util.c:242ff` and `build.c:145ff`/`243ff` map to scalar
   SELECT versus row-misuse diagnostics and main-body versus deferred constant
   diagnostics in `expression-compiler.ts` (no change to executable factoring).
+  `codeVectorCompare` checks for pending errors before width and operand coding;
+  that guard is local to the comparison, not a CASE-wide abort.
   `resolve.c:814–833` and `where.c:4194` → `resolve.ts:resolvedSourceColumnDemand`
   and the physical SELECT covering checks: linked lexical references contribute
   demand to the matched FROM occurrence before selecting its reader.
