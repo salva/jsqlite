@@ -374,14 +374,13 @@ export function createExpressionCompiler(expressionFromReduction:(node:LemonValu
    // expr.c TK_COLLATE annotates consumers; coding its value just descends.
    if(expression.kind==="collate")return emit(expression.value);
    if(expression.kind==="cast") { const a=emit(expression.value),r=allocate();ops.push({code:"Cast",p1:a,p2:r,affinity:expression.affinity});return r; }
-   if(expression.kind==="unary") { if(expression.op==="-"&&expression.value.kind==="literal"&&typeof expression.value.value==="number"){const r=allocate();ops.push({code:"Real",p1:-expression.value.value,p2:r});return r}const a=emit(expression.value,expression.op==='NOT'?invertContext(predicateContext):false);if(expression.op==="+")return a;const r=allocate();if(expression.op==="-"){const z=allocate();ops.push({code:"Integer",p1:0n,p2:z},{code:"Subtract",p1:z,p2:a,p3:r})}else ops.push({code:expression.op==="~"?"BitNot":"Not",p1:a,p2:r});return r; }
+   if(expression.kind==="unary") { if(expression.op==="-"&&expression.value.kind==="literal"&&typeof expression.value.value==="number"){const r=allocate();ops.push({code:"Real",p1:-expression.value.value,p2:r});return r}const a=expression.op==='+'||expression.op==='NOT'&&predicateContext?emit(expression.value,expression.op==='NOT'?invertContext(predicateContext):false):emitTemp(expression.value);if(expression.op==="+")return a;const r=allocate();if(expression.op==="-"){const z=allocate();ops.push({code:"Integer",p1:0n,p2:z},{code:"Subtract",p1:z,p2:a,p3:r})}else ops.push({code:expression.op==="~"?"BitNot":"Not",p1:a,p2:r});return r; }
    if(expression.kind==="vector")return reportWidth();
    if(expression.kind==="binary") {
-     if(expressionVectorWidth(expression.left)>1||!syntheticComparison&&expressionVectorWidth(expression.right)>1) {
-       if(!['=','==','!=','<>','<','>','<=','>=','IS','IS NOT'].includes(expression.op)){
-         const operand=expressionVectorWidth(expression.left)>1?expression.left:expression.right;
-         return reportWidth(operand.kind==='scalar-subquery'?expressionVectorWidth(operand):undefined);
-       }
+     // Only comparison dispatch consumes vector widths here. Arithmetic codes
+     // each operand via CodeTemp, even when it is a bare tuple or a wide SELECT.
+     if(['=','==','!=','<>','<','>','<=','>=','IS','IS NOT'].includes(expression.op)&&
+        (expressionVectorWidth(expression.left)>1||!syntheticComparison&&expressionVectorWidth(expression.right)>1)) {
        // expr.c codeVectorCompare: fields are scalar Mem values, not a new
        // storage class. Compare in order, retaining NULL until a later definite
        // mismatch. Ordering continues only on equal non-NULL fields (ElseEq).
@@ -453,11 +452,11 @@ export function createExpressionCompiler(expressionFromReduction:(node:LemonValu
        if(predicateContext||hasBooleanSubquery(second)){
          const r=allocate(),guard=ops.length,kind=expression.op==='AND'?'and':'or';
          ops.push({code:'ShortCircuit',kind,p1,p2:r,jump:0,jumpIfNull:!!predicateContext&&skipNull});
-         const p2=emit(second,predicateContext);
+         const p2=predicateContext?emit(second,predicateContext):emitTemp(second);
          ops.push({code:'Boolean',kind,p1,p2,p3:r});
          (ops[guard] as {jump:number}).jump=ops.length;return r;
        }
-       const p2=emit(second),r=allocate();
+       const p2=emitTemp(second),r=allocate();
        ops.push({code:'Boolean',kind:expression.op==='AND'?'and':'or',p1,p2,p3:r});return r;
      }
      const left=emitTemp(expression.left);

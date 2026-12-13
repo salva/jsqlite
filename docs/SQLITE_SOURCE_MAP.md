@@ -27,14 +27,17 @@
   vector fields once; comparisons use the original list or linked EList
   fields for affinity and independent collation provenance. Simple CASE
   lowers via EQ and false-or-NULL rejection, and BETWEEN via GE/LE under AND.
-  `resolve.ts` links SELECTs under CASE before scalar destination checks,
-  including through value wrappers. The synthetic EQ dispatches on the saved
-  left width; parsed comparisons retain their own width checks. `expr.c:3490ff`,
+  `resolve.c:1391ff` → `resolve.ts` links SELECTs, retaining resolved projection
+  widths and producer errors. `expr.c:5474ff` checks width at scalar target
+  coding. Synthetic EQ dispatches on the saved left width; parsed comparisons
+  and IN keep their separate consumer checks. `expr.c:3490ff`,
   `5797ff`/`5875ff`, `util.c:242ff` and `build.c:145ff`/`243ff` map to scalar
   SELECT versus row-misuse diagnostics and main-body versus deferred constant
   diagnostics in `expression-compiler.ts` (no change to executable factoring).
-  `expr.c:5234ff` and `5876ff` code binary operands as temporaries, not as
-  sibling projections. `select.c:687–694` and `expr.c:5973ff` share a pending
+  `expr.c:4883ff`/`5234ff`/`5273ff`/`5876ff` assign temporary operands by
+  coding path: both arithmetic operands, the second coded value AND/OR
+  operand, and the operand of nonliteral negation, value NOT and bit-not.
+  `select.c:687–694` and `expr.c:5973ff` share a pending
   diagnostic over the ordered EList; see `select-singleton.ts`, ordinary
   physical row delivery in `vdbe.ts`, and `row-vector/saved-case.test.mjs`.
   `codeVectorCompare` and `sqlite3CodeSubselect` check for pending errors at

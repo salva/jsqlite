@@ -517,12 +517,12 @@ function aggregateNameContext(context:NameContext,uses:readonly ResolvedColumnUs
  // No outside reference (-1 in SQLite): stay in the current frame.
  return {owner:context,depth:0};
 }
-function resolveAgainstSources(expression:ExprNode,sources:readonly ResolvedSource[],aliases:readonly ExprNode[]=[],rejectAliasAggregate=false,rejectAggregateFunctions=false,rejectWindowFunctions=false,windowDefinitions:readonly WindowDefinitionNode[]=[],context:NameContext={sources,pNext:null,columnUses:[],nRef:0},resolveNested?:(select:SelectNode,expectedWidth?:number|null,outerContext?:NameContext,toMem?:boolean,toExists?:boolean)=>ResolvedSelect|undefined):void{
+function resolveAgainstSources(expression:ExprNode,sources:readonly ResolvedSource[],aliases:readonly ExprNode[]=[],rejectAliasAggregate=false,rejectAggregateFunctions=false,rejectWindowFunctions=false,windowDefinitions:readonly WindowDefinitionNode[]=[],context:NameContext={sources,pNext:null,columnUses:[],nRef:0},resolveNested?:(select:SelectNode,outerContext?:NameContext,toMem?:boolean,toExists?:boolean)=>ResolvedSelect|undefined):void{
  const linkedWidths=new Map<ExprReduction,number>();
  const linkedSelects:ResolvedSelect[]=[];
  // Record visits, not just newly resolved producers (aliases may reuse one).
- const linkSelect=resolveNested&&((select:SelectNode,expectedWidth?:number|null,outerContext?:NameContext,toMem=false,toExists=false)=>{
-  const plan=resolveNested(select,expectedWidth,outerContext,toMem,toExists);
+ const linkSelect=resolveNested&&((select:SelectNode,outerContext?:NameContext,toMem=false,toExists=false)=>{
+  const plan=resolveNested(select,outerContext,toMem,toExists);
   if(plan)linkedSelects.push(plan);
   return plan;
  });
@@ -543,8 +543,7 @@ function resolveAgainstSources(expression:ExprNode,sources:readonly ResolvedSour
  const walkExplicitly=(body:()=>void):void=>{
   try{body();}catch(error){if(error!==abortWalk){if(!(error instanceof NameResolutionError))throw error;pendingDiagnostic=error;}}
  };
- let caseCodingDepth=0;
- const walk=(node:import('./lemon-runtime.ts').LemonValue<import('./tokenize.ts').SqlToken>,consumerWidth:number|null=1,boundLeaf?:ExprReduction):void=>{
+ const walk=(node:LemonValue<SqlToken>,boundLeaf?:ExprReduction):void=>{
   if(node.kind==='terminal'||node===boundLeaf)return;
   if(transferredColumns.has(node)){lookupName({kind:'tokens',tokens:[],reduction:node},context,context,node);return;}
   // A generated scalar SELECT owns a new NameContext. Never resolve its leaves
@@ -564,11 +563,12 @@ function resolveAgainstSources(expression:ExprNode,sources:readonly ResolvedSour
     if(inOp?.kind==='reduction'&&inOp.signature==='in_op ::= NOT IN')defaultExit();
     const toExists=node.signature==='expr ::= EXISTS LP select RP';
     const toMem=!isIn&&!toExists;
-    const expected=caseCodingDepth||context.deferSubqueryWidth||!toMem?null:consumerWidth;
-    const width=linkSelect?linkSelect(nested as SelectNode,expected,undefined,toMem,toExists)?.result.length??1:undefined;
+    // resolve.c links the child; expr.c consumes scalar width during target
+    // coding on the EList's shared Parse, not during the name walk.
+    const width=linkSelect?linkSelect(nested as SelectNode,undefined,toMem,toExists)?.result.length??1:undefined;
     defaultExit();
     if(isIn&&left){
-     walk(left,null);
+     walk(left);
      const leftWidth=linkedWidths.get(left)??reductionWidth(left);
      if(!context.deferSubqueryWidth&&width!==undefined&&width!==leftWidth){
       const error=new NameResolutionError(`sub-select returns ${width} columns - expected ${leftWidth}`);
@@ -713,7 +713,7 @@ function resolveAgainstSources(expression:ExprNode,sources:readonly ResolvedSour
      resolvedIsRhs=rhs;
      if(['true','false'].includes(sqliteAsciiFold(text))&&context.columnUses.length===uses&&!context.aliasUses?.has(rhs)){
       // TK_TRUTH bypasses the comparison's default exit and visits its LHS.
-      walk(left!,null);
+      walk(left!);
       return;
      }
     }
@@ -722,28 +722,7 @@ function resolveAgainstSources(expression:ExprNode,sources:readonly ResolvedSour
   // Ordinary semantic expressions take resolve.c's default exit. Grammar
   // parentheses and argument/list carriers introduce no callback of their own.
   if(isOperand(node)&&node.signature!=='expr ::= LP expr RP')defaultExit();
-  // SELECT linkage inside CASE resolves names first. Scalar destination widths
-  // belong to code emission (including below wrappers and function args);
-  // IN and parsed comparisons keep their own consumer contracts.
-  if(node.signature==='expr ::= CASE case_operand case_exprlist case_else END'){
-   const walkArms=(part:LemonValue<SqlToken>):void=>{
-    if(part.kind!=='reduction')return;
-    if(part.signature.startsWith('expr ::='))walk(part,null,boundLeaf);
-    else for(const child of part.children)walkArms(child);
-   };
-   caseCodingDepth++;
-   try{for(const child of node.children)walkArms(child);}finally{caseCodingDepth--;}
-   return;
-  }
-  // Preserve the request to defer the diagnostic through value wrappers.
-  // The compiler still sees these as width-one nodes for comparison dispatch.
-  const valueWrapper=node.signature==='expr ::= LP expr RP'||node.signature.startsWith('expr ::= expr COLLATE ')||
-   node.signature.startsWith('expr ::= CAST ')||node.signature==='expr ::= PLUS|MINUS expr';
-  // expr.c codeVectorCompare consumes all fields of a SELECT operand;
-  // scalar callers retain expected1 and EXISTS ignores its unused EList.
-  const vectorComparison=/^expr ::= expr (?:EQ|NE|LT|LE|GT|GE|IS|IS NOT|LT\|GT\|GE\|LE|EQ\|NE) expr$/.test(node.signature);
-  const vectorBetween=node.signature==='expr ::= expr between_op expr AND expr';
-  for(const child of node.children)walk(child,valueWrapper?consumerWidth:vectorComparison||vectorBetween?null:1,resolvedIsRhs??boundLeaf);
+  for(const child of node.children)walk(child,resolvedIsRhs??boundLeaf);
  };
  if(expression.reduction)walkExplicitly(()=>walk(expression.reduction!));
  if(pendingDiagnostic)throw pendingDiagnostic;
@@ -1405,7 +1384,7 @@ function resolveSelect(select:SelectNode,schema:ResolutionSchema,outer:NameConte
  let nextCursor=cursorBase+sources.length;
  const lastCursor=(resolved:ResolvedSelect):number=>Math.max(-1,...resolved.sources.map(source=>source.cursorId),...resolved.nested.map(lastCursor));
  const seenNested=new Set<SelectNode>();
- const resolveNested=(child:SelectNode,expectedWidth:number|null=1,outerContext:NameContext=context,toMem=expressionSelectToMem&&expressionSelect===child,toExists=false):ResolvedSelect|undefined=>{if(seenNested.has(child))return nested.find(plan=>plan.source===child);seenNested.add(child);
+ const resolveNested=(child:SelectNode,outerContext:NameContext=context,toMem=expressionSelectToMem&&expressionSelect===child,toExists=false):ResolvedSelect|undefined=>{if(seenNested.has(child))return nested.find(plan=>plan.source===child);seenNested.add(child);
  const elidesLaterRows=toMem&&hasLinkedValuesRows(child);
  const windowRows=valuesHasLocalWindow(child);
  const rowWidths:NameResolutionError[]|undefined=deferredWidths??(windowRows?[]:undefined);
@@ -1513,16 +1492,9 @@ function resolveSelect(select:SelectNode,schema:ResolutionSchema,outer:NameConte
   }
   resolved=Object.freeze({...resolved,compoundArms:Object.freeze(compoundArms),correlated:resolved.correlated||compoundArms.some(plan=>plan.correlated)});
  }
- // resolveSelectStep validates compound structure before expression consumers
- // apply expr.c scalar/vector arity. Keep producer errors ahead of admission.
- if(!omitProjectionTree&&expectedWidth!==null&&resolved.result.length!==expectedWidth){
-  const error=new NameResolutionError(`sub-select returns ${resolved.result.length} columns - expected ${expectedWidth}`);
-  if(!rowWidths)throw error;
-  rowWidths.push(error);
- }
  if(!deferredWidths&&rowWidths?.length)throw rowWidths[0];
  nested.push(resolved);nextCursor=Math.max(nextCursor,lastCursor(resolved)+1);return resolved;};
- if(expressionSelect){resolveNested(expressionSelect,null);return nested[0]!;}
+ if(expressionSelect){resolveNested(expressionSelect);return nested[0]!;}
  const output:ResolvedResult[]=[];
  const {windowDefinitions}=select;
  for(const expression of select.result){const tokens=expression.tokens,qualifier=resultStarQualifier(expression);if(qualifier!==undefined){const selected=expandStarSources(qualifier,sources);for(const source of selected)source.table.columns.forEach((column,columnIndex)=>{if(column.hidden)return;if(qualifier===null&&source.using?.some(name=>sqliteIdentifierEqual(name,column.name)))return;const participates=source.leftOfRightJoin&&sources.slice(sources.indexOf(source)+1).some(rhs=>rhs.using?.some(name=>sqliteIdentifierEqual(name,column.name)));if(participates){const match=direct({kind:'tokens',tokens:Object.freeze([{...tokens[0]!,text:column.name,kind:'id' as const}])},sources);if(match){output.push(result(expression,match.resolved,column.name,match.mergedSources));return;}}output.push(result(expression,{source,columnIndex:columnIndex===integerPrimaryKeyIndex(source.table)?-1:columnIndex,name:column.name},column.name));});continue;}const match=lookupName(expression,context,context,expression.reduction as ExprReduction|undefined);if(!match)resolveAgainstSources(expression,sources,[],false,false,false,windowDefinitions,context,resolveNested);const resolved=match?.resolved??null,name=expression.alias??(resolved&&resultMetadataIsColumn(expression)?resolvedResultColumnName(resolved):null)??expression.sourceText??tokens.map(t=>t.text).join(' ');output.push(result(expression,resolved,name,match?.mergedSources??null));}
@@ -1583,8 +1555,9 @@ function resolveSelect(select:SelectNode,schema:ResolutionSchema,outer:NameConte
   }
   if(groupHasAggregate)throw new NameResolutionError('aggregate functions are not allowed in the GROUP BY clause');
  }
- if(select.limit)resolveAgainstSources(select.limit,[],[],false,true,true,windowDefinitions,limitContext,(child,width)=>resolveNested(child,width,limitContext));
- if(select.offset)resolveAgainstSources(select.offset,[],[],false,true,true,windowDefinitions,limitContext,(child,width)=>resolveNested(child,width,limitContext));
+ const resolveBoundChild:typeof resolveNested=(child,_context,toMem,toExists)=>resolveNested(child,limitContext,toMem,toExists);
+ if(select.limit)resolveAgainstSources(select.limit,[],[],false,true,true,windowDefinitions,limitContext,resolveBoundChild);
+ if(select.offset)resolveAgainstSources(select.offset,[],[],false,true,true,windowDefinitions,limitContext,resolveBoundChild);
  const orderResultColumns:(number|null)[]=[];
  for(let i=0;i<select.orderBy.length;i++){
   const expression=select.orderBy[i]!.expr,core=orderCore(expression,true);

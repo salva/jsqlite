@@ -1385,9 +1385,12 @@ lowering, and Program metadata stay with the adapters.
 
 The singleton owner compiles EList first for register allocation and diagnostics,
 then emits the setup that executes bounds and WHERE before entering EList. Its
-ordered projections share one pending width diagnostic: a scalar SELECT width
-error only fills an empty diagnostic, while an inline scalar tuple can replace
-it. Main-body diagnostics take precedence over deferred-constant diagnostics.
+ordered projections share one pending width diagnostic. Name resolution links
+and validates child producers without enforcing their scalar destination width.
+At target coding, a scalar SELECT width error only fills an empty diagnostic,
+while an inline scalar tuple can replace it. Temporary operands take the
+`sqlite3ExprCodeTemp` diagnostic path: main-body errors prevent deferred-constant
+coding. Executable operand factoring and runtime NULL-guard order are unchanged.
 These are EList boundaries, not statement-wide prepare state across clauses and
 producers. An entered scalar or linked-vector SELECT on the represented singleton
 and physical projection routes can borrow the enclosing EList state. A pending
