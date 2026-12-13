@@ -692,7 +692,8 @@ additional CTE/view producers or imply whole-product compatibility.
 A prepared physical compound derived table exposes its first arm's column names;
 column origin metadata remains tied to the terminal arm. The bounded ordered
 aggregate ALL producer also serves direct column projections, in addition to
-`*`, with the existing literal `ORDER BY 1` shape. Named aggregate ordering
+`*`, with the existing literal `ORDER BY 1` shape. Prepared physical compounds
+can mix ordinary and aggregate arms in either order. Named aggregate ordering
 and the retained expression destination in this path still report temporary
 unsupported; a valid name does not imply expression delivery is admitted.
 

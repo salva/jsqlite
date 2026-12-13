@@ -506,8 +506,11 @@ resolver retains the matched slots and written-index plans when literal sorter
 admission declines. A prepared transient parent binds the first arm's exports
 while descriptors still come from the terminal result. The ordinary prefix does
 not emit aggregate arms: the bounded ordered aggregate owner consumes the same
-prepared arms and delivers its sorted rows to the parent's coroutine. The table
-and merge owners still consume the single ORDER decision for ordinary arms. An
+prepared arms and delivers its sorted rows to the parent's coroutine. For mixed
+prepared compounds, classify each written arm and send ordinary row loops and
+aggregate accumulators to the common sorter, using the matched ORDER slot and
+compound collation rather than matching again. The table and merge owners
+still consume the single ORDER decision for all-ordinary compounds. An
 unordered set coroutine below an alternative-collation sorter does not inherit
 the parent's key.
 Neither compound emitter imports the VM. `vdbe.ts` still hosts shared merge

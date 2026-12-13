@@ -538,8 +538,10 @@ original applicability; none is a fresh execution.
   arms from physical derived preparation into coroutine delivery when the
   literal prefix declines. Brief156 separates first-arm transient lookup from
   terminal origin metadata and declines ordinary prefix emission for aggregate
-  arms, reusing the bounded aggregate sorter and coroutine. Expression delivery
-  and named aggregate ordering remain separate admission gaps. The alternative-
+  arms, reusing the bounded aggregate sorter and coroutine. The prepared mixed
+  path follows the same per-arm dispatch even when only a later arm aggregates;
+  ordinary arms use the ordinary row owner and share the prepared sorter key.
+  Expression delivery and named aggregate ordering remain separate admission gaps. The alternative-
   collation sorter still retains an unordered set child. Broader ordered,
   joined, retained, and aggregate shapes remain separate.
 - Author-green VALUES, substitution and Window/CF03/CF04 evidence alone is not

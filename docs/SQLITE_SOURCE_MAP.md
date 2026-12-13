@@ -1103,7 +1103,9 @@ from the first resolved EList in `resolveSelect`, independently of the terminal
 descriptor context. `select.c:3574ff` dispatches sorted arms through
 `sqlite3Select`; `compileSingleCompoundDerived` declines aggregate arms before
 ordinary emission, leaving the prepared plans to the bounded aggregate sorter
-and coroutine. The table path passes the resolved ORDER key into merge;
+and coroutine. Its mixed prepared path classifies every arm, dispatches each
+through its ordinary row or aggregate owner, and derives the sorter key from
+the prepared slot and compound collation. The table path passes the resolved ORDER key into merge;
 a recursive unordered set coroutine intentionally receives no ORDER key.
 [Compound Output prepare and lifecycle controls](../test/conformance/compound-output-resolution.test.mjs).
 For the ordinary physical compound FROM prefix, `select.c` `selectExpander`

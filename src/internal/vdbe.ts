@@ -7211,7 +7211,10 @@ function compileDerivedProducer(select:SelectNode,schema:SchemaGraph,database:Bt
   // retained source. Direct columns and scalar expressions share this owner;
   // no output-name/index reconstruction is needed for ordinary table rows.
   if(tablePlan&&!select.hasOrderBy&&!owner?.scalarRetained)
-    return compileResolvedTableProducer(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,owner?{...owner,...(owner.linkedPlan?{plan:owner.linkedPlan}:{}),...(owner.emitRow?{projectedRow:owner.emitRow}:{})}:undefined);  const orderedAggregateProducer=derived.select.hasCompound&&selectHasAggregate(derived.select)&&derived.select.hasOrderBy;
+    return compileResolvedTableProducer(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,owner?{...owner,...(owner.linkedPlan?{plan:owner.linkedPlan}:{}),...(owner.emitRow?{projectedRow:owner.emitRow}:{})}:undefined);
+  // The root EList represents the first written arm, not all arm owners.
+  const orderedAggregateProducer=derived.select.hasCompound&&derived.select.hasOrderBy&&
+    (preparedChild?preparedChild.plans.some(plan=>selectHasAggregate(plan.source)):selectHasAggregate(derived.select));
   const preparedColumns=preparedChild&&preparedChild.plan.result.map(({descriptor:{declaredType,database,table,origin}},index)=>Object.freeze({name:preparedChild.plans[0]!.result[index]!.name,declaredType,database,table,origin}));
   let orderedAggregateColumns:Program['columns']|undefined;
   if(orderedAggregateProducer&&preparedColumns){
@@ -9731,13 +9734,21 @@ export function compileAggregateSelect(select:SelectNode,schema:SchemaGraph|unde
   const width=select.arms[0]!.result.length;
   if(select.arms.some(arm=>arm.result.length!==width))throw new JSQLiteError("sqlite","SELECTs to the left and right of UNION ALL do not have the same number of result columns",{code:1});
   const sorter=builder.cursor();
-  ops.push({code:"SorterOpen",p1:sorter,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:1,keyFieldCount:1,terms:[{collation:"binary",desc:order!.descending,nullsLarge:order!.nulls==="last"?!order!.descending:order!.nulls==="first"?order!.descending:false}]})});
-  let columns:Program['columns']=[];
+  const preparedOrder=preparedCompound&&resolveCompoundMergeOrder(select,[sqliteAsciiFold(resolvedCompoundCollation(preparedCompound.plans,0)??'binary') as BuiltinCollation],preparedCompound.plans,false,preparedCompound.orderColumns)[0]!;
+  ops.push({code:"SorterOpen",p1:sorter,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:1,keyFieldCount:1,terms:[preparedOrder||{collation:"binary",desc:order!.descending,nullsLarge:order!.nulls==="last"?!order!.descending:order!.nulls==="first"?order!.descending:false}]})});
+  let columns:Program['columns']=preparedCompound?preparedCompound.plans[0]!.result.map(({name},index)=>({ ...preparedCompound.plan.result[index]!.descriptor,name})):[];
   const beforeParameters=parameters.maximum;
   for(const [index,arm] of select.arms.entries()){
     const single:SelectNode={...select,result:arm.result,from:arm.from,where:arm.where,hasDistinct:arm.hasDistinct,hasGroupBy:arm.hasGroupBy,hasHaving:arm.hasHaving,groupBy:Object.freeze([]),having:null,orderBy:Object.freeze([]),limit:null,offset:null,hasOrderBy:false,hasLimit:false,hasCompound:false,arms:Object.freeze([{...arm,operatorFromPrior:null,prior:null,next:null}])};
-    const metadata=compileAggregateSelect(single,schema!,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,ops,parameters,destination:{kind:"sorter",cursor:sorter,keyCount:1},...(preparedCompound?{linkedPlan:preparedCompound.plans[index]!}:{})});
-    if(!columns.length)columns=metadata.columns;
+    const destination:SelectDest={kind:"sorter",cursor:sorter,keyCount:1};
+    const linkedPlan=preparedCompound?.plans[index];
+    if(linkedPlan&&!selectHasAggregate(single)){
+      const cursors=new Map(linkedPlan.sources.map(source=>[source,builder.cursor()]));
+      compileInnerTableSelect(single,linkedPlan,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{schema:schema!,builder,ops,parameters,destination,cursorFor:source=>cursors.get(source)??source.cursorId,closeScan:true});
+    }else{
+      const metadata=compileAggregateSelect(single,schema!,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,ops,parameters,destination,...(linkedPlan?{linkedPlan}:{})});
+      if(index===0)columns=metadata.columns;
+    }
   }
   if(parameters.maximum!==beforeParameters)throw new JSQLiteError("unsupported","parameters in aggregate compounds are not implemented",{unsupportedClassification:"temporary"});
   const output=builder.range(width),sort=ops.length;

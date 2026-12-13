@@ -19,6 +19,19 @@ const physicalCases = Object.fromEntries(['named','alias','ordinal'].map(route =
 }));
 const preparedChildCases = {};
 for (const [kind,child,values,descriptor] of [
+  ['mixed-terminal','SELECT n AS a FROM t UNION ALL SELECT count(n) FROM w',[1,1,2],[null,null,null,null]],
+  ['mixed-first','SELECT count(n) AS a FROM t UNION ALL SELECT m FROM w',[2,4],['INTEGER','main','w','m']],
+]) {
+  const rows = {rows:values.map(value => [['integer',String(value)]]),step:'done'};
+  for (const [projection,expr] of [['direct','d.a'],['star','*']]) {
+    preparedChildCases[`${kind}-${projection}`] = {
+      sql:`SELECT ${expr} FROM (${child} ORDER BY 1) d`,
+      expected:{bindCount:0,m:[['a',...descriptor]],runs:[{...rows,reset:0},rows],finalize:0},
+      calls:{compileAggregateSelect:2,compileInnerTableSelect:1,compileDerivedProducer:1},
+    };
+  }
+}
+for (const [kind,child,values,descriptor] of [
   ['ordinary','SELECT n AS a FROM t UNION ALL SELECT m FROM w',[1,2,4],['INTEGER','main','w','m']],
   ['aggregate','SELECT count(n) AS a FROM t UNION ALL SELECT count(n) AS m FROM w',[1,2],[null,null,null,null]],
 ]) {
@@ -111,10 +124,12 @@ for (const encoding of ['UTF-8','UTF-16le','UTF-16be']) test(`compound Output re
             compileInnerTableSelect:0, compileAggregateSelect:0, ...expectedCalls};
           for (const [fn,count] of Object.entries(counts)) assert.equal(calls.get(fn) ?? 0,count,`${name}: ${fn}`);
           if (prepareError) throw prepareError;
-          if (expectedCalls.compileAggregateSelect === 3) {
+          if (expectedCalls.compileAggregateSelect > 1) {
             const ops = code => program.filter(op => op.code === code);
             const resets = ops('AggReset').map(op => op.registers[0]);
-            assert.equal(new Set(resets).size,2,name);
+            const aggregateArms = expectedCalls.compileAggregateSelect - 1;
+            assert.equal(resets.length,aggregateArms,name);
+            assert.equal(new Set(resets).size,aggregateArms,name);
             assert.deepEqual(ops('AggStep').map(op => op.p2),resets,name);
             assert.deepEqual(ops('AggFinal').map(op => op.p1),resets,name);
             assert.equal(new Set(ops('OpenRead').map(op => op.p2)).size,2,name);
