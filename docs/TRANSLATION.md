@@ -499,6 +499,11 @@ and flattens arms, checks the identity ORDER prefix, and composes arm emission
 and destination delivery on the live builder. It supplies arm dispatch to the
 shared coroutine merge or emits the existing typed sorter and drain directly.
 A caller-supplied builder keeps its enclosing continuation and finalization.
+Compound ORDER resolves outstanding terms against prepared written-index arms:
+ordinal and alias matches need no expression probe; other terms bind only a
+copy against the existing sources and result expressions. The table fallback
+hands the resolved ORDER key to merge. An unordered set coroutine below an
+alternative-collation sorter does not inherit that key.
 Neither compound emitter imports the VM. `vdbe.ts` still hosts shared merge
 mechanics, distinct scalar/set and narrow compound routes, per-arm lowering,
 and statement execution.

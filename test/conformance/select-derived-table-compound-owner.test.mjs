@@ -61,7 +61,7 @@ function assertPositionedTailOwner(source,adapter,merge){
  assert.match(adapter,/emitScalarCompoundMerge[^]*?emitCompoundMerge\(child,builder,destination,\{[^]*?\.\.\.\(prepared\?\.emitTailArm\?\{emitTailArm:prepared\.emitTailArm\}:\{\}\)/);
  const physical=functionOwner(source,'vdbe.ts','compileSimpleTableCompound');
  assert.match(physical,/const emitTailArm=\(arm:SelectNode,destination:SelectDest,registers:LimitRegisters\|undefined,stops:number\[\]\)=>\{\s*const item=resolved\.find\(item=>item\.arm\.prior===arm\.arms\[0\]!\.prior\);[^]*?if\(item\.aggregate\)emitAggregateArm\(item,destination,\{registers,stops\}\);\s*else scan\(item,'result',\{dest:destination,registers,stops\}\);\s*return true;/);
- assert.match(physical,/emitScalarCompoundMerge\(expandedSelect,[^\n]*?owner\?\.destination\?\?\{kind:'output'\}[^]*?\{plans:resolved\.map\(item=>item\.plan\),limit,\.\.\.\(grouped\?\{directArmDestination:true,emitTailArm\}:\{\}\)\}\)/);
+ assert.match(physical,/emitScalarCompoundMerge\(expandedSelect,[^\n]*?owner\?\.destination\?\?\{kind:'output'\}[^]*?\{plans,limit,order:orderTerms,\.\.\.\(grouped\?\{directArmDestination:true,emitTailArm\}:\{\}\)\}\)/);
  assert.match(physical,/compileAggregateSelect\(item\.standalone,[^]*?\{builder,ops,parameters,destination,linkedPlan:item\.plan,\.\.\.\(compoundLimit\?\{compoundLimit\}:\{\}\)\}/);
  assert.match(physical,/createSelectDelivery\(builder,\{\s*first:row,count:width,destination:shared\.dest,limit:shared\.registers,\s*compoundStops:shared\.stops,distinctCursor:distinct,emitProjection,\s*\},emitSelectDestination\);\s*delivery\.innerLoop\(\);\s*const next=ops\.length;\s*delivery\.continueAt\(next\);\s*ops\.push\(\{code:'Next',p1:cursor,p2:body\}\)/);
 }

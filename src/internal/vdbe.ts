@@ -6167,9 +6167,9 @@ function retainSelectParameters(select:SelectNode,parameters:ParameterBuilder,ad
 }
 
 // Bind resolved ORDER result slots to this merge's key and sort flags.
-function resolveCompoundMergeOrder(select:SelectNode,collations:readonly BuiltinCollation[],resolveOrder:(armIndex:number,expression:ExprNode)=>ReturnType<typeof expandAndResolveSelect>,generatedValuesNames=false){
+function resolveCompoundMergeOrder(select:SelectNode,collations:readonly BuiltinCollation[],plans:readonly ResolvedSelect[],generatedValuesNames=false){
  let columns:readonly number[];
- try{columns=resolveCompoundOrderColumns(select,resolveOrder,generatedValuesNames);}
+ try{columns=resolveCompoundOrderColumns(select,plans,generatedValuesNames);}
  catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}
  return select.orderBy.map((term,index)=>{
   const resultIndex=columns[index]!;
@@ -6210,7 +6210,7 @@ function compileSimpleTableCompound(select:SelectNode,schema:SchemaGraph,databas
   // ORDER/LIMIT. Resolution and expression code generation are the same owners
   // as ordinary WHERE/result production; no token-based column admission.
   const ordinary=!recursiveOwner&&ordinaryPhysicalUnionAll(select);
-  const linkedArms=prepared??(grouped||ordinary?resolveLinkedTableArms(select,schema):undefined);
+  const linkedArms=prepared??(grouped||ordinary?resolveLinkedTableArms(select,schema,false):undefined);
   const resolved=select.arms.map((arm,index)=>{
     const standalone:SelectNode={...select,...arm,groupBy:arm.groupBy??[],having:arm.having??null,
       hasCompound:false,hasOrderBy:false,hasLimit:false,orderBy:[],limit:null,offset:null,
@@ -6271,10 +6271,8 @@ function compileSimpleTableCompound(select:SelectNode,schema:SchemaGraph,databas
     if(collation!=="binary"&&collation!=="nocase"&&collation!=="rtrim")throw new JSQLiteError("sqlite",`no such collation sequence: ${collation}`,{code:1});
     return {collation:collation as BuiltinCollation};
   });
-  const orderTerms=resolveCompoundMergeOrder(expandedSelect,keyTerms.map(term=>term.collation),(index,expression)=>{
-    const standalone=resolved[index]!.standalone,result=[...standalone.result,expression];
-    return resolveTransientArm({...standalone,result,arms:[{...standalone.arms[0]!,result}]},schema);
-  });
+  const plans=resolved.map(item=>item.plan);
+  const orderTerms=resolveCompoundMergeOrder(expandedSelect,keyTerms.map(term=>term.collation),plans);
   // select.c:multiSelect copies the caller SelectDest and codes arm scans into
   // the same Vdbe. This bounded table-set owner keeps its typed ephemeral
   // transition but allocates scan cursors, row/key registers and result
@@ -6375,7 +6373,7 @@ if(item.table.kind!=='table')throw new JSQLiteError('internal','physical compoun
       if(!item)throw new JSQLiteError('misuse','compound producer identity was lost');
       if(item.aggregate)emitAggregateArm(item,destination);
       else scan(item,destination.kind==='coroutine'?(first,count)=>emitSelectDestination(ops,destination,first,count):emitRow);
-    },{plans:resolved.map(item=>item.plan),limit,...(grouped?{directArmDestination:true,emitTailArm}:{})});
+    },{plans,limit,order:orderTerms,...(grouped?{directArmDestination:true,emitTailArm}:{})});
     if(!owner)ops.push({code:'Halt'});
     if(owner)return {columns};
     return Object.freeze({ops:builder.finish(),registers:builder.registers,encoding:database.encoding,columns,parameters:Object.freeze(parameters.names.map(name=>Object.freeze({name}))),database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits});
@@ -6703,11 +6701,7 @@ function resolveLinkedTableArms(producer:SelectNode,schema:SchemaGraph,resolveOr
   try{plans=expand?resolveExpandedPhysicalCompoundArms(producer,schema,bind):resolveAdjacentCompoundArms(producer,bind);}
   catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}
   if(resolveOrder&&producer.hasOrderBy){
-    const expanded={...producer,arms:producer.arms.map((arm,i)=>({...arm,result:plans[i]!.result.map(item=>item.expression)}))};
-    try{resolveCompoundOrderColumns(expanded,(i,expression)=>{
-      const arm=arms[i]!,result=[...arm.result,expression];
-      return resolveTransientArm({...arm,result,arms:[{...arm.arms[0]!,result}]},schema);
-    },producer.hasValues);}
+    try{resolveCompoundOrderColumns(producer,plans,producer.hasValues);}
     catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}
   }
   return plans;
@@ -6787,7 +6781,7 @@ function compoundOrderRequiresSubquery(child:SelectNode):boolean{
 }
 
 // Bind the shared SELECT merge emitter to this caller’s resolver and leaf producers.
-function emitScalarCompoundMerge(child:SelectNode,schema:SchemaGraph|undefined,database:BtreeDatabase|undefined,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,builder:SelectProgramBuilder<Op>,parameters:ParameterBuilder,destination:SelectDest,emitArm?:CompoundArmEmitter,prepared?:{plans:readonly ReturnType<typeof expandAndResolveSelect>[];limit:LimitRegisters|undefined;encoding?:DatabaseEncoding;directArmDestination?:boolean;emitTailArm?:CompoundTailEmitter},orderedAllPositioned=false,retainedSorters?:number[]):void{
+function emitScalarCompoundMerge(child:SelectNode,schema:SchemaGraph|undefined,database:BtreeDatabase|undefined,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,builder:SelectProgramBuilder<Op>,parameters:ParameterBuilder,destination:SelectDest,emitArm?:CompoundArmEmitter,prepared?:{plans:readonly ReturnType<typeof expandAndResolveSelect>[];order?:ReturnType<typeof resolveCompoundMergeOrder>;limit:LimitRegisters|undefined;encoding?:DatabaseEncoding;directArmDestination?:boolean;emitTailArm?:CompoundTailEmitter},orderedAllPositioned=false,retainedSorters?:number[]):void{
     const encoding=database?.encoding??prepared?.encoding??'utf-8';
     const ops=builder.ops;
     // select.c2987-3003 invents ascending ORDER BY 1 for non-ALL; full
@@ -6800,10 +6794,7 @@ function emitScalarCompoundMerge(child:SelectNode,schema:SchemaGraph|undefined,d
       return {collation:normalized as BuiltinCollation};
     });
     const keyInfo=new KeyInfo({encoding,totalFieldCount:width,keyFieldCount:width,terms});
-    const order=resolveCompoundMergeOrder(child,terms.map(term=>term.collation!),(index,expression)=>{
-      const source=keyPlans[index]!.source,result=[...source.result,expression];
-      return resolveTransientArm({...source,result,hasCompound:false,hasOrderBy:false,orderBy:[],arms:[{...source.arms[0]!,result}]},schema!);
-    },(orderedAllPositioned||finiteValuesProducer(child))&&child.arms.some(arm=>arm.origin==='values'));
+    const order=prepared?.order??resolveCompoundMergeOrder(child,terms.map(term=>term.collation!),keyPlans,(orderedAllPositioned||finiteValuesProducer(child))&&child.arms.some(arm=>arm.origin==='values'));
     emitCompoundMerge(child,builder,destination,{
       encoding,terms,keyInfo,order,hasPreparedArms:prepared!==undefined,orderedAllPositioned,...(prepared?.directArmDestination?{directArmDestination:true}:{}),...(retainedSorters?{retainedSorters}:{}),
       emitBounds:()=>prepared?.limit??computeLimitRegisters(child,ops,()=>builder.register(),parameters),
@@ -6815,7 +6806,7 @@ function emitScalarCompoundMerge(child:SelectNode,schema:SchemaGraph|undefined,d
         compileScalarSelect(arm,encoding,maxWorkUnits,maxResultBytes,privateStateLimits,schema,database,maxRows,{builder,parameters,emitRow});
       },
       ...(compoundOrderRequiresSubquery(child)?{emitUnordered:(destination:SelectDest)=>
-        emitScalarCompoundMerge({...child,hasOrderBy:false,orderBy:Object.freeze([]),limit:null,offset:null,hasLimit:false},schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,builder,parameters,destination,emitArm,{...prepared,plans:keyPlans,limit:undefined,encoding},false,retainedSorters)}:{}),
+        emitScalarCompoundMerge({...child,hasOrderBy:false,orderBy:Object.freeze([]),limit:null,offset:null,hasLimit:false},schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,builder,parameters,destination,emitArm,{...prepared,plans:keyPlans,limit:undefined,encoding,order:[]},false,retainedSorters)}:{}),
     });
 }
 

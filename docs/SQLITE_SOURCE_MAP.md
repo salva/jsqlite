@@ -1093,7 +1093,11 @@ the ordered ALL factory's merge projection, and the mixed grouped ALL factory
 before shared publication. Written-index plans carry result metadata and bindings
 into the respective set, merge and aggregate lowering paths. An ordered ALL
 prefix decline passes prepared ELists to the table owner without a second
-`resolveSelectStep` term walk.
+`resolveSelectStep` term walk. `resolve.c:1541–1580,1614ff` maps to
+`resolveCompoundOrderColumns` and `resolveCompoundOrderProbe`: match against
+prepared ELists in written order, binding only copied terms still unmatched
+by ordinal or alias. The table path passes the resolved ORDER key into merge;
+a recursive unordered set coroutine intentionally receives no ORDER key.
 [Compound Output prepare and lifecycle controls](../test/conformance/compound-output-resolution.test.mjs).
 For the ordinary physical compound FROM prefix, `select.c` `selectExpander`
 → `resolve.ts:expandPhysicalCompoundSources`; `resolve.c:2096–2120`
