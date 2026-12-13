@@ -4,7 +4,11 @@
 
 - `expr.c:248–442` (`sqlite3ExprCollSeq`, `sqlite3BinaryCompareCollSeq`) →
   optional sequence and separate explicit flag in `expression-compiler.ts` and
-  linked reduction semantics in `resolve.ts`. `expr.c:3738–3755,4109ff` →
+  linked reduction semantics in `resolve.ts`. `where.c:319–419,3185–3194` →
+  `where-plan.ts` consumes the same flag-first comparison selection through
+  `collation.ts` for equality/range and vector-IN access admission;
+  `test/conformance/where-comparison-collation.test.mjs` checks indexed rows,
+  comparison orientation and virtual access terms. `expr.c:3738–3755,4109ff` →
   IN(SELECT) field comparisons and scalar list's left-only sequence;
   `vdbe.ts:compileWideSubquery` preserves scalar versus vector SELECT identity.
   Public comparison, WHERE/HAVING and compound projection controls:

@@ -1,5 +1,5 @@
 import {JSQLiteError} from './sqlite-error.ts';
-import {requireCollation} from './collation.ts';
+import {requireCollation, selectComparisonCollation} from './collation.ts';
 import {KeyInfo, type BuiltinCollation} from './comparison.ts';
 import {builtinFunction} from './functions.ts';
 import type {LemonValue} from './lemon-runtime.ts';
@@ -113,7 +113,7 @@ export const explicitCollation=(x:Expression):BuiltinCollation|undefined=>hasExp
 // sqlite3BinaryCompareCollSeq: only an unflagged left lookup can fall back
 // to the right. Default BINARY is a consumer choice, not an Expr sequence.
 export function binaryCollation(left:Expression,right:Expression):BuiltinCollation{
- const named=hasExplicitCollation(left)?expressionCollation(left):hasExplicitCollation(right)?expressionCollation(right):expressionCollation(left)??expressionCollation(right);
+ const named=selectComparisonCollation(hasExplicitCollation(left),hasExplicitCollation(right),()=>expressionCollation(left),()=>expressionCollation(right));
  return requireCollation(named??'binary');
 }
 // expr.c TK_FUNCTION and select.c:updateAccumulator acquire only for

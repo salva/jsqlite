@@ -319,7 +319,12 @@ rules. Saved values retain the flag and sequence independently. Scalar IN-list
 membership uses the left sequence, although its list contributes flags to the
 surrounding expression. IN(SELECT) compares against the prepared result fields;
 a width-one scalar SELECT on the left does not inherit its projection collation.
-Default BINARY at comparison emission is distinct from an actual BINARY operand.
+Default BINARY at comparison consumption is distinct from an actual BINARY operand.
+WHERE access analysis uses the same flag-first selection as expression emission;
+commuted constraints keep original operand precedence, virtual BETWEEN bounds
+use their own operand pairs, and vector IN(SELECT) slices use the two linked
+field contexts. Scalar IN access uses the left sequence, independently of
+IN(SELECT) set-key construction.
 
 Empty `IN ()` / `NOT IN ()` is a Lemon construction action, not empty
 subquery membership or a WHERE-only rewrite (`parse.y:1491ff`). The

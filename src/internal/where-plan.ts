@@ -1,4 +1,4 @@
-import {requireCollation} from './collation.ts';
+import {requireCollation,selectComparisonCollation} from './collation.ts';
 import {metadataWhereLoops,type MetadataWhereLoop} from './where-metadata-loops.ts';
 import {jsonWhereLoops,type JsonWhereLoop} from './where-json-loops.ts';
 import type {ReprepareContext} from './reprepare.ts';
@@ -8,7 +8,7 @@ import type {ReprepareContext} from './reprepare.ts';
 // publishes no opcodes: lowering consumes the retained admissions unchanged.
 import {whereOrCollect,whereOrInsert,whereOrAccumulate,type WhereOrSet} from "./where-or-cost.ts";
 import {SqlParseError,constructedTruthSignature,type ExprNode,type SelectNode} from "./parse.ts";
-import {effectiveSourceJoin,effectiveLeftOfRightJoin,effectiveOrderTerm,retainedValuesRowPlan,resolvedExpressionAffinity,resolvedExpressionCollation,type ResolvedSelect,type ResolvedSource} from "./resolve.ts";
+import {effectiveSourceJoin,effectiveLeftOfRightJoin,effectiveOrderTerm,retainedValuesRowPlan,resolvedCollationFlag,resolvedExpressionAffinity,resolvedExpressionCollation,type ResolvedSelect,type ResolvedSource} from "./resolve.ts";
 import type {LemonValue} from "./lemon-runtime.ts";
 import type {SqlToken} from "./tokenize.ts";
 import {sqliteAsciiFold} from "./sqlite-case.ts";
@@ -1319,7 +1319,6 @@ function dequotedName(text:string,fold=true):string {
  }
  return fold?sqliteAsciiFold(text):text;
 }
-function explicitExprCollation(node:ExprReduction,resolved:ResolvedSelect):BuiltinCollation|null {const alias=resolved.aliasUses?.get(node);if(alias)return explicitExprCollation(alias,resolved);if(node.signature.startsWith("expr ::= expr COLLATE")){const token=node.children.filter(x=>x.kind==="terminal").at(-1);const name=token?.kind==="terminal"?dequotedName(token.value.text):"";return name==="binary"||name==="nocase"||name==="rtrim"?name:null;}for(const child of node.children){if(child.kind!=="reduction"||child.signature.startsWith("select ::="))continue;const found=explicitExprCollation(child,resolved);if(found)return found;}return null;}
 function reductionContains(root:ExprReduction,needle:ExprReduction):boolean {return root===needle||root.children.some(x=>x.kind==="reduction"&&reductionContains(x,needle));}
 function columnUse(resolved:ResolvedSelect,node:ExprReduction){let plain=unwrap(node);while(resolved.aliasUses?.has(plain))plain=unwrap(resolved.aliasUses.get(plain)!);return resolved.columnUses.find(use=>use.selectDepth===0&&use.expression===plain);}
 // resolve.c lookupName replaces FULL merged names with TK_FUNCTION coalesce.
@@ -1601,11 +1600,12 @@ function comparisonOperator(node:ExprReduction,resolved:ResolvedSelect):WhereOpe
  }
  return "is";}if(node.signature==="expr ::= expr ISNULL|NOTNULL"&&!text.includes("notnull"))return "is-null";return null;}
 function reverseOperator(op:WhereOperator):WhereOperator{return op==="lt"?"gt":op==="le"?"ge":op==="gt"?"lt":op==="ge"?"le":op;}
-function effectiveCollation(left:ExprReduction,right:ExprReduction,resolved:ResolvedSelect):BuiltinCollation {
- // expr.c sqlite3BinaryCompareCollSeq: explicit flags take precedence,
- // then visit operand expression collations, not just their column bindings.
- return explicitExprCollation(left,resolved)??explicitExprCollation(right,resolved)??
-  (sqliteAsciiFold(resolvedExpressionCollation(left,resolved)??resolvedExpressionCollation(right,resolved)??"binary") as BuiltinCollation);
+function effectiveCollation(left:ExprReduction,right:ExprReduction|undefined,resolved:ResolvedSelect,rightPlan=resolved):BuiltinCollation {
+ // where.c whereScanNext/indexInAffinityOk consume the comparison sequence
+ // in original operand order (SQLite restores it using EP_Commuted).
+ const leftSeq=()=>resolvedExpressionCollation(left,resolved);
+ const named=right?selectComparisonCollation(resolvedCollationFlag(left,resolved),resolvedCollationFlag(right,rightPlan),leftSeq,()=>resolvedExpressionCollation(right,rightPlan)):leftSeq();
+ return sqliteAsciiFold(named??'binary') as BuiltinCollation;
 }
 export interface WhereAnalysis {readonly clause:WhereClause;readonly plannerEligible:boolean;readonly fallback:"right-full"|null}
 /** whereexpr.c sqlite3WhereSplit/exprAnalyze subset. It consumes resolved
@@ -1634,7 +1634,7 @@ function analyzeClause(resolved:ResolvedSelect,includeRightTerms:boolean,input?:
  const drafts:Draft[]=new Array(specs.length);
  const analyze=(spec:{node:ExprReduction;origin:TermOrigin},slot?:number,slice?:NonNullable<WhereTerm['predicate']>):void=>{const node=skipCollateAndLikely(spec.node,resolved),origin=spec.origin;let op=comparisonOperator(node,resolved);const children=exprChildren(node),originalLeftNode=children[0]??node,originalRightNode=children[1]??node,originalLeft=indexedBinding(resolved,originalLeftNode),originalRight=indexedBinding(resolved,originalRightNode),all=prereq(resolved,node);let leftNode=originalLeftNode,rightNode=originalRightNode,left=originalLeft,orientation:"left"|"right"="left";
   if(!left&&originalRight&&op&&op!=="in"){orientation="right";op=reverseOperator(op);leftNode=originalRightNode;rightNode=originalLeftNode;left=originalRight;}
-  const rightUse=rhsPrereq(resolved,node,orientation,op),leftUse=prereq(resolved,leftNode);const isLeft=origin.kind==="join-on"&&origin.join==="left",mayDrive=op!==null&&!!left&&(rightUse&leftUse)===0n&&!(rightUse&sourceBit(left.sourceOrdinal))&&!(isLeft&&left.sourceOrdinal<origin.rightSource),coll=op==="is-null"?null:effectiveCollation(originalLeftNode,originalRightNode,resolved),parentId=slot??drafts.length;
+  const rightUse=rhsPrereq(resolved,node,orientation,op),leftUse=prereq(resolved,leftNode);const isLeft=origin.kind==="join-on"&&origin.join==="left",mayDrive=op!==null&&!!left&&(rightUse&leftUse)===0n&&!(rightUse&sourceBit(left.sourceOrdinal))&&!(isLeft&&left.sourceOrdinal<origin.rightSource),coll=op===null||op==="is-null"?null:effectiveCollation(originalLeftNode,op==="in"?undefined:originalRightNode,resolved),parentId=slot??drafts.length;
   const operands=rowOperands(node,op);
   const whole=operands!==null;
   const parent:Draft={node,origin,predicate:slice??freeze({conjunct:spec.node,field:null}),operator:whole?null:op,left:whole?null:left,rightNode,orientation,prereqAll:all,prereqRight:rightUse,collation:coll,parentId:null,childIds:[],virtual:whole,outerJoinSafe:{mayDrive:!whole&&mayDrive,mayOmitResidual:!isLeft},...(whole?{rowValueRole:'whole' as const}:slice?{rowValueRole:'slice' as const}:{})};
@@ -1659,7 +1659,7 @@ function analyzeClause(resolved:ResolvedSelect,includeRightTerms:boolean,input?:
     const right=vectorRhs.resolved.result[inField]!.expression.reduction;
     if(!binding||right?.kind!=='reduction')continue;
     parent.childIds.push(childId);
-    drafts.push({node,inField,inRhs:vectorRhs,origin,parentId,childIds:[],virtual:true,operator:'in',left:binding,rightNode:right as ExprReduction,orientation:'left',prereqAll:all,prereqRight:vectorRhs.prereq,collation:explicitExprCollation(field,resolved)??explicitExprCollation(right as ExprReduction,vectorRhs.resolved)??(sqliteAsciiFold(resolvedExpressionCollation(field,resolved)??resolvedExpressionCollation(right as ExprReduction,vectorRhs.resolved)??'binary') as BuiltinCollation),outerJoinSafe:{mayDrive:!(isLeft&&binding.sourceOrdinal<origin.rightSource)&&!(vectorRhs.prereq&sourceBit(binding.sourceOrdinal)),mayOmitResidual:false}});
+    drafts.push({node,inField,inRhs:vectorRhs,origin,parentId,childIds:[],virtual:true,operator:'in',left:binding,rightNode:right as ExprReduction,orientation:'left',prereqAll:all,prereqRight:vectorRhs.prereq,collation:effectiveCollation(field,right,resolved,vectorRhs.resolved),outerJoinSafe:{mayDrive:!(isLeft&&binding.sourceOrdinal<origin.rightSource)&&!(vectorRhs.prereq&sourceBit(binding.sourceOrdinal)),mayOmitResidual:false}});
    }
   }
   // whereexpr.c TERM_LIKEOPT. These virtual bounds share one range owner;
