@@ -19,10 +19,13 @@
   Public comparison, WHERE/HAVING and compound projection controls:
   `test/conformance/select-derived-table-compound-owner.test.mjs`.
 
-- `expr.c:4950` (`sqlite3ExprCodeTarget`), `6048` (`exprCodeBetween`),
-  `6120/6286` (`sqlite3ExprIfTrue/False`) → `expression-compiler.ts`
-  `compileExpressionTree`: value registers, saved vector fields, ordered
-  GE/LE under AND, and predicate polarity/NULL policy. Outer-ON propagation
+- `expr.c:4516` (`sqlite3ExprToRegister`), `4950` (`sqlite3ExprCodeTarget`),
+  `5683` (TK_CASE), `6048` (`exprCodeBetween`), and `6120/6286`
+  (`sqlite3ExprIfTrue/False`) → `expression-compiler.ts` `compileExpressionTree`:
+  saved registers retain affinity and independent collation provenance;
+  simple CASE lowers via EQ and false-or-NULL rejection, and BETWEEN via GE/LE
+  under AND. `test/conformance/saved-case-comparison.test.mjs` checks public
+  CASE paths and saved-register/branch provenance. Outer-ON propagation
   stops at the attached SELECT. The TS register-valued branch adaptation emits
   `ShortCircuit`/`Boolean`; these are not native opcode sequence equivalents.
 - `select.c:688/720/1285` → projection and deferred row consumption by

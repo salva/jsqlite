@@ -543,9 +543,13 @@ mechanics, distinct scalar/set and narrow compound routes, per-arm lowering,
 and statement execution.
 
 Tuple widths survive resolution and lowering; scalar consumers remain width one.
-BETWEEN saves its left once and retains field affinity/collation through GE/LE and
-synthetic AND. Predicate polarity/NULL policy belongs to branch consumers, not a
-global boolean mode. CASE operands/branches/arguments retain value boundaries.
+BETWEEN and scalar simple CASE share saved-register semantics: evaluate the
+base once, retain affinity and independent collation provenance, and copy the
+saved value for each comparison. BETWEEN uses GE/LE under synthetic AND; simple
+CASE uses ordinary EQ and rejects false or NULL before demanding the THEN.
+A matching THEN skips all later WHENs and the ELSE. Predicate polarity/NULL
+policy belongs to branch consumers, not a global boolean mode. CASE base and
+result arms retain value boundaries.
 Resolved bare TRUE/FALSE retains keyword provenance after column lookup; IS tests
 numeric truth rather than integer equality, including through RHS COLLATE wrappers
 as in resolve.c TK_IS. Numeric literals, CAST and unary + remain ordinary operands.

@@ -148,6 +148,10 @@ export function createExpressionCompiler(expressionFromReduction:(node:LemonValu
   }
   return x.kind==="call"&&x.deferredAffinity?expressionAffinity(x.args[0]!):x.kind==="column"||x.kind==="register"?x.affinity:x.kind==="cast"?x.affinity:x.kind==="collate"?expressionAffinity(x.value):undefined;
  };
+ const savedRegister=(field:Expression,index:number):Extract<Expression,{kind:'register'}>=>{
+  const affinity=expressionAffinity(field),named=expressionCollation(field);
+  return {kind:'register',index,...(affinity?{affinity}:{}),...(named!==undefined?{collation:named}:{}),...(hasExplicitCollation(field)?{explicitCollation:true}:{})};
+ };
  // expr.c:sqlite3CompareAffinity for IN(SELECT): two affine operands use
  // NUMERIC if either is numeric, otherwise NONE (Mem BLOB affinity).
  function inComparisonAffinity(left:Expression,right:Expression):MemAffinity{
@@ -185,11 +189,12 @@ export function createExpressionCompiler(expressionFromReduction:(node:LemonValu
      const fields=value.resolved?.result??value.select.result.map(expression=>({expression}));
      return {kind:'vector',fields:fields.map((item,i)=>{
        const field=subquerySemanticField(item.expression,value.resolved,i);
-       if(field.kind==='register')return {...field,index:first+i};
-       const affinity=expressionAffinity(field),named=expressionCollation(field);
-       return {kind:'register',index:first+i,...(affinity?{affinity}:{}),...(named!==undefined?{collation:named}:{}),...(hasExplicitCollation(field)?{explicitCollation:true}:{})};
+       return field.kind==='register'?{...field,index:first+i}:savedRegister(field,first+i);
      })};
    };
+   // sqlite3ExprToRegister after exprCodeVector: save the value once and
+   // retain its expression affinity and independent collation provenance.
+   const saveField=(field:Expression)=>savedRegister(field,emit(field));
    if(expression.kind==="register") { const r=allocate();ops.push({code:"Copy",p1:expression.index,p2:r});return r; }
    if(expression.kind==="variable") { if(!parameters)throw new JSQLiteError("internal","missing parameter builder");const spelling=expression.spelling;let index:number;const retained=expression.startByte===undefined?undefined:parameters.positions?.get(expression.startByte);if(retained!==undefined)index=retained;else if(spelling==="?")index=parameters.maximum+1;else if(spelling[0]==="?")index=Number(spelling.slice(1));else index=parameters.named.get(spelling)??parameters.maximum+1;if(!Number.isSafeInteger(index)||index<1||index>32766)throw new JSQLiteError("sqlite","variable number must be between ?1 and ?32766",{code:1});if(spelling!=="?"&&!parameters.named.has(spelling))parameters.named.set(spelling,index);while(parameters.names.length<index)parameters.names.push(null);if(spelling!=="?"&&parameters.names[index-1]===null)parameters.names[index-1]=spelling;parameters.maximum=Math.max(parameters.maximum,index);const r=allocate();ops.push({code:"Variable",p1:index,p2:r});return r; }
    if(expression.kind==="literal") { const r=allocate(),v=expression.value;if(v===null)ops.push({code:"Null",p2:r});else if(typeof v==="bigint")ops.push({code:"Integer",p1:v,p2:r});else if(typeof v==="number")ops.push({code:"Real",p1:v,p2:r});else if(typeof v==="string")ops.push({code:"String8",p1:new TextEncoder().encode(v),p2:r});else ops.push({code:"Blob",p1:v,p2:r});return r; }
@@ -219,12 +224,8 @@ export function createExpressionCompiler(expressionFromReduction:(node:LemonValu
      // expr.c:exprCodeBetween saves exprCodeVector's entire left before either
      // comparison. Registers keep each field's affinity and EP_Collate carrier;
      // the ordinary binary/AND owners then handle width, NULL and branch order.
-     const save=(field:Expression):Expression=>{
-       const index=emit(field),affinity=expressionAffinity(field),collation=expressionCollation(field);
-       return {kind:'register',index,...(affinity?{affinity}:{}),...(collation?{collation}:{}),...(hasExplicitCollation(field)?{explicitCollation:true}:{})};
-     };
      const operand=vectorOperand(expression.value);
-     const left:Expression=operand.kind==='vector'?{kind:'vector',fields:operand.fields.map(save)}:save(operand);
+     const left:Expression=operand.kind==='vector'?{kind:'vector',fields:operand.fields.map(saveField)}:saveField(operand);
      const context=expression.negated?invertContext(predicateContext):predicateContext;
      const result=emit({kind:'binary',op:'AND',left:{kind:'binary',op:'>=',left,right:expression.lower},right:{kind:'binary',op:'<=',left,right:expression.upper}},context);
      if(!expression.negated)return result;
@@ -443,8 +444,16 @@ export function createExpressionCompiler(expressionFromReduction:(node:LemonValu
    // A resolved call without that binding (e.g. in WHERE) is a SQL error.
    if(expression.kind==="aggregate")throw new JSQLiteError("sqlite",`misuse of aggregate: ${expression.name}()`,{code:1});
    if(expression.kind==="mem")throw new JSQLiteError("internal","execution-only expression reached scalar lowering");
-   const result=allocate(),endJumps:number[]=[],base=expression.operand?emit(expression.operand):null;
-   for(const [when,then] of expression.pairs){const w=emit(when,base===null?'false-or-null':false),test=base===null?w:(()=>{const r=allocate();ops.push({code:"Binary",op:"=",p1:base,p2:w,p3:r,collation:binaryCollation(expression.operand!,when)});return r})(),skip=ops.length;ops.push({code:"IfNot",p1:test,p2:0});const value=emit(then);ops.push({code:"Copy",p1:value,p2:result});endJumps.push(ops.length);ops.push({code:"Goto",p2:0});(ops[skip] as {p2:number}).p2=ops.length;}
+   const result=allocate(),endJumps:number[]=[],base=expression.operand?saveField(expression.operand):null;
+   // expr.c TK_CASE: compare each WHEN against the saved base via normal EQ.
+   // IfNot rejects both false and NULL; only a matching THEN reaches the result.
+   for(const [when,then] of expression.pairs){
+     const test=emit(base===null?when:{kind:'binary',op:'=',left:base,right:when},'false-or-null');
+     const skip=ops.length;ops.push({code:"IfNot",p1:test,p2:0});
+     const value=emit(then);ops.push({code:"Copy",p1:value,p2:result});
+     endJumps.push(ops.length);ops.push({code:"Goto",p2:0});
+     (ops[skip] as {p2:number}).p2=ops.length;
+   }
    if(expression.otherwise){const value=emit(expression.otherwise);ops.push({code:"Copy",p1:value,p2:result})}else ops.push({code:"Null",p2:result});for(const at of endJumps)(ops[at] as {p2:number}).p2=ops.length;return result;
  }
 
