@@ -319,6 +319,12 @@ rules. Saved values retain the flag and sequence independently. Scalar IN-list
 membership uses the left sequence, although its list contributes flags to the
 surrounding expression. IN(SELECT) compares against the prepared result fields;
 a width-one scalar SELECT on the left does not inherit its projection collation.
+Multi-field SELECT operands use their linked projection's affinity, explicit flag
+and optional collation name, including for saved vector registers. A name is not
+an acquired sequence: only the selected comparison or key consumer checks its
+availability. Plain COLLATE value emission descends to the child, and Mem/Exists
+SELECT destinations do not build IN comparison descriptors. A projected IN loop
+supplies its own projected key and affinities to the Set producer.
 Default BINARY at comparison consumption is distinct from an actual BINARY operand.
 WHERE access analysis uses the same flag-first selection as expression emission;
 commuted constraints keep original operand precedence, virtual BETWEEN bounds

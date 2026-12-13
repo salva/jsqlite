@@ -11,6 +11,11 @@
   comparison orientation and virtual access terms. `expr.c:3738–3755,4109ff` →
   IN(SELECT) field comparisons and scalar list's left-only sequence;
   `vdbe.ts:compileWideSubquery` preserves scalar versus vector SELECT identity.
+  `expr.c:538–555,5534–5550` → linked vector field descriptors in
+  `expression-compiler.ts` and `vdbe.ts`, with COLLATE value emission descending
+  to the operand and sequence acquisition left to comparison/key consumers.
+  `test/conformance/linked-comparison-collation.test.mjs` checks losing and
+  winning unavailable names, linked NOCASE, saved vector fields and Set keys.
   Public comparison, WHERE/HAVING and compound projection controls:
   `test/conformance/select-derived-table-compound-owner.test.mjs`.
 

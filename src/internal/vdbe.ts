@@ -2481,14 +2481,14 @@ function expressionFromReduction(n:LemonValue<SqlToken>):Expression{return expre
 /** window.c:selectWindowRewriteExprCb replaces exact owned terminals before
  * expr.c lowering. Keep surrounding CASE/operators/scalar calls on the shared
  * expression compiler; no result-expression identity substitution. */
-function expressionWithTerminals(n:LemonValue<SqlToken>,terminals?:ReadonlyMap<LemonValue<SqlToken>,number>,valuesPlans?:ReadonlyMap<SelectNode,ReturnType<typeof expandAndResolveSelect>>):Expression{
+function expressionWithTerminals(n:LemonValue<SqlToken>,terminals?:ReadonlyMap<LemonValue<SqlToken>,number>,nestedPlans?:ReadonlyMap<SelectNode,ReturnType<typeof expandAndResolveSelect>>):Expression{
  const lower=(n:LemonValue<SqlToken>):Expression=>{
  const terminal=terminals?.get(n);if(terminal!==undefined)return {kind:'register',index:terminal};
   const transferred=transferredColumnName(n);
   if(transferred!==undefined)return {kind:'column',name:transferred,index:-1};
   const expression=expressionFromReductionImpl(n);
  if(expression.kind==='scalar-subquery'||expression.kind==='in-subquery'){
-  const plan=valuesPlans?.get(expression.select);
+  const plan=nestedPlans?.get(expression.select);
   if(plan)return {...expression,resolved:plan};
  }
  return expression;
@@ -2567,7 +2567,7 @@ function expressionWithTerminals(n:LemonValue<SqlToken>,terminals?:ReadonlyMap<L
   if(op&&["+","-","*","/","%","&","|","<<",">>","||","->","->>","=","==","!=","<>","<",">","<=",">=","IS","IS NOT","AND","OR"].includes(op))return (op==="->"||op==="->>")?{kind:"call",name:op==="->"?"json_arrow":"json_arrow_sql",args:[expressionFromReduction(all[0]!),expressionFromReduction(all[1]!)]}:{kind:"binary",op,left:expressionFromReduction(all[0]!),right:expressionFromReduction(all[1]!)}
  }
  if(sig.startsWith("expr ::= CAST")){const cast=castParts(n);return{kind:"cast",value:expressionFromReduction(cast.operand),affinity:cast.affinity}}
- if(sig==="expr ::= expr COLLATE ID|STRING"){const name=sqliteAsciiFold(sqlName(t.at(-1)!.text));return{kind:"collate",value:expressionFromReduction(all[0]!),collation:name as BuiltinCollation};}
+ if(sig==="expr ::= expr COLLATE ID|STRING"){const name=sqliteAsciiFold(sqlName(t.at(-1)!.text));return{kind:"collate",value:expressionFromReduction(all[0]!),collation:name};}
  if((sig.startsWith("expr ::= ID")||sig.startsWith("expr ::= nm"))&&!sig.includes(" LP"))return{kind:"column",index:-1,name:t.map(x=>x.text).join(""),identifierTokens:t};
  // resolve.c function lookup selects unary min/max aggregate definitions by arity;
  // two-or-more arguments must continue through the scalar function registry.
@@ -3077,7 +3077,7 @@ export function compileMultipleRecursiveCtes(select:SelectNode,encoding:Database
  const rowBases=children.map(child=>selectProgramBuilder.range(child.columns.length)),rewinds:number[]=[],starts:number[]=[];
  let finalSorter:number|undefined,orderIndexes:readonly number[]=[];
  if(select.orderBy.length){
-  const terms=select.orderBy.map(term=>{if(!term.expr.reduction)throw new JSQLiteError('internal','recursive consumer ORDER BY lost expression');const tree=expressionFromReduction(term.expr.reduction),identity=tree.kind==='collate'?tree.value:tree,location=locateColumn(identity);if(!location)throw new JSQLiteError('unsupported','this recursive common table expression consumer ORDER BY is not implemented',{unsupportedClassification:'temporary'});const resultIndex=locations.findIndex(candidate=>candidate?.source===location.source&&candidate.column===location.column);if(resultIndex<0)throw new JSQLiteError('sqlite','ORDER BY term does not match any column in the result set',{code:1});return{resultIndex,collation:explicitCollation(tree)??'binary',desc:term.descending,nullsLarge:term.nulls==='last'?!term.descending:term.nulls==='first'?term.descending:false}});
+  const terms=select.orderBy.map(term=>{if(!term.expr.reduction)throw new JSQLiteError('internal','recursive consumer ORDER BY lost expression');const tree=expressionFromReduction(term.expr.reduction),identity=tree.kind==='collate'?tree.value:tree,location=locateColumn(identity);if(!location)throw new JSQLiteError('unsupported','this recursive common table expression consumer ORDER BY is not implemented',{unsupportedClassification:'temporary'});const resultIndex=locations.findIndex(candidate=>candidate?.source===location.source&&candidate.column===location.column);if(resultIndex<0)throw new JSQLiteError('sqlite','ORDER BY term does not match any column in the result set',{code:1});return{resultIndex,collation:requireCollation(explicitCollation(tree)??'binary'),desc:term.descending,nullsLarge:term.nulls==='last'?!term.descending:term.nulls==='first'?term.descending:false}});
   orderIndexes=terms.map(term=>term.resultIndex);finalSorter=selectProgramBuilder.cursor();ops.push({code:'SorterOpen',p1:finalSorter,keyInfo:new KeyInfo({encoding,totalFieldCount:terms.length,keyFieldCount:terms.length,terms})});
  }
  for(let source=0;source<children.length;source++){rewinds[source]=ops.length;ops.push({code:'SorterSort',p1:sorters[source]!,emptyJump:0});starts[source]=ops.length;ops.push({code:'SorterData',p1:sorters[source]!,p2:rowBases[source]!,count:children[source]!.columns.length});}
@@ -3498,7 +3498,7 @@ export function compileScalarSelect(select: SelectNode, encoding: DatabaseEncodi
         const rhs=isIn&&!ordered&&!setOperators?expressionFromReduction(nested.arms[nested.arms.length-1]!.result[0]!.reduction!):undefined;
         const affinity=isIn&&rhs?inComparisonAffinity(expression.left,rhs):undefined;
         const sorter=ordered?selectProgramBuilder.cursor():-1;
-        if(ordered)resultOps.push({code:"SorterOpen",p1:sorter,keyInfo:new KeyInfo({encoding:database?.encoding??encoding,totalFieldCount:1,keyFieldCount:1,terms:[{collation:explicitCollation(orderTree!)??collation(expressionFromReduction(rows[0]![0]!.reduction!)),desc:order!.descending,nullsLarge:order!.nulls==="last"?!order!.descending:order!.nulls==="first"?order!.descending:false}]})});
+        if(ordered)resultOps.push({code:"SorterOpen",p1:sorter,keyInfo:new KeyInfo({encoding:database?.encoding??encoding,totalFieldCount:1,keyFieldCount:1,terms:[{collation:requireCollation(explicitCollation(orderTree!)??expressionCollation(expressionFromReduction(rows[0]![0]!.reduction!))??'binary'),desc:order!.descending,nullsLarge:order!.nulls==="last"?!order!.descending:order!.nulls==="first"?order!.descending:false}]})});
         if(isIn){
           if(!database)throw new JSQLiteError("unsupported","this expression subquery shape is not implemented",{unsupportedClassification:"temporary"});
           resultOps.push({code:"OpenEphemeral",p1:setCursor,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:1,keyFieldCount:1,terms:[{collation:rhs?binaryCollation(expression.left,rhs):collation(expression.left)}]})});
@@ -4199,7 +4199,7 @@ export function compileScalarSelect(select: SelectNode, encoding: DatabaseEncodi
         // explicit EP_Collate child, not a column's implicit collation.
         const argumentCollation=(tree:Expression):BuiltinCollation=>{
           const explicit=explicitCollation(tree);
-          if(explicit)return explicit;
+          if(explicit!==undefined)return requireCollation(explicit);
           if(tree.kind==='cast'||tree.kind==='unary'&&tree.op==='+')return argumentCollation(tree.value);
           if(tree.kind==='column'){
             const parts=tree.name.split('.').map(sqlName);
@@ -4489,12 +4489,13 @@ function compileWideSubquery(expression:SubqueryExpression,plan:ReturnType<typeo
  const leftSelect=isIn&&width>1&&expression.left.kind==='scalar-subquery'&&!expression.left.exists?expression.left:undefined;
  // sqlite3VectorFieldSubexpr unwraps TK_SELECT only for a multi-field
  // operand. Width-one TK_SELECT has affinity but no Expr CollSeq of its own.
- const semanticField=subquerySemanticField;
- // Mem publishes the retained metadata independently. Do not lower the
- // terminal EList as an affinity probe when the linked producer omits it.
+ // Mem publishes the retained metadata independently.
  const linkedValuesFirst=!isIn&&!isExists&&hasLinkedValuesRows(selected)&&
    plan?.valuesRowPlans?.length===selected.arms[0]!.valuesRows!.length;
- const fields=isIn&&expression.left.kind==='vector'?expression.left.fields:leftSelect?(leftSelect.resolved?.result.map(item=>item.expression)??leftSelect.select.result).map((item,i)=>semanticField(item,leftSelect.resolved,i)):isIn?[expression.left]:[],right=linkedValuesFirst?[]:selected.result.map((item,i)=>(isIn?preparedCompoundResultField(expression.select,i,environment.schema,plan):undefined)??semanticField(item,plan,i));
+ const fields=isIn&&!selectedDestination?(expression.left.kind==='vector'?expression.left.fields:leftSelect?(leftSelect.resolved?.result.map(item=>item.expression)??leftSelect.select.result).map((item,i)=>subquerySemanticField(item,leftSelect.resolved,i)):[expression.left]):[];
+ // A Mem/Exists producer does not acquire comparison fields. For a selected
+ // IN loop, the projected key and affinities already belong to its caller.
+ const right=isIn&&!selectedDestination?selected.result.map((item,i)=>preparedCompoundResultField(expression.select,i,environment.schema,plan)??subquerySemanticField(item,plan,i)):[];
  const affinities=fields.map((field,i)=>comparisonAffinity(expressionAffinity(field),right[i]?expressionAffinity(right[i]!):undefined));
  const result=selectedDestination?0:builder.range(isIn||isExists?1:width),cursor=selectedDestination?.cursor??(isIn?builder.cursor():-1),once=selectedDestination||plan?.correlated?undefined:builder.register(),onceAt=once===undefined?-1:ops.length;
  if(once!==undefined)ops.push({code:'Once',p1:once,p2:0});
@@ -8581,11 +8582,11 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
     };
     return assign(input);
   };
-  // Keep the physical column remap, but attach prepared VALUES semantics at
-  // expression construction, before comparisons under CASE/functions/vectors.
-  const valuesPlans=new Map(expanded.nested.filter(plan=>plan.valuesResultPlan).map(plan=>[plan.source,plan] as const));
+  // Keep the physical column remap, but attach each nested SELECT's own
+  // resolved projection before expression emission can inspect vector fields.
+  const nestedPlans=new Map(expanded.nested.map(plan=>[plan.source,plan] as const));
   const resolveExpression=(expression:SelectNode["result"][number],allowAlias=true,armReader?:Case5Secondary):Expression=>
-    assignTableExpression(expressionWithTerminals(expression.reduction!,undefined,valuesPlans),allowAlias,armReader);
+    assignTableExpression(expressionWithTerminals(expression.reduction!,undefined,nestedPlans),allowAlias,armReader);
   // Resolve functions (including arity failures) before rejecting later planning
   // features, as resolve.c does during SELECT preparation.
   select.result.filter(x=>x.reduction&&!expanded.result.some(item=>item.expression===x&&item.columnIndex!==null)).forEach(x=>resolveExpression(x));

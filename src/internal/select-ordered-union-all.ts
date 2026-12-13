@@ -1,5 +1,6 @@
 import {JSQLiteError} from './sqlite-error.ts';
 import {KeyInfo, type BuiltinCollation} from './comparison.ts';
+import {requireCollation} from './collation.ts';
 import {explicitCollation, type Expression} from './expression-compiler.ts';
 import {expandAndResolveSelect, NameResolutionError, orderIntegerOrdinal, resolvedExpressionCollation, transientColumnNames as uniqueTransientColumnNames} from './resolve.ts';
 import {sqliteAsciiFold, sqliteIdentifierEqual} from './sqlite-case.ts';
@@ -204,7 +205,7 @@ export function createOrderedUnionAllCompiler({
     // select.c:multiSelectCollSeq: first actual expression collation wins.
     const resultCollations:(BuiltinCollation|undefined)[]=Array(width).fill(undefined);
     const sorterOpen=ops.length;
-    ops.push({code:'SorterOpen',p1:sorter,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:width,keyFieldCount:width,terms:select.orderBy.map((term,index)=>({collation:explicitCollation(expressionFromReduction(term.expr.reduction!))??'binary',desc:term.descending,nullsLarge:term.nulls==='last'?!term.descending:term.nulls==='first'?term.descending:false}))})});
+    ops.push({code:'SorterOpen',p1:sorter,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:width,keyFieldCount:width,terms:select.orderBy.map((term,index)=>({collation:requireCollation(explicitCollation(expressionFromReduction(term.expr.reduction!))??'binary'),desc:term.descending,nullsLarge:term.nulls==='last'?!term.descending:term.nulls==='first'?term.descending:false}))})});
     const limit=computeLimitRegisters(select,ops,()=>builder.register(),parameters);
     let columns:Program['columns']|undefined;
     for(const originalArm of arms){
@@ -244,7 +245,7 @@ export function createOrderedUnionAllCompiler({
         }
       }
     }
-    (ops[sorterOpen] as {keyInfo:KeyInfo}).keyInfo=new KeyInfo({encoding:database.encoding,totalFieldCount:width,keyFieldCount:width,terms:select.orderBy.map((term,index)=>({collation:explicitCollation(expressionFromReduction(term.expr.reduction!))??resultCollations[orderIndexes[index]!]??'binary',desc:term.descending,nullsLarge:term.nulls==='last'?!term.descending:term.nulls==='first'?term.descending:false}))});
+    (ops[sorterOpen] as {keyInfo:KeyInfo}).keyInfo=new KeyInfo({encoding:database.encoding,totalFieldCount:width,keyFieldCount:width,terms:select.orderBy.map((term,index)=>({collation:requireCollation(explicitCollation(expressionFromReduction(term.expr.reduction!))??resultCollations[orderIndexes[index]!]??'binary'),desc:term.descending,nullsLarge:term.nulls==='last'?!term.descending:term.nulls==='first'?term.descending:false}))});
     const output=builder.range(width),sort=ops.length;
     ops.push({code:'SorterSort',p1:sorter,emptyJump:0},{code:'SorterData',p1:sorter,p2:output,count:width});
     // select.c:generateOutputSubroutine: OFFSET skips publication and LIMIT

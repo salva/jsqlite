@@ -22,7 +22,7 @@ export type Expression =
  | {kind:"unary";op:string;value:Expression}
  | {kind:"binary";op:string;left:Expression;right:Expression;resolvedIsComparison?:true}
  | {kind:"vector";fields:Expression[]}
- | {kind:"collate";value:Expression;collation:BuiltinCollation}
+ | {kind:"collate";value:Expression;collation:string}
  | {kind:"cast";value:Expression;affinity:MemAffinity}
  | {kind:"call";name:string;args:Expression[];pureContext?:'generated';deferredAffinity?:true}
  | {kind:"aggregate";name:string;args:Expression[];collation:BuiltinCollation;distinct:boolean;filter:Expression|null;orderBy:AggregateOrderTerm[]}
@@ -30,7 +30,7 @@ export type Expression =
  | {kind:"in-subquery";left:Expression;select:SelectNode;negated:boolean;resolved?:import('./resolve.ts').ResolvedSelect|undefined}
  | {kind:"in-list";left:Expression;values:Expression[];negated:boolean}
  | {kind:"between";value:Expression;lower:Expression;upper:Expression;negated:boolean}
- | {kind:"register";index:number;affinity?:MemAffinity;collation?:BuiltinCollation;explicitCollation?:true}
+ | {kind:"register";index:number;affinity?:MemAffinity;collation?:string;explicitCollation?:true}
  | {kind:"case";operand:Expression|null;pairs:[Expression,Expression][];otherwise:Expression|null};
 
 // expr.c sqlite3ExprVectorSize: scalar consumers remain width one.
@@ -95,7 +95,7 @@ function hasExplicitCollation(x:Expression):boolean{
 
 // sqlite3ExprCollSeq follows one selected path, even if it ends without
 // a sequence. The derived null-row adapter retains implicit column semantics.
-export function expressionCollation(x:Expression):BuiltinCollation|undefined{
+export function expressionCollation(x:Expression):string|undefined{
  switch(x.kind){
   case 'collate':case 'mem':case 'register':return x.collation;
   case 'column':return x.index<0?undefined:x.collation;
@@ -108,7 +108,7 @@ export function expressionCollation(x:Expression):BuiltinCollation|undefined{
  return selected?expressionCollation(selected):undefined;
 }
 export const collation=(x:Expression):BuiltinCollation=>requireCollation(expressionCollation(x)??'binary');
-export const explicitCollation=(x:Expression):BuiltinCollation|undefined=>hasExplicitCollation(x)?expressionCollation(x):undefined;
+export const explicitCollation=(x:Expression):string|undefined=>hasExplicitCollation(x)?expressionCollation(x):undefined;
 
 // sqlite3BinaryCompareCollSeq: only an unflagged left lookup can fall back
 // to the right. Default BINARY is a consumer choice, not an Expr sequence.
@@ -128,7 +128,7 @@ export function functionArgumentCollation(name:string,args:readonly Expression[]
 
 // A generated TK_COLUMN carries affinity and implicit CollSeq, not EP_Collate.
 export function derivedSemanticField({affinity,collation}:ReturnType<typeof resolvedDerivedField>):Expression {
- return {kind:'register',index:0,...(affinity?{affinity}:{}),collation:requireCollation(sqliteAsciiFold(collation))};
+ return {kind:'register',index:0,...(affinity?{affinity}:{}),collation:sqliteAsciiFold(collation)};
 }
 export function columnDefault(column:TableNode['columns'][number]|null|undefined):Pick<Extract<Op,{code:'Column'}>,'columnDefault'> {
  return column?.defaultExpr?{columnDefault:{expression:column.defaultExpr,affinity:column.affinity}}:{};
@@ -161,7 +161,9 @@ export function createExpressionCompiler(expressionFromReduction:(node:LemonValu
   if(linked){
    const column=resolvedResultColumn(linked.result[index]!),node=item.reduction;
    const affinity=resultAffinity(linked.result[index]!,linked),named=node?resolvedExpressionCollation(node,linked):column?.collation;
-   return {kind:'register',index:0,...(affinity?{affinity}:{}),...(named?{collation:requireCollation(sqliteAsciiFold(named))}:{}),...(node&&resolvedCollationFlag(node,linked)?{explicitCollation:true}:{})};
+   // Preserve the name (including unavailable names) until the chosen
+   // comparison operand or key consumer acquires the sequence.
+   return {kind:'register',index:0,...(affinity?{affinity}:{}),...(named!=null?{collation:sqliteAsciiFold(named)}:{}),...(node&&resolvedCollationFlag(node,linked)?{explicitCollation:true}:{})};
   }
   if(!item.reduction)throw new JSQLiteError('unsupported','SELECT field semantics require linked result',{unsupportedClassification:'temporary'});
   return expressionFromReduction(item.reduction);
@@ -182,11 +184,10 @@ export function createExpressionCompiler(expressionFromReduction:(node:LemonValu
      const first=compileSubquery(value);
      const fields=value.resolved?.result??value.select.result.map(expression=>({expression}));
      return {kind:'vector',fields:fields.map((item,i)=>{
-       const field=value.resolved?subquerySemanticField(item.expression,value.resolved,i):undefined;
-       if(field?.kind==='register')return {...field,index:first+i};
-       const node=item.expression.reduction,tree=node?expressionFromReduction(node):undefined;
-       const affinity=tree?expressionAffinity(tree):undefined,named=field?expressionCollation(field):tree?expressionCollation(tree):undefined;
-       return {kind:'register',index:first+i,...(affinity?{affinity}:{}),...(named?{collation:named}:{}),...(tree&&hasExplicitCollation(tree)?{explicitCollation:true}:{})};
+       const field=subquerySemanticField(item.expression,value.resolved,i);
+       if(field.kind==='register')return {...field,index:first+i};
+       const affinity=expressionAffinity(field),named=expressionCollation(field);
+       return {kind:'register',index:first+i,...(affinity?{affinity}:{}),...(named!==undefined?{collation:named}:{}),...(hasExplicitCollation(field)?{explicitCollation:true}:{})};
      })};
    };
    if(expression.kind==="register") { const r=allocate();ops.push({code:"Copy",p1:expression.index,p2:r});return r; }
@@ -314,7 +315,8 @@ export function createExpressionCompiler(expressionFromReduction:(node:LemonValu
      (ops[guard] as {p2:number}).p2=ops.length;
      return target;
    }
-   if(expression.kind==="collate") { ops.push({code:"CollSeq",collation:expression.collation});return emit(expression.value); }
+   // expr.c TK_COLLATE annotates consumers; coding its value just descends.
+   if(expression.kind==="collate")return emit(expression.value);
    if(expression.kind==="cast") { const a=emit(expression.value),r=allocate();ops.push({code:"Cast",p1:a,p2:r,affinity:expression.affinity});return r; }
    if(expression.kind==="unary") { if(expression.op==="-"&&expression.value.kind==="literal"&&typeof expression.value.value==="number"){const r=allocate();ops.push({code:"Real",p1:-expression.value.value,p2:r});return r}const a=emit(expression.value,expression.op==='NOT'?invertContext(predicateContext):false);if(expression.op==="+")return a;const r=allocate();if(expression.op==="-"){const z=allocate();ops.push({code:"Integer",p1:0n,p2:z},{code:"Subtract",p1:z,p2:a,p3:r})}else ops.push({code:expression.op==="~"?"BitNot":"Not",p1:a,p2:r});return r; }
    if(expression.kind==="vector")throw new JSQLiteError("sqlite","row value misused",{code:1});
