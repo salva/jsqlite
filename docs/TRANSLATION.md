@@ -1297,11 +1297,12 @@ through positioned VALUES cannot admit this fallback: its required filtered
 single-source retained LIMIT arm fits neither the joined first arm nor the
 source-free tails.
 
-Pinned `select.c:2989–2992` instead dispatches ordered compounds to
+Pinned `select.c:2989–2992` dispatches ordered compounds to
 `multiSelectByMerge`; `selectInnerLoop` and `generateSortTail` own per-arm row
-and sorter delivery. As with `vdbeaux.c` construction versus `vdbe.c` dispatch,
-the extracted code constructs instructions; it does not change execution or
-claim SQLite scheduling, resource or general sorter parity.
+and sorter delivery. The fallback now constructs the shared arm-merge schedule
+instead of a single eager drain. This changes the generated control flow, not
+the VM opcode handlers, and does not establish general scheduling, resource or
+sorter parity.
 
 ## Aggregate expression EXISTS ownership
 
