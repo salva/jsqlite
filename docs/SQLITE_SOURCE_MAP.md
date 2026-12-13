@@ -2,6 +2,10 @@
 
 ## Expression bytecode ownership
 
+- `parse.y:1235ff` → `sqlite3ExprFunction` (`expr.c:1169ff`) and `resolve.c:1142ff` → decoded scalar-call name in `resolve.ts` and `vdbe.ts` reduction lowering; result labels retain the original token spelling.
+- `expr.c:2395ff,2965ff,5198ff,5234ff,6200ff,6400ff` → `expression-compiler.ts` scalar operand order and NULL guards; predicate consumers retain their own polarity and NULL policy. IS/IS NOT and vector comparisons do not use that scalar shortcut.
+- `expr.c:4592ff,5457ff`, `vdbe.c` `OP_NotNull`/`OP_CollSeq`, and `func.c` `sqlite3GetFuncCollSeq` → shared inline coalesce target and preceding-opcode collation in the scalar function context. See `test/conformance/scalar-ownership.test.mjs` for public and opcode controls.
+
 - `expr.c:248–442` (`sqlite3ExprCollSeq`, `sqlite3BinaryCompareCollSeq`) →
   optional sequence and separate explicit flag in `expression-compiler.ts` and
   linked reduction semantics in `resolve.ts`. `where.c:319–419,3185–3194` →

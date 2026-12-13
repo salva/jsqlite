@@ -49,13 +49,12 @@ export function createPositionedProjection({ops,allocate,range,bindColumn,compil
         }else if(result.resolution==='coalesce'){
           const ends:number[]=[];
           for(const ref of result.mergedSources!){
-            const value=allocate();
-            emitColumn(ref.source,ref.columnIndex,value);
+            emitColumn(ref.source,ref.columnIndex,target);
             ends.push(ops.length);
-            ops.push({code:'NotNull',p1:value,p2:target,jump:0});
+            ops.push({code:'NotNull',p1:target,p2:0});
           }
           ops.push({code:'Null',p2:target});
-          for(const at of ends)(ops[at] as {jump:number}).jump=ops.length;
+          for(const at of ends)(ops[at] as {p2:number}).p2=ops.length;
         }else if(result.source&&result.columnIndex!==null){
           emitColumn(result.source,result.columnIndex,target);
         }else{

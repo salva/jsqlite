@@ -1,5 +1,21 @@
 # SQLite-to-TypeScript translation guide
 
+## Scalar expression targets and call context
+
+Generated call reductions use decoded SQL names for lookup and diagnostics but
+retain original token spelling for result labels. Scalar subquery-bearing binary
+operators follow `exprComputeOperands`: guard a nullable first operand before
+entering the other subquery, without changing logical operand order. Predicate
+consumers still decide how the resulting NULL branches; null-equal and vector
+comparisons retain separate lowering.
+
+Inline `coalesce` and `ifnull` code each entered argument to one destination
+and test it with `NotNull`. A borrowed register or an independently cached
+`Once` value can require a Copy; a shared result is not the cached storage.
+Scalar NEEDCOLL emits `CollSeq` immediately before Function/PureFunc, including
+for BINARY. The call context reads that instruction; this does not change the
+aggregate collation path or expand the scalar registry.
+
 ## Authority and current use
 
 [SPEC](SPEC.md) owns product scope; [PLAN](PLAN.md) owns sequencing and the current

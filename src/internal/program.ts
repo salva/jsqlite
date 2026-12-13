@@ -25,7 +25,7 @@ export type Op =
   | { readonly code:"TypeCheck"; readonly p1:number; readonly affinity:MemAffinity; readonly table:string; readonly column:string; readonly type:string }
   | { readonly code:"Affinity"; readonly p1:number; readonly affinity:MemAffinity }
   | { readonly code: "Cast"; readonly p1:number; readonly p2:number; readonly affinity:MemAffinity }
-  | { readonly code: "Function" | "PureFunc"; readonly p5?:'generated'; readonly name:string; readonly args:readonly number[]; readonly p2:number; readonly collation:BuiltinCollation }
+  | { readonly code: "Function" | "PureFunc"; readonly p5?:'generated'; readonly name:string; readonly args:readonly number[]; readonly p2:number }
   | { readonly code: "AggStep"; readonly name:string; readonly args:readonly number[]; readonly p2:number; readonly collation:BuiltinCollation; readonly changed?:number; readonly windowInverse?:boolean }
   | { readonly code: "AggInverse"; readonly name:string; readonly args:readonly number[]; readonly p2:number; readonly collation:BuiltinCollation }
   | { readonly code: "AggFinal"; readonly name:string; readonly p1:number }
@@ -38,7 +38,7 @@ export type Op =
   | { readonly code: "ElseEq"; readonly p1:number; readonly jump:number }
   | { readonly code: "ShortCircuit"; readonly kind:"and"|"or"; readonly p1:number; readonly p2:number; readonly jump:number; readonly jumpIfNull?:boolean }
   | { readonly code: "Boolean"; readonly kind:"and"|"or"; readonly p1:number; readonly p2:number; readonly p3:number }
-  | { readonly code: "NotNull"; readonly p1:number; readonly p2:number; readonly jump:number }
+  | { readonly code: "NotNull"; readonly p1:number; readonly p2:number }
   | { readonly code: "Once"; readonly p1:number; readonly p2:number; readonly automaticTable?:number }
   | { readonly code: "RowSetTest"; readonly p1:number; readonly p2:number; readonly p3:number; readonly p4:number }
   | { readonly code: "Gosub"; readonly p1:number; readonly p2:number }

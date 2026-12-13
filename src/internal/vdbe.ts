@@ -135,7 +135,7 @@ function visitControlTargets(original:Op,target:(pc:number)=>void):void {
     case "IfNotZero":case "IfPos":case "DecrJumpZero":case "Rewind":case "Last":
     case "SeekRowid":case "SeekRowidRange":case "RowidUpperBound":case "RowidLowerBound":
     case "IndexRewind":case "IndexLast":case "InListValue":case "IndexIfNoHope":case "IndexSeekPrefix":case "IndexPrefixEnd":
-    case "Filter":case "IndexRangeEnd":case "IsNull":case "IfNot":case "Next":case "Prev":case "IndexNext":case "IndexPrev":
+    case "Filter":case "IndexRangeEnd":case "IsNull":case "NotNull":case "IfNot":case "Next":case "Prev":case "IndexNext":case "IndexPrev":
       target(original.p2);return;
     case "MustBeInt":
       if(original.p2)target(original.p2);return;
@@ -2261,7 +2261,8 @@ export const DEFAULT_PRIVATE_STATE_LIMITS:PrivateStateLimits=Object.freeze({maxE
 /** Shared scalar-result owner, corresponding to sqlite3_context and its result Mem. */
 export class FunctionContext {
   readonly callSite:{name:string;pureContext?:'generated'}|undefined;
-  constructor(callSite?:{name:string;pureContext?:'generated'}){this.callSite=callSite;}
+  readonly collation:BuiltinCollation;
+  constructor(callSite?:{name:string;pureContext?:'generated'},collation:BuiltinCollation='binary'){this.callSite=callSite;this.collation=collation;}
   notPure():void {
     if(this.callSite?.pureContext==='generated')throw new JSQLiteError('sqlite',`non-deterministic use of ${this.callSite.name}() in a generated column`,{code:1});
   }
@@ -2297,9 +2298,8 @@ export class FunctionContext {
     return result;
   }
 }
-function runFunctionContext(evaluate: () => Mem): Mem {
-  const context=new FunctionContext();
-  try { context.setResult(evaluate()); } catch (error) { context.setError(error); }
+function runFunctionContext(context:FunctionContext,evaluate: (context:FunctionContext) => Mem): Mem {
+  try { context.setResult(evaluate(context)); } catch (error) { context.setError(error); }
   return context.takeResult();
 }
 async function runAsyncFunctionContext(evaluate:()=>Promise<Mem>):Promise<Mem>{
@@ -2309,7 +2309,7 @@ async function runAsyncFunctionContext(evaluate:()=>Promise<Mem>):Promise<Mem>{
 }
 function aggregateDefinition(name:string):AggregateDefinition<any>|undefined{return aggregateDefinitions[name]}
 function resolveBuiltinFunction(name:string,argc:number):NonNullable<ReturnType<typeof builtinFunction>>{
- const definition=builtinFunction(name);
+ const definition=builtinFunction(sqliteAsciiFold(name));
  if(definition===undefined)throw new JSQLiteError("sqlite",`no such function: ${name}`,{code:1});
  // resolve.c rejects calls beyond SQLITE_MAX_FUNCTION_ARG independently of
  // FuncDef arity matching, with a distinct diagnostic from ordinary mismatch.
@@ -2379,7 +2379,10 @@ function bindResolvedExpression(value:Expression,carrier:ResolvedExpressionCarri
           // expr.c TK_REGISTER keeps op2=TK_COLUMN: changing storage does
           // not remove the semantic column affinity or inherited collation.
           const affinity=index<0?'integer':columnExpressionAffinity(column??undefined);
-          if(location?.kind==='register')return {kind:'register',index:location.register,...(affinity?{affinity}:{}),...(index>=0?{collation:named}:{})};
+          if(location?.kind==='register'){
+            const knownNotNull=ref.source.table.kind==='table'&&!ref.source.joinFromLeft.left&&!ref.source.leftOfRightJoin&&(index<0||column?.notNull===true);
+            return {kind:'register',index:location.register,...(knownNotNull?{knownNotNull:true}:{}),...(affinity?{affinity}:{}),...(index>=0?{collation:named}:{})};
+          }
           let generated:Expression|undefined;
           if(location?.kind==='cursor'&&location.physicalColumnIndex!==undefined&&location.physicalColumnIndex>=0&&column?.generatedStorage==='virtual')return {...value,defaultColumn:column,resolvedSource:ref.source,index,cursor:location.cursor,physicalColumnIndex:location.physicalColumnIndex,affinity:column.affinity,collation:named};
           if(column?.generatedStorage==='virtual'){
@@ -2571,7 +2574,7 @@ function expressionWithTerminals(n:LemonValue<SqlToken>,terminals?:ReadonlyMap<L
  if((sig.startsWith("expr ::= ID")||sig.startsWith("expr ::= nm"))&&!sig.includes(" LP"))return{kind:"column",index:-1,name:t.map(x=>x.text).join(""),identifierTokens:t};
  // resolve.c function lookup selects unary min/max aggregate definitions by arity;
  // two-or-more arguments must continue through the scalar function registry.
- if(sig.startsWith("expr ::= ID|INDEXED|JOIN_KW LP")){const name=sqliteAsciiFold(t[0]!.text),parts=aggregateParts(n,expressionFromReduction),args=sig.includes(" LP STAR RP")?[]:parts.args;const aggregate=aggregateDefinition(name);if(aggregate&&((name!=="min"&&name!=="max")||args.length===1)){const arities=aggregate.arities;if(!arities.includes(args.length))throw new JSQLiteError("sqlite",`wrong number of arguments to function ${name}()`,{code:1});if(parts.distinct&&args.length!==1)throw new JSQLiteError("sqlite","DISTINCT aggregates must have exactly one argument",{code:1});return{kind:"aggregate",name,args,collation:functionArgumentCollation(name,args),distinct:parts.distinct,filter:parts.filter,orderBy:parts.orderBy};}const definition=resolveBuiltinFunction(name,args.length);if(parts.filter)throw new JSQLiteError("sqlite","FILTER may not be used with non-aggregate function",{code:1});return{kind:"call",name:definition.name,args}}
+ if(sig.startsWith("expr ::= ID|INDEXED|JOIN_KW LP")){const spelling=sqlName(t[0]!.text),name=sqliteAsciiFold(spelling),parts=aggregateParts(n,expressionFromReduction),args=sig.includes(" LP STAR RP")?[]:parts.args;const aggregate=aggregateDefinition(name);if(aggregate&&((name!=="min"&&name!=="max")||args.length===1)){const arities=aggregate.arities;if(!arities.includes(args.length))throw new JSQLiteError("sqlite",`wrong number of arguments to function ${name}()`,{code:1});if(parts.distinct&&args.length!==1)throw new JSQLiteError("sqlite","DISTINCT aggregates must have exactly one argument",{code:1});return{kind:"aggregate",name,args,collation:functionArgumentCollation(name,args),distinct:parts.distinct,filter:parts.filter,orderBy:parts.orderBy};}const definition=resolveBuiltinFunction(spelling,args.length);if(parts.filter)throw new JSQLiteError("sqlite","FILTER may not be used with non-aggregate function",{code:1});return{kind:"call",name:definition.name,args}}
  if(sig.startsWith("expr ::= CASE")){
   // parse.y1569-1596 owns X, Y and Z separately; nested ELSE is not Z.
   const operandNode=directReduction(n,'case_operand ::='),elseNode=directReduction(n,'case_else ::='),list=directReduction(n,'case_exprlist ::=');
@@ -8555,6 +8558,7 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
           e.index=resolve(e.identifierTokens??[{text:e.name}]);e.cursor=0;
         }
         catch(error){const identifierTokens=e.identifierTokens??[{text:e.name}],unqualified=identifierTokens.length===1,name=unqualified?sqlName(identifierTokens[0]!.text):e.name;const aliases=allowAlias&&unqualified?select.result.filter(item=>item.alias&&sqliteIdentifierEqual(item.alias,name)):[];if(aliases[0])return resolveExpression(aliases[0],false,armReader);/* resolve.c tries identifier resolution first, then rewrites unresolved TRUE/FALSE to TK_TRUEFALSE. */const truth=sqliteAsciiFold(name);if(unqualified&&(truth==="true"||truth==="false"))return{kind:"literal",value:truth==="true"?1n:0n,booleanKeyword:true};throw error;}
+        e.knownNotNull=e.index<0||table.columns[e.index]?.notNull===true;
         if(e.index<0){e.affinity='integer';e.collation='binary';return e;}
         const name=sqliteAsciiFold(table.columns[e.index]!.collation??"binary");if(name!=="binary"&&name!=="nocase"&&name!=="rtrim")throw new JSQLiteError("sqlite",`no such collation sequence: ${table.columns[e.index]!.collation}`,{code:1});e.collation=name;e.affinity=table.columns[e.index]!.affinity;
         const column=table.columns[e.index]!;e.defaultColumn=column;
@@ -11651,7 +11655,14 @@ export class VdbeStatement implements Statement {
           }await aggregateInverse(this.#registers[op.p2]!,op.name,args,op.collation,this.#program.encoding,this.#program.maxResultBytes,this.#privateBytes,this.#privateControl(options,limit,started));break;}
           case "AggFinal": {const app=this.#windowExtrema.get(op.p1);if(app){const out=new Mem(),control=this.#privateControl(options,limit,started);if(await app.cursor.last(control))await app.cursor.column(0,out,control);this.#registers[op.p1]!.moveFrom(publishFunctionResult(out,this.#program.encoding,this.#program.maxResultBytes));break;}this.#registers[op.p1]!.moveFrom(await aggregateResult(this.#registers[op.p1]!,op.name,this.#program.encoding,this.#program.maxResultBytes,this.#privateBytes,true,this.#privateControl(options,limit,started)));break;}
           case "AggValue": {const app=this.#windowExtrema.get(op.p1);if(app){const out=new Mem(),control=this.#privateControl(options,limit,started);if(await app.cursor.last(control))await app.cursor.column(0,out,control);this.#registers[op.p2]!.moveFrom(publishFunctionResult(out,this.#program.encoding,this.#program.maxResultBytes));break;}this.#registers[op.p2]!.moveFrom(await aggregateResult(this.#registers[op.p1]!,op.name,this.#program.encoding,this.#program.maxResultBytes,this.#privateBytes,false,this.#privateControl(options,limit,started)));break;}
-          case "Function": case "PureFunc": {const args=op.args.map(x=>this.#registers[x]!);await this.#chargeScalarInputs(args,options,limit,started);const control:ScalarControl={notPure:()=>new FunctionContext({name:op.name,...(op.code==='PureFunc'&&op.p5?{pureContext:op.p5}:{})}).notPure(),maxResultBytes:this.#program.maxResultBytes,checkSize:(bytes)=>{if(!Number.isSafeInteger(bytes)||bytes<0||bytes>this.#program.maxResultBytes)throw new JSQLiteError("limit","string or blob too big")},check:()=>this.#checkControl(options,limit,started),charge:(units)=>{for(let i=0;i<units;i++){this.#checkControl(options,limit,started);this.#work++;}},now:()=>{if(this.#currentTime!==null)return this.#currentTime;const sample=acquireDateTimeClock(this.#program.dateTimeEnvironment??defaultDateTimeEnvironment);if(sample!==invalidDateTimeClock)this.#currentTime=sample;return sample;},...(this.#program.dateTimeEnvironment?{dateTimeEnvironment:this.#program.dateTimeEnvironment}:{})};if(op.name==="json_pretty"){
+          case "Function": case "PureFunc": {
+            // sqlite3GetFuncCollSeq reads the instruction preceding the call,
+            // not ambient VM state (which could leak through jumps or reset).
+            const previous=this.#program.ops[this.#pc-2];
+            const needsCollation=builtinFunction(op.name)?.flags.includes('need-collation');
+            if(needsCollation&&previous?.code!=='CollSeq')throw new JSQLiteError('internal','missing CollSeq before scalar call');
+            const context=new FunctionContext({name:op.name,...(op.code==='PureFunc'&&op.p5?{pureContext:op.p5}:{})},needsCollation&&previous?.code==='CollSeq'?previous.collation:'binary');
+            const args=op.args.map(x=>this.#registers[x]!);await this.#chargeScalarInputs(args,options,limit,started);const control:ScalarControl={notPure:()=>context.notPure(),maxResultBytes:this.#program.maxResultBytes,checkSize:(bytes)=>{if(!Number.isSafeInteger(bytes)||bytes<0||bytes>this.#program.maxResultBytes)throw new JSQLiteError("limit","string or blob too big")},check:()=>this.#checkControl(options,limit,started),charge:(units)=>{for(let i=0;i<units;i++){this.#checkControl(options,limit,started);this.#work++;}},now:()=>{if(this.#currentTime!==null)return this.#currentTime;const sample=acquireDateTimeClock(this.#program.dateTimeEnvironment??defaultDateTimeEnvironment);if(sample!==invalidDateTimeClock)this.#currentTime=sample;return sample;},...(this.#program.dateTimeEnvironment?{dateTimeEnvironment:this.#program.dateTimeEnvironment}:{})};if(op.name==="json_pretty"){
  const prettyControl={reserve:(bytes:number)=>this.#privateBytes.reserve(bytes),release:(bytes:number)=>this.#privateBytes.release(bytes),checkpoint:async(units:number)=>{await this.#privateControl(options,limit,started).checkpoint(units)},charge:control.charge,check:control.check,checkSize:control.checkSize};
  this.#registers[op.p2]!.moveFrom(publishFunctionResult(await runAsyncFunctionContext(()=>jsonPretty(args[0]!,args[1],prettyControl)),this.#program.encoding,this.#program.maxResultBytes));
  }else if(op.name==="json_type"||op.name==="json_array_length"){
@@ -11674,11 +11685,11 @@ export class VdbeStatement implements Statement {
   const valid=await jsonValidAsync(args[0]!,flags,checkpoint),out=new Mem();if(valid!==null)out.setInt64(valid?1n:0n);return out;
  });
  this.#registers[op.p2]!.moveFrom(publishFunctionResult(result,this.#program.encoding,this.#program.maxResultBytes));
- }else this.#registers[op.p2]!.moveFrom(publishFunctionResult(runFunctionContext(()=>evaluateFunction(op.name,args,this.#program.encoding,op.collation,control)),this.#program.encoding,this.#program.maxResultBytes));break;}
+ }else this.#registers[op.p2]!.moveFrom(publishFunctionResult(runFunctionContext(context,ctx=>evaluateFunction(op.name,args,this.#program.encoding,ctx.collation,control)),this.#program.encoding,this.#program.maxResultBytes));break;}
           case "ElseEq": {if(truth(this.#registers[op.p1]!)===true)this.#pc=op.jump;break;}
           case "ShortCircuit": {const value=truth(this.#registers[op.p1]!);if(value===null&&op.jumpIfNull){this.#registers[op.p2]!.setNull();this.#pc=op.jump}else if((op.kind==="and"&&value===false)||(op.kind==="or"&&value===true)){this.#registers[op.p2]!.setInt64(op.kind==="and"?0n:1n);this.#pc=op.jump}break;}
           case "Boolean": {const x=truth(this.#registers[op.p1]!),y=truth(this.#registers[op.p2]!),v=op.kind==="and"?(x===false||y===false?false:x===null||y===null?null:true):(x===true||y===true?true:x===null||y===null?null:false);v===null?this.#registers[op.p3]!.setNull():this.#registers[op.p3]!.setInt64(v?1n:0n);break;}
-          case "NotNull": if(this.#registers[op.p1]!.initialStorageClass!=="null"){this.#registers[op.p2]!.copyFrom(this.#registers[op.p1]!);this.#pc=op.jump}break;
+          case "NotNull": if(this.#registers[op.p1]!.initialStorageClass!=="null")this.#pc=op.p2;break;
           case "Variable": {const bound=this.#bindings[op.p1-1];if(!bound)throw new JSQLiteError("internal",`missing binding slot ${op.p1}/${this.#bindings.length}`);const target=this.#registers[op.p2];if(!target)throw new JSQLiteError("internal",`missing variable register ${op.p2}/${this.#registers.length}`);target.copyFrom(bound);break;}
           case "Subtract": this.#registers[op.p3]!.moveFrom(arithmeticBinary("subtract", this.#registers[op.p1]!, this.#registers[op.p2]!)); break;
           case "BitNot": this.#registers[op.p2]!.moveFrom(bitwiseNot(this.#registers[op.p1]!)); break;

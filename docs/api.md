@@ -10,6 +10,12 @@ not arbitrary cross-feature composition. Historical contracts and runs remain in
 
 ## Expression and linked-result semantics
 
+Registered ordinary scalar names can use identifier quoting; lookup uses the
+decoded name, while an unaliased result label retains the expression's original
+spelling. In represented scalar arithmetic and comparisons, SQLite's nullable
+operand guard can skip evaluation of a subquery; a skipped subquery cannot raise
+an execution error. `IS`/`IS NOT` and row-value comparisons have separate rules.
+
 Represented ordinary single-reference recursive steps use linked resolution and
 positioned Current registers through the shared SELECT WHERE/EList/Queue owner.
 Qualified names are resolved, not stripped to final spelling. Recursive
