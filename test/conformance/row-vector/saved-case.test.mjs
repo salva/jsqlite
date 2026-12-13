@@ -3,7 +3,8 @@ import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {open} from '../../../src/index.ts';
 import {parseSql} from '../../../src/internal/parse.ts';
-import {compileScalarSelect} from '../../../src/internal/vdbe.ts';
+import {compileScalarSelect,compileTableSelect} from '../../../src/internal/vdbe.ts';
+import {expandAndResolveSelect,resolvedSourceColumnDemand} from '../../../src/internal/resolve.ts';
 import {loadSchemaGraph} from '../../../src/internal/schema.ts';
 import {btreeFromConnection} from '../../../src/internal/btree.ts';
 
@@ -55,6 +56,35 @@ test('linked vector base has one producer and original field semantics at both a
  assert.deepEqual(ops[join-1],{code:'Copy',p1:variables[6].p2,p2:target});
 });
 const cases=JSON.parse(readFileSync(new URL('./saved-case-cases.json',import.meta.url)));
+
+test('linked capture contributes physical demand without changing lexical ownership',async()=>{
+ const db=await fixture('utf8',1);
+ try{
+  const schema=loadSchemaGraph(db),database=btreeFromConnection(db);
+  for(const [name,columns,readers,tableLookup] of [
+   ['indexed correlated CASE projection',['a','b','c'],['OpenRead','OpenIndex'],true],
+   ['transitive indexed correlation',['a','c'],['OpenRead','OpenIndex'],true],
+   ['covering correlated CASE with rowid',['c','rowid'],['OpenIndex'],false],
+   ['correlated projection with positioned table',['a','b','c'],['OpenRead'],false],
+  ]){
+   const select=parseSql(cases.find(entry=>entry[0]===name)[1]).statement;
+   const plan=expandAndResolveSelect(select,schema),source=plan.sources[0];
+   const c=source.table.columns.findIndex(column=>column.name==='c');
+   assert.deepEqual([...new Set(plan.columnUses.map(use=>use.columnIndex))],[c],name);
+   const needed=[...resolvedSourceColumnDemand(plan).get(source)];
+   assert.deepEqual(needed.map(index=>index<0?'rowid':source.table.columns[index].name).sort(),columns,name);
+   const {ops}=compileTableSelect(select,schema,database,100);
+   const opens=ops.filter(op=>['OpenRead','OpenIndex'].includes(op.code));
+   assert.deepEqual(opens.map(op=>op.code).sort(),[...readers].sort(),name);
+   assert.equal(ops.some(op=>op.code==='DeferredSeek'),tableLookup,name);
+   if(tableLookup){
+    const seek=ops.findIndex(op=>op.code==='DeferredSeek');
+    const tableCursor=opens.find(op=>op.code==='OpenRead').p2;
+    assert.ok(ops.findIndex(op=>op.code==='Column'&&op.p3===tableCursor&&op.p1===source.table.columns.findIndex(column=>column.name==='a'))>seek,name);
+   }
+  }
+ }finally{db.close();}
+});
 const sqliteError=(message,extendedCode=1)=>({name:'JSQLiteError',kind:'sqlite',code:1,extendedCode,message});
 async function fixture(encoding,header){
  const bytes=readFileSync(new URL(`../../fixtures/or-rowid/${encoding}.db`,import.meta.url));

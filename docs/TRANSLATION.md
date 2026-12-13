@@ -212,6 +212,13 @@ A persistent secondary seek still compares its supplied prefix, including any
 PK suffix fields in the bound.
 Physical layout alone does not determine executable cursor demand: a covering
 secondary scan need not open the primary, while a primary fetch does.
+Before that choice, `resolvedSourceColumnDemand` collects linked SELECT and
+retained VALUES references by matched source occurrence, including transitive
+captures and rowid. This is the `resolve.c:814–833` `colUsed`/`rowidUsed` handoff
+with exact ordinals instead of a fixed-width mask; lexical expression carriers
+remain in the SELECT that resolved them. A captured field absent from the
+selected index requires table positioning even when the containing projection
+or predicate mentions it only inside a subquery.
 Review97's caller findings apply to the historical layout-only input. In the
 represented paired controls (UTF-8, UTF-16le and UTF-16be),
 `SELECT a FROM wr INDEXED BY wr_c` returns INTEGER `1` without requiring primary

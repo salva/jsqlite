@@ -1158,25 +1158,37 @@ export function retainedValuesRowPlan(table:TableNode,select:SelectNode):Resolve
  return Object.freeze({...rows[0]!,source:select,valuesRowPlans:rows,correlated:info.correlated});
 }
 
-// Physical access planning needs the captured columns even though they are
-// owned by a different EList NameContext (resolve.c lookupName / colUsed).
-export function retainedValuesColumnDemand(plan:ResolvedSelect):ResolvedSelect['columnUses'] {
- const uses:ResolvedSelect['columnUses'][number][]=[];
- const seen=new Map<ResolvedSelect,boolean>();
- const visit=(owner:ResolvedSelect,insideRows:boolean):void=>{
-  const prior=seen.get(owner);
-  if(prior===true||prior===insideRows)return;
-  seen.set(owner,insideRows);
-  if(insideRows)uses.push(...owner.columnUses);
+// resolve.c:814–833 records colUsed/rowidUsed on the matched SrcItem,
+// independently of the NameContext walking the expression. Here the lexical
+// carriers stay local; collect their physical demand by source occurrence
+// before WHERE chooses a covering reader. Include the separately bound VALUES
+// ELists, not just the terminal row used for metadata.
+export function resolvedSourceColumnDemand(plan:ResolvedSelect):ReadonlyMap<ResolvedSource,ReadonlySet<number>> {
+ const columns=new Map<ResolvedSource,Set<number>>();
+ const seen=new Set<ResolvedSelect>();
+ const record=(ref:{readonly source:ResolvedSource|null;readonly columnIndex:number|null}):void=>{
+  if(ref.source===null||ref.columnIndex===null)return;
+  let used=columns.get(ref.source);
+  if(!used)columns.set(ref.source,used=new Set());
+  used.add(ref.columnIndex);
+ };
+ const visit=(owner:ResolvedSelect):void=>{
+  if(seen.has(owner))return;
+  seen.add(owner);
+  for(const entry of [...owner.columnUses,...owner.result]){
+   record(entry);
+   for(const ref of entry.mergedSources??[])record(ref);
+  }
   const derived=owner.source.from.derived;
   const table=derived&&owner.sources[derived.index]?.table;
   const info=table?.kind==='table'?retainedTypeInfo.get(table):undefined;
-  if(info&&info.select===derived?.select)for(const arm of info.rows)for(const row of arm)visit(row,true);
-  for(const child of owner.nested)visit(child,insideRows);
-  for(const arm of owner.compoundArms??[])visit(arm,insideRows);
+  if(info&&info.select===derived?.select)for(const arm of info.rows)for(const row of arm)visit(row);
+  for(const child of owner.nested)visit(child);
+  for(const arm of owner.compoundArms??[])visit(arm);
+  for(const row of owner.valuesRowPlans??[])visit(row);
  };
- visit(plan,false);
- return uses;
+ visit(plan);
+ return columns;
 }
 
 // Expansion names are available before the EList name walk. Type/provenance

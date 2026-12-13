@@ -29,6 +29,9 @@
   lowers via EQ and false-or-NULL rejection, and BETWEEN via GE/LE under AND.
   `resolve.ts` retains direct SELECT widths until CASE emission so the base and
   WHEN comparisons can consume vectors and scalar arm errors follow code order.
+  `resolve.c:814–833` and `where.c:4194` → `resolve.ts:resolvedSourceColumnDemand`
+  and the physical SELECT covering checks: linked lexical references contribute
+  demand to the matched FROM occurrence before selecting its reader.
   Public and branch-provenance controls:
   `test/conformance/saved-case-comparison.test.mjs` and
   `test/conformance/row-vector/saved-case.test.mjs`. Outer-ON propagation
@@ -1324,7 +1327,7 @@ no-Once SRT_Set and packed probes; RIGHT downstream readiness remains joined
 continuation-owned. For the positioned finite retained VALUES child, `resolve.c`
 FROM `isCorrelated` and RHS `SF_Correlated` map to `retainedValuesRowPlan`
 and the consumer flag; `lookupName` column demand and `whereexpr.c:exprSelectUsage`
-map separately to `retainedValuesColumnDemand` and `prereq`. `expr.c` correlated
+map separately to `resolvedSourceColumnDemand` and `prereq`. `expr.c` correlated
 RHS open and `select.c` coroutine/SRT_Set dispatch map to `compileWideSubquery`
 and `compileResolvedTableProducer`. `wherecode.c:codeINTerm` consumes that Set
 through `compileSelectedInRhs` on the indexed join path. For the single-column,

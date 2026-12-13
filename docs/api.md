@@ -27,6 +27,13 @@ rejects incompatible widths. CASE/WHERE consume the same structured expression;
 this is not general row projection or universal vector composition admission.
 [Bounded source/native evidence](research/row-between-repair.md).
 
+Simple CASE can save a tuple or a linked SELECT row and compare it with each
+WHEN using ordinary row equality. It saves the base once, retains field
+comparison semantics and skips THEN on false or NULL. THEN and ELSE remain
+scalar. In represented physical SELECTs, a correlated comparison or CASE can
+read outer columns even if they are referenced only inside the linked SELECT;
+index coverage is checked against those reads as well.
+
 SQL INTEGER hex literals use SQLite signed64 bit identity (for example,
 `0xffffffff9b0a1fae` is INTEGER -1693835346). Oversized hex and unary negation
 of minimum signed64 hex fail preparation with SQLite errors; decimal overflow

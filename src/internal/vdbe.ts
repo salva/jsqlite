@@ -26,7 +26,7 @@ import {beginPrefixLoop,emitPrefixSeek,finishPrefixLoop,type PrefixLoop} from '.
 import { RowSet } from "./rowset.ts";
 import {effectiveSourceJoin,effectiveLeftOfRightJoin,resolveSubstitutionConsumer,resolvePostProducerPredicate,transferredColumnName,bindTransferredColumn,transferredColumnForSources,transferOrderTerm,transferredOrderColumn,orderIntegerOrdinal,effectiveOrderTerm,expressionStructurallyEqual,bindRecursiveCurrent,bindSchemaSourceProvenance,resolvedResultColumn,resolvedProducerProjection} from "./resolve.ts";
 import {findSchemaTable,integerPrimaryKeyColumn,freezeTransientTable,tableColumnToStorage,sqliteLogEst,missingIndexCollation} from "./schema.ts";
-import {retainedValuesColumnDemand,retainedValuesRowPlan,sameLinkedAggregateExpr,resolvedColumnCarrier,resolvedGeneratedExpressionCarrier,resolvedExpressionCarrier,type ResolvedExpressionCarrier,type ResolvedSelect,type ResolvedSource,type ResolvedColumnRef,type ResolvedExpressionBinding} from './resolve.ts';
+import {resolvedSourceColumnDemand,retainedValuesRowPlan,sameLinkedAggregateExpr,resolvedColumnCarrier,resolvedGeneratedExpressionCarrier,resolvedExpressionCarrier,type ResolvedExpressionCarrier,type ResolvedSelect,type ResolvedSource,type ResolvedColumnRef,type ResolvedExpressionBinding} from './resolve.ts';
 // First compiled no-FROM scalar SELECT slice. The instruction/register split
 // follows expr.c sqlite3ExprCode* and vdbe.c's opcode loop rather than evaluating
 // the parsed ExprNode directly from Statement.step().
@@ -4965,15 +4965,14 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
       &&!source.table.columns.some(column=>column.generatedExpr)&&!effectiveSourceJoin(expanded,source).right);
   // Ordinary snapshots keep their conservative supply contract. The copied
   // RIGHT RHS instead carries resolved demand, independently of primary supply.
-  const retainedDemand=retainedValuesColumnDemand(expanded);
+  const columnDemand=resolvedSourceColumnDemand(expanded);
   const joinDemand=expanded.sources.flatMap(rhs=>(rhs.usingComparisons??[]).flatMap(comparison=>[...comparison.left,comparison.right]));
   const neededColumns=owner?.rightJoinDrain?[owner.rightJoinDrain.neededColumns]:expanded.sources.map(source=>{
     if(source.table.kind!=='table'||!source.table.withoutRowid)return new Set([...source.table.columns,ROWID_NEEDED]);
     if(owner?.sourceRow)return new Set(source.table.columns);
     const needed=new Set(source.table.columns.filter((_,index)=>
-      [...expanded.columnUses,...retainedDemand].some(use=>[use,...(use.mergedSources??[])].some(ref=>ref.source===source&&ref.columnIndex===index))||
-      joinDemand.some(ref=>ref.source===source&&ref.columnIndex===index)||
-      (!exists&&expanded.result.some(ref=>[ref,...(ref.mergedSources??[])].some(column=>column.source===source&&column.columnIndex===index)))));
+      columnDemand.get(source)?.has(index)||
+      joinDemand.some(ref=>ref.source===source&&ref.columnIndex===index)));
     if([...needed].some(column=>column.generatedStorage))return new Set(source.table.columns);
     return needed;
   });
@@ -8493,14 +8492,12 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
     // Covering is determined from every value read after positioning: result,
     // residual WHERE, and sorter inputs. Do not narrow this to projection
     // columns unless the owning WHERE term has first been proven omittable.
-    const needed=new Set([
-      ...[...expanded.columnUses,...retainedValuesColumnDemand(expanded)].flatMap(use=>(use.mergedSources??[use]).filter(ref=>ref.source===expanded.sources[0]).map(ref=>table.columns[ref.columnIndex]!).filter(Boolean)),
-      ...expanded.result.flatMap(result=>result.source===expanded.sources[0]&&result.columnIndex!==null&&result.columnIndex>=0?[table.columns[result.columnIndex]!]:[]),
+    const needed=new Set<NeededColumn>([
+      ...[...(resolvedSourceColumnDemand(expanded).get(expanded.sources[0]!)??[])].map(index=>index<0?ROWID_NEEDED:table.columns[index]!),
       ...select.orderBy.flatMap(term=>{const tokens=term.expr.tokens,name=tokens.length===1?sqlName(tokens[0]!.text):tokens.length===3&&tokens[1]!.text==="."?sqlName(tokens[2]!.text):null;const column=name===null?undefined:table.columns.find(candidate=>sqliteIdentifierEqual(candidate.name,name));return column?[column]:[];}),
     ]);
     // resolve.c:sqlite3ExprColUsed marks generated references as all columns.
-    if(table.withoutRowid&&[...needed].some(column=>column.generatedStorage))for(const column of table.columns)needed.add(column);
-    if(expanded.result.some(result=>result.source===expanded.sources[0]&&result.columnIndex===-1))needed.add(ROWID_NEEDED as never);
+    if(table.withoutRowid&&[...needed].some(column=>'generatedStorage' in column&&column.generatedStorage))for(const column of table.columns)needed.add(column);
     const orderBy=resolvedWhereOrder(expanded);
     const selection=planWhere(expanded,{likePrefixes:true,neededColumns:[needed],orderBy,planBudget:Object.assign(builder.wherePlanBudget,{reserveProbe:(bytes:number)=>database.reserveSchemaTemporary(bytes)})}),loop=selection.path?.loops[0];
     if(loop?.kind==="multi-or"){selectedOr=loop;selectedOrClause=selection.analysis.clause;}
