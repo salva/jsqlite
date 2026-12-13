@@ -62,10 +62,11 @@ projection resolution even when the parent will never pull a row. In the admitte
 unordered ordinary-table UNION ALL paths, a qualifying row skipped by OFFSET
 need not evaluate its projection (unless needed for DISTINCT), and an exhausted
 LIMIT suppresses execution of later arms, not their prepare-time validation.
-For ordinary unordered single-source table UNION ALL Output, both bounded and
-unbounded preparation bind terms from right to left, checking adjacent widths
-after wildcard expansion and each term's name resolution. This applies even
-with LIMIT 0 and does not change delivery order or parameter numbering.
+For admitted single-source physical Output, preparation checks adjacent widths
+from right to left, after wildcard expansion and each term's name resolution.
+This includes ordinary UNION ALL, the physical set and ordered ALL merge paths,
+and mixed grouped ALL. LIMIT 0 does not bypass preparation; delivery order and
+parameter numbering are unchanged.
 For the ordinary table compound FROM prefix, child expansion, the right-to-left
 name walk with adjacent width checks, and child ORDER binding precede lookup of
 the outer projection. A missing-column diagnostic retains written qualification

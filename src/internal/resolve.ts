@@ -937,6 +937,13 @@ export function resolveAdjacentCompoundArms(select:SelectNode,resolveArm:(index:
  return plans;
 }
 
+/** select.c:sqlite3SelectPrep expands sources before resolveSelectStep walks
+ * the linked terms. The caller binds each expanded term with its own context. */
+export function resolveExpandedPhysicalCompoundArms(select:SelectNode,schema:ResolutionSchema,resolveArm:(index:number)=>ResolvedSelect):ResolvedSelect[] {
+ expandPhysicalCompoundSources(select,schema);
+ return resolveAdjacentCompoundArms(select,resolveArm);
+}
+
 /** Resolve ordinary unordered UNION ALL, retaining textual execution order. */
 export function resolveOrdinaryUnionAll(select:SelectNode,schema:ResolutionSchema):ResolvedSelect {
  const tables=expandPhysicalCompoundSources(select,schema);

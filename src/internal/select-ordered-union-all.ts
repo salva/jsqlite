@@ -28,17 +28,18 @@ interface OrderedArmCompilers {
   andViewPredicates(left:SelectNode['where'],right:SelectNode['where']):SelectNode['where'];
   retainSelectParameters(select:SelectNode,parameters:ParameterBuilder):void;
   computeLimitRegisters(select:SelectNode,ops:Op[],allocate:()=>number,parameters:ParameterBuilder):LimitRegisters|undefined;
+  prepareOrderedPhysicalArms(select:SelectNode,schema:SchemaGraph):readonly Plan[]|undefined;
   compoundArmColumns(select:SelectNode,schema:SchemaGraph):Program['columns'];
   positionedRetainedLimitArm(select:SelectNode,schema:SchemaGraph,allowDistinct?:boolean):boolean;
   compileResolvedTableProducer(...args:[...CompileArgs,DestinationOwner&{closeScan:true}]):Program;
   positionedArmColumns(select:SelectNode,schema:SchemaGraph):Program['columns'];
-  emitScalarCompoundMerge(...args:[...CompileArgs,SelectProgramBuilder<Op>,ParameterBuilder,SelectDest,(arm:SelectNode,emitRow:RowEmitter,destination:SelectDest)=>void,undefined?,boolean?]):void;
+  emitScalarCompoundMerge(...args:[...CompileArgs,SelectProgramBuilder<Op>,ParameterBuilder,SelectDest,(arm:SelectNode,emitRow:RowEmitter,destination:SelectDest,armIndex:number)=>void,{plans:readonly Plan[];limit:undefined}?,boolean?]):void;
   selectHasAggregate(select:SelectNode):boolean;
   selectHasWindow(select:SelectNode):boolean;
   compileDerivedProducer(...args:[...CompileArgs,DestinationOwner&{linkedPlan?:Plan;scalarRetained?:true;closeScan?:boolean;emitRow?:RowEmitter}]):Program|undefined;
   compileWindowSelectLowering(plan:Plan,encoding:BtreeDatabase['encoding'],database:BtreeDatabase,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,schema:SchemaGraph,recursive:undefined,owner:DestinationOwner):unknown;
   compileAggregateSelect(...args:[...CompileArgs,DestinationOwner&{ops:Op[]}]):{columns:Program['columns']};
-  compileInnerTableSelect(select:SelectNode,plan:Plan,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner:DestinationOwner&{ops:Op[];closeScan?:boolean}):unknown;
+  compileInnerTableSelect(select:SelectNode,plan:Plan,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner:DestinationOwner&{ops:Op[];closeScan?:boolean;cursorFor?:(source:Plan['sources'][number])=>number}):unknown;
   compileScalarSelect(select:SelectNode,encoding:BtreeDatabase['encoding'],maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,owner:{builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;emitRow:RowEmitter}):unknown;
 }
 
@@ -69,7 +70,7 @@ export function supportsRetainedJoinedOrder(select:SelectNode,{expressionFromRed
 export function createOrderedUnionAllCompiler({
   expressionFromReduction,expressionName,sameExpression,isConstructedTruth,
   flattenOrdinaryDerived,substituteViewExpression,andViewPredicates,
-  retainSelectParameters,computeLimitRegisters,compoundArmColumns,positionedRetainedLimitArm,positionedArmColumns,compileResolvedTableProducer,emitScalarCompoundMerge,
+  retainSelectParameters,computeLimitRegisters,compoundArmColumns,positionedRetainedLimitArm,positionedArmColumns,compileResolvedTableProducer,emitScalarCompoundMerge,prepareOrderedPhysicalArms,
   selectHasAggregate,selectHasWindow,compileDerivedProducer,
   compileWindowSelectLowering,compileAggregateSelect,compileInnerTableSelect,compileScalarSelect,
 }:OrderedArmCompilers) {
@@ -101,8 +102,9 @@ export function createOrderedUnionAllCompiler({
     }
 
     if(arms.some(arm=>arm.hasGroupBy&&!arm.groupBy.length||arm.hasHaving&&!arm.having))throw new JSQLiteError('unsupported','unrepresented compound GROUP/HAVING carrier',{unsupportedClassification:'temporary'});
-    const width=arms[0]!.result.length;
-    if(arms.some(arm=>arm.result.length!==width))throw new JSQLiteError('sqlite','SELECTs to the left and right of UNION ALL do not have the same number of result columns',{code:1});
+    const linkedArms=prepareOrderedPhysicalArms(select,schema);
+    const width=linkedArms?.[0]?.result.length??arms[0]!.result.length;
+    if(!linkedArms&&arms.some(arm=>arm.result.length!==width))throw new JSQLiteError('sqlite','SELECTs to the left and right of UNION ALL do not have the same number of result columns',{code:1});
     // Preserve the legacy merge when no filtered arm needs positioned reads.
     // For a newly migrated compound every leaf must have an owned cleanup
     // path. Keep the residual collector for mixed specialized producers.
@@ -156,9 +158,9 @@ export function createOrderedUnionAllCompiler({
       const builder=owner?.builder??new SelectProgramBuilder<Op>(),parameters:ParameterBuilder=owner?.parameters??{maximum:0,names:[],named:new Map()};
       if(!mergeRetainedJoin)retainSelectParameters(select,parameters);
       // Resolve the retained projection before publishing parameter slots to its caller.
-      const columns=positioned&&(joined(arms[0]!)||retained(arms[0]!)||wrappedValues(arms[0]!))?positionedArmColumns(arms[0]!,schema):compoundArmColumns(arms[0]!,schema);
+      const columns=linkedArms?Object.freeze(linkedArms[0]!.result.map(({name,descriptor:{declaredType,database,table,origin}})=>Object.freeze({name,declaredType,database,table,origin}))):positioned&&(joined(arms[0]!)||retained(arms[0]!)||wrappedValues(arms[0]!))?positionedArmColumns(arms[0]!,schema):compoundArmColumns(arms[0]!,schema);
       if(mergeRetainedJoin)retainSelectParameters(select,parameters);
-      emitScalarCompoundMerge({...select,arms:Object.freeze(arms.map((arm,index)=>({...arm.arms[0]!,result:arm.result,from:arm.from,where:arm.where,operatorFromPrior:select.arms[index]!.operatorFromPrior})))},schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,builder,parameters,owner?.destination??{kind:'output'},(arm,emitRow,destination)=>{
+      emitScalarCompoundMerge({...select,arms:Object.freeze(arms.map((arm,index)=>({...arm.arms[0]!,result:linkedArms?.[index]?.result.map(item=>item.expression)??arm.result,from:arm.from,where:arm.where,operatorFromPrior:select.arms[index]!.operatorFromPrior})))},schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,builder,parameters,owner?.destination??{kind:'output'},(arm,emitRow,destination,armIndex)=>{
         if(positioned&&(joined(arm)||retained(arm)||wrappedValues(arm))){
           compileResolvedTableProducer(arm,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,parameters,destination,closeScan:true});
           return;
@@ -181,14 +183,16 @@ export function createOrderedUnionAllCompiler({
         }
         if(selectHasAggregate(arm)||arm.hasGroupBy){compileAggregateSelect(arm,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,ops:builder.ops,parameters,destination});return;}
         if(arm.hasHaving)throw new JSQLiteError('sqlite','HAVING clause on a non-aggregate query',{code:1});
-        const expanded=expandAndResolveSelect(arm,schema,null,builder.cursors);
-        if(expanded.sources.length)compileInnerTableSelect(arm,expanded,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,ops:builder.ops,parameters,destination,closeScan:positioned});
+        const linked=linkedArms?.[armIndex];
+        const expanded=linked??expandAndResolveSelect(arm,schema,null,builder.cursors);
+        const readers=linked&&new Map(linked.sources.map(source=>[source,builder.cursor()]));
+        if(expanded.sources.length)compileInnerTableSelect(arm,expanded,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,ops:builder.ops,parameters,destination,closeScan:positioned,...(readers?{cursorFor:(source:Plan['sources'][number])=>readers.get(source)??source.cursorId}:{})});
         else{
           // where.c WHERE_DISTINCT_UNIQUE: no FROM emits at most one
           // candidate. Retain lexical resolution above; omit only dedup state.
           compileScalarSelect({...arm,hasDistinct:false,arms:Object.freeze(arm.arms.map(item=>({...item,hasDistinct:false})))},database.encoding,maxWorkUnits,maxResultBytes,privateStateLimits,schema,database,maxRows,{builder,parameters,emitRow:destination.kind==='coroutine'?(first,count)=>emitSelectDestination(builder.ops,destination,first,count):emitRow});
         }
-      },undefined,positioned);
+      },linkedArms?{plans:linkedArms,limit:undefined}:undefined,positioned);
       if(owner)return {columns};
       builder.ops.push({code:'Halt'});
       return Object.freeze({database,maxRows,ops:Object.freeze(builder.ops),registers:builder.registers,encoding:database.encoding,maxWorkUnits,maxResultBytes,privateStateLimits,parameters:Object.freeze(parameters.names.map(name=>Object.freeze({name}))),columns});

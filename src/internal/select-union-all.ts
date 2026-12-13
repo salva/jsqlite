@@ -30,6 +30,7 @@ interface ArmCompilers {
   selectHasWindow(select:SelectNode):boolean;
   flattenOrdinaryDerived(select:SelectNode,schema:SchemaGraph):SelectNode;
   compileOrderedCteUnionAll(...args:CompileArgs):Program|undefined;
+  prepareGroupedPhysicalArms(select:SelectNode,schema:SchemaGraph):readonly Plan[]|undefined;
   compileSimpleTableCompound:LegacySimpleCompound;
   retainSelectParameters(select:SelectNode,parameters:ParameterBuilder):void;
   computeLimitRegisters(select:SelectNode,ops:Op[],allocate:()=>number,parameters:ParameterBuilder):LimitRegisters|undefined;
@@ -93,7 +94,7 @@ export function emitPreparedUnionAll<T>(
 
 export function createUnionAllCompiler({
   selectHasAggregate,selectHasWindow,flattenOrdinaryDerived,compileOrderedCteUnionAll,
-  compileSimpleTableCompound,retainSelectParameters,computeLimitRegisters,
+  compileSimpleTableCompound,retainSelectParameters,computeLimitRegisters,prepareGroupedPhysicalArms,
   compileWindowSelectLowering,compileDerivedProducer,resolveTransientArm,
   compoundArmColumns,compileInnerTableSelect,compileScalarSelect,compileAggregateSelect,
   emitPredicate,compileExpression,
@@ -130,7 +131,8 @@ export function createUnionAllCompiler({
     // Limited producers need the ordinary scan's shared iLimit/iOffset contract.
     // Other specialized destinations must carry that contract before admission.
     if((select.limit||select.offset)&&arms.some(arm=>selectHasWindow(arm)))return undefined;
-    const widths=owner?.linkedPlan?.compoundArms?.map(arm=>arm.result.length)??arms.map(arm=>arm.result.length);
+    const linkedArms=owner?.linkedPlan?.compoundArms??prepareGroupedPhysicalArms(select,schema);
+    const widths=linkedArms?.map(arm=>arm.result.length)??arms.map(arm=>arm.result.length);
     const width=widths[0]!;
     if(widths.some(terms=>terms!==width))throw new JSQLiteError('sqlite','SELECTs to the left and right of UNION ALL do not have the same number of result columns',{code:1});
     const builder=owner?.builder??new SelectProgramBuilder<Op>(),ops=builder.ops;
@@ -147,7 +149,7 @@ export function createUnionAllCompiler({
     emitUnionAllArms(ops,arms,destination,limit,(arm,armIndex,{stops},emitRow)=>{
       // resolveSelectStep keeps pOuterNC across pPrior; consume the linked arm
       // instead of resolving its EList/WHERE in an empty outer NameContext.
-      const linkedArm=owner?.linkedPlan?.compoundArms?.[armIndex];
+      const linkedArm=linkedArms?.[armIndex];
       const resolveArm=()=>linkedArm??expandAndResolveSelect(arm,schema,null,builder.cursors);
       // build.c:sqlite3SrcListAssignCursors shares Parse.nTab across SELECTs.
       // Linked sources carry lexical identities, not allocations in this Vdbe.

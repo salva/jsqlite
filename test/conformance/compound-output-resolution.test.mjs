@@ -6,7 +6,7 @@ import {SelectProgramBuilder} from '../../src/internal/select-program.ts';
 import {privateAccounting} from './public-api-adapter.mjs';
 
 const fixture = file => readFileSync(new URL(file.endsWith('.db') ? `./compound-derived-resolution/${file}` : `./compound-output-resolution/${file}`, import.meta.url));
-const cases = JSON.parse(fixture('cases.json'));
+const cases = {...JSON.parse(fixture('cases.json')), ...JSON.parse(fixture('linked-cases.json'))};
 
 for (const encoding of ['UTF-8','UTF-16le','UTF-16be']) test(`compound Output resolution (${encoding})`, async () => {
   const fetch = globalThis.fetch;

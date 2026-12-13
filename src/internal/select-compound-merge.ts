@@ -6,7 +6,7 @@ import type {LimitRegisters} from './select-bounds.ts';
 import {emitSelectDestination, publishCoroutineOrder, type SelectDest, type SelectProgramBuilder} from './select-program.ts';
 
 type EmitRow = (first:number,count:number)=>void;
-export type CompoundArmEmitter = (arm:SelectNode,emitRow:EmitRow,destination:SelectDest)=>void;
+export type CompoundArmEmitter = (arm:SelectNode,emitRow:EmitRow,destination:SelectDest,armIndex:number)=>void;
 
 export type CompoundTailEmitter = (arm:SelectNode,destination:SelectDest,limit:LimitRegisters|undefined,stops:number[])=>boolean;
 
@@ -104,7 +104,7 @@ export function emitCompoundMerge(child:SelectNode,builder:SelectProgramBuilder<
       // the same coroutine destination, not a private one-row sorter.
       if(ownsArmDelivery&&!rowSelect.from.items.length&&!arm.valuesRows&&!rowSelect.hasGroupBy&&isSingletonProducer(rowSelect)){
         const dest={kind:'coroutine',register:returnReg,first:row} as const;
-        if(emitArm)emitArm(rowSelect,()=>{},dest);
+        if(emitArm)emitArm(rowSelect,()=>{},dest,branchFirst);
         else emitScalarArm(rowSelect,(first,count)=>emitSelectDestination(ops,dest,first,count));
         ops.push({code:'EndCoroutine',p1:returnReg,p2:0});
         (ops[initArm] as {p2:number}).p2=ops.length;
@@ -119,7 +119,7 @@ export function emitCompoundMerge(child:SelectNode,builder:SelectProgramBuilder<
         const store={kind:'sorter',cursor,keys:{first:keys,indexes:permutation},...(capacity===undefined?{}:{capacity})} as const;
         const emitRow=(first:number,count:number)=>emitSelectDestination(ops,store,first,count);
         // AggInfo emits through SelectDest itself, not the projected row callback.
-        if(emitArm)emitArm(rowSelect,emitRow,orderedAllPositioned||directArmDestination?store:{kind:'sorter',cursor,keyCount:width});
+        if(emitArm)emitArm(rowSelect,emitRow,orderedAllPositioned||directArmDestination?store:{kind:'sorter',cursor,keyCount:width},branchFirst);
         else emitScalarArm(rowSelect,emitRow);
       }
       const sort=ops.length;ops.push({code:'SorterSort',p1:cursor,emptyJump:0},{code:'SorterData',p1:cursor,p2:row,count:width},{code:'Yield',p1:returnReg,p2:0});
@@ -179,7 +179,8 @@ export function emitCompoundMerge(child:SelectNode,builder:SelectProgramBuilder<
     // arms after the sorted prefix. Never sort or deduplicate this ALL tail.
     const tailEnds:number[]=[];
     if(limit){tailEnds.push(ops.length);ops.push({code:'IfNot',p1:limit.count,p2:0});}
-    for(const arm of child.arms.slice(sequentialAll?0:lastSet+1)){
+    for(let armIndex=sequentialAll?0:lastSet+1;armIndex<child.arms.length;armIndex++){
+      const arm=child.arms[armIndex]!;
       for(const expressions of arm.valuesRows??[arm.result]){
         const rowSelect={...child,result:expressions,from:arm.from,where:arm.where,hasCompound:false,hasValues:false,hasOrderBy:false,orderBy:Object.freeze([]),limit:null,...(ownsArmDelivery?{offset:null,hasLimit:false}:{}),arms:Object.freeze([{...arm,result:expressions,origin:'select' as const,valuesRows:null}])};
         if(emitTailArm?.(rowSelect,destination,limit,tailEnds))continue;
@@ -189,7 +190,7 @@ export function emitCompoundMerge(child:SelectNode,builder:SelectProgramBuilder<
           // never re-resolve a correlated arm without its NameContext.
           const coroutine=builder.register(),row=builder.range(width),init=ops.length;
           ops.push({code:'InitCoroutine',p1:coroutine,p2:0,p3:ops.length+1});
-          emitArm(rowSelect,()=>{}, {kind:'coroutine',register:coroutine,first:row});
+          emitArm(rowSelect,()=>{}, {kind:'coroutine',register:coroutine,first:row},armIndex);
           ops.push({code:'EndCoroutine',p1:coroutine,p2:0});(ops[init] as {p2:number}).p2=ops.length;
           const loop=ops.length;ops.push({code:'Yield',p1:coroutine,p2:0});
           const skip=limit?.offset!==undefined?ops.length:-1;if(skip>=0)ops.push({code:'IfPos',p1:limit!.offset!,p2:0,p3:1});

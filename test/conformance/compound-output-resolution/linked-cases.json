@@ -1,0 +1,499 @@
+{
+  "plain-set-width": {
+    "sql": "SELECT absent AS n FROM t UNION ALL SELECT * FROM t INTERSECT SELECT * FROM w",
+    "native": {
+      "prepare": [
+        1,
+        "SELECTs to the left and right of INTERSECT do not have the same number of result columns"
+      ]
+    }
+  },
+  "plain-set-right": {
+    "sql": "SELECT * FROM w UNION ALL SELECT * FROM t INTERSECT SELECT absent FROM t",
+    "native": {
+      "prepare": [
+        1,
+        "no such column: absent"
+      ]
+    }
+  },
+  "plain-set-success": {
+    "sql": "SELECT n+? AS n FROM t UNION ALL SELECT n+? FROM w INTERSECT SELECT n+?-20 FROM t",
+    "native": {
+      "m": [
+        [
+          "n",
+          null,
+          null,
+          null,
+          null
+        ]
+      ],
+      "bindCount": 3,
+      "runs": [
+        {
+          "rows": [
+            [
+              [
+                "integer",
+                "8"
+              ]
+            ],
+            [
+              [
+                "integer",
+                "9"
+              ]
+            ]
+          ],
+          "step": "done",
+          "reset": 0
+        },
+        {
+          "rows": [
+            [
+              [
+                "integer",
+                "10"
+              ]
+            ],
+            [
+              [
+                "integer",
+                "11"
+              ]
+            ]
+          ],
+          "step": "done"
+        }
+      ],
+      "finalize": 0
+    }
+  },
+  "bounded-set-width": {
+    "sql": "SELECT absent AS n FROM t UNION ALL SELECT * FROM t INTERSECT SELECT * FROM w LIMIT 0",
+    "native": {
+      "prepare": [
+        1,
+        "SELECTs to the left and right of INTERSECT do not have the same number of result columns"
+      ]
+    }
+  },
+  "bounded-set-right": {
+    "sql": "SELECT * FROM w UNION ALL SELECT * FROM t INTERSECT SELECT absent FROM t LIMIT 0",
+    "native": {
+      "prepare": [
+        1,
+        "no such column: absent"
+      ]
+    }
+  },
+  "bounded-set-success": {
+    "sql": "SELECT n+? AS n FROM t UNION ALL SELECT n+? FROM w INTERSECT SELECT n+?-20 FROM t LIMIT 1",
+    "native": {
+      "m": [
+        [
+          "n",
+          null,
+          null,
+          null,
+          null
+        ]
+      ],
+      "bindCount": 3,
+      "runs": [
+        {
+          "rows": [
+            [
+              [
+                "integer",
+                "8"
+              ]
+            ]
+          ],
+          "step": "done",
+          "reset": 0
+        },
+        {
+          "rows": [
+            [
+              [
+                "integer",
+                "10"
+              ]
+            ]
+          ],
+          "step": "done"
+        }
+      ],
+      "finalize": 0
+    }
+  },
+  "merge-set-width": {
+    "sql": "SELECT absent AS n FROM t UNION ALL SELECT * FROM t INTERSECT SELECT * FROM w ORDER BY 1",
+    "native": {
+      "prepare": [
+        1,
+        "SELECTs to the left and right of INTERSECT do not have the same number of result columns"
+      ]
+    }
+  },
+  "merge-set-right": {
+    "sql": "SELECT * FROM w UNION ALL SELECT * FROM t INTERSECT SELECT absent FROM t ORDER BY 1",
+    "native": {
+      "prepare": [
+        1,
+        "no such column: absent"
+      ]
+    }
+  },
+  "merge-set-success": {
+    "sql": "SELECT n+? AS n FROM t UNION ALL SELECT n+? FROM w INTERSECT SELECT n+?-20 FROM t ORDER BY 1",
+    "native": {
+      "m": [
+        [
+          "n",
+          null,
+          null,
+          null,
+          null
+        ]
+      ],
+      "bindCount": 3,
+      "runs": [
+        {
+          "rows": [
+            [
+              [
+                "integer",
+                "8"
+              ]
+            ],
+            [
+              [
+                "integer",
+                "9"
+              ]
+            ]
+          ],
+          "step": "done",
+          "reset": 0
+        },
+        {
+          "rows": [
+            [
+              [
+                "integer",
+                "10"
+              ]
+            ],
+            [
+              [
+                "integer",
+                "11"
+              ]
+            ]
+          ],
+          "step": "done"
+        }
+      ],
+      "finalize": 0
+    }
+  },
+  "merge-left-bad": {
+    "sql": "SELECT absent AS n FROM t UNION ALL SELECT * FROM t UNION ALL SELECT * FROM w ORDER BY 1",
+    "native": {
+      "prepare": [
+        1,
+        "SELECTs to the left and right of UNION ALL do not have the same number of result columns"
+      ]
+    }
+  },
+  "merge-right-bad": {
+    "sql": "SELECT * FROM w UNION ALL SELECT * FROM t UNION ALL SELECT absent AS n FROM t ORDER BY 1",
+    "native": {
+      "prepare": [
+        1,
+        "no such column: absent"
+      ]
+    }
+  },
+  "merge-written": {
+    "sql": "SELECT n+? AS n FROM t UNION ALL SELECT n+? AS terminal FROM w ORDER BY 1",
+    "native": {
+      "m": [
+        [
+          "n",
+          null,
+          null,
+          null,
+          null
+        ]
+      ],
+      "bindCount": 2,
+      "runs": [
+        {
+          "rows": [
+            [
+              [
+                "integer",
+                "8"
+              ]
+            ],
+            [
+              [
+                "integer",
+                "9"
+              ]
+            ],
+            [
+              [
+                "integer",
+                "20"
+              ]
+            ]
+          ],
+          "step": "done",
+          "reset": 0
+        },
+        {
+          "rows": [
+            [
+              [
+                "integer",
+                "10"
+              ]
+            ],
+            [
+              [
+                "integer",
+                "11"
+              ]
+            ],
+            [
+              [
+                "integer",
+                "22"
+              ]
+            ]
+          ],
+          "step": "done"
+        }
+      ],
+      "finalize": 0
+    }
+  },
+  "group-left-bad": {
+    "sql": "SELECT absent AS n FROM t UNION ALL SELECT * FROM t UNION ALL SELECT * FROM w GROUP BY n HAVING n>0",
+    "native": {
+      "prepare": [
+        1,
+        "SELECTs to the left and right of UNION ALL do not have the same number of result columns"
+      ]
+    }
+  },
+  "group-right-bad": {
+    "sql": "SELECT * FROM w UNION ALL SELECT * FROM t UNION ALL SELECT absent AS n FROM t GROUP BY n HAVING n>0",
+    "native": {
+      "prepare": [
+        1,
+        "no such column: absent"
+      ]
+    }
+  },
+  "group-written": {
+    "sql": "SELECT n+? AS n FROM t UNION ALL SELECT n+? AS terminal FROM w GROUP BY n HAVING n>0",
+    "native": {
+      "m": [
+        [
+          "n",
+          null,
+          null,
+          null,
+          null
+        ]
+      ],
+      "bindCount": 2,
+      "runs": [
+        {
+          "rows": [
+            [
+              [
+                "integer",
+                "8"
+              ]
+            ],
+            [
+              [
+                "integer",
+                "9"
+              ]
+            ],
+            [
+              [
+                "integer",
+                "20"
+              ]
+            ]
+          ],
+          "step": "done",
+          "reset": 0
+        },
+        {
+          "rows": [
+            [
+              [
+                "integer",
+                "10"
+              ]
+            ],
+            [
+              [
+                "integer",
+                "11"
+              ]
+            ],
+            [
+              [
+                "integer",
+                "22"
+              ]
+            ]
+          ],
+          "step": "done"
+        }
+      ],
+      "finalize": 0
+    }
+  },
+  "merge-expanded": {
+    "sql": "SELECT * FROM t UNION ALL SELECT n FROM w ORDER BY 1",
+    "native": {
+      "m": [
+        [
+          "n",
+          "INTEGER",
+          "main",
+          "t",
+          "n"
+        ]
+      ],
+      "bindCount": 0,
+      "runs": [
+        {
+          "rows": [
+            [
+              [
+                "integer",
+                "1"
+              ]
+            ],
+            [
+              [
+                "integer",
+                "2"
+              ]
+            ],
+            [
+              [
+                "integer",
+                "3"
+              ]
+            ]
+          ],
+          "step": "done",
+          "reset": 0
+        },
+        {
+          "rows": [
+            [
+              [
+                "integer",
+                "1"
+              ]
+            ],
+            [
+              [
+                "integer",
+                "2"
+              ]
+            ],
+            [
+              [
+                "integer",
+                "3"
+              ]
+            ]
+          ],
+          "step": "done"
+        }
+      ],
+      "finalize": 0
+    }
+  },
+  "group-expanded": {
+    "sql": "SELECT * FROM t UNION ALL SELECT n FROM w GROUP BY n HAVING n>0",
+    "native": {
+      "m": [
+        [
+          "n",
+          "INTEGER",
+          "main",
+          "t",
+          "n"
+        ]
+      ],
+      "bindCount": 0,
+      "runs": [
+        {
+          "rows": [
+            [
+              [
+                "integer",
+                "1"
+              ]
+            ],
+            [
+              [
+                "integer",
+                "2"
+              ]
+            ],
+            [
+              [
+                "integer",
+                "3"
+              ]
+            ]
+          ],
+          "step": "done",
+          "reset": 0
+        },
+        {
+          "rows": [
+            [
+              [
+                "integer",
+                "1"
+              ]
+            ],
+            [
+              [
+                "integer",
+                "2"
+              ]
+            ],
+            [
+              [
+                "integer",
+                "3"
+              ]
+            ]
+          ],
+          "step": "done"
+        }
+      ],
+      "finalize": 0
+    }
+  }
+}
