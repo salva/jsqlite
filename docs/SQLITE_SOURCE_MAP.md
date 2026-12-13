@@ -27,8 +27,12 @@
   vector fields once; comparisons use the original list or linked EList
   fields for affinity and independent collation provenance. Simple CASE
   lowers via EQ and false-or-NULL rejection, and BETWEEN via GE/LE under AND.
-  `resolve.ts` retains direct SELECT widths until CASE emission so the base and
-  WHEN comparisons can consume vectors and scalar arm errors follow code order.
+  `resolve.ts` links SELECTs under CASE before scalar destination checks,
+  including through value wrappers. The synthetic EQ dispatches on the saved
+  left width; parsed comparisons retain their own width checks. `expr.c:3490ff`,
+  `5797ff`/`5875ff`, `util.c:242ff` and `build.c:145ff`/`243ff` map to scalar
+  SELECT versus row-misuse diagnostics and main-body versus deferred constant
+  diagnostics in `expression-compiler.ts` (no change to executable factoring).
   `resolve.c:814–833` and `where.c:4194` → `resolve.ts:resolvedSourceColumnDemand`
   and the physical SELECT covering checks: linked lexical references contribute
   demand to the matched FROM occurrence before selecting its reader.

@@ -543,6 +543,7 @@ function resolveAgainstSources(expression:ExprNode,sources:readonly ResolvedSour
  const walkExplicitly=(body:()=>void):void=>{
   try{body();}catch(error){if(error!==abortWalk){if(!(error instanceof NameResolutionError))throw error;pendingDiagnostic=error;}}
  };
+ let caseCodingDepth=0;
  const walk=(node:import('./lemon-runtime.ts').LemonValue<import('./tokenize.ts').SqlToken>,consumerWidth:number|null=1,boundLeaf?:ExprReduction):void=>{
   if(node.kind==='terminal'||node===boundLeaf)return;
   if(transferredColumns.has(node)){lookupName({kind:'tokens',tokens:[],reduction:node},context,context,node);return;}
@@ -563,7 +564,7 @@ function resolveAgainstSources(expression:ExprNode,sources:readonly ResolvedSour
     if(inOp?.kind==='reduction'&&inOp.signature==='in_op ::= NOT IN')defaultExit();
     const toExists=node.signature==='expr ::= EXISTS LP select RP';
     const toMem=!isIn&&!toExists;
-    const expected=context.deferSubqueryWidth||!toMem?null:consumerWidth;
+    const expected=caseCodingDepth||context.deferSubqueryWidth||!toMem?null:consumerWidth;
     const width=linkSelect?linkSelect(nested as SelectNode,expected,undefined,toMem,toExists)?.result.length??1:undefined;
     defaultExit();
     if(isIn&&left){
@@ -721,26 +722,28 @@ function resolveAgainstSources(expression:ExprNode,sources:readonly ResolvedSour
   // Ordinary semantic expressions take resolve.c's default exit. Grammar
   // parentheses and argument/list carriers introduce no callback of their own.
   if(isOperand(node)&&node.signature!=='expr ::= LP expr RP')defaultExit();
-  // parse.y keeps the CASE base separate from the alternating WHEN/THEN
-  // list. Retain direct SELECT widths until TK_CASE codes its operands in
-  // order: only the simple CASE base and synthetic EQ can consume vectors.
-  // Searched predicates and THEN/ELSE still go through scalar emission.
+  // SELECT linkage inside CASE resolves names first. Scalar destination widths
+  // belong to code emission (including below wrappers and function args);
+  // IN and parsed comparisons keep their own consumer contracts.
   if(node.signature==='expr ::= CASE case_operand case_exprlist case_else END'){
    const walkArms=(part:LemonValue<SqlToken>):void=>{
     if(part.kind!=='reduction')return;
     if(part.signature.startsWith('expr ::='))walk(part,null,boundLeaf);
     else for(const child of part.children)walkArms(child);
    };
-   for(const child of node.children)walkArms(child);
+   caseCodingDepth++;
+   try{for(const child of node.children)walkArms(child);}finally{caseCodingDepth--;}
    return;
   }
-  // expr.c AddCollateToken annotates; comparator consumers validate availability.
-  if(node.signature.startsWith('expr ::= expr COLLATE ')){node.children.forEach(child=>walk(child,1,boundLeaf));return;}
+  // Preserve the request to defer the diagnostic through value wrappers.
+  // The compiler still sees these as width-one nodes for comparison dispatch.
+  const valueWrapper=node.signature==='expr ::= LP expr RP'||node.signature.startsWith('expr ::= expr COLLATE ')||
+   node.signature.startsWith('expr ::= CAST ')||node.signature==='expr ::= PLUS|MINUS expr';
   // expr.c codeVectorCompare consumes all fields of a SELECT operand;
   // scalar callers retain expected1 and EXISTS ignores its unused EList.
   const vectorComparison=/^expr ::= expr (?:EQ|NE|LT|LE|GT|GE|IS|IS NOT|LT\|GT\|GE\|LE|EQ\|NE) expr$/.test(node.signature);
   const vectorBetween=node.signature==='expr ::= expr between_op expr AND expr';
-  for(const child of node.children)walk(child,node.signature==='expr ::= LP expr RP'?consumerWidth:vectorComparison||vectorBetween?null:1,resolvedIsRhs??boundLeaf);
+  for(const child of node.children)walk(child,valueWrapper?consumerWidth:vectorComparison||vectorBetween?null:1,resolvedIsRhs??boundLeaf);
  };
  if(expression.reduction)walkExplicitly(()=>walk(expression.reduction!));
  if(pendingDiagnostic)throw pendingDiagnostic;

@@ -38,6 +38,22 @@ export function expressionVectorWidth(value:Expression):number {
  return value.kind==='vector'?value.fields.length:value.kind==='scalar-subquery'&&!value.exists?(value.resolved?.result.length??value.select.result.length):1;
 }
 
+// expr.c CodeRunJustOnce queues function-free constants for FinishCoding.
+// Track that phase for diagnostics only; executable operations are not moved.
+function factorsIntoInit(value:Expression):boolean {
+ switch(value.kind){
+  case 'literal':case 'variable':return true;
+  case 'collate':case 'cast':case 'unary':return factorsIntoInit(value.value);
+  case 'binary':return factorsIntoInit(value.left)&&factorsIntoInit(value.right);
+  case 'vector':return value.fields.every(factorsIntoInit);
+  case 'between':return [value.value,value.lower,value.upper].every(factorsIntoInit);
+  case 'in-list':return value.left.kind!=='vector'&&[value.left,...value.values].every(factorsIntoInit);
+  case 'case':return (!value.operand||factorsIntoInit(value.operand))&&value.pairs.every(pair=>pair.every(factorsIntoInit))&&(!value.otherwise||factorsIntoInit(value.otherwise));
+  default:return false;
+ }
+}
+type WidthDiagnostics={immediate?:string;init?:string};
+
 function hasBooleanSubquery(node:Expression):boolean {
   switch(node.kind){
     case 'scalar-subquery':case 'in-subquery':return true;
@@ -174,13 +190,30 @@ export function createExpressionCompiler(expressionFromReduction:(node:LemonValu
  }
 
  function compileExpressionTree(expression:Expression,ops:Op[],allocate:()=>number,parameters?:ParameterBuilder,compileSubquery?:(expression:SubqueryExpression)=>number,predicateContext:false|"false-or-null"|"true-or-null"|"false-only"|"true-only"=false,outerOn=false):number {
+   return codeExpression(expression,ops,allocate,parameters,compileSubquery,predicateContext,outerOn);
+ }
+ function codeExpression(expression:Expression,ops:Op[],allocate:()=>number,parameters:ParameterBuilder|undefined,compileSubquery:((expression:SubqueryExpression)=>number)|undefined,predicateContext:false|"false-or-null"|"true-or-null"|"false-only"|"true-only",outerOn:boolean,
+   diagnostics?:WidthDiagnostics,atInit=false,syntheticComparison=false):number {
+   // Scalar SELECT width errors only set an empty parse diagnostic; tuple
+   // errors and vector comparison mismatches replace it. FinishCoding
+   // does not enter the initialization list after a main-body error.
+   const reportWidth=(width?:number):number=>{
+     const message=width===undefined?'row value misused':`sub-select returns ${width} columns - expected 1`;
+     if(!diagnostics)throw new JSQLiteError('sqlite',message,{code:1});
+     const phase=atInit?'init':'immediate';
+     if(width===undefined||!diagnostics[phase])diagnostics[phase]=message;
+     // Failed prepare discards the program; provide a scratch destination
+     // so native-style continued coding can visit the remaining arms.
+     return allocate();
+   };
    // expr.c ExprIfTrue/False: only boolean branch owners delegate this
    // contract. Arithmetic, comparisons, function args and CASE values code values.
    // Rejection consumers use false-or-null; a branch leaf must pass its actual
    // polarity/NULL policy. A boolean true here cannot describe that contract.
    const invertContext=(context:typeof predicateContext):typeof predicateContext=>context==='false-or-null'?'true-or-null':context==='true-or-null'?'false-or-null':context==='false-only'?'true-only':context==='true-only'?'false-only':context;
    // select.c sqlite3SetJoinExpr marks expression children, not attached SELECTs.
-   const emit=(e:Expression,context:typeof predicateContext=false):number=>compileExpressionTree(e,ops,allocate,parameters,compileSubquery,context,outerOn);
+   const emit=(e:Expression,context:typeof predicateContext=false):number=>codeExpression(e,ops,allocate,parameters,compileSubquery,context,outerOn,diagnostics,atInit);
+   const emitTemp=(e:Expression):number=>codeExpression(e,ops,allocate,parameters,compileSubquery,false,outerOn,diagnostics,atInit||!!diagnostics&&!outerOn&&factorsIntoInit(e));
    // Shared exprCodeVector carrier for comparisons and saved BETWEEN operands.
    const vectorOperand=(value:Expression):Expression=>{
      if(value.kind!=='scalar-subquery'||value.exists||expressionVectorWidth(value)<=1)return value;
@@ -194,17 +227,17 @@ export function createExpressionCompiler(expressionFromReduction:(node:LemonValu
    };
    // sqlite3ExprToRegister after exprCodeVector: save the value once and
    // retain its expression affinity and independent collation provenance.
-   const saveField=(field:Expression)=>savedRegister(field,emit(field));
+   const saveField=(field:Expression)=>savedRegister(field,emitTemp(field));
    const saveOperand=(value:Expression):Expression=>{
      const operand=vectorOperand(value);
-     return operand.kind==='vector'?{kind:'vector',fields:operand.fields.map(saveField)}:saveField(operand);
+     return operand.kind==='vector'?{kind:'vector',fields:operand.fields.map(saveField)}:savedRegister(operand,emitTemp(operand));
    };
    if(expression.kind==="register") { const r=allocate();ops.push({code:"Copy",p1:expression.index,p2:r});return r; }
    if(expression.kind==="variable") { if(!parameters)throw new JSQLiteError("internal","missing parameter builder");const spelling=expression.spelling;let index:number;const retained=expression.startByte===undefined?undefined:parameters.positions?.get(expression.startByte);if(retained!==undefined)index=retained;else if(spelling==="?")index=parameters.maximum+1;else if(spelling[0]==="?")index=Number(spelling.slice(1));else index=parameters.named.get(spelling)??parameters.maximum+1;if(!Number.isSafeInteger(index)||index<1||index>32766)throw new JSQLiteError("sqlite","variable number must be between ?1 and ?32766",{code:1});if(spelling!=="?"&&!parameters.named.has(spelling))parameters.named.set(spelling,index);while(parameters.names.length<index)parameters.names.push(null);if(spelling!=="?"&&parameters.names[index-1]===null)parameters.names[index-1]=spelling;parameters.maximum=Math.max(parameters.maximum,index);const r=allocate();ops.push({code:"Variable",p1:index,p2:r});return r; }
    if(expression.kind==="literal") { const r=allocate(),v=expression.value;if(v===null)ops.push({code:"Null",p2:r});else if(typeof v==="bigint")ops.push({code:"Integer",p1:v,p2:r});else if(typeof v==="number")ops.push({code:"Real",p1:v,p2:r});else if(typeof v==="string")ops.push({code:"String8",p1:new TextEncoder().encode(v),p2:r});else ops.push({code:"Blob",p1:v,p2:r});return r; }
    if(expression.kind==="scalar-subquery") {
      const width=expressionVectorWidth(expression);
-     if(!expression.exists&&width!==1)throw new JSQLiteError("sqlite",`sub-select returns ${width} columns - expected 1`,{code:1});
+     if(!expression.exists&&width!==1)return reportWidth(width);
      if(compileSubquery)return compileSubquery(expression);
      // expr.c:sqlite3CodeSubselect initializes SRT_Mem to NULL and replaces it
      // from only the first row. This initial route admits the finite no-FROM
@@ -323,20 +356,20 @@ export function createExpressionCompiler(expressionFromReduction:(node:LemonValu
    if(expression.kind==="collate")return emit(expression.value);
    if(expression.kind==="cast") { const a=emit(expression.value),r=allocate();ops.push({code:"Cast",p1:a,p2:r,affinity:expression.affinity});return r; }
    if(expression.kind==="unary") { if(expression.op==="-"&&expression.value.kind==="literal"&&typeof expression.value.value==="number"){const r=allocate();ops.push({code:"Real",p1:-expression.value.value,p2:r});return r}const a=emit(expression.value,expression.op==='NOT'?invertContext(predicateContext):false);if(expression.op==="+")return a;const r=allocate();if(expression.op==="-"){const z=allocate();ops.push({code:"Integer",p1:0n,p2:z},{code:"Subtract",p1:z,p2:a,p3:r})}else ops.push({code:expression.op==="~"?"BitNot":"Not",p1:a,p2:r});return r; }
-   if(expression.kind==="vector")throw new JSQLiteError("sqlite","row value misused",{code:1});
+   if(expression.kind==="vector")return reportWidth();
    if(expression.kind==="binary") {
-     if(expressionVectorWidth(expression.left)>1||expressionVectorWidth(expression.right)>1) {
+     if(expressionVectorWidth(expression.left)>1||!syntheticComparison&&expressionVectorWidth(expression.right)>1) {
        if(!['=','==','!=','<>','<','>','<=','>=','IS','IS NOT'].includes(expression.op)){
          const operand=expressionVectorWidth(expression.left)>1?expression.left:expression.right;
-         throw new JSQLiteError('sqlite',operand.kind==='scalar-subquery'?`sub-select returns ${expressionVectorWidth(operand)} columns - expected 1`:'row value misused',{code:1});
+         return reportWidth(operand.kind==='scalar-subquery'?expressionVectorWidth(operand):undefined);
        }
        // expr.c codeVectorCompare: fields are scalar Mem values, not a new
        // storage class. Compare in order, retaining NULL until a later definite
        // mismatch. Ordering continues only on equal non-NULL fields (ElseEq).
        // codeVectorCompare checks widths before generating either child.
        if(expressionVectorWidth(expression.left)!==expressionVectorWidth(expression.right))
-         throw new JSQLiteError('sqlite','row value misused',{code:1});
-     const left=vectorOperand(expression.left),right=vectorOperand(expression.right);
+         return reportWidth();
+       const left=vectorOperand(expression.left),right=vectorOperand(expression.right);
        if(left.kind!=="vector"||right.kind!=="vector"||left.fields.length!==right.fields.length||
           !["=","==","!=","<>","<",">","<=",">=","IS","IS NOT"].includes(expression.op))
          throw new JSQLiteError("sqlite","row value misused",{code:1});
@@ -344,7 +377,7 @@ export function createExpressionCompiler(expressionFromReduction:(node:LemonValu
          negated=["!=","<>","IS NOT"].includes(expression.op),nullEqual=expression.op==="IS"||expression.op==="IS NOT";
        ops.push({code:"Integer",p1:1n,p2:result});
        for(let i=0;i<left.fields.length;i++) {
-         const l=left.fields[i]!,r=right.fields[i]!,a=emit(l),b=emit(r),field=allocate(),
+         const l=left.fields[i]!,r=right.fields[i]!,a=emitTemp(l),b=emitTemp(r),field=allocate(),
            affinity=comparisonAffinity(expressionAffinity(l),expressionAffinity(r)),collation=binaryCollation(l,r);
          const compare=(op:string,target:number)=>ops.push({code:"Binary",op,p1:a,p2:b,p3:target,collation,...(affinity?{affinity}:{})});
          if(equality) {
@@ -405,8 +438,8 @@ export function createExpressionCompiler(expressionFromReduction:(node:LemonValu
        const p2=emit(second),r=allocate();
        ops.push({code:'Boolean',kind:expression.op==='AND'?'and':'or',p1,p2,p3:r});return r;
      }
-     const left=emit(expression.left);
-     const right=emit(expression.right),r=allocate(),affinity=comparisonAffinity(expressionAffinity(expression.left),expressionAffinity(expression.right));ops.push({code:"Binary",op:expression.op,p1:left,p2:right,p3:r,collation:["=","==","!=","<>","<",">","<=",">=","IS","IS NOT"].includes(expression.op)?binaryCollation(expression.left,expression.right):"binary",affinity});return r;
+     const left=syntheticComparison?emitTemp(expression.left):emit(expression.left);
+     const right=syntheticComparison?emitTemp(expression.right):emit(expression.right),r=allocate(),affinity=comparisonAffinity(expressionAffinity(expression.left),expressionAffinity(expression.right));ops.push({code:"Binary",op:expression.op,p1:left,p2:right,p3:r,collation:["=","==","!=","<>","<",">","<=",">=","IS","IS NOT"].includes(expression.op)?binaryCollation(expression.left,expression.right):"binary",affinity});return r;
    }
    if(expression.kind==="call") {
      if(expression.name==="coalesce"||expression.name==="ifnull") {
@@ -447,21 +480,23 @@ export function createExpressionCompiler(expressionFromReduction:(node:LemonValu
    // A resolved call without that binding (e.g. in WHERE) is a SQL error.
    if(expression.kind==="aggregate")throw new JSQLiteError("sqlite",`misuse of aggregate: ${expression.name}()`,{code:1});
    if(expression.kind==="mem")throw new JSQLiteError("internal","execution-only expression reached scalar lowering");
+   const ownsDiagnostics=diagnostics===undefined;
+   diagnostics??={};
    const result=allocate(),endJumps:number[]=[],base=expression.operand?saveOperand(expression.operand):null;
-   // expr.c TK_CASE: compare each WHEN against the saved base via normal EQ.
-   // IfNot rejects both false and NULL; only a matching THEN reaches the result.
+   // This synthesized EQ did not undergo resolve.c's width check. Native
+   // ExprIfFalse selects vector comparison by saved LEFT width only.
    for(const [when,then] of expression.pairs){
-     // ExprIfFalse uses scalar operand coding for a width-one base. A
-     // wider SELECT on that path reports the scalar destination diagnostic.
-     if(base&&expressionVectorWidth(base)===1&&when.kind==='scalar-subquery'&&expressionVectorWidth(when)>1)
-       throw new JSQLiteError('sqlite',`sub-select returns ${expressionVectorWidth(when)} columns - expected 1`,{code:1});
-     const test=emit(base===null?when:{kind:'binary',op:'=',left:base,right:when},'false-or-null');
+     const test=base===null?emit(when,'false-or-null'):
+       codeExpression({kind:'binary',op:'=',left:base,right:when},ops,allocate,parameters,compileSubquery,'false-or-null',outerOn,diagnostics,atInit,true);
      const skip=ops.length;ops.push({code:"IfNot",p1:test,p2:0});
      const value=emit(then);ops.push({code:"Copy",p1:value,p2:result});
      endJumps.push(ops.length);ops.push({code:"Goto",p2:0});
      (ops[skip] as {p2:number}).p2=ops.length;
    }
-   if(expression.otherwise){const value=emit(expression.otherwise);ops.push({code:"Copy",p1:value,p2:result})}else ops.push({code:"Null",p2:result});for(const at of endJumps)(ops[at] as {p2:number}).p2=ops.length;return result;
+   if(expression.otherwise){const value=emit(expression.otherwise);ops.push({code:"Copy",p1:value,p2:result})}else ops.push({code:"Null",p2:result});for(const at of endJumps)(ops[at] as {p2:number}).p2=ops.length;
+   const message=diagnostics.immediate??diagnostics.init;
+   if(ownsDiagnostics&&message)throw new JSQLiteError('sqlite',message,{code:1});
+   return result;
  }
 
  return {compileExpressionTree, expressionAffinity, inComparisonAffinity, subquerySemanticField};

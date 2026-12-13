@@ -338,7 +338,12 @@ carrier as BETWEEN. Each WHEN compares through ordinary EQ using the original
 field semantics; a false or NULL comparison skips its THEN. A linked WHEN SELECT
 produces its row before field comparison, whereas a tuple WHEN can defer later
 fields until needed. Only base/WHEN operands of simple CASE use vector width;
-searched predicates, THEN and ELSE retain their scalar contracts.
+searched predicates, THEN and ELSE retain their scalar contracts. COLLATE and
+unary plus are width one at dispatch and descend only when coded as scalar
+values. Resolution links names first; the synthetic EQ selects its path by
+saved left width. The compiler tracks immediate versus deferred constant
+width diagnostics without moving executable code: an immediate error prevents
+init coding, and scalar SELECT width errors do not replace an earlier error.
 WHERE access analysis uses the same flag-first selection as expression emission;
 commuted constraints keep original operand precedence, virtual BETWEEN bounds
 use their own operand pairs, and vector IN(SELECT) slices use the two linked
