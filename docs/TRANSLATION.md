@@ -7,10 +7,15 @@ retain original token spelling for result labels. Scalar subquery-bearing binary
 operators follow `exprComputeOperands`: guard a nullable first operand before
 entering the other subquery, without changing logical operand order. Predicate
 consumers still decide how the resulting NULL branches; null-equal and vector
-comparisons retain separate lowering.
+comparisons retain separate lowering. Synthesized simple-CASE equality and
+BETWEEN comparisons do not inherit `EP_Subquery` from their operands. A value
+BETWEEN combines its two comparisons eagerly; predicate BETWEEN still follows
+the consuming branch's polarity and NULL policy.
 
 Inline `coalesce` and `ifnull` code each entered argument to one destination
-and test it with `NotNull`. A borrowed register or an independently cached
+and test it with `NotNull`. CAST codes its input to that destination and casts
+in place; CASE writes the selected result there directly, including searched
+CASE synthesized for `if`/`iif`. A borrowed register or an independently cached
 `Once` value can require a Copy; a shared result is not the cached storage.
 Scalar NEEDCOLL emits `CollSeq` immediately before Function/PureFunc, including
 for BINARY. The call context reads that instruction; this does not change the

@@ -4,7 +4,8 @@
 
 - `parse.y:1235ff` → `sqlite3ExprFunction` (`expr.c:1169ff`) and `resolve.c:1142ff` → decoded scalar-call name in `resolve.ts` and `vdbe.ts` reduction lowering; result labels retain the original token spelling.
 - `expr.c:2395ff,2965ff,5198ff,5234ff,6200ff,6400ff` → `expression-compiler.ts` scalar operand order and NULL guards; predicate consumers retain their own polarity and NULL policy. IS/IS NOT and vector comparisons do not use that scalar shortcut.
-- `expr.c:4592ff,5457ff`, `vdbe.c` `OP_NotNull`/`OP_CollSeq`, and `func.c` `sqlite3GetFuncCollSeq` → shared inline coalesce target and preceding-opcode collation in the scalar function context. See `test/conformance/scalar-ownership.test.mjs` for public and opcode controls.
+- `expr.c:4592ff,5457ff`, `vdbe.c` `OP_NotNull`/`OP_CollSeq`, and `func.c` `sqlite3GetFuncCollSeq` → shared inline coalesce target and preceding-opcode collation in the scalar function context.
+- `expr.c:4610ff,5171ff,5683ff` and `vdbe.c:2162ff` → IF/IIF reuse searched CASE; reached CASE arms and CAST operands code to the requested target, with `Cast` mutating that Mem in place. `expr.c:5704ff,6060ff,6200ff,6400ff` → synthetic comparisons have no parent `EP_Subquery` guard; projected BETWEEN still combines both comparisons, separate from predicate branching. See `test/conformance/scalar-ownership.test.mjs` and the saved CASE/BETWEEN observers.
 
 - `expr.c:248–442` (`sqlite3ExprCollSeq`, `sqlite3BinaryCompareCollSeq`) →
   optional sequence and separate explicit flag in `expression-compiler.ts` and

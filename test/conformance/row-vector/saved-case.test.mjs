@@ -18,7 +18,8 @@ test('linked vector base has one producer and original field semantics at both a
  const variables=ops.filter(op=>op.code==='Variable');
  assert.deepEqual(variables.map(op=>op.p1),[1,2,3,4,5,6,7]);
  const cast=ops.find(op=>op.code==='Cast'&&op.p1===variables[0].p2);
- const source=[cast.p2,variables[1].p2];
+ assert.ok(cast);assert.equal('p2' in cast,false); // in-place on the input destination
+ const source=[cast.p1,variables[1].p2];
  const eq=ops.filter(op=>op.code==='Binary'&&op.op==='=');
  assert.deepEqual(eq.map(op=>[op.affinity,op.collation]),[['integer','binary'],['blob','nocase'],['integer','binary'],['blob','nocase']]);
  const before=(reg,limit)=>ops.findLastIndex((op,i)=>i<limit&&['Copy','Cast','Variable'].includes(op.code)&&op.p2===reg);
@@ -46,14 +47,15 @@ test('linked vector base has one producer and original field semantics at both a
   return guard;
  });
  const join=ops[guards[0].p2-1].p2;
- const target=ops[join-1].p2;
+ const target=variables[6].p2;
  for(const [i,guard] of guards.entries()){
   const then=variables[3+i*2],next=variables[4+i*2];
   assert.ok(ops.indexOf(guard)<ops.indexOf(then)&&ops.indexOf(then)<guard.p2&&guard.p2<=ops.indexOf(next));
   assert.deepEqual(ops[guard.p2-1],{code:'Goto',p2:join});
-  assert.deepEqual(ops[guard.p2-2],{code:'Copy',p1:then.p2,p2:target});
+  assert.equal(then.p2,target);
+  assert.equal(ops[guard.p2-2],then);
  }
- assert.deepEqual(ops[join-1],{code:'Copy',p1:variables[6].p2,p2:target});
+ assert.equal(ops[join-1],variables[6]);
 });
 const cases=JSON.parse(readFileSync(new URL('./saved-case-cases.json',import.meta.url)));
 

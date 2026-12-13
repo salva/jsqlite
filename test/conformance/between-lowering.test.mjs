@@ -26,7 +26,7 @@ function assertSavedLeft(ops){
   assert.ok(ops.indexOf(calls[0])<ops.indexOf(copies[0]),'produce before copy');
   assert.ok(ops.indexOf(copies[0])<ops.indexOf(comparison),'copy before compare');
  }
- const conjunctions=ops.filter(op=>op.code==='Binary'&&op.op==='AND');
+ const conjunctions=ops.filter(op=>op.code==='Boolean'&&op.kind==='and');
  assert.equal(conjunctions.length,1,'shared boolean owner');
  assert.deepEqual([conjunctions[0].p1,conjunctions[0].p2],[lower.p3,upper.p3],'comparison results feed AND');
  assert.ok(ops.indexOf(lower)<ops.indexOf(upper)&&ops.indexOf(upper)<ops.indexOf(conjunctions[0]),'dependency order');
@@ -49,8 +49,9 @@ test('saved-left observer rejects broken ownership, order and boolean compositio
  mutate(ops=>{ops.find(op=>op.code==='Binary'&&op.op==='<=').p1=comparison(ops).p1});
  mutate(ops=>{ops.find(op=>op.code==='Copy'&&op.p1===saved(ops)).p1=-1});
  mutate(ops=>{const i=ops.indexOf(comparison(ops));ops.unshift(...ops.splice(i,1))});
- mutate(ops=>{ops.find(op=>op.code==='Binary'&&op.op==='AND').op='OR'});
- mutate(ops=>{ops.find(op=>op.code==='Binary'&&op.op==='AND').p2=saved(ops)});
+ const and=ops=>ops.find(op=>op.code==='Boolean'&&op.kind==='and');
+ mutate(ops=>{and(ops).kind='or'});
+ mutate(ops=>{and(ops).p2=saved(ops)});
  mutate(ops=>{const result=ops.find(op=>op.code==='ResultRow');ops.find(op=>op.code==='Copy'&&op.p2===result.p1).p1=saved(ops)});
  mutate(ops=>ops.push({code:'ShortCircuit'}));
  mutate(ops=>ops.push({code:'Expression'}));

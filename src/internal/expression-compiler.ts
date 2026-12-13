@@ -218,7 +218,7 @@ export function createExpressionCompiler(expressionFromReduction:(node:LemonValu
    return diagnostics?code(diagnostics):withWidthDiagnostics(code);
  }
  function codeExpression(expression:Expression,ops:Op[],allocate:()=>number,parameters:ParameterBuilder|undefined,compileSubquery:((expression:SubqueryExpression, diagnostics?:WidthDiagnostics)=>number)|undefined,predicateContext:false|"false-or-null"|"true-or-null"|"false-only"|"true-only",outerOn:boolean,
-   diagnostics:WidthDiagnostics,atInit=false,syntheticComparison=false,requestedTarget?:number):number {
+   diagnostics:WidthDiagnostics,atInit=false,synthetic?:'case-eq'|'between-and'|'between-compare',requestedTarget?:number):number {
    const destination=()=>requestedTarget??allocate();
    // Scalar SELECT width errors only set an empty parse diagnostic; tuple
    // errors and vector comparison mismatches replace it. FinishCoding
@@ -237,12 +237,12 @@ export function createExpressionCompiler(expressionFromReduction:(node:LemonValu
    // polarity/NULL policy. A boolean true here cannot describe that contract.
    const invertContext=(context:typeof predicateContext):typeof predicateContext=>context==='false-or-null'?'true-or-null':context==='true-or-null'?'false-or-null':context==='false-only'?'true-only':context==='true-only'?'false-only':context;
    // select.c sqlite3SetJoinExpr marks expression children, not attached SELECTs.
-   const emit=(e:Expression,context:typeof predicateContext=false,target?:number):number=>codeExpression(e,ops,allocate,parameters,compileSubquery,context,outerOn,diagnostics,atInit,false,target);
+   const emit=(e:Expression,context:typeof predicateContext=false,target?:number,origin?:typeof synthetic):number=>codeExpression(e,ops,allocate,parameters,compileSubquery,context,outerOn,diagnostics,atInit,origin,target);
    const emitTo=(e:Expression,target:number):void=>{
      const actual=emit(e,false,target);
      if(actual!==target)ops.push({code:'Copy',p1:actual,p2:target});
    };
-   const emitTemp=(e:Expression):number=>codeExpression(e,ops,allocate,parameters,compileSubquery,false,outerOn,diagnostics,atInit||!outerOn&&factorsIntoInit(e));
+   const emitTemp=(e:Expression,origin?:typeof synthetic):number=>codeExpression(e,ops,allocate,parameters,compileSubquery,false,outerOn,diagnostics,atInit||!outerOn&&factorsIntoInit(e),origin);
    // Shared exprCodeVector carrier for comparisons and saved BETWEEN operands.
    const vectorOperand=(value:Expression):Expression=>{
      if(value.kind!=='scalar-subquery'||value.exists||expressionVectorWidth(value)<=1)return value;
@@ -301,9 +301,11 @@ export function createExpressionCompiler(expressionFromReduction:(node:LemonValu
      // the ordinary binary/AND owners then handle width, NULL and branch order.
      const left=saveOperand(expression.value);
      const context=expression.negated?invertContext(predicateContext):predicateContext;
-     const result=emit({kind:'binary',op:'AND',left:{kind:'binary',op:'>=',left,right:expression.lower},right:{kind:'binary',op:'<=',left,right:expression.upper}},context);
+     // exprCodeBetween builds zero-flag AND and comparisons. A bound's
+     // EP_Subquery does not propagate through these synthetic nodes.
+     const result=emit({kind:'binary',op:'AND',left:{kind:'binary',op:'>=',left,right:expression.lower},right:{kind:'binary',op:'<=',left,right:expression.upper}},context,expression.negated?undefined:requestedTarget,'between-and');
      if(!expression.negated)return result;
-     const negated=allocate();ops.push({code:'Not',p1:result,p2:negated});return negated;
+     const negated=destination();ops.push({code:'Not',p1:result,p2:negated});return negated;
    }
    if(expression.kind==="in-list") {
      if(expression.left.kind==="vector") {
@@ -392,14 +394,27 @@ export function createExpressionCompiler(expressionFromReduction:(node:LemonValu
    }
    // expr.c TK_COLLATE annotates consumers; coding its value just descends.
    if(expression.kind==="collate")return emit(expression.value,predicateContext,requestedTarget);
-   if(expression.kind==="cast") { const a=emit(expression.value),r=allocate();ops.push({code:"Cast",p1:a,p2:r,affinity:expression.affinity});return r; }
-   if(expression.kind==="unary") { if(expression.op==="-"&&expression.value.kind==="literal"&&typeof expression.value.value==="number"){const r=allocate();ops.push({code:"Real",p1:-expression.value.value,p2:r});return r}const a=expression.op==='+'||expression.op==='NOT'&&predicateContext?emit(expression.value,expression.op==='NOT'?invertContext(predicateContext):false):emitTemp(expression.value);if(expression.op==="+")return a;const r=allocate();if(expression.op==="-"){const z=allocate();ops.push({code:"Integer",p1:0n,p2:z},{code:"Subtract",p1:z,p2:a,p3:r})}else ops.push({code:expression.op==="~"?"BitNot":"Not",p1:a,p2:r});return r; }
+   if(expression.kind==="cast") {
+     const r=destination();emitTo(expression.value,r);
+     ops.push({code:"Cast",p1:r,affinity:expression.affinity});return r;
+   }
+   if(expression.kind==="unary") {
+     if(expression.op==="-"&&expression.value.kind==="literal"&&typeof expression.value.value==="number"){
+       const r=destination();ops.push({code:"Real",p1:-expression.value.value,p2:r});return r;
+     }
+     const a=expression.op==='+'||expression.op==='NOT'&&predicateContext?emit(expression.value,expression.op==='NOT'?invertContext(predicateContext):false,expression.op==='+'?requestedTarget:undefined):emitTemp(expression.value);
+     if(expression.op==="+")return a;
+     const r=destination();
+     if(expression.op==="-"){const z=allocate();ops.push({code:"Integer",p1:0n,p2:z},{code:"Subtract",p1:z,p2:a,p3:r})}
+     else ops.push({code:expression.op==="~"?"BitNot":"Not",p1:a,p2:r});
+     return r;
+   }
    if(expression.kind==="vector")return reportWidth();
    if(expression.kind==="binary") {
      // Only comparison dispatch consumes vector widths here. Arithmetic codes
      // each operand via CodeTemp, even when it is a bare tuple or a wide SELECT.
      if(['=','==','!=','<>','<','>','<=','>=','IS','IS NOT'].includes(expression.op)&&
-        (expressionVectorWidth(expression.left)>1||!syntheticComparison&&expressionVectorWidth(expression.right)>1)) {
+        (expressionVectorWidth(expression.left)>1||synthetic!=='case-eq'&&expressionVectorWidth(expression.right)>1)) {
        // expr.c codeVectorCompare: fields are scalar Mem values, not a new
        // storage class. Compare in order, retaining NULL until a later definite
        // mismatch. Ordering continues only on equal non-NULL fields (ElseEq).
@@ -441,10 +456,10 @@ export function createExpressionCompiler(expressionFromReduction:(node:LemonValu
      if(boolean&&!outerOn){
        const simplified=simplifyBoolean(expression);
        if(simplified!==expression){
-         const value=emit(simplified,predicateContext);
+         const result=destination(),value=emit(simplified,predicateContext,requestedTarget);
          // Returning the selected operand raw would leak its storage class
          // and value (e.g. 2 AND true). OP_And(r,r) converts it, including NULL.
-         const result=allocate();ops.push({code:'Boolean',kind:'and',p1:value,p2:value,p3:result});return result;
+         ops.push({code:'Boolean',kind:'and',p1:value,p2:value,p3:result});return result;
        }
      }
      const skipNull=expression.op==='AND'?(predicateContext==='false-or-null'||predicateContext==='true-only'):(predicateContext==='true-or-null'||predicateContext==='false-only');
@@ -465,17 +480,18 @@ export function createExpressionCompiler(expressionFromReduction:(node:LemonValu
        // exprCodeTargetAndOr / ExprIfTrue/False: avoid the subquery-bearing operand
        // when the first operand decides the result. Ordinary value operands
        // remain eager; predicate branches have their own polarity/NULL policy.
-       const reverse=booleanRhsFirst(expression);
+       const reverse=!synthetic&&booleanRhsFirst(expression);
        const first=reverse?expression.right:expression.left,second=reverse?expression.left:expression.right;
-       const p1=emit(first,predicateContext?leftContext:false);
-       if(predicateContext||hasBooleanSubquery(second)){
-         const r=allocate(),guard=ops.length,kind=expression.op==='AND'?'and':'or';
+       const origin=synthetic==='between-and'?'between-compare':undefined;
+       const p1=emit(first,predicateContext?leftContext:false,predicateContext?undefined:requestedTarget,origin);
+       if(predicateContext||!synthetic&&hasBooleanSubquery(second)){
+         const r=destination(),guard=ops.length,kind=expression.op==='AND'?'and':'or';
          ops.push({code:'ShortCircuit',kind,p1,p2:r,jump:0,jumpIfNull:!!predicateContext&&skipNull});
-         const p2=predicateContext?emit(second,predicateContext):emitTemp(second);
+         const p2=predicateContext?emit(second,predicateContext,undefined,origin):emitTemp(second,origin);
          ops.push({code:'Boolean',kind,p1,p2,p3:r});
          (ops[guard] as {jump:number}).jump=ops.length;return r;
        }
-       const p2=emitTemp(second),r=allocate();
+       const p2=emitTemp(second,origin),r=destination();
        ops.push({code:'Boolean',kind:expression.op==='AND'?'and':'or',p1,p2,p3:r});return r;
      }
      const nullEqual=expression.op==='IS'||expression.op==='IS NOT';
@@ -483,13 +499,14 @@ export function createExpressionCompiler(expressionFromReduction:(node:LemonValu
      // only the LHS has a subquery. Otherwise guard a subquery RHS on LHS NULL.
      // The value produced at the guard is also NULL for ExprIfTrue/False;
      // their consuming branch still owns whether NULL is taken or rejected.
-     const rightFirst=!nullEqual&&booleanRhsFirst(expression)&&exprCanBeNull(expression.right);
+     const scheduleNullSkip=!synthetic&&!nullEqual;
+     const rightFirst=scheduleNullSkip&&booleanRhsFirst(expression)&&exprCanBeNull(expression.right);
      let left:number,right:number,guard:number|undefined;
      const skipOnNull=(p1:number)=>{guard=ops.length;ops.push({code:'IsNull',p1,p2:0});};
      if(rightFirst){right=emitTemp(expression.right);skipOnNull(right);left=emitTemp(expression.left);}
      else{
        left=emitTemp(expression.left);
-       if(!nullEqual&&hasBooleanSubquery(expression.right)&&exprCanBeNull(expression.left))skipOnNull(left);
+       if(scheduleNullSkip&&hasBooleanSubquery(expression.right)&&exprCanBeNull(expression.left))skipOnNull(left);
        right=emitTemp(expression.right);
      }
      const r=destination(),affinity=comparisonAffinity(expressionAffinity(expression.left),expressionAffinity(expression.right));
@@ -513,7 +530,13 @@ export function createExpressionCompiler(expressionFromReduction:(node:LemonValu
        for(const at of jumps)(ops[at] as {p2:number}).p2=ops.length;
        return r;
      }
-     if(expression.name==="iif"||expression.name==="if") {const r=allocate(),ends:number[]=[];let i=0;for(;i+1<expression.args.length;i+=2){const condition=emit(expression.args[i]!,'false-or-null'),skip=ops.length;ops.push({code:"IfNot",p1:condition,p2:0});const value=emit(expression.args[i+1]!);ops.push({code:"Copy",p1:value,p2:r});ends.push(ops.length);ops.push({code:"Goto",p2:0});(ops[skip] as {p2:number}).p2=ops.length}if(i<expression.args.length){const value=emit(expression.args[i]!);ops.push({code:"Copy",p1:value,p2:r})}else ops.push({code:"Null",p2:r});for(const end of ends)(ops[end] as {p2:number}).p2=ops.length;return r;}
+     if(expression.name==="iif"||expression.name==="if") {
+       // exprCodeInlineFunction constructs a searched CASE over the same list.
+       const pairs:[Expression,Expression][]=[];
+       let i=0;
+       for(;i+1<expression.args.length;i+=2)pairs.push([expression.args[i]!,expression.args[i+1]!]);
+       return emit({kind:'case',operand:null,pairs,otherwise:expression.args[i]??null},false,requestedTarget);
+     }
      // expr.c function coding: slow-changing calls with constant arguments
      // execute inside OP_Once. The clock itself is only stable within one entry.
      const isConstantArgument=(value:Expression):boolean=>{
@@ -544,18 +567,18 @@ export function createExpressionCompiler(expressionFromReduction:(node:LemonValu
    // A resolved call without that binding (e.g. in WHERE) is a SQL error.
    if(expression.kind==="aggregate")throw new JSQLiteError("sqlite",`misuse of aggregate: ${expression.name}()`,{code:1});
    if(expression.kind==="mem")throw new JSQLiteError("internal","execution-only expression reached scalar lowering");
-   const result=allocate(),endJumps:number[]=[],base=expression.operand?saveOperand(expression.operand):null;
+   const result=destination(),endJumps:number[]=[],base=expression.operand?saveOperand(expression.operand):null;
    // This synthesized EQ did not undergo resolve.c's width check. Native
    // ExprIfFalse selects vector comparison by saved LEFT width only.
    for(const [when,then] of expression.pairs){
      const test=base===null?emit(when,'false-or-null'):
-       codeExpression({kind:'binary',op:'=',left:base,right:when},ops,allocate,parameters,compileSubquery,'false-or-null',outerOn,diagnostics,atInit,true);
+       emit({kind:'binary',op:'=',left:base,right:when},'false-or-null',undefined,'case-eq');
      const skip=ops.length;ops.push({code:"IfNot",p1:test,p2:0});
-     const value=emit(then);ops.push({code:"Copy",p1:value,p2:result});
+     emitTo(then,result);
      endJumps.push(ops.length);ops.push({code:"Goto",p2:0});
      (ops[skip] as {p2:number}).p2=ops.length;
    }
-   if(expression.otherwise){const value=emit(expression.otherwise);ops.push({code:"Copy",p1:value,p2:result})}else ops.push({code:"Null",p2:result});for(const at of endJumps)(ops[at] as {p2:number}).p2=ops.length;
+   if(expression.otherwise)emitTo(expression.otherwise,result);else ops.push({code:"Null",p2:result});for(const at of endJumps)(ops[at] as {p2:number}).p2=ops.length;
    return result;
  }
 

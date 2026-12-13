@@ -14,7 +14,10 @@ Registered ordinary scalar names can use identifier quoting; lookup uses the
 decoded name, while an unaliased result label retains the expression's original
 spelling. In represented scalar arithmetic and comparisons, SQLite's nullable
 operand guard can skip evaluation of a subquery; a skipped subquery cannot raise
-an execution error. `IS`/`IS NOT` and row-value comparisons have separate rules.
+an execution error. `IS`/`IS NOT`, row-value comparisons, and the synthesized
+comparisons in simple CASE and BETWEEN have separate rules. In particular, a
+NULL saved operand does not by itself suppress an entered bound or WHEN
+subquery. Only the selected CASE/IF result expression is evaluated.
 
 Represented ordinary single-reference recursive steps use linked resolution and
 positioned Current registers through the shared SELECT WHERE/EList/Queue owner.

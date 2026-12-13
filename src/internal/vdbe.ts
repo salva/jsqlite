@@ -11617,7 +11617,7 @@ export class VdbeStatement implements Statement {
           case "OpenDup": {const source=this.#privateCursors.get(op.p2);if(!source)throw new JSQLiteError("internal","OpenDup source cursor is not open");if(!(source instanceof EphemeralIndexCursor)&&!(source instanceof EphemeralTableCursor))throw new JSQLiteError("internal","OpenDup source is not ephemeral");const duplicate=source.duplicate();this.#privateCursors.get(op.p1)?.close();this.#privateCursors.set(op.p1,duplicate);break;}
           case "Goto": this.#pc=op.p2; break;
           case "CollSeq": break;
-          case "Cast": {const value=new Mem();value.copyFrom(this.#registers[op.p1]!);value.cast(op.affinity,this.#program.encoding);this.#registers[op.p2]!.moveFrom(value);break;}
+          case "Cast": this.#registers[op.p1]!.cast(op.affinity,this.#program.encoding);break;
           case "Binary": {let a=this.#registers[op.p1]!,b=this.#registers[op.p2]!;if(op.affinity&&["=","==","!=","<>","<",">","<=",">=","IS","IS NOT"].includes(op.op)){const left=new Mem(),right=new Mem();left.copyFrom(a);right.copyFrom(b);left.applyAffinity(op.affinity,this.#program.encoding);right.applyAffinity(op.affinity,this.#program.encoding);a=left;b=right}this.#registers[op.p3]!.moveFrom(op.op==="||"?concatenateMem(a,b,this.#program.encoding,this.#program.maxResultBytes):evaluateExpression({kind:"binary",op:op.op,left:{kind:"mem",value:a,collation:op.collation},right:{kind:"mem",value:b}},this.#program.encoding));break;}
           case "AggReset": {
             for(const register of op.registers)this.#registers[register]!.setNull();

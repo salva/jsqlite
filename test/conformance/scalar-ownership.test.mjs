@@ -45,6 +45,21 @@ for(const [encoding,header] of [['utf8',1],['utf16le',2],['utf16be',3]]){
    for(const [expr,want] of [[`CASE WHEN ?1 = (SELECT ${overflow}) THEN 1 ELSE 7 END`,7n],[`coalesce(7,${overflow})`,7n],[`coalesce(NULL,?1,NULL)`,null],[`ifnull(?1,7)`,7n],[`(SELECT 9) - ?1`,null]]){
     await exercise(`SELECT ${expr} AS x`,'x',async s=>{await row(s,want);await row(s,want);});
    }
+   // Synthesized CASE/BETWEEN comparisons do not carry EP_Subquery even
+   // when a child does; SQL-written comparisons in predicates still do.
+   await exercise(`SELECT CASE ?1 WHEN (SELECT ${overflow}) THEN 1 ELSE 7 END AS x`,'x',fails);
+   await exercise(`SELECT ?1 BETWEEN (SELECT ${overflow}) AND 3 AS x`,'x',fails);
+   await exercise(`SELECT 3 BETWEEN 4 AND (SELECT ${overflow}) AS x`,'x',fails);
+   await exercise(`SELECT 7 AS x WHERE ?1 BETWEEN (SELECT ${overflow}) AND 3`,'x',fails);
+   await exercise(`SELECT 7 AS x WHERE 3 BETWEEN 4 AND (SELECT ${overflow})`,'x',async s=>{
+    for(let i=0;i<2;i++){assert.equal(await s.step(),'done');s.reset();}
+   });
+   await exercise(`SELECT coalesce(CAST(?1 AS INTEGER), CASE WHEN ?2 THEN ?3 ELSE ifnull(?4,7) END) AS x`,'x',async s=>{
+    await row(s,7n);s.bind(4,8n);await row(s,8n);s.bind(2,1n);s.bind(3,9n);await row(s,9n);s.bind(1,'12');await row(s,12n);
+   });
+   await exercise(`SELECT coalesce(if(?1,?2,?3),7) AS x`,'x',async s=>{
+    await row(s,7n);s.bind(3,8n);await row(s,8n);s.bind(1,1n);s.bind(2,9n);await row(s,9n);
+   });
    await exercise(`SELECT ?1 IS (SELECT ${overflow}) AS x`,'x',fails);
    await exercise(`SELECT coalesce(NULL,${overflow},7) AS x`,'x',fails);
    await exercise(`SELECT (SELECT 9) - ?1 AS x`,'x',async s=>{s.bind(1,2n);await row(s,7n);});
@@ -84,4 +99,16 @@ test('inline coalesce targets arguments directly and guards that same target',()
  assert.equal(inputs.length,4);assert.equal(guards.length,3);
  assert.equal(new Set([...inputs.map(op=>op.p2),...guards.map(op=>op.p1)]).size,1);
  assert.equal(ops.filter(op=>op.code==='Copy').length<=1,true); // projection delivery only
+});
+test('inline CAST, CASE and if use the enclosing coalesce destination',()=>{
+ for(const sql of [
+  'SELECT coalesce(CAST(?1 AS INTEGER), CASE WHEN ?2 THEN ?3 ELSE ifnull(?4,7) END)',
+  'SELECT coalesce(CAST(?1 AS INTEGER), if(?2,?3,?4),7)',
+ ]){
+  const {ops}=program(sql);
+  const target=ops.find(op=>op.code==='NotNull').p1;
+  assert.equal(ops.find(op=>op.code==='Cast').p1,target);
+  for(const op of ops.filter(op=>op.code==='Variable'&&op.p1!==2))assert.equal(op.p2,target);
+  assert.equal(ops.filter(op=>op.code==='Copy').length<=1,true); // projection delivery only
+ }
 });

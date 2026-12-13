@@ -24,7 +24,7 @@ export type Op =
   | { readonly code:"IfNullRow"; readonly p1:number; readonly p2:number; readonly p3:number }
   | { readonly code:"TypeCheck"; readonly p1:number; readonly affinity:MemAffinity; readonly table:string; readonly column:string; readonly type:string }
   | { readonly code:"Affinity"; readonly p1:number; readonly affinity:MemAffinity }
-  | { readonly code: "Cast"; readonly p1:number; readonly p2:number; readonly affinity:MemAffinity }
+  | { readonly code: "Cast"; readonly p1:number; readonly affinity:MemAffinity }
   | { readonly code: "Function" | "PureFunc"; readonly p5?:'generated'; readonly name:string; readonly args:readonly number[]; readonly p2:number }
   | { readonly code: "AggStep"; readonly name:string; readonly args:readonly number[]; readonly p2:number; readonly collation:BuiltinCollation; readonly changed?:number; readonly windowInverse?:boolean }
   | { readonly code: "AggInverse"; readonly name:string; readonly args:readonly number[]; readonly p2:number; readonly collation:BuiltinCollation }
