@@ -836,7 +836,11 @@ an immediate expanded-width check against `pNext`, then binds compound ORDER.
 Only then does the parent bind its projection against leftmost exports. The
 terminal plan still supplies descriptors. Plans are indexed in written order:
 name-walk direction changes neither parameter slots nor the coroutine/sorter
-execution schedule. See `compound-derived-resolution.test.mjs`.
+execution schedule. The retained physical/zero-source UNION ALL coroutine
+also consumes these linked ELists: exposed names come from the first arm,
+lineage from the terminal arm, and live scan cursors from the delivery builder.
+See `compound-derived-resolution.test.mjs` and
+`compound-output-resolution.test.mjs`.
 
 The enclosing physical expression caller delegates aggregate Exists to the
 linked SELECT destination, just as for Mem. WHERE positions input rows; the

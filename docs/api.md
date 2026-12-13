@@ -76,7 +76,9 @@ same prepared arms and matched ORDER slots. Nested transient compounds also
 check each expanded adjacent width before parent projection lookup, whether or
 not the child has ORDER BY or LIMIT 0. A missing-column diagnostic retains written qualification
 rather than inserting the transient alias. This prepare order does not change
-written UNION ALL delivery order or positional parameter numbering.
+written UNION ALL delivery order or positional parameter numbering. Retained
+unordered UNION ALL with ordinary table and constant arms uses the same
+first-arm names and terminal-arm origin rules.
 After name
 resolution, preparation checks explicit collations selected by the retained
 FROM column type information, including a generated compound RHS wrapper's

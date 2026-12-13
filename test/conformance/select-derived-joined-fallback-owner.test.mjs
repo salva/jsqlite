@@ -283,5 +283,6 @@ test('unordered mixed physical/scalar ALL derived owner consumes enclosing desti
  const parentBranch=branch.match(/else if\(mixedPhysicalAllProducer\)\{([\s\S]*?)\n  \}else/);
  assert.ok(parentBranch,'live mixed physical/scalar ALL still enters completed-child fallback');
  assert.match(parentBranch[1],/destination:/);
+ assert.match(parentBranch[1],/linkedPlan:preparedChild!\.plan/);
  assert.doesNotMatch(parentBranch[1],/child.ops|pcMap|relocateControlTargets/);
 });

@@ -92,7 +92,31 @@ for (const equal of [false,true]) for (const ordered of [false,true]) {
       resolveTransientArm:3,compileTableCompoundProducer:equal ? 1 : 0},
   };
 }
+const mixedPhysicalCases = {};
+for (const [label, child, rows, metadata] of [
+  ['table-first','SELECT t.n FROM t UNION ALL SELECT 7',[1,2,7],['n',null,null,null,null]],
+  ['constant-first','SELECT 7 AS n UNION ALL SELECT w.m FROM w',[7,4],['n','INTEGER','main','w','m']],
+]) {
+  const run = {rows:rows.map(value => [['integer',String(value)]]),step:'done'};
+  mixedPhysicalCases[`mixed-physical-${label}`] = {
+    sql:`SELECT d.n FROM (${child}) d`,
+    native:{bindCount:0,m:[metadata],runs:[{...run,reset:0},run],finalize:0},
+    calls:{resolvePhysicalCompoundDerived:0,resolveCompoundOrderColumns:0,resolveTransientArm:2,
+      expandAndResolveSelect:2,compileDerivedProducer:1,compileInnerTableSelect:1},
+  };
+}
+for (const [label, child, projection, message] of [
+  ['width-before-parent','SELECT t.n FROM t UNION ALL SELECT 7, 8 LIMIT 0','d.missing','SELECTs to the left and right of UNION ALL do not have the same number of result columns'],
+  ['valid-before-parent','SELECT t.n FROM t UNION ALL SELECT 7 LIMIT 0','d.missing','no such column: d.missing'],
+]) {
+  mixedPhysicalCases[`mixed-physical-${label}`] = {
+    sql:`SELECT ${projection} FROM (${child}) d`,native:{prepare:[1,message]},
+    calls:{resolvePhysicalCompoundDerived:0,resolveCompoundOrderColumns:0,resolveTransientArm:2,
+      expandAndResolveSelect:2,compileDerivedProducer:1,compileInnerTableSelect:0},
+  };
+}
 const cases = {
+  ...mixedPhysicalCases,
   ...retainedCases,
   ...nestedCases,
   ...preparedChildCases,

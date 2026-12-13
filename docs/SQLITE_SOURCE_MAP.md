@@ -414,7 +414,10 @@ and emits GROUP or positioned scan delivery on the same builder.
 validation with transient FROM and retained fill callers. `resolveSelectStep`
 (resolve.c:1943ff, 2098–2122) prepares the child before parent lookup and
 checks each expanded EList against `pNext` before visiting `pPrior`;
-`resolve.ts` binds compound ORDER after those checks. Ordinary unsorted ALL
+`resolve.ts` binds compound ORDER after those checks. Retained mixed
+physical/zero-source ALL passes the written plans to `select-union-all.ts`:
+first-arm names and terminal descriptors are independent of live scan cursor
+allocation in the coroutine builder. Ordinary unsorted ALL
 leaves also deliver through `select-delivery.ts`: WHERE positions the input;
 OFFSET can skip projection unless DISTINCT needs the row, and LIMIT debits
 after publication. Only published root slots prove adjacency to the consumer,
