@@ -190,13 +190,22 @@ export function automaticIndexBuildPredicate(term:WhereTerm,resolved:ResolvedSel
  };
  return term.expression.reduction?.kind==="reduction"&&visit(term.expression.reduction as ExprReduction);
 }
+// where.c's pre-loop check and wherecode.c's two residual passes are
+// independent of WhereSplit. Retained producers use the same expression
+// usage facts, but own their positioning and continuation targets.
+export function predicateTermUsage(resolved:ResolvedSelect,node:ExprReduction) {
+ const sources=prereq(resolved,node);
+ return {sources,preLoop:sources===0n&&whereExpressionIsDeterministic(node,resolved),variableSelect:termHasCorrelatedSelect(resolved,node)};
+}
+
 /** Base WHERE conjuncts for consumers that receive rows from a separate producer. */
 export function partitionWhereConjuncts(resolved:ResolvedSelect):{preLoop:ExprReduction[];perRow:ExprReduction[]} {
- const preLoop:ExprReduction[]=[],perRow:ExprReduction[]=[];
+ const preLoop:ExprReduction[]=[],perRow:ExprReduction[]=[],deferred:ExprReduction[]=[];
  for(const term of whereConjuncts(resolved)){
-  (prereq(resolved,term)===0n&&whereExpressionIsDeterministic(term,resolved)?preLoop:perRow).push(term);
+  const usage=predicateTermUsage(resolved,term);
+  (usage.preLoop?preLoop:usage.variableSelect?deferred:perRow).push(term);
  }
- return {preLoop,perRow};
+ return {preLoop,perRow:perRow.concat(deferred)};
 }
 
 /** where.c: pre-loop base terms. The usage mask already includes correlated

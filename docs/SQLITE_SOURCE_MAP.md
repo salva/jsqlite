@@ -199,7 +199,12 @@ This is bounded author evidence, not whole-window/R4 acceptance.
   transfers ON into the same term construction, with separate join provenance.
   Physical INNER ON admits eligible prerequisite-free deterministic terms to the
   pre-loop bypass (`where.c`); outer ON stays in the match phase. Deferred ON
-  keeps its term owner separate from the loop it rejects. See `collate-branch.test.mjs`
+  keeps its term owner separate from the loop it rejects. The mixed table/module
+  adapter uses `predicateTermUsage` for source prerequisites and the two
+  `wherecode.c` residual passes (`TERM_VARSELECT` comes from resolved child
+  correlation, not SELECT syntax). Retained derived input has its own continuation
+  targets; its consumer phases do not implement `select.c` arm flattening,
+  rowid bound consumption, or `propagateConstants` (`EP_FixedCol`). See `collate-branch.test.mjs`
   for paired CASE/WHERE/ON controls, `right-residual.test.mjs` for match-phase and
   NULL-bypass controls, and `resolver-prepare.test.mjs` for alias and diagnostic
   controls. The linked derived aggregate destination consumes WHERE term skips

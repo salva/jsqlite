@@ -59,7 +59,7 @@ import type { LemonValue } from "./lemon-runtime.ts";
 import type { SqlToken } from "./tokenize.ts";
 import { tokenIds } from "../generated/parser-tables.ts";
 import {jsonWhereLoops} from './where-json-loops.ts';
-import {sameWherePredicate, rowValueIsSliceSignature, termCoveredByIndex, branchConsumedTerms, physicalPreLoopTerms, partitionWhereConjuncts, wherePredicateTerms, whereConjuncts, analyzeWhere, btreeLoops, orRuntimeArmClause, wherePathSolver, type WhereLoop, type WhereClause, rightJoinResidual, planWhere, resolvedWhereOrder, ROWID_NEEDED, type NeededColumn, WherePlanningUnsupportedError, expressionStructuralIdentity, exprInteger32, type IndexConstraintAdmission, type WhereTerm } from "./where-plan.ts";
+import {sameWherePredicate, rowValueIsSliceSignature, termCoveredByIndex, branchConsumedTerms, physicalPreLoopTerms, predicateTermUsage, partitionWhereConjuncts, wherePredicateTerms, whereConjuncts, analyzeWhere, btreeLoops, orRuntimeArmClause, wherePathSolver, type WhereLoop, type WhereClause, rightJoinResidual, planWhere, resolvedWhereOrder, ROWID_NEEDED, type NeededColumn, WherePlanningUnsupportedError, expressionStructuralIdentity, exprInteger32, type IndexConstraintAdmission, type WhereTerm } from "./where-plan.ts";
 import { builtinFunction, builtinFunctionAccepts } from "./functions.ts";
 import { SQLITE_COMPILE_OPTIONS, SQLITE_SOURCE_ID, SQLITE_VERSION, asText, asUtf8, decodeUnistr, firstCodePoint, quoteValue, scalarText, secureRandom, utf8Length } from "./ordinary-scalars.ts";
 import {sqliteFormat,sqliteRound} from "./printf.ts";
@@ -7424,13 +7424,8 @@ function compileDerivedProducer(select:SelectNode,schema:SchemaGraph,database:Bt
   // nTab allocation. Materialization and parent cursors are builder-owned.
   builder.reserveCursorsThrough(30);
   const spool=builder.cursor(),outputSorter=builder.cursor(),outerCursor=builder.cursor();
-  ops.push({code:'SorterOpen',p1:spool,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:0,keyFieldCount:0,terms:[]})});
-  const child=derived.select,destination:SelectDest={kind:'sorter',cursor:spool,keyCount:0};
-  if(child.hasCompound)compileTableCompoundProducer(child,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,parameters,destination});
-  else if(selectHasWindow(child))compileWindowSelectLowering(resolveTransientArm(child,schema),database.encoding,database,maxWorkUnits,maxResultBytes,privateStateLimits,schema,undefined,{builder,parameters,destination});
-  else if(selectHasAggregate(child)||child.hasGroupBy||child.hasHaving)compileAggregateSelect(child,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,ops,parameters,destination});
-  else if(child.from.items.length)compileInnerTableSelect(child,resolveTransientArm(child,schema),database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,ops,parameters,destination});
-  else compileScalarSelect(child,database.encoding,maxWorkUnits,maxResultBytes,privateStateLimits,schema,database,maxRows,{builder,parameters,emitRow:(first,count)=>emitSelectDestination(ops,destination,first,count)});
+  const child=derived.select;
+  retainSelectParameters(select,parameters,[child]);
   const payload=builder.range(inner.columns.length),allocate=()=>builder.register();
   const parentPlan=resolveTransientArm(select,schema);
   const rowBinding:ResolvedExpressionBinding={policy:'scalar',location:reference=>{
@@ -7439,20 +7434,41 @@ function compileDerivedProducer(select:SelectNode,schema:SchemaGraph,database:Bt
     throw new JSQLiteError('internal','derived join lost resolved source identity');
   }};
   const bind=(reduction:Reduction):Expression=>bindResolvedExpression(expressionFromReduction(reduction),resolvedExpressionCarrier(parentPlan,reduction),source=>source===parentPlan.sources[1]?outerCursor:source.cursorId,true,rowBinding);
-  const results=select.result.map(expression=>expression.reduction?bind(expression.reduction as Reduction):null);if(results.some(expression=>!expression))return undefined;const order=select.orderBy[0],orderTree=order?.expr.reduction?bind(order.expr.reduction as Reduction):undefined;if(orderTree)ops.push({code:'SorterOpen',p1:outputSorter,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:1,keyFieldCount:1,terms:[{collation:collation(orderTree),desc:order!.descending,nullsLarge:order!.nulls==='last'?!order!.descending:order!.nulls==='first'?order!.descending:false}]})});
-  // select.c computeLimitRegisters precedes row production; OFFSET and
-  // count apply at final output, after sorter extraction when ordered.
+  const on=outerItem.on?.reduction;
+  const onTerms=on?.kind==='reduction'?wherePredicateTerms(on,parentPlan).map(term=>({term,...predicateTermUsage(parentPlan,term)})):[];
+  const phased=child.hasCompound&&!outerItem.joinFromLeft.left&&!outerItem.joinFromLeft.right;
+  const emitOn=(terms:typeof onTerms,positioned:number)=>{
+    const binding={...rowBinding,positionedSources:new Set(parentPlan.sources.slice(0,positioned))};
+    const ordered=positioned===0?terms:[...terms.filter(term=>!term.variableSelect),...terms.filter(term=>term.variableSelect)];
+    return compileWhereConjuncts(ordered.map(({term})=>bind(term)),ops,allocate,parameters,
+      expression=>compileWideSubquery(expression,expression.resolved,builder,ops,parameters,{schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits},binding));
+  };
+  // The consumer owns LIMIT and eligible invariant ON terms before the
+  // retained producer fills. Positioned rejects own different continuations.
   const parentLimit=computeLimitRegisters(select,ops,allocate,parameters),limitStops:number[]=[];
+  const preLoopSkips=phased?emitOn(onTerms.filter(term=>term.preLoop),0):[];
+  ops.push({code:'SorterOpen',p1:spool,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:0,keyFieldCount:0,terms:[]})});
+  const destination:SelectDest={kind:'sorter',cursor:spool,keyCount:0};
+  if(child.hasCompound)compileTableCompoundProducer(child,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,parameters,destination});
+  else if(selectHasWindow(child))compileWindowSelectLowering(resolveTransientArm(child,schema),database.encoding,database,maxWorkUnits,maxResultBytes,privateStateLimits,schema,undefined,{builder,parameters,destination});
+  else if(selectHasAggregate(child)||child.hasGroupBy||child.hasHaving)compileAggregateSelect(child,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,ops,parameters,destination});
+  else if(child.from.items.length)compileInnerTableSelect(child,resolveTransientArm(child,schema),database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,ops,parameters,destination});
+  else compileScalarSelect(child,database.encoding,maxWorkUnits,maxResultBytes,privateStateLimits,schema,database,maxRows,{builder,parameters,emitRow:(first,count)=>emitSelectDestination(ops,destination,first,count)});
+  const results=select.result.map(expression=>expression.reduction?bind(expression.reduction as Reduction):null);if(results.some(expression=>!expression))return undefined;const order=select.orderBy[0],orderTree=order?.expr.reduction?bind(order.expr.reduction as Reduction):undefined;if(orderTree)ops.push({code:'SorterOpen',p1:outputSorter,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:1,keyFieldCount:1,terms:[{collation:collation(orderTree),desc:order!.descending,nullsLarge:order!.nulls==='last'?!order!.descending:order!.nulls==='first'?order!.descending:false}]})});
   const emitParentRow=(continueAt?:number)=>{
    let offsetAt:number|undefined;if(parentLimit?.offset!==undefined){offsetAt=ops.length;ops.push({code:'IfPos',p1:parentLimit.offset,p2:continueAt??0,p3:1});}
    emitSelectDestination(ops,owner?.destination??{kind:'output'},output,results.length);
    if(parentLimit){limitStops.push(ops.length);ops.push({code:'DecrJumpZero',p1:parentLimit.count,p2:0});}
    if(offsetAt!==undefined&&continueAt===undefined)(ops[offsetAt] as {p2:number}).p2=ops.length;
   };
-  const sort=ops.length;ops.push({code:'SorterSort',p1:spool,emptyJump:0},{code:'SorterData',p1:spool,p2:payload,count:inner.columns.length},{code:'OpenRead',p1:outer.rootPage,p2:outerCursor});const rewind=ops.length;ops.push({code:'Rewind',p1:outerCursor,p2:0});const loop=ops.length;
-  const predicateSkips=outerItem.on?.reduction?.kind==='reduction'
-    ?compileWhereConjuncts(wherePredicateTerms(outerItem.on.reduction,parentPlan).map(bind),ops,allocate,parameters):[];
-  const output=builder.range(results.length);results.forEach((expression,index)=>{const value=compileExpressionTree(expression!,ops,allocate,parameters);ops.push({code:'Copy',p1:value,p2:output+index});});if(orderTree){const key=allocate(),value=compileExpressionTree(orderTree,ops,allocate,parameters);ops.push({code:'Copy',p1:value,p2:key},{code:'SorterInsert',p1:outputSorter,keyStart:key,keyCount:1,payload:output,payloadCount:results.length});}else emitParentRow();const next=ops.length;ops.push({code:'Next',p1:outerCursor,p2:loop});(ops[rewind] as {p2:number}).p2=ops.length;for(const at of predicateSkips)(ops[at] as {p2:number}).p2=next;ops.push({code:'SorterNext',p1:spool,p2:sort+1});(ops[sort] as {emptyJump:number}).emptyJump=ops.length;if(orderTree){const outputSort=ops.length;ops.push({code:'SorterSort',p1:outputSorter,emptyJump:0},{code:'SorterData',p1:outputSorter,p2:output,count:results.length});emitParentRow();ops.push({code:'SorterNext',p1:outputSorter,p2:outputSort+1});(ops[outputSort] as {emptyJump:number}).emptyJump=ops.length;}const parentEnd=ops.length;if(parentLimit)(ops[parentLimit.ifZero] as {p2:number}).p2=parentEnd;for(const at of limitStops)(ops[at] as {p2:number}).p2=parentEnd;if(!owner)ops.push({code:'Halt'});
+  const sort=ops.length;
+  ops.push({code:'SorterSort',p1:spool,emptyJump:0},{code:'SorterData',p1:spool,p2:payload,count:inner.columns.length});
+  const readySkips=phased?emitOn(onTerms.filter(term=>!term.preLoop&&(term.sources&2n)===0n),1):[];
+  ops.push({code:'OpenRead',p1:outer.rootPage,p2:outerCursor});
+  const rewind=ops.length;ops.push({code:'Rewind',p1:outerCursor,p2:0});const loop=ops.length;
+  const predicateSkips=phased?emitOn(onTerms.filter(term=>(term.sources&2n)!==0n),2)
+    :on?compileWhereConjuncts([bind(on as Reduction)],ops,allocate,parameters):[];
+  const output=builder.range(results.length);results.forEach((expression,index)=>{const value=compileExpressionTree(expression!,ops,allocate,parameters);ops.push({code:'Copy',p1:value,p2:output+index});});if(orderTree){const key=allocate(),value=compileExpressionTree(orderTree,ops,allocate,parameters);ops.push({code:'Copy',p1:value,p2:key},{code:'SorterInsert',p1:outputSorter,keyStart:key,keyCount:1,payload:output,payloadCount:results.length});}else emitParentRow();const next=ops.length;ops.push({code:'Next',p1:outerCursor,p2:loop});(ops[rewind] as {p2:number}).p2=ops.length;for(const at of predicateSkips)(ops[at] as {p2:number}).p2=next;const derivedNext=ops.length;for(const at of readySkips)(ops[at] as {p2:number}).p2=derivedNext;ops.push({code:'SorterNext',p1:spool,p2:sort+1});(ops[sort] as {emptyJump:number}).emptyJump=ops.length;if(orderTree){const outputSort=ops.length;ops.push({code:'SorterSort',p1:outputSorter,emptyJump:0},{code:'SorterData',p1:outputSorter,p2:output,count:results.length});emitParentRow();ops.push({code:'SorterNext',p1:outputSorter,p2:outputSort+1});(ops[outputSort] as {emptyJump:number}).emptyJump=ops.length;}const parentEnd=ops.length;for(const at of preLoopSkips)(ops[at] as {p2:number}).p2=parentEnd;if(parentLimit)(ops[parentLimit.ifZero] as {p2:number}).p2=parentEnd;for(const at of limitStops)(ops[at] as {p2:number}).p2=parentEnd;if(!owner)ops.push({code:'Halt'});
   const columns=select.result.map((expression,index)=>{const tree=results[index]!,source=tree.kind==='register'?inner.columns[tree.index-payload]:undefined;if(source)return Object.freeze({...source,name:expression.alias??source.name});if(tree.kind==='column'&&tree.cursor===outerCursor){const columnIndex=tree.index<0?outer.columns.findIndex((_column,i)=>isIntegerPrimaryKeyAlias(outer,i)):tree.index,column=outer.columns[columnIndex]!;return Object.freeze({name:expression.alias??column.name,declaredType:column.declaredType,database:'main',table:outer.name,origin:column.name});}return Object.freeze({name:expression.alias??expressionName(expression),declaredType:null,database:null,table:null,origin:null});});return Object.freeze({ops:owner?ops:builder.finish(),registers:builder.registers,encoding:database.encoding,columns:Object.freeze(columns),parameters:Object.freeze(parameters.names.map(name=>Object.freeze({name}))),database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits});
  }
  if(!derived||derived.index!==1||select.from.items.length!==2||select.where||select.hasDistinct||select.hasGroupBy||select.hasHaving||select.result.length!==2||select.orderBy.length!==2||select.limit||select.offset)return undefined;
@@ -7963,7 +7979,7 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
     const retainedColumns=retained?compoundArmColumns(retained.select,schema):undefined;
     if(!table)throw new JSQLiteError("sqlite",`no such table: ${physicalItem.tableName}`,{code:1});if(table.withoutRowid||!metadata&&table.columns.some(column=>column.generatedExpr))throw new JSQLiteError("unsupported","this table storage shape is not implemented",{unsupportedClassification:"temporary"});
   const parameters:ParameterBuilder=shared?.parameters??{maximum:0,names:[],named:new Map()},ops=builder.ops;let registers=builder.registers;const allocate=()=>{builder.registers=registers;return registers=builder.register()},rowStart=registers+1;registers+=sourceColumns.length;const jsonIdentity=allocate(),mixedColumns=new Set<number>();
-    if(derived)retainSelectParameters(select,parameters,[derived.select]);
+    retainSelectParameters(select,parameters,derived?[derived.select]:[]);
     // Only table-function argv is bound before the module is positioned.
     // Resolver owns source/name identity; this adapter owns row locations.
     const bindArgument=(reduction:Reduction):Expression=>bindResolvedExpression(expressionFromReduction(reduction),resolvedExpressionCarrier(mergedPlan,reduction),()=>0,true,{policy:'scalar',positionedSources:new Set([mergedPlan.sources[0]!]),location:ref=>{
@@ -8014,6 +8030,7 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
     });
     if(sorter!==null)ops.push({code:"SorterOpen",p1:sorter,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:orderTrees.length,keyFieldCount:orderTrees.length,terms:orderTrees.map((tree,i)=>({collation:collation(tree),desc:select.orderBy[i]!.descending,nullsLarge:select.orderBy[i]!.nulls==="last"?!select.orderBy[i]!.descending:select.orderBy[i]!.nulls==="first"?select.orderBy[i]!.descending:false}))})});
     if(distinct!==null)ops.push({code:"OpenEphemeral",p1:distinct,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:projection.length,keyFieldCount:projection.length,terms:projection.map(({tree})=>{if(!tree)throw new JSQLiteError("unsupported","this mixed JSON projection is not implemented",{unsupportedClassification:"temporary"});return {collation:collation(tree)};})})});
+    const emitOuterInput=()=>{
     if(derived){
       builder.registers=registers;
       compileMixedDerivedInput(derived.select,mergedPlan.sources[0]!,0,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,builder,parameters);
@@ -8034,8 +8051,7 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
       }else compileScalarSelect(child,database.encoding,maxWorkUnits,maxResultBytes,privateStateLimits,schema,database,maxRows,{builder,parameters,emitRow:(first,count)=>emitSelectDestination(ops,destination,first,count)});
       registers=builder.registers;
     }else ops.push({code:"OpenRead",p1:table.rootPage,p2:0});
-    const outerRewind=ops.length;ops.push({code:"Rewind",p1:0,p2:0});
-    const outerLoop=ops.length;
+    };
     // wherecode.c ready-term loop: INNER ON and WHERE terms whose source
     // prerequisites are satisfied run before the inner Filter. LEFT ON remains
     // inside the match loop, and residual predicates are consumed exactly once.
@@ -8048,24 +8064,16 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
     // wherecode.c delays TERM_VARSELECT to a second pass at the same ready
     // level, not until the next source is positioned.
     const predicatePlan=mergedPlan;
-    const hasChild=(tree:Expression):boolean=>{
-      switch(tree.kind){
-        case 'scalar-subquery':case 'in-subquery':return true;
-        case 'unary':case 'collate':case 'cast':return hasChild(tree.value);
-        case 'binary':return hasChild(tree.left)||hasChild(tree.right);
-        case 'call':return tree.args.some(hasChild);
-        case 'vector':return tree.fields.some(hasChild);
-        case 'in-list':return hasChild(tree.left)||tree.values.some(hasChild);
-        case 'between':return hasChild(tree.value)||hasChild(tree.lower)||hasChild(tree.upper);
-        case 'case':return !!tree.operand&&hasChild(tree.operand)||tree.pairs.some(pair=>pair.some(hasChild))||!!tree.otherwise&&hasChild(tree.otherwise);
-        default:return false;
-      }
-    };
-    const moduleSource=predicatePlan?.sources[1];
+    const moduleSource=predicatePlan.sources[1];
     const predicateBinding=(inner:boolean):ResolvedExpressionBinding=>({policy:'scalar',positionedSources:new Set(predicatePlan?.sources.filter(source=>inner||source!==moduleSource)),location:ref=>{if(ref.source===moduleSource){if(ref.columnIndex>=0)mixedColumns.add(ref.columnIndex);return {kind:'register',register:ref.columnIndex<0?jsonIdentity:rowStart+ref.columnIndex,phase:'source-row'};}return {kind:'cursor',cursor:0};}});
     const selectedTerms=selected?.kind==='json-module'?selected.omit:[];
     const bindResidual=(term:Reduction)=>jsonResidualTree(resolvedExpressionCarrier(mergedPlan,term),selectedTerms,(tree,carrier)=>bindResolvedExpression(tree,carrier,()=>0,true,predicateBinding(true)));
-    let residualWhere=residualWhereInput.map(bindResidual),residualOn=residualOnInput.map(bindResidual);
+    type MixedPredicate={tree:Expression;variableSelect:boolean;inner:boolean;preLoop:boolean};
+    const bindTerm=(term:typeof residualWhereInput[number]):MixedPredicate=>{
+      const usage=predicateTermUsage(predicatePlan,term);
+      return {tree:bindResidual(term),variableSelect:usage.variableSelect,inner:(usage.sources&2n)!==0n,preLoop:usage.preLoop};
+    };
+    const residualWhere=residualWhereInput.map(bindTerm),residualOn=residualOnInput.map(bindTerm);
     // sqlite3ProcessJoin: USING comparisons belong to ON, with the left
     // operand's affinity/collation. Keep them inside LEFT's hit barrier.
     const omittedUsing=new Set(selectedTerms.flatMap(term=>'using' in term?[term.using]:[]));
@@ -8074,12 +8082,11 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
       const operand=(ref:ResolvedColumnRef)=>bindMixedColumn(ref.source,ref.columnIndex);
       const args=comparison.left.map(operand);
       const equality:Expression={kind:'binary',op:'=',left:args.length===1?args[0]!:{kind:'call',name:'coalesce',args,deferredAffinity:true},right:operand(comparison.right)};
-      residualOn.push(equality);
+      residualOn.push({tree:equality,variableSelect:false,inner:true,preLoop:false});
     }
     if(selected?.kind==='json-module')for(const equality of jsonPositionalResiduals(mergedPlan,mergedPlan.sources[1]!,selected.omit,(value,carrier)=>bindResolvedExpression(value,carrier,()=>0,true,predicateBinding(true)))){
-      residualOn.push(equality);
+      residualOn.push({tree:equality,variableSelect:false,inner:true,preLoop:false});
     }
-    const childDependent=(plan:ReturnType<typeof expandAndResolveSelect>|undefined):boolean=>!plan||plan.columnUses.some(use=>use.source===moduleSource||use.mergedSources?.some(ref=>ref.source===moduleSource))||plan.nested.some(childDependent)||!!plan.compoundArms?.some(childDependent);
     // select.c loads EList and sorter keys as values. Only WHERE/ON
     // callers request predicate demand, independently of row binding.
     const compileMixedExpression=(tree:Expression,inner:boolean,demand:false|'false-or-null',outerOn=false):number=>compileExpressionTree(tree,ops,allocate,parameters,expression=>{
@@ -8088,35 +8095,20 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
       registers=builder.registers;
       return result;
     },demand,outerOn);
-    const innerDependent=(tree:Expression):boolean=>{
-      switch(tree.kind){
-        case 'register':return tree.index===jsonIdentity||(tree.index>=rowStart&&tree.index<rowStart+sourceColumns.length);
-        case 'column':return tree.cursor!==0;
-        case 'unary':case 'collate':case 'cast':return innerDependent(tree.value);
-        case 'binary':return innerDependent(tree.left)||innerDependent(tree.right);
-        case 'call':return tree.args.some(innerDependent);
-        case 'vector':return tree.fields.some(innerDependent);
-        case 'in-list':return innerDependent(tree.left)||tree.values.some(innerDependent);
-        case 'between':return innerDependent(tree.value)||innerDependent(tree.lower)||innerDependent(tree.upper);
-        case 'case':return !!tree.operand&&innerDependent(tree.operand)||tree.pairs.some(pair=>pair.some(innerDependent))||!!tree.otherwise&&innerDependent(tree.otherwise);
-        case 'scalar-subquery':return childDependent(tree.resolved);
-        case 'in-subquery':return innerDependent(tree.left)||childDependent(tree.resolved);
-        case 'aggregate':return true;
-        default:return false;
+    const emitPredicates=(terms:readonly MixedPredicate[],inner:boolean,skips:number[],outerOn=false):void=>{
+      for(const variableSelect of [false,true])for(const term of terms){
+        if(term.variableSelect!==variableSelect)continue;
+        const test=compileMixedExpression(term.tree,inner,'false-or-null',outerOn);
+        skips.push(ops.length);ops.push({code:'IfNot',p1:test,p2:0});
       }
     };
-    {
-      const readyTerms=(terms:readonly Expression[]):Expression[]=>{
-        const residual=terms.filter(innerDependent),ready=terms.filter(term=>!innerDependent(term));
-        // TERM_VARSELECT is deferred to another pass at this same ready level.
-        for(const term of [...ready.filter(term=>!hasChild(term)),...ready.filter(hasChild)]){
-          const test=compileMixedExpression(term,false,'false-or-null');outerSkips.push(ops.length);ops.push({code:'IfNot',p1:test,p2:0});
-        }
-        return residual;
-      };
-      residualWhere=readyTerms(residualWhere);
-      if(!left)residualOn=readyTerms(residualOn);
-    }
+    const innerTerms=[...residualWhere,...(left?[]:residualOn)];
+    const preLoopSkips:number[]=[];
+    emitPredicates(innerTerms.filter(term=>term.preLoop),false,preLoopSkips);
+    emitOuterInput();
+    const outerRewind=ops.length;ops.push({code:"Rewind",p1:0,p2:0});
+    const outerLoop=ops.length;
+    emitPredicates(innerTerms.filter(term=>!term.preLoop&&!term.inner),false,outerSkips);
     if(matched!==null)ops.push({code:"Integer",p1:0n,p2:matched});
     const argumentRegisters=selected?.kind==='json-module'?selected.arguments.map(term=>compileExpressionTree(bindResolvedExpression(expressionFromReduction(term.rhs.reduction),term.rhs,()=>0,true,predicateBinding(false)),ops,allocate,parameters)):args!.map(arg=>compileExpressionTree(bindArgument(arg.reduction! as Reduction),ops,allocate,parameters));
     const [input,root]=argumentRegisters;
@@ -8125,7 +8117,7 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
     ops.push(metadata?{code:"MetadataFilter",p1:1,...(input===undefined?{}:{input}),...(root===undefined?{}:{database:root}),schema,module:jsonItem.tableName.toLowerCase(),rowStart,rowIdentity:jsonIdentity,p2:0}:{code:"JsonTableRewind",p1:1,...filterArgs,recursive:jsonItem.tableName.toLowerCase().endsWith("tree"),binaryContainers:jsonItem.tableName.toLowerCase().startsWith("jsonb_"),rowStart,columns:mixedColumns,rowIdentity:jsonIdentity,p2:0});
     const innerLoop=ops.length;
     const onSkips:number[]=[];
-    for(const term of residualOn){const test=compileMixedExpression(term,true,'false-or-null',left);onSkips.push(ops.length);ops.push({code:"IfNot",p1:test,p2:0});}
+    if(left)emitPredicates(residualOn,true,onSkips,true);
     if(matched!==null)ops.push({code:"Integer",p1:1n,p2:matched});
     const call=ops.length;ops.push({code:"Gosub",p1:returnReg,p2:0});
     const innerNext=ops.length;for(const at of onSkips)(ops[at] as {p2:number}).p2=innerNext;
@@ -8139,7 +8131,7 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
     const consume=ops.length;(ops[call] as {p2:number}).p2=consume;if(extendedCall!==null)(ops[extendedCall] as {p2:number}).p2=consume;
     const whereSkips:number[]=[];
     if(select.where&&!select.where.reduction)throw new JSQLiteError("unsupported","this JSON filter is not implemented",{unsupportedClassification:"temporary"});
-    for(const term of residualWhere){const test=compileMixedExpression(term,true,'false-or-null');whereSkips.push(ops.length);ops.push({code:"IfNot",p1:test,p2:0});}
+    emitPredicates(innerTerms.filter(term=>term.inner),true,whereSkips);
     const outputTrees=projection.map(({tree})=>{if(!tree)throw new JSQLiteError("unsupported","this mixed JSON projection is not implemented",{unsupportedClassification:"temporary"});return tree;}),outputs=outputTrees.map(tree=>compileMixedExpression(tree,true,false)),out=registers+1;
     for(const output of outputs){registers++;ops.push({code:"Copy",p1:output,p2:registers});}
     const deliver=()=>{if(shared?.consume){builder.registers=registers;shared.consume(out,outputs.length);registers=builder.registers;}else emitSelectDestination(ops,shared?.destination??{kind:"output"},out,outputs.length);};
@@ -8163,7 +8155,7 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
       deliver();if(limit){limitDone=ops.length;ops.push({code:"DecrJumpZero",p1:limit.count,p2:0});}
       const advance=ops.length;if(offsetSkip!==null)(ops[offsetSkip] as {p2:number}).p2=advance;ops.push({code:"SorterNext",p1:sorter,p2:loop});
     }
-    const halt=ops.length;if(empty!==null)(ops[empty] as {emptyJump:number}).emptyJump=halt;if(limitDone!==null)(ops[limitDone] as {p2:number}).p2=halt;if(limit)(ops[limit.ifZero] as {p2:number}).p2=halt;if(!shared)ops.push({code:"Halt"});
+    const halt=ops.length;for(const skip of preLoopSkips)(ops[skip] as {p2:number}).p2=halt;if(empty!==null)(ops[empty] as {emptyJump:number}).emptyJump=halt;if(limitDone!==null)(ops[limitDone] as {p2:number}).p2=halt;if(limit)(ops[limit.ifZero] as {p2:number}).p2=halt;if(!shared)ops.push({code:"Halt"});
     builder.registers=registers;return Object.freeze({ops:shared?ops:builder.finish(),registers,encoding:database.encoding,columns:Object.freeze(mergedPlan.result.map(({descriptor:{affinity:_,collation:__,...column}})=>column)),parameters:Object.freeze(parameters.names.map(name=>Object.freeze({name}))),database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits});
   }
   if(select.from.items.length===2&&select.from.items.every(item=>jsonNames.has(item.tableName.toLowerCase()))){

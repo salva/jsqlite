@@ -15,7 +15,20 @@ const rowOverflow='abs(-9223372036854775808+(id-id))';
 const and=`?1 AND ${overflow}`;
 const wrapped=`((${and}) COLLATE binary)`;
 const fails=e=>e.code===1&&e.extendedCode===1&&e.message==='integer overflow';
+const moduleChild='(SELECT abs(-9223372036854775808+(j.value-j.value)))';
+const compoundJoin='SELECT 7 AS x FROM (SELECT id FROM o UNION ALL SELECT id FROM o) d JOIN o b ON';
 const cases=[
+ // I-C92 source order is deliberate: the rejecting guard is written second.
+ ['mixed WHERE correlated term follows ready guard',`SELECT 7 AS x FROM o JOIN json_each('[0]') j ON o.id=1 WHERE ((${moduleChild} AND j.value<?1) COLLATE binary)`,0n,'done'],
+ ['mixed INNER ON correlated term follows ready guard',`SELECT 7 AS x FROM o JOIN json_each('[0]') j ON ((${moduleChild} AND j.value<?1) COLLATE binary) WHERE o.id=1`,0n,'done'],
+ ['mixed LEFT ON rejects before marking matched',`SELECT 7 AS x FROM o LEFT JOIN json_each('[0]') j ON ((${moduleChild} AND j.value<?1) COLLATE binary) WHERE o.id=1`,0n,7n],
+ ['mixed LEFT ON invariant guard still rejects a match, not its outer row',`SELECT 7 AS x FROM o LEFT JOIN json_each('[0]') j ON ((${moduleChild} AND ?1) COLLATE binary) WHERE o.id=1`,0n,7n],
+ ['mixed LEFT ON empty module reaches null extension without testing ON',`SELECT 7 AS x FROM o LEFT JOIN json_each('[]') j ON ((${moduleChild} AND j.value<?1) COLLATE binary) WHERE o.id=1`,1n,7n],
+ ['mixed INNER ON evaluates the correlated term when the guard passes',`SELECT 7 AS x FROM o JOIN json_each('[0]') j ON ((${moduleChild} AND j.value<?1) COLLATE binary) WHERE o.id=1`,1n,'error'],
+ ['spooled INNER ON deterministic term runs before derived-ready guard',`${compoundJoin} ((d.id<?1 AND ${overflow}) COLLATE binary)`,0n,'error'],
+ ['spooled INNER ON invariant guard runs before uncorrelated subquery',`${compoundJoin} (((SELECT ${overflow}) AND ?1) COLLATE binary)`,0n,'done'],
+ ['linked aggregate WHERE correlated term follows rejecting guard',`SELECT (SELECT sum(d.v) FROM (SELECT id AS v FROM o WHERE id=1) d WHERE (((SELECT abs(-9223372036854775808+(d.v-d.v))) AND d.v<?1) COLLATE binary)) AS x`,0n,null],
+ ['no-FROM WHERE retains uncorrelated term order',`SELECT 7 AS x WHERE (((SELECT ${overflow}) AND ?1) COLLATE binary)`,0n,'error'],
  ['searched CASE',`SELECT CASE WHEN ${wrapped} THEN 1 ELSE 7 END AS x`,0n,'error'],
  ['bare WHEN',`SELECT CASE WHEN ${and} THEN 1 ELSE 7 END AS x`,0n,7n],
  ['IF',`SELECT if(${wrapped},1,7) AS x`,0n,'error'],
@@ -97,6 +110,23 @@ test('linked derived aggregate WHERE skips the entire accumulator update',()=>{
  assert(ops.indexOf(rejects[0])<fn&&fn<ops.indexOf(rejects[1]));
  assert.equal(rejects[0].p2,step+1);
  assert.equal(rejects[1].p2,step+1);
+});
+
+test('compound-derived INNER ON separates invariant and positioned reject edges',()=>{
+ const invariant=compileFixtureProgram(cases.find(([name])=>name.includes('deterministic term runs before'))[1]);
+ const fill=invariant.findIndex(op=>op.code==='SorterOpen');
+ const fn=invariant.findIndex(op=>op.code==='Function');
+ const reject=invariant.findIndex((op,i)=>i>fn&&op.code==='IfNot');
+ assert(fn>=0&&reject>fn&&reject<fill);
+ assert.equal(invariant[invariant[reject].p2].code,'Halt');
+
+ const positioned=compileFixtureProgram(`${compoundJoin} ((d.id<?1 AND (SELECT ${overflow})) COLLATE binary)`);
+ const data=positioned.findIndex(op=>op.code==='SorterData');
+ const guard=positioned.findIndex((op,i)=>i>data&&op.code==='IfNot');
+ const subroutine=positioned.findIndex((op,i)=>i>data&&op.code==='Function');
+ const secondRewind=positioned.findIndex((op,i)=>i>data&&op.code==='Rewind');
+ assert(data>=0&&data<guard&&guard<subroutine&&subroutine<secondRewind);
+ assert.equal(positioned[positioned[guard].p2].code,'SorterNext');
 });
 
 test('materialized derived ON rejects to the physical row advance',()=>{

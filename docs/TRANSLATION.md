@@ -598,7 +598,13 @@ result arms retain value boundaries. Explicit COLLATE encountered by the generic
 predicate compiler also codes its child as a value, then lets the caller branch.
 In contrast, WHERE clause construction splits top-level AND through COLLATE and
 likelihood hints and removes wrappers from each term root before predicate coding.
-This does not remove COLLATE nested inside an unsplit term.
+This does not remove COLLATE nested inside an unsplit term. Splitting alone does
+not determine execution order: pre-loop eligibility, source readiness, join
+provenance and correlated SELECT usage are separate. A LEFT ON rejection goes
+to the match loop without marking a match; a residual WHERE rejection also
+applies to the null-extended row. A retained input cannot consume an access
+bound or a fixed-column rewrite merely because its consumer sees the same
+column name after positioning.
 Resolved bare TRUE/FALSE retains keyword provenance after column lookup; IS tests
 numeric truth rather than integer equality, including through RHS COLLATE wrappers
 as in resolve.c TK_IS. Numeric literals, CAST and unary + remain ordinary operands.
