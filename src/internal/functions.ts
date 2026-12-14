@@ -17,6 +17,12 @@ export interface BuiltinFunctionDefinition {
   readonly dispatchable: boolean;
 }
 
+// json.c JFUNCTION has independent input and result subtype flags.
+const subtypeReaders = new Set(['subtype','json_array','jsonb_array','json_array_insert','jsonb_array_insert','json_insert','jsonb_insert','json_object','jsonb_object','json_quote','json_replace','jsonb_replace','json_set','jsonb_set','json_group_array','jsonb_group_array','json_group_object','jsonb_group_object']);
+const subtypeWriters = new Set(['json','json_array','json_array_insert','json_extract','->','json_insert','json_object','json_patch','json_quote','json_remove','json_replace','json_set','json_group_array','jsonb_group_array','json_group_object','jsonb_group_object']);
+export const builtinReadsSubtype = (name:string):boolean => subtypeReaders.has(name);
+export const builtinWritesSubtype = (name:string):boolean => subtypeWriters.has(name);
+
 const MAX_FUNCTION_ARG = 1000;
 const C = Object.freeze(["builtin", "utf8", "constant"] as const);
 const V = Object.freeze(["builtin", "utf8"] as const);

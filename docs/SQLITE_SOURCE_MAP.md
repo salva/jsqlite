@@ -700,8 +700,14 @@ For the advanced-index observers, `whereexpr.c:sqlite3WhereSplit` and
 as `residualTests`. `OP_DeferredSeek` and `vdbeaux.c:sqlite3VdbeFinishMoveto`
 identify the setup/movement split: the TS rowid cursor calls
 `BtreeDatabase.tablePosition` at the uncovered read, which the advanced runner
-observes. These mappings do not certify `whereAddIndexedExpr` or
-`sqlite3IndexedExprLookup` value supply.
+observes. For value supply, `where.c:6669–6717,7350` maps to enrollment from
+selected persistent opens in `vdbe.ts` (`enrollIndexedValues`); `insert.c`
+`computeIndexAffStr` maps to stored SELF TABLE expression affinity or the
+VIRTUAL column's declared affinity. `expr.c:4697–4827,4968` maps to the
+bound value annotation and guarded emission in `expression-compiler.ts`.
+`resolve.c:947–972,1209ff` maps to argument/result demand in `resolve.ts` and
+reuse of that linked child in scalar producers. See `expression-index-order`
+and `run-advanced-index-ts` for separate supply and seek assertions.
 The native oracle
 can flatten some of those inputs after binding (`select.c:4667–4682,7655,7879`);
 this route does not implement that substitution.

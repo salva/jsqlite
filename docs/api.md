@@ -10,6 +10,14 @@ not arbitrary cross-feature composition. Historical contracts and runs remain in
 
 ## Expression and linked-result semantics
 
+On represented selected persistent scans, a matching expression can be read
+from the index instead of evaluated against the table. Index records do not
+preserve JSON subtype. A subtype-sensitive consumer can require recomputation;
+for a compound scalar subquery this requirement attaches to its terminal
+result list, not all UNION ALL arms. A value read from a serialized sort
+record likewise does not retain subtype. These rules do not change result
+storage classes or add a public index-selection interface.
+
 Registered ordinary scalar names can use identifier quoting; lookup uses the
 decoded name, while an unaliased result label retains the expression's original
 spelling. In represented scalar arithmetic and comparisons, SQLite's nullable

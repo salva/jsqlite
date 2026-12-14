@@ -313,6 +313,16 @@ STRING becomes an identifier; NULL does not, boolean column names take precedenc
 parenthesis wrappers are representation-only, nested COLLATE is retained. Unknown
 columns are not dropped. [Index admission evidence](research/index-null-repair.md).
 
+Selected persistent ordinary and joined scans separately enroll value supply
+from physical expression fields and VIRTUAL definitions. The bound value
+must match the source occurrence, resolved tree (including COLLATE), and
+stored affinity class. An unmatched expression still computes normally, and
+this enrollment never admits a seek. A possible null-extended row branches to
+original expression evaluation with indexed lookup disabled. Resolver subtype
+demand protects capable function arguments and follows the scalar SELECT's
+attached result list (the terminal arm of a compound, not every arm). A
+persisted slot or serialized record does not carry the expression's subtype.
+
 ## Parsing, resolution and SELECT construction
 
 The reviewed G55 checkpoint retains QNUMBER normalized token identity, refusal

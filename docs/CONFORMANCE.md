@@ -880,6 +880,16 @@ partial path nor the unforced scan neighbors do point positioning.
 `inProbes` increments only for executed index-backed IN probes and is zero on the
 four current partial/expression non-IN fallback cases.
 
+`expression-index-order.test.mjs` also checks positioned JSON expression reads
+on the first arm of correlated ordered/unordered UNION ALL, direct subtype
+readers, the consumed-ORDER and serialized-sort scalar pair, LEFT null-row
+recomputation, malformed selected slot (code 11) versus off-path table access,
+and eligible versus typed VIRTUAL expression supply. The two VIRTUAL variants
+use the SQL in `fixtures/positioned-generated.sql`. `run-advanced-index-ts`
+checks slot 1 in residuals and projection on forced ordinary/CROSS scans with
+no seek on mismatched slot 0, including NULL rebind. These controls do not
+change frozen selected-path accounting.
+
 `expression-index-order.test.mjs` uses separate 3.53.4 fixtures in all three
 encodings. It checks which physical descriptor opens, paired forward/reverse
 movement, full versus partial ORDER proof, and typed scalar and correlated

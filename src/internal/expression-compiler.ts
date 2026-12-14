@@ -1,7 +1,7 @@
 import {JSQLiteError} from './sqlite-error.ts';
 import {requireCollation, selectComparisonCollation} from './collation.ts';
 import {KeyInfo, type BuiltinCollation} from './comparison.ts';
-import {builtinFunction} from './functions.ts';
+import {builtinFunction,builtinWritesSubtype} from './functions.ts';
 import type {LemonValue} from './lemon-runtime.ts';
 import type {Mem, MemAffinity} from './mem.ts';
 import type {ExprNode, SelectNode} from './parse.ts';
@@ -13,7 +13,7 @@ import type {SqlToken} from './tokenize.ts';
 
 export type SubqueryExpression=Extract<Expression,{kind:"scalar-subquery"}>|Extract<Expression,{kind:"in-subquery"}>;
 export type AggregateOrderTerm={expression:Expression;descending:boolean;nullsLarge:boolean};
-export type Expression =
+export type Expression = (
  | {kind:"variable";spelling:string;startByte?:number}
  | {kind:"mem";value:Mem;collation?:BuiltinCollation}
  | {kind:"literal";value:null|bigint|number|string|Uint8Array;integerTokenTruth?:boolean;booleanKeyword?:boolean; emptyListTruthFlag?:true}
@@ -31,7 +31,9 @@ export type Expression =
  | {kind:"in-list";left:Expression;values:Expression[];negated:boolean}
  | {kind:"between";value:Expression;lower:Expression;upper:Expression;negated:boolean}
  | {kind:"register";index:number;knownNotNull?:boolean;affinity?:MemAffinity;collation?:string;explicitCollation?:true}
- | {kind:"case";operand:Expression|null;pairs:[Expression,Expression][];otherwise:Expression|null};
+ | {kind:"case";operand:Expression|null;pairs:[Expression,Expression][];otherwise:Expression|null}) & {
+  indexedValue?: {cursor:number;slot:number;maybeNullRow:boolean;subtypeDemand:boolean};
+ };
 
 // expr.c sqlite3ExprVectorSize: scalar consumers remain width one.
 export function expressionVectorWidth(value:Expression):number {
@@ -217,9 +219,40 @@ export function createExpressionCompiler(expressionFromReduction:(node:LemonValu
    const code=(state:WidthDiagnostics)=>codeExpression(expression,ops,allocate,parameters,compileSubquery,predicateContext,outerOn,state);
    return diagnostics?code(diagnostics):withWidthDiagnostics(code);
  }
+ let suppressIndexedValues=false;
  function codeExpression(expression:Expression,ops:Op[],allocate:()=>number,parameters:ParameterBuilder|undefined,compileSubquery:((expression:SubqueryExpression, diagnostics?:WidthDiagnostics)=>number)|undefined,predicateContext:false|"false-or-null"|"true-or-null"|"false-only"|"true-only",outerOn:boolean,
    diagnostics:WidthDiagnostics,atInit=false,synthetic?:'case-eq'|'between-and'|'between-compare',requestedTarget?:number):number {
    const destination=()=>requestedTarget??allocate();
+   // expr.c indexed-expression lookup is a value path, not a comparison
+   // rewrite. Keep the original tree for affinity, collation and NULL fallback.
+   const indexed=expression.indexedValue;
+   const canReturnSubtype=(value:Expression):boolean=>{
+     switch(value.kind){
+       case 'call':return builtinWritesSubtype(value.name)||value.args.some(canReturnSubtype);
+       case 'cast':case 'collate':return canReturnSubtype(value.value);
+       case 'unary':return value.op==='+'&&canReturnSubtype(value.value);
+       case 'case':return !!value.operand&&canReturnSubtype(value.operand)||value.pairs.some(pair=>pair.some(canReturnSubtype))||!!value.otherwise&&canReturnSubtype(value.otherwise);
+       default:return false;
+     }
+   };
+   if(indexed&&!suppressIndexedValues&&!(indexed.subtypeDemand&&canReturnSubtype(expression))){
+     const target=destination();
+     const guard=indexed.maybeNullRow?ops.length:undefined;
+     if(guard!==undefined)ops.push({code:'IfNullRow',p1:indexed.cursor,p2:0,p3:target});
+     ops.push({code:'Column',p1:indexed.slot,p2:target,p3:indexed.cursor});
+     if(guard!==undefined){
+       const done=ops.length;
+       ops.push({code:'Goto',p2:0});
+       (ops[guard] as {p2:number}).p2=ops.length;
+       suppressIndexedValues=true;
+       try{
+         const actual=codeExpression(expression,ops,allocate,parameters,compileSubquery,false,outerOn,diagnostics,atInit,synthetic,target);
+         if(actual!==target)ops.push({code:'Copy',p1:actual,p2:target});
+       }finally{suppressIndexedValues=false;}
+       (ops[done] as {p2:number}).p2=ops.length;
+     }
+     return target;
+   }
    // Scalar SELECT width errors only set an empty parse diagnostic; tuple
    // errors and vector comparison mismatches replace it. FinishCoding
    // does not enter the initialization list after a main-body error.

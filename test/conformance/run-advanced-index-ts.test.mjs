@@ -103,6 +103,38 @@ test('forced frozen partial/expression lowering opens the planned physical root 
   }
  });
 });
+test('forced ordinary and CROSS scans supply slot 1 without admitting mismatched slot 0 as a seek',async()=>{
+ for(const variant of capture.variants)await withBytes(fs.readFileSync(path.resolve(variant.fixture.path)),async db=>{
+  const graph=loadSchemaGraph(db),physical=graph.indexes.get('e_expr').physical;
+  for(const cross of [false,true])for(const predicate of ["upper(e.a)='ALPHA'","lower(e.a COLLATE BINARY)='alpha'"]){
+   const sql=`SELECT e.id,e.b+1 FROM ${cross?'m CROSS JOIN ':''}e INDEXED BY e_expr WHERE ${cross?'m.rowid=1 AND ':''}${predicate} AND e.b+1=?1 ORDER BY e.id`;
+   const {ops}=compileTableSelect(parseSql(sql).statement,graph,btreeFromConnection(db),100);
+   const opened=ops.find(op=>op.code==='OpenIndex'&&op.physical===physical);
+   assert.ok(opened);
+   assert.equal(opened.physical.keyInfo,physical.keyInfo);
+   assert.ok(!ops.some(op=>op.code.startsWith('IndexSeek')&&op.p1===opened.p2));
+   const expressionSlots=ops.filter(op=>op.code==='Column'&&op.p3===opened.p2&&op.p1<2).map(op=>op.p1);
+   assert.deepEqual(expressionSlots,[1,1]);
+   const stmt=db.prepare(sql).statement;
+   try{
+    for(const [param,expected] of [[5n,[[1n,5n]]],[null,[]],[5n,[[1n,5n]]]]){
+     stmt.bind(1,param);
+     const rows=[];let state;
+     while((state=await stmt.step())==='row')rows.push([stmt.column(0),stmt.column(1)]);
+     assert.equal(state,'done');assert.deepEqual(rows,expected);stmt.reset();
+    }
+   }finally{stmt.finalize();}
+   const limited=db.prepare(sql).statement;
+   limited.bind(1,5n);
+   const failure=await limited.step({maxWorkUnits:1}).then(()=>null,error=>error);
+   try{
+    assert.equal(failure?.kind,'limit');
+    assert.throws(()=>limited.reset(),error=>error===failure);
+   }finally{limited.finalize();}
+  }
+ });
+});
+
 // Frozen native SQL, unlike the neighboring forced cases: assert the actual
 // unforced lowering choice and public typed rows without promoting credit for
 // nine-family accounting until the full contract is checked.

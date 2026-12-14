@@ -1,6 +1,6 @@
 import {isResolvedNullRow} from './select-substitute.ts';
 import {castTypeAffinity,castTypeToken} from './type-affinity.ts';
-import {builtinFunction,builtinFunctionAccepts,builtinFunctionIsPure} from './functions.ts';
+import {builtinFunction,builtinFunctionAccepts,builtinFunctionIsPure,builtinReadsSubtype} from './functions.ts';
 import {JSQLiteError} from './sqlite-error.ts';
 import {builtinCollation} from './collation.ts';
 import {METADATA_MODULE_COLUMNS,metadataHiddenColumns,metadataColumnDeclaredType} from './pragma.ts';
@@ -69,10 +69,10 @@ export interface ResolvedResult {readonly name:string;readonly projectionLookupN
 export interface ResolvedWindow {readonly functionName:string;readonly argumentCount:number;readonly owner:ExprNode;readonly filter:ExprNode|null;readonly definitionName:string|null;readonly partitionBy:readonly ExprNode[];readonly orderBy:readonly ExprNode[];readonly orderTerms:readonly OrderTermNode[];readonly frame:WindowFrameNode;readonly compatibleGroup:number}
 export interface ResolvedColumnUse {readonly expression:ExprReduction;readonly source:ResolvedSource;readonly columnIndex:number;readonly selectDepth:number;readonly mergedSources?:readonly ResolvedColumnRef[]|null}
 // resolve.c TK_AGG_FUNCTION.op2: lexical depth relative to this SELECT.
-export interface ResolvedSelect {readonly orderCollations?:readonly string[];readonly aggregateSelect?:boolean;readonly orderByRequired?:boolean;readonly valuesResultPlan?:ResolvedSelect;readonly valuesResultColumns?:readonly DerivedField[];readonly valuesRowPlans?:readonly ResolvedSelect[];readonly metadataSchema?:SchemaGraph;readonly compoundArms?:readonly ResolvedSelect[];readonly aggregateUses?:ReadonlyMap<ExprReduction,number>;readonly aliasUses?:ReadonlyMap<ExprReduction,ExprReduction>;readonly orderResultColumns:readonly (number|null)[];readonly source:SelectNode;readonly sources:readonly ResolvedSource[];readonly result:readonly ResolvedResult[];readonly correlated:boolean;readonly nested:readonly ResolvedSelect[];readonly columnUses:readonly ResolvedColumnUse[];readonly windowDefinitions:readonly WindowDefinitionNode[];readonly windows:readonly ResolvedWindow[];readonly multipleWindowPartitions:boolean}
+export interface ResolvedSelect {readonly subtypeDemand?:ReadonlySet<ExprReduction>;readonly orderCollations?:readonly string[];readonly aggregateSelect?:boolean;readonly orderByRequired?:boolean;readonly valuesResultPlan?:ResolvedSelect;readonly valuesResultColumns?:readonly DerivedField[];readonly valuesRowPlans?:readonly ResolvedSelect[];readonly metadataSchema?:SchemaGraph;readonly compoundArms?:readonly ResolvedSelect[];readonly aggregateUses?:ReadonlyMap<ExprReduction,number>;readonly aliasUses?:ReadonlyMap<ExprReduction,ExprReduction>;readonly orderResultColumns:readonly (number|null)[];readonly source:SelectNode;readonly sources:readonly ResolvedSource[];readonly result:readonly ResolvedResult[];readonly correlated:boolean;readonly nested:readonly ResolvedSelect[];readonly columnUses:readonly ResolvedColumnUse[];readonly windowDefinitions:readonly WindowDefinitionNode[];readonly windows:readonly ResolvedWindow[];readonly multipleWindowPartitions:boolean}
 /** Transient resolve.c NameContext frame; never attached to immutable schema AST. */
 type ResolvedWindowOccurrence = Omit<ResolvedWindow,'compatibleGroup'>;
-interface NameContext {readonly compoundOrderProbe?:boolean;readonly deferredWidths?:NameResolutionError[];readonly deferSubqueryWidth?:boolean;readonly windowUses?:Map<ExprReduction,ResolvedWindowOccurrence>;readonly aggregateUses?:Map<ExprReduction,number>;readonly aliasUses?:Map<ExprReduction,ExprReduction>;readonly sources:readonly ResolvedSource[];readonly pNext:NameContext|null;readonly columnUses:ResolvedColumnUse[];hasAggregate?:boolean;orderByRequired?:boolean;nRef:number}
+interface NameContext {readonly subtypeDemand?:Set<ExprReduction>;readonly compoundOrderProbe?:boolean;readonly deferredWidths?:NameResolutionError[];readonly deferSubqueryWidth?:boolean;readonly windowUses?:Map<ExprReduction,ResolvedWindowOccurrence>;readonly aggregateUses?:Map<ExprReduction,number>;readonly aliasUses?:Map<ExprReduction,ExprReduction>;readonly sources:readonly ResolvedSource[];readonly pNext:NameContext|null;readonly columnUses:ResolvedColumnUse[];hasAggregate?:boolean;orderByRequired?:boolean;nRef:number}
 type ExprReduction=LemonValue<SqlToken>&{readonly kind:'reduction'};
 export function expressionStructurallyEqual(left:ExprNode,right:ExprNode,sources:SelectNode['arms'][number]['from']['items'],ignoreTopLevelCollate=true,columnUses?:readonly ResolvedColumnUse[],probeAliases?:ReadonlyMap<ExprReduction,ExprReduction>):boolean{
  if(!left.reduction||!right.reduction)return false;
@@ -517,12 +517,21 @@ function aggregateNameContext(context:NameContext,uses:readonly ResolvedColumnUs
  // No outside reference (-1 in SQLite): stay in the current frame.
  return {owner:context,depth:0};
 }
-function resolveAgainstSources(expression:ExprNode,sources:readonly ResolvedSource[],aliases:readonly ExprNode[]=[],rejectAliasAggregate=false,rejectAggregateFunctions=false,rejectWindowFunctions=false,windowDefinitions:readonly WindowDefinitionNode[]=[],context:NameContext={sources,pNext:null,columnUses:[],nRef:0},resolveNested?:(select:SelectNode,outerContext?:NameContext,toMem?:boolean,toExists?:boolean)=>ResolvedSelect|undefined):void{
+// resolve.c:resolveSetExprSubtypeArg follows only parentheses and TK_UPLUS
+// here. The TK_SELECT edge is carried separately into its attached EList.
+function markSubtypeArgument(node:ExprReduction, demand:Set<ExprReduction>):void {
+ demand.add(node);
+ if(node.signature==='expr ::= LP expr RP'||(node.signature==='expr ::= PLUS|MINUS expr'&&node.children[0]?.kind==='terminal'&&node.children[0].value.text==='+')){
+  const child=node.children[1];if(child?.kind==='reduction')markSubtypeArgument(child,demand);
+ }
+}
+
+function resolveAgainstSources(expression:ExprNode,sources:readonly ResolvedSource[],aliases:readonly ExprNode[]=[],rejectAliasAggregate=false,rejectAggregateFunctions=false,rejectWindowFunctions=false,windowDefinitions:readonly WindowDefinitionNode[]=[],context:NameContext={sources,pNext:null,columnUses:[],nRef:0},resolveNested?:(select:SelectNode,outerContext?:NameContext,toMem?:boolean,toExists?:boolean,subtypeResult?:boolean)=>ResolvedSelect|undefined):void{
  const linkedWidths=new Map<ExprReduction,number>();
  const linkedSelects:ResolvedSelect[]=[];
  // Record visits, not just newly resolved producers (aliases may reuse one).
- const linkSelect=resolveNested&&((select:SelectNode,outerContext?:NameContext,toMem=false,toExists=false)=>{
-  const plan=resolveNested(select,outerContext,toMem,toExists);
+ const linkSelect=resolveNested&&((select:SelectNode,outerContext?:NameContext,toMem=false,toExists=false,subtypeResult=false)=>{
+  const plan=resolveNested(select,outerContext,toMem,toExists,subtypeResult);
   if(plan)linkedSelects.push(plan);
   return plan;
  });
@@ -565,7 +574,7 @@ function resolveAgainstSources(expression:ExprNode,sources:readonly ResolvedSour
     const toMem=!isIn&&!toExists;
     // resolve.c links the child; expr.c consumes scalar width during target
     // coding on the EList's shared Parse, not during the name walk.
-    const width=linkSelect?linkSelect(nested as SelectNode,undefined,toMem,toExists)?.result.length??1:undefined;
+    const width=linkSelect?linkSelect(nested as SelectNode,undefined,toMem,toExists,toMem&&context.subtypeDemand?.has(node))?.result.length??1:undefined;
     defaultExit();
     if(isIn&&left){
      walk(left);
@@ -640,7 +649,17 @@ function resolveAgainstSources(expression:ExprNode,sources:readonly ResolvedSour
    // Record scalar misuse before arguments; aborting argument names supersede it.
    if(filter&&!over&&functionKnown&&exactFunctionArity&&!aggregateOwner&&(!pendingDiagnostic||pendingDiagnostic===probabilityDiagnostic)&&token)pendingDiagnostic=new NameResolutionError(`FILTER may not be used with non-aggregate ${identifier(token.text)}()`);
    if(argumentOrder&&functionKnown&&(exactFunctionArity||Boolean(over&&scalarDefinition))&&!aggregateOwner&&!windowCapable&&(!pendingDiagnostic||pendingDiagnostic===probabilityDiagnostic||Boolean(over&&scalarDefinition))&&token)pendingDiagnostic=new NameResolutionError(`ORDER BY may not be used with non-aggregate ${identifier(token.text)}()`);
-   try{walkExplicitly(()=>{for(const child of args??node.children.filter(child=>child!==filterOver&&child!==argumentOrder))walk(child);});}finally{if(restrictArgumentWindows)argumentWindowDepth--;if(restrictArgumentAggregates)argumentAggregateDepth--;}
+   const argumentNodes=args??node.children.filter(child=>child!==filterOver&&child!==argumentOrder);
+   const demand=context.subtypeDemand;
+   if(demand&&(builtinReadsSubtype(ownerName)||demand.has(node))){
+    const mark=(part:LemonValue<SqlToken>):void=>{
+     if(part.kind!=='reduction')return;
+     if(/^(?:n?exprlist) ::=/.test(part.signature))part.children.forEach(mark);
+     else if(isOperand(part))markSubtypeArgument(part,demand);
+    };
+    argumentNodes.forEach(mark);
+   }
+   try{walkExplicitly(()=>{for(const child of argumentNodes)walk(child);});}finally{if(restrictArgumentWindows)argumentWindowDepth--;if(restrictArgumentAggregates)argumentAggregateDepth--;}
    // resolve.c1335-1338: aggregate ORDER has its own ignored abort return.
    if(argumentOrder&&(aggregateOwner||windowCapable)&&!aggregateMisuse&&!windowMisuse){
     if(restrictArgumentWindows)argumentWindowDepth++;
@@ -1337,7 +1356,7 @@ function resolveJoinColumns(bound:readonly ResolvedSource[]):void {
  }
 }
 
-function resolveSelect(select:SelectNode,schema:ResolutionSchema,outer:NameContext|null,cursorBase:number,transientTables:ReadonlyMap<number,TableNode>,expressionSelect?:SelectNode,preparedSources?:ResolvedSource[],preparedProducer?:ResolvedSelect,deferSubqueryWidth=false,expressionSelectToMem=false,omitProjectionTree=false,deferredWidths?:NameResolutionError[]):ResolvedSelect{
+function resolveSelect(select:SelectNode,schema:ResolutionSchema,outer:NameContext|null,cursorBase:number,transientTables:ReadonlyMap<number,TableNode>,expressionSelect?:SelectNode,preparedSources?:ResolvedSource[],preparedProducer?:ResolvedSelect,deferSubqueryWidth=false,expressionSelectToMem=false,omitProjectionTree=false,deferredWidths?:NameResolutionError[],subtypeResult=false):ResolvedSelect{
  schema.check?.();
  // The parser can splice a SrcList before resolveSelectStep. Resolve its
  // original producer in its own frame before any consumer expression, even
@@ -1381,19 +1400,21 @@ function resolveSelect(select:SelectNode,schema:ResolutionSchema,outer:NameConte
  const sources=Object.freeze(bound.map(source=>Object.freeze(source)));
  const columnUses:ResolvedColumnUse[]=[];
  const windowUses=new Map<ExprReduction,ResolvedWindowOccurrence>();
- const context:NameContext={sources,pNext:outer,columnUses,windowUses,aliasUses:new Map(),aggregateUses:new Map(),nRef:0,deferSubqueryWidth,...(deferredWidths?{deferredWidths}:{})},nested:ResolvedSelect[]=[];
+ const subtypeDemand=new Set<ExprReduction>();
+ if(subtypeResult)for(const item of select.result)if(item.reduction?.kind==='reduction')markSubtypeArgument(item.reduction,subtypeDemand);
+ const context:NameContext={subtypeDemand,sources,pNext:outer,columnUses,windowUses,aliasUses:new Map(),aggregateUses:new Map(),nRef:0,deferSubqueryWidth,...(deferredWidths?{deferredWidths}:{})},nested:ResolvedSelect[]=[];
  let nextCursor=cursorBase+sources.length;
  const lastCursor=(resolved:ResolvedSelect):number=>Math.max(-1,...resolved.sources.map(source=>source.cursorId),...resolved.nested.map(lastCursor));
  const seenNested=new Set<SelectNode>();
- const resolveNested=(child:SelectNode,outerContext:NameContext=context,toMem=expressionSelectToMem&&expressionSelect===child,toExists=false):ResolvedSelect|undefined=>{if(seenNested.has(child))return nested.find(plan=>plan.source===child);seenNested.add(child);
+ const resolveNested=(child:SelectNode,outerContext:NameContext=context,toMem=expressionSelectToMem&&expressionSelect===child,toExists=false,demandResult=false):ResolvedSelect|undefined=>{if(seenNested.has(child))return nested.find(plan=>plan.source===child);seenNested.add(child);
  const elidesLaterRows=toMem&&hasLinkedValuesRows(child);
  const windowRows=valuesHasLocalWindow(child);
  const rowWidths:NameResolutionError[]|undefined=deferredWidths??(windowRows?[]:undefined);
  // resolve.c walks all descendant SELECTs. For an omitted projection tree,
  // keep that walk intact but do not consume scalar or IN operand widths.
  // Do not infer this from pNext: derived sources have an independent scope.
- const resolveChildFrame=(source:SelectNode,outer:NameContext|null,bindings:ReadonlyMap<number,TableNode>=new Map(),omitted=omitProjectionTree,deferWidth=omitted,widths=rowWidths)=>
-  resolveSelect(source,schema,outer,nextCursor,bindings,undefined,undefined,undefined,deferWidth,false,omitted,widths);
+ const resolveChildFrame=(source:SelectNode,outer:NameContext|null,bindings:ReadonlyMap<number,TableNode>=new Map(),omitted=omitProjectionTree,deferWidth=omitted,widths=rowWidths,demandResult=false)=>
+  resolveSelect(source,schema,outer,nextCursor,bindings,undefined,undefined,undefined,deferWidth,false,omitted,widths,demandResult);
  // select.c:selectExpander installs a derived SrcItem's transient columns
  // before resolveSelectStep walks the linked child/parent NameContexts. The
  // storage cursor is supplied later by the derived producer, not schema lookup.
@@ -1446,7 +1467,7 @@ function resolveSelect(select:SelectNode,schema:ResolutionSchema,outer:NameConte
  const resolveValuesRow=(source:SelectNode,bindings:ReadonlyMap<number,TableNode>,omitted=omitProjectionTree)=>
   // The direct checks in linked Mem rows already belong to lowering. Only
   // omitted rows pass that deferral on to their child SELECTs.
-  resolveChildFrame(source,outerContext,bindings,omitted,elidesLaterRows||omitted);
+  resolveChildFrame(source,outerContext,bindings,omitted,elidesLaterRows||omitted,rowWidths,source===resolutionSource&&demandResult);
  const valuesRowPlans:ResolvedSelect[]=[];
  let resolved:ResolvedSelect;
  if(windowRows){
@@ -1484,7 +1505,7 @@ function resolveSelect(select:SelectNode,schema:ResolutionSchema,outer:NameConte
  resolved=Object.freeze({...resolved,source:child,...(valuesRowPlans.length?{valuesRowPlans:Object.freeze(valuesRowPlans)}:{}),...(lastArm?.valuesRows?{result:valuesRowPlans.at(-1)!.result,...preparedValuesResult(lastArm,valuesRowPlans.slice(-lastArm.valuesRows.length))}:{})});
  if(child.hasCompound){
   let rowOffset=0;
-  const compoundArms=child.arms.map(arm=>{const single:SelectNode={...child,result:arm.result,from:arm.from,where:arm.where,hasDistinct:arm.hasDistinct,hasGroupBy:arm.hasGroupBy,hasHaving:arm.hasHaving,groupBy:arm.groupBy??Object.freeze([]),having:arm.having??null,hasCompound:false,hasOrderBy:false,orderBy:Object.freeze([]),limit:null,offset:null,hasLimit:false,arms:Object.freeze([arm])};const plan=resolveChildFrame(single,outerContext);nextCursor=Math.max(nextCursor,lastCursor(plan)+1);
+  const compoundArms=child.arms.map((arm,ordinal)=>{const single:SelectNode={...child,result:arm.result,from:arm.from,where:arm.where,hasDistinct:arm.hasDistinct,hasGroupBy:arm.hasGroupBy,hasHaving:arm.hasHaving,groupBy:arm.groupBy??Object.freeze([]),having:arm.having??null,hasCompound:false,hasOrderBy:false,orderBy:Object.freeze([]),limit:null,offset:null,hasLimit:false,arms:Object.freeze([arm])};const plan=resolveChildFrame(single,outerContext,new Map(),omitProjectionTree,omitProjectionTree,rowWidths,demandResult&&ordinal===child.arms.length-1);nextCursor=Math.max(nextCursor,lastCursor(plan)+1);
    if(!arm.valuesRows)return plan;
    const rows=valuesRowPlans.slice(rowOffset,rowOffset+arm.valuesRows.length);
    rowOffset+=rows.length;
@@ -1591,7 +1612,7 @@ function resolveSelect(select:SelectNode,schema:ResolutionSchema,outer:NameConte
   const table=sources[producer.index]?.table;
   return table?.kind==='table'&&transientProducerPlan(table)?.correlated===true;
  });
- const plan:ResolvedSelect=Object.freeze({...(schema instanceof SchemaGraph?{metadataSchema:schema}:{}),aggregateSelect,orderByRequired:context.orderByRequired===true,aggregateUses:context.aggregateUses!,aliasUses:context.aliasUses!,orderResultColumns:Object.freeze(orderResultColumns),source:select,sources,result:Object.freeze(output),correlated,nested:Object.freeze(nested),columnUses:Object.freeze(columnUses),windowDefinitions,windows:resolvedWindowGraph.windows,multipleWindowPartitions:resolvedWindowGraph.multiple});
+ const plan:ResolvedSelect=Object.freeze({...(schema instanceof SchemaGraph?{metadataSchema:schema}:{}),aggregateSelect,subtypeDemand,orderByRequired:context.orderByRequired===true,aggregateUses:context.aggregateUses!,aliasUses:context.aliasUses!,orderResultColumns:Object.freeze(orderResultColumns),source:select,sources,result:Object.freeze(output),correlated,nested:Object.freeze(nested),columnUses:Object.freeze(columnUses),windowDefinitions,windows:resolvedWindowGraph.windows,multipleWindowPartitions:resolvedWindowGraph.multiple});
  const metadataResults=plan.result.map(item=>{
   const expression=item.expression.reduction;
   if(!expression||!linkedScalarMetadataExpression(expression))return item;
@@ -1606,7 +1627,7 @@ function resolveSelect(select:SelectNode,schema:ResolutionSchema,outer:NameConte
 
 // resolve.c lookupName preserves a deferred coalesce argument list. Lemon
 // parentheses are representation wrappers, not new semantic expression owners.
-function resolvedDeferredCoalesce(expression:LemonValue<SqlToken>,plan:ResolvedSelect):{readonly mergedSources?:readonly ResolvedColumnRef[]|null}|undefined{
+function resolvedDeferredCoalesce(expression:LemonValue<SqlToken>,plan:Pick<ResolvedSelect,'columnUses'|'result'>):{readonly mergedSources?:readonly ResolvedColumnRef[]|null}|undefined{
  const identity=(value:LemonValue<SqlToken>):LemonValue<SqlToken>=>{
   while(value.kind==='reduction'&&value.signature==='expr ::= LP expr RP'){
    const child=value.children.find(child=>child.kind==='reduction'&&child.signature.startsWith('expr ::='));if(!child)break;value=child;
@@ -1657,7 +1678,7 @@ export function deferredLikelyArgument(node:ExprReduction):ExprReduction|undefin
  if(list)collect(list);
  return args.length===(name==='likelihood'?2:1)?args[0]:undefined;
 }
-export function resolvedExpressionAffinity(expression:LemonValue<SqlToken>,plan:ResolvedSelect):ColumnNode['affinity']|undefined{
+export function resolvedExpressionAffinity(expression:LemonValue<SqlToken>,plan:Pick<ResolvedSelect,'aliasUses'|'nested'|'columnUses'|'result'>):ColumnNode['affinity']|undefined{
  if(expression.kind!=='reduction')return undefined;
  let node=expression;
  for(;;){
@@ -2008,6 +2029,7 @@ export function prepareUnusedChildOrder(parent:ResolvedSelect,producer:ResolvedS
  * Unsupported productions remain present so consumers reject before execution.
  */
 export interface ResolvedExpressionCarrier {
+ readonly indexAffinity?:ColumnNode['affinity'];
  readonly selfReference?:'generated';
  readonly reduction:ExprReduction;
  /** Original lexical edge before resolveAlias/parenthesis substitution. */
@@ -2023,7 +2045,7 @@ export function resolvedColumnCarrier(source:ResolvedSource,columnIndex:number):
 }
 /** resolve.c sqlite3ResolveSelfReference: transient SELF TABLE context.
  * Keep the caller's source identity (including alias) for physical binding. */
-export function resolvedIndexExpressionCarrier(source:ResolvedSource,expression:ExprNode):ResolvedExpressionCarrier {
+export function resolvedIndexExpressionCarrier(source:ResolvedSource,expression:ExprNode,retainCollate=false):ResolvedExpressionCarrier {
  // parse.y elides parentheses, but retains every COLLATE node. build.c
  // StringToId converts only a root STRING or an immediate COLLATE's STRING.
  const unparenthesize=(node:ExprReduction):ExprReduction=>{
@@ -2056,7 +2078,8 @@ export function resolvedIndexExpressionCarrier(source:ResolvedSource,expression:
  const context:NameContext={sources:[source],pNext:null,columnUses:[],nRef:0};
  resolveAgainstSources({...expression,reduction},[source],[],false,true,true,[],context);
  let carrier=resolvedExpressionCarrier({columnUses:context.columnUses},reduction);
- while(carrier.reduction.signature.startsWith('expr ::= expr COLLATE ')&&carrier.children[0])carrier=carrier.children[0];
+ if(!retainCollate)while(carrier.reduction.signature.startsWith('expr ::= expr COLLATE ')&&carrier.children[0])carrier=carrier.children[0];
+ if(retainCollate)return {...carrier,indexAffinity:resolvedExpressionAffinity(reduction,{columnUses:context.columnUses,result:[],nested:[]})??'blob'};
  return carrier;
 }
 export function resolvedGeneratedExpressionCarrier(source:ResolvedSource,columnIndex:number):ResolvedExpressionCarrier {
@@ -2292,6 +2315,7 @@ export type ResolvedExpressionLocation =
  | {readonly kind:'cursor';readonly cursor:number;readonly payloadIndex?:number;readonly physicalColumnIndex?:number;readonly indexedVirtual?:{cursor:number;slot:number};readonly aggregateColumn?:{owner:AggregateColumnOwner;iAgg:number}}
  | {readonly kind:'register';readonly register:number;readonly phase:'producer-row'|'source-row'};
 export interface ResolvedExpressionBinding {
+ readonly indexedValue?:(value:import('./expression-compiler.ts').Expression,carrier:ResolvedExpressionCarrier)=>import('./expression-compiler.ts').Expression;
  /** Sources positioned at this emission site, not merely lexically visible. */
  readonly positionedSources?:ReadonlySet<ResolvedSource>;
  /** Already-enrolled AggInfo output; absent for source argument binding. */
