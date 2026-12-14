@@ -886,7 +886,11 @@ movement, full versus partial ORDER proof, and typed scalar and correlated
 results across reset. The wrong index, rowid order, different expression,
 and mismatched collation retain their sort. Real-sort JSON payload handling
 is not certified by these structural controls and the frozen accounting
-is unchanged.
+is unchanged. `expression-index-null-order.test.mjs` adds ASC/DESC physical
+keys and ASC NULLS LAST/DESC NULLS FIRST across all three encodings. It
+checks same-cursor seek, bounded restart and advance; mixed, single-partition
+and empty inputs; ordinary LIMIT/OFFSET and scalar/linked first and reset;
+and mismatched, wider and range-constrained orders that retain a sort.
 
 The expanded review gate is
 `node --experimental-strip-types --test test/conformance/run-advanced-index-ts.test.mjs`.

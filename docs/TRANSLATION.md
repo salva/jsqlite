@@ -680,7 +680,13 @@ key field, with a separate effective collation check and consistent traversal
 direction. A candidate's matching key is not a path proof. Ordinary SELECT
 retains its prefix/IN guards; linked scalar SELECT accepts the complete proof
 for a single unbounded persistent scan, preserving residual and first-row
-delivery. A surviving sort is a separate SELECT payload boundary.
+delivery. Non-default NULL placement is proved only for one unbounded
+expression key at the first unfixed field, with no equality prefix and with a
+producer that can emit the two passes. Both producers seek into the first
+partition and restart once at the edge of the same cursor; the second pass
+checks its NULL boundary before each row. Pass state initializes at the scan
+entry, including linked re-entry. Other non-default shapes retain their sort.
+A surviving sort is a separate SELECT payload boundary.
 Non-rowid NOTNULL outside outer ON produces linked TERM_VNULL (`x > NULL`)
 with parent dependencies and zero RHS prerequisites. Range callers suppress the
 ordinary SQL-NULL guard for this virtual bound. Prefix emission uses Rewind/Last

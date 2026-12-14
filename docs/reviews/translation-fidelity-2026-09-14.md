@@ -150,7 +150,9 @@ original applicability; none is a fresh execution.
   expression-slot reuse and VIRTUAL generated-definition enrollment remain
   separate physical divergences. The private Review240 ORDER correction proves
   and consumes order on the selected expression-index path, including linked
-  scalar scans. The real serialized-sort JSON subtype divergence remains a
+  scalar scans. The explicit-NULL slice adds the gated no-range, first-field
+  two-pass scan on that same cursor, leaving other non-default placements to
+  sorting. The real serialized-sort JSON subtype divergence remains a
   SELECT delivery obligation. Neither the observer gate nor these focused
   controls close that chain or add frozen credit.
 

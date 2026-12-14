@@ -56,11 +56,12 @@ export interface WhereClause {readonly split:"and"|"or";readonly terms:readonly 
 export type SeekComparisonMode={readonly kind:"comparison";readonly affinity:ColumnNode["affinity"];readonly collation:BuiltinCollation}|{readonly kind:"is-null"};
 export interface IndexConstraintAdmission {readonly inSeekScan?:boolean;readonly term:WhereTerm;readonly physicalIndex:PhysicalIndex;readonly fieldOrdinal:number;readonly field:PhysicalIndexField;readonly keyInfoTerm:Readonly<KeyTerm>;readonly operator:WhereOperator;readonly originalIndexedOperand:"left"|"right";readonly comparison:SeekComparisonMode;readonly bound:"equality"|"lower-inclusive"|"lower-exclusive"|"upper-inclusive"|"upper-exclusive"}
 export interface RowidConstraint {readonly term:WhereTerm;readonly operator:WhereOperator;readonly originalIndexedOperand:"left"|"right";readonly bound:IndexConstraintAdmission["bound"]}
-export interface BtreeCapability {readonly inSeekScan?:boolean;readonly index:IndexNode|null;readonly physicalIndex:PhysicalIndex|null;readonly nEq:number;readonly nSkip:number;readonly equalitySlots:readonly (IndexConstraintAdmission|null)[];readonly lower:IndexConstraintAdmission|null;readonly upper:IndexConstraintAdmission|null;readonly constrainedFields:number;readonly orderTermsSatisfied:number;readonly reverse:boolean;readonly covering:boolean;readonly needsTableLookup:boolean;readonly rowidEquality:RowidConstraint|null;readonly rowidLower:RowidConstraint|null;readonly rowidUpper:RowidConstraint|null}
+export interface IndexNullPartition {readonly field:number;readonly nullFirst:boolean;readonly reverse:boolean}
+export interface BtreeCapability {readonly nullPartition?:IndexNullPartition;readonly inSeekScan?:boolean;readonly index:IndexNode|null;readonly physicalIndex:PhysicalIndex|null;readonly nEq:number;readonly nSkip:number;readonly equalitySlots:readonly (IndexConstraintAdmission|null)[];readonly lower:IndexConstraintAdmission|null;readonly upper:IndexConstraintAdmission|null;readonly constrainedFields:number;readonly orderTermsSatisfied:number;readonly reverse:boolean;readonly covering:boolean;readonly needsTableLookup:boolean;readonly rowidEquality:RowidConstraint|null;readonly rowidLower:RowidConstraint|null;readonly rowidUpper:RowidConstraint|null}
 export type WhereLoop = BtreeWhereLoop | JsonWhereLoop | MetadataWhereLoop;
 export interface BtreeWhereLoop {readonly source:ResolvedSource;readonly sourceOrdinal:number;readonly prereq:SourceMask;readonly capability:BtreeCapability|null;readonly kind:"table-scan"|"rowid"|"index"|"multi-or"|"automatic-index";readonly plannerIndexOnly?:boolean;readonly selfCulling?:boolean;readonly automatic?:AutomaticIndexCandidate;readonly orInfo?:Extract<WhereTermInfo,{kind:"or"}>;readonly sortIdentity?:number;readonly indexRowSize?:LogicalEstimate;readonly setupCost:LogicalEstimate;readonly runCost:LogicalEstimate;readonly outputRows:LogicalEstimate;readonly terms:readonly WhereTerm[]}
 export interface WherePath {readonly loops:readonly WhereLoop[];readonly ready:SourceMask;readonly reverse:SourceMask;readonly rows:LogicalEstimate;readonly cost:LogicalEstimate;readonly unsortedCost:LogicalEstimate;readonly orderTermsSatisfied:number|null}
-export type OrderRequirement = {readonly sourceOrdinal:number;readonly descending:boolean;readonly collation:BuiltinCollation;readonly nulls?:"first"|"last"|null}&({readonly column:ColumnNode|null;readonly expressionIdentity?:never}|{readonly column:null;readonly expressionIdentity:string});
+export type OrderRequirement = {readonly sourceOrdinal:number;readonly descending:boolean;readonly collation:BuiltinCollation;readonly partitionEmission?:true;readonly nulls?:"first"|"last"|null}&({readonly column:ColumnNode|null;readonly expressionIdentity?:never}|{readonly column:null;readonly expressionIdentity:string});
 export const ROWID_NEEDED=Object.freeze({kind:"rowid" as const});
 export type NeededColumn=ColumnNode|typeof ROWID_NEEDED;
 export interface CandidateOptions {/** Singleton WHERE_RIGHT_JOIN re-entry, not the matched join. */readonly rightJoinDrain?:true;/** Internal opt-in only after the caller can lower automatic loops. No SQL caller currently supplies it. */readonly automaticIndex?:AutomaticIndexContext;readonly sampleProbe?:Stat4Probe|undefined;readonly sampleCounts?:readonly (bigint|null)[]|undefined;readonly forcedIndex:IndexNode|null;readonly notIndexed?:boolean;readonly sourcePrereq?:SourceMask;readonly neededColumns:ReadonlySet<NeededColumn>;readonly orderBy:readonly OrderRequirement[];readonly resolved?:ResolvedSelect;readonly planBudget?:WherePlanBudget;readonly orSet?:WhereOrSet;readonly ordinaryLoops?:readonly WhereLoop[];readonly completion?:{done:boolean};/** Internal optimization control; source default enabled. */readonly skipScan?:boolean;/** Internal optimization control; source default enabled. */readonly inSeekScan?:boolean}
@@ -387,11 +388,23 @@ function fieldMatchesOrder(physical:PhysicalIndex,field:PhysicalIndexField,wante
  const node=field.expression.reduction;
  return wanted.expressionIdentity!==undefined&&node?.kind==='reduction'&&expressionStructuralIdentity(asExpr(unwrap(node as ExprReduction)))===wanted.expressionIdentity;
 }
-function orderContribution(physical:PhysicalIndex,equality:readonly (IndexConstraintAdmission|null)[],order:readonly OrderRequirement[],ordinal:number):{count:number;reverse:boolean}{
+function bigNullOrder(term:OrderRequirement):boolean{return term.nulls!=null&&term.nulls!==(term.descending?'last':'first');}
+function orderContribution(physical:PhysicalIndex,equality:readonly (IndexConstraintAdmission|null)[],order:readonly OrderRequirement[],ordinal:number,unbounded:boolean):{count:number;reverse:boolean;nullPartition?:IndexNullPartition}{
  // where.c:5289: bUnordered indexes provide no physical order proof,
  // even when stat1 still permits equality and skip-scan admission.
  if(physical.index.unordered)return {count:0,reverse:false};
- const relevant=order.filter(item=>item.sourceOrdinal===ordinal);if(!relevant.length||relevant.some(item=>item.nulls!=null&&item.nulls!==(item.descending?"last":"first")))return {count:0,reverse:false};let direction:boolean|null=null,count=0,requested=0,fieldOrdinal=0;
+ const relevant=order.filter(item=>item.sourceOrdinal===ordinal);
+ if(!relevant.length)return {count:0,reverse:false};
+ if(relevant.some(bigNullOrder)){
+  // where.c:5426: j==nEq. These producers implement the unbounded
+  // single-loop case, so the first unfixed field must be field zero.
+  const term=relevant[0]!,field=physical.fields[0];
+  if(order.length!==1||!term.partitionEmission||!unbounded||equality.length||!field?.expression||
+     !fieldMatchesOrder(physical,field,term)||field.collation!==term.collation)return {count:0,reverse:false};
+  const reverse=field.descending!==term.descending;
+  return {count:1,reverse,nullPartition:freeze({field:0,nullFirst:term.descending,reverse})};
+ }
+ let direction:boolean|null=null,count=0,requested=0,fieldOrdinal=0;
  // where.c:wherePathSatisfiesOrderBy (eqOpMask): EQ/IS/ISNULL
  // may be skipped to reach later ORDER terms. IN is not a fixed column:
  // it must itself match the next ORDER term or the suffix is not ordered.
@@ -407,7 +420,7 @@ function coveringField(index:IndexNode,physical:PhysicalIndex,need:NeededColumn)
  if(index.table.withoutRowid&&index.origin==='unique')return index.terms.some(term=>term.column===need&&need.generatedStorage!=='virtual');
  return physical.fields.some(field=>field.column===need);
 }
-function makeCapability(index:IndexNode,physical:PhysicalIndex,equality:readonly (IndexConstraintAdmission|null)[],lower:IndexConstraintAdmission|null,upper:IndexConstraintAdmission|null,ordinal:number,needed:ReadonlySet<NeededColumn>,order:readonly OrderRequirement[]):BtreeCapability {const nSkip=equality.filter(a=>a===null).length,constrained=equality.length-nSkip+(lower||upper?1:0),ordering=orderContribution(physical,equality,order,ordinal),rowidAlias=index.table.primaryKey.length===1&&isIntegerPrimaryKeyAlias(index.table,index.table.primaryKey[0]!),covering=[...needed].every(need=>coveringField(index,physical,need)||(!index.table.withoutRowid&&rowidAlias&&index.table.primaryKey.includes(need as ColumnNode)));return freeze({inSeekScan:equality.some(slot=>slot?.inSeekScan),index,physicalIndex:physical,nEq:equality.length,nSkip,equalitySlots:Object.freeze([...equality]),lower,upper,constrainedFields:constrained,orderTermsSatisfied:ordering.count,reverse:ordering.reverse,covering,needsTableLookup:!covering,rowidEquality:null,rowidLower:null,rowidUpper:null});}
+function makeCapability(index:IndexNode,physical:PhysicalIndex,equality:readonly (IndexConstraintAdmission|null)[],lower:IndexConstraintAdmission|null,upper:IndexConstraintAdmission|null,ordinal:number,needed:ReadonlySet<NeededColumn>,order:readonly OrderRequirement[]):BtreeCapability {const nSkip=equality.filter(a=>a===null).length,constrained=equality.length-nSkip+(lower||upper?1:0),ordering=orderContribution(physical,equality,order,ordinal,!lower&&!upper),rowidAlias=index.table.primaryKey.length===1&&isIntegerPrimaryKeyAlias(index.table,index.table.primaryKey[0]!),covering=[...needed].every(need=>coveringField(index,physical,need)||(!index.table.withoutRowid&&rowidAlias&&index.table.primaryKey.includes(need as ColumnNode)));return freeze({inSeekScan:equality.some(slot=>slot?.inSeekScan),index,physicalIndex:physical,nEq:equality.length,nSkip,equalitySlots:Object.freeze([...equality]),lower,upper,constrainedFields:constrained,orderTermsSatisfied:ordering.count,reverse:ordering.reverse,...(ordering.nullPartition?{nullPartition:ordering.nullPartition}:{}),covering,needsTableLookup:!covering,rowidEquality:null,rowidLower:null,rowidUpper:null});}
 /** whereLoopAddBtreeIndex proposes alternatives rather than choosing the first
  * term. Each equality chain and each applicable lower/upper pair retains its
  * own exact admissions and prerequisite mask for whereLoopInsert/path solving. */
@@ -1271,7 +1284,7 @@ function joinedOrder(loops:readonly WhereLoop[],order:readonly OrderRequirement[
    const rowid=!isExpression&&(field.role==="rowid-tail"||isIntegerPrimaryKeyAlias(loop.source.table,field.column));
    const matches=term&&term.sourceOrdinal===loop.sourceOrdinal&&(isExpression
     ?fieldMatchesOrder(cap.physicalIndex!,expressionField!,term):same(term,field.column));
-   if(!term||!matches||(!rowid&&term.collation!==field.collation)||term.nulls!=null&&term.nulls!==(term.descending?"last":"first")){
+   if(!term||!matches||(!rowid&&term.collation!==field.collation)||bigNullOrder(term)&&cap.nullPartition?.field!==j){
     if(j===0||j<(cap.index?.terms.length??1))distinct=false;
     break;
    }
@@ -2255,7 +2268,7 @@ function planWhereInvocation(resolved:ResolvedSelect,request:WherePlanRequest):W
 /** SELECT resolution owns alias/ordinal precedence and effective collation.
  * An expression requirement is local to one resolved source occurrence, and
  * only the selected loop may prove it from its physical key. */
-export function resolvedWhereOrder(resolved:ResolvedSelect):readonly OrderRequirement[] {
+export function resolvedWhereOrder(resolved:ResolvedSelect,partitionEmission=false):readonly OrderRequirement[] {
  const requirements:OrderRequirement[]=[];
  for(const [index,term] of resolved.source.orderBy.entries()){
   const resultIndex=resolved.orderResultColumns[index],result=resultIndex!=null?resolved.result[resultIndex]:null;
@@ -2279,7 +2292,7 @@ export function resolvedWhereOrder(resolved:ResolvedSelect):readonly OrderRequir
   // In particular, an unavailable explicit name must not become BINARY.
   const collation=sqliteAsciiFold(effectiveOrderTerm(resolved,index).collation??column?.collation??"binary");
   if(collation!=="binary"&&collation!=="nocase"&&collation!=="rtrim")return Object.freeze([]);
-  const shape: Pick<OrderRequirement,'sourceOrdinal'|'descending'|'collation'|'nulls'>={sourceOrdinal,descending:term.descending,collation,nulls:term.nulls};
+  const shape: Pick<OrderRequirement,'sourceOrdinal'|'descending'|'collation'|'nulls'|'partitionEmission'>={sourceOrdinal,descending:term.descending,collation,nulls:term.nulls,...(partitionEmission&&resolved.sources.length===1?{partitionEmission:true as const}:{})};
   if(columnIndex!=null)requirements.push(freeze({...shape,column}));
   else if(node&&owner.table.kind==='table'&&!owner.table.withoutRowid&&resolved.sources.length===1){
    const requirement=freeze({...shape,column:null,expressionIdentity:indexedExpressionIdentity(resolved,skipCollateAndLikely(node,resolved),owner,true)});

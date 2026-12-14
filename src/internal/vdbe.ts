@@ -59,7 +59,7 @@ import type { LemonValue } from "./lemon-runtime.ts";
 import type { SqlToken } from "./tokenize.ts";
 import { tokenIds } from "../generated/parser-tables.ts";
 import {jsonWhereLoops} from './where-json-loops.ts';
-import {sameWherePredicate, rowValueIsSliceSignature, termCoveredByIndex, branchConsumedTerms, physicalFixedRowidOperands, physicalPreLoopTerms, predicateTermUsage, partitionWhereConjuncts, wherePredicateTerms, whereConjuncts, analyzeWhere, btreeLoops, orRuntimeArmClause, wherePathSolver, type WhereLoop, type WhereClause, rightJoinResidual, planWhere, resolvedWhereOrder, ROWID_NEEDED, type NeededColumn, WherePlanningUnsupportedError, expressionStructuralIdentity, exprInteger32, type IndexConstraintAdmission, type WhereTerm } from "./where-plan.ts";
+import {sameWherePredicate, rowValueIsSliceSignature, termCoveredByIndex, branchConsumedTerms, physicalFixedRowidOperands, physicalPreLoopTerms, predicateTermUsage, partitionWhereConjuncts, wherePredicateTerms, whereConjuncts, analyzeWhere, btreeLoops, orRuntimeArmClause, wherePathSolver, type WhereLoop, type WhereClause, rightJoinResidual, planWhere, resolvedWhereOrder, ROWID_NEEDED, type NeededColumn, WherePlanningUnsupportedError, expressionStructuralIdentity, exprInteger32, type IndexConstraintAdmission, type IndexNullPartition, type WhereTerm } from "./where-plan.ts";
 import { builtinFunction, builtinFunctionAccepts } from "./functions.ts";
 import { SQLITE_COMPILE_OPTIONS, SQLITE_SOURCE_ID, SQLITE_VERSION, asText, asUtf8, decodeUnistr, firstCodePoint, quoteValue, scalarText, secureRandom, utf8Length } from "./ordinary-scalars.ts";
 import {sqliteFormat,sqliteRound} from "./printf.ts";
@@ -4966,7 +4966,8 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
   let limit=owner?.compoundLimit?owner.compoundLimit.registers:owner?.sharedLimit??((owner?.scalarPrepared||ownsScalarScan)?undefined:computeLimitRegisters(select,ops,allocate,parameters));
   // The Window input SELECT has its own generated sort downstream, not the
   // enclosing SELECT's resolved ORDER BY. Only plan order for its owner.
-  const multiOrder=!owner?.rightJoinDrain&&select.hasOrderBy&&!exists?resolvedWhereOrder(expanded):[];
+  const partitionEmission=rightLevels.length===0&&!owner?.positionedRows?.size&&!owner?.sourceProducers?.size;
+  const multiOrder=!owner?.rightJoinDrain&&select.hasOrderBy&&!exists?resolvedWhereOrder(expanded,partitionEmission):[];
   // wherecode.c:codeINTerm admits a per-slot RHS cursor after its
   // prerequisites are positioned; the selected loop below lowers each slot.
   // where.c invokes a materialized SrcItem before constructAutomaticIndex.
@@ -5168,7 +5169,7 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
     rewind:number;start:number;body:number;singleRow:boolean;iLeftJoin:number|undefined;
     nextAt:number;advanceAt:number;rewindEmpty:number|undefined;
     inRestart:{iterators:number[];advance:number}|undefined;
-    prefixLoop:PrefixLoop|undefined;nullPass:number|undefined;nullContinue:number|undefined;
+    prefixLoop:PrefixLoop|undefined;nullPartition?:NullPartitionScan;nullPass:number|undefined;nullContinue:number|undefined;
   }
   const levels:WhereLevel[]=(rightLevel<0&&expanded.sources.every(source=>!effectiveSourceJoin(expanded,source).left)
     ?multiWhere.path!.loops.map(loop=>loop.sourceOrdinal)
@@ -5724,11 +5725,14 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
       emitBloomProbe(levels[level]!.iFrom!,level,readyMask,keys,affinities,skippedKeys);
       const prefixLoop=emitPrefixSeek(ops,prefixEntry,indexCursor!,[...skippedKeys,...keys],[...skippedAffinities,...affinities],capability.physicalIndex!.keyInfo,capability.reverse,!!start&&(start.bound==='lower-exclusive'||start.bound==='upper-exclusive'),{enabled:!!capability.inSeekScan,rowLogEst:capability.index!.rowLogEst[0]??99,hasRange:!!(capability.lower||capability.upper)});
       levels[level]!.rewind=prefixLoop.seek;levels[level]!.prefixLoop=prefixLoop;
+    }else if(capability?.nullPartition&&indexCursor!==undefined){
+      const scan=beginNullPartition(ops,allocate,indexCursor,capability.physicalIndex!,capability.nullPartition);
+      levels[level]!.nullPartition=scan;levels[level]!.rewind=scan.first;
     }else ops.push(indexCursor===undefined&&!(source.table.kind==='table'&&source.table.withoutRowid)?{code:capability?.reverse?'Last':'Rewind',p1:scanCursor,p2:0}:{code:capability?.reverse?'IndexLast':'IndexRewind',p1:scanCursor,p2:0});
     levels[level]!.singleRow=false;
   }
   }
-  levels[level]!.start=automaticLevels.has(ordinal)?ops.length-1:ops.length;
+  levels[level]!.start=levels[level]!.nullPartition?.top??(automaticLevels.has(ordinal)?ops.length-1:ops.length);
   if(indexCursor!==undefined){
     const capability=selected!.capability!,seek=ops[levels[level]!.rewind!];
     if(seek?.code==='IndexSeekPrefix'||seek?.code==='IndexRewind'||seek?.code==='IndexLast'||(seek?.code==='Goto'&&(levels[level]!.prefixLoop!==undefined))){
@@ -5837,7 +5841,7 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
   levels[level]!.advanceAt=ops.length;const automatic=automaticLevels.get(levels[level]!.iFrom!);const coroutine=owner?.sourceProducers?.get(expanded.sources[levels[level]!.iFrom]!)?.coroutine;
   if(automatic)ops.push({code:'IndexNext',p1:automatic.cursor,p2:levels[level]!.start!});else if(coroutine)ops.push({code:'Goto',p2:levels[level]!.rewind!});else if(moduleRows.has(expanded.sources[levels[level]!.iFrom]!)){
     const row=moduleRows.get(expanded.sources[levels[level]!.iFrom]!)!;ops.push({code:expanded.sources[levels[level]!.iFrom]!.table.kind==='metadata-module'?'MetadataNext':'JsonTableNext',p1:row.cursor,rowStart:row.first,rowIdentity:row.rowid,p2:levels[level]!.start!});
-  }else if(orReturns.has(level))ops.push({code:'Return',p1:orReturns.get(level)!});else if(levels[level]!.singleRow)ops.push({code:'Goto',p2:0});else {const ordinal=levels[level]!.iFrom!,indexCursor=indexCursors.get(ordinal),reverse=!!selectedBySource.get(ordinal)?.capability?.reverse;ops.push(indexCursor===undefined&&!(expanded.sources[levels[level]!.iFrom]!.table.kind==='table'&&physicalTable(expanded.sources[levels[level]!.iFrom]!).withoutRowid)?{code:reverse?'Prev':'Next',p1:cursorFor(expanded.sources[levels[level]!.iFrom]!),p2:levels[level]!.start!}:{code:reverse?'IndexPrev':'IndexNext',p1:indexCursor??cursorFor(expanded.sources[levels[level]!.iFrom]!),p2:levels[level]!.start!});}const restart=levels[level]!.inRestart;if(restart){
+  }else if(orReturns.has(level))ops.push({code:'Return',p1:orReturns.get(level)!});else if(levels[level]!.singleRow)ops.push({code:'Goto',p2:0});else {const ordinal=levels[level]!.iFrom!,indexCursor=indexCursors.get(ordinal),reverse=!!selectedBySource.get(ordinal)?.capability?.reverse;ops.push(indexCursor===undefined&&!(expanded.sources[levels[level]!.iFrom]!.table.kind==='table'&&physicalTable(expanded.sources[levels[level]!.iFrom]!).withoutRowid)?{code:reverse?'Prev':'Next',p1:cursorFor(expanded.sources[levels[level]!.iFrom]!),p2:levels[level]!.start!}:{code:reverse?'IndexPrev':'IndexNext',p1:indexCursor??cursorFor(expanded.sources[levels[level]!.iFrom]!),p2:levels[level]!.start!});}const partition=levels[level]!.nullPartition;if(partition)endNullPartition(ops,partition);const restart=levels[level]!.inRestart;if(restart){
     // where.c:sqlite3WhereEnd unwinds each equality-slot IN from inner to outer.
     for(let i=restart.iterators.length-1;i>=0;i--){
       const iterator=restart.iterators[i]!;
@@ -5973,7 +5977,7 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
   }
   for(const [source,row] of moduleRows)ops.push({code:source.table.kind==='metadata-module'?'MetadataClose':'JsonTableClose',p1:row.cursor});
   if(!owner)ops.push({code:'Halt'});
-  for(let level=0;level<levels.length;level++){if(!owner?.positionedRows?.has(expanded.sources[levels[level]!.iFrom]!)&&!(levels[level]!.prefixLoop?.seek===levels[level]!.rewind&&ops[levels[level]!.rewind!]!.code==="Goto"))(ops[levels[level]!.rewind!] as {p2:number}).p2=levels[level]!.inRestart?.advance??levels[level]!.prefixLoop?.restart??levels[level]!.rewindEmpty??(level===0?normalScanEnd:levels[level-1]!.nextAt!);if(levels[level]!.singleRow)(ops[levels[level]!.advanceAt!] as {p2:number}).p2=levels[level]!.rewindEmpty??(level===0?normalScanEnd:levels[level-1]!.nextAt!);}for(const guard of equalityNullGuards)(ops[guard.at] as {p2:number}).p2=levels[guard.level]!.rewindEmpty??(guard.level===0?normalScanEnd:levels[guard.level-1]!.nextAt!);for(const guard of startNullGuards)(ops[guard.at] as {p2:number}).p2=(ops[levels[guard.level]!.rewind!] as {p2:number}).p2;if(limit&&!owner?.compoundLimit)(ops[limit.ifZero] as {p2:number}).p2=halt;
+  for(let level=0;level<levels.length;level++){if(!levels[level]!.nullPartition&&!owner?.positionedRows?.has(expanded.sources[levels[level]!.iFrom]!)&&!(levels[level]!.prefixLoop?.seek===levels[level]!.rewind&&ops[levels[level]!.rewind!]!.code==="Goto"))(ops[levels[level]!.rewind!] as {p2:number}).p2=levels[level]!.inRestart?.advance??levels[level]!.prefixLoop?.restart??levels[level]!.rewindEmpty??(level===0?normalScanEnd:levels[level-1]!.nextAt!);if(levels[level]!.singleRow)(ops[levels[level]!.advanceAt!] as {p2:number}).p2=levels[level]!.rewindEmpty??(level===0?normalScanEnd:levels[level-1]!.nextAt!);}for(const guard of equalityNullGuards)(ops[guard.at] as {p2:number}).p2=levels[guard.level]!.rewindEmpty??(guard.level===0?normalScanEnd:levels[guard.level-1]!.nextAt!);for(const guard of startNullGuards)(ops[guard.at] as {p2:number}).p2=(ops[levels[guard.level]!.rewind!] as {p2:number}).p2;if(limit&&!owner?.compoundLimit)(ops[limit.ifZero] as {p2:number}).p2=halt;
   // vdbeaux.c:sqlite3VdbeNoJumpsOutsideSubrtn: ordinary continuation
   // targets must stay inside the interior or reach its Return. Producer
   // Explicit producer stops may terminate early; ordinary escapes must reach
@@ -6113,7 +6117,35 @@ function emitInAdvance(ops:Op[],iterator:number,nullPass?:number):void {
  ops.push({code:op.code==='Last'?'Prev':op.code==='Rewind'?'Next':op.code==='IndexLast'?'IndexPrev':'IndexNext',p1:op.p1??0,p2:iterator+1});
 }
 
-interface FullScanPlan { readonly likeRepeat?:{readonly counter:number;readonly entry:number}; readonly loopStart: number; readonly rewindIndex: number; readonly indexCursor?:number; readonly singleRow?:boolean; readonly reverse?:boolean; readonly inIterators?:readonly number[]; readonly startNullGuards?:readonly number[]; readonly equalityNullGuards?:readonly number[]; readonly prefixLoop?:PrefixLoop; readonly primaryMiss?:number }
+// wherecode.c Case 4, regBignull: both passes position and advance the
+// same cursor. Seek strictly past NULL for ASC or inclusively to NULL
+// for DESC, then wrap to the edge with a partition bound on each row.
+interface NullPartitionScan {pass:number;second:number;first:number;top:number;bound:number}
+function beginNullPartition(ops:Op[],allocate:()=>number,cursor:number,physical:PhysicalIndex,partition:IndexNullPartition):NullPartitionScan {
+  const pass=allocate(),key=allocate(),{reverse,nullFirst,field}=partition;
+  ops.push({code:'Integer',p1:1n,p2:pass},{code:'Null',p2:key});
+  const first=ops.length;
+  ops.push({code:'IndexSeekPrefix',p1:cursor,keys:[key],affinities:['blob'],keyInfo:physical.keyInfo,reverse,strict:!nullFirst,p2:0});
+  const skip=ops.length;ops.push({code:'Goto',p2:0});
+  const second=ops.length;
+  ops.push({code:reverse?'IndexLast':'IndexRewind',p1:cursor,p2:0});
+  (ops[skip] as {p2:number}).p2=ops.length;
+  // The seek reaches the final partition in physical traversal order.
+  // Only the edge scan needs a bound to avoid revisiting it.
+  const guard=ops.length;ops.push({code:'IfPos',p1:pass,p3:0,p2:0});
+  const bound=ops.length;ops.push({code:'IndexRangeEnd',p1:cursor,field,key,affinity:'blob',collation:physical.fields[field]!.collation,operator:nullFirst?'gt':'le',p2:0});
+  (ops[guard] as {p2:number}).p2=ops.length;
+  return {pass,second,first,top:guard,bound};
+}
+function endNullPartition(ops:Op[],scan:NullPartitionScan):void {
+  const restart=ops.length;
+  (ops[scan.first] as {p2:number}).p2=restart;
+  (ops[scan.bound] as {p2:number}).p2=restart;
+  ops.push({code:'IfPos',p1:scan.pass,p2:scan.second,p3:1});
+  (ops[scan.second] as {p2:number}).p2=ops.length;
+}
+
+interface FullScanPlan { readonly nullPartition?:NullPartitionScan; readonly likeRepeat?:{readonly counter:number;readonly entry:number}; readonly loopStart: number; readonly rewindIndex: number; readonly indexCursor?:number; readonly singleRow?:boolean; readonly reverse?:boolean; readonly inIterators?:readonly number[]; readonly startNullGuards?:readonly number[]; readonly equalityNullGuards?:readonly number[]; readonly prefixLoop?:PrefixLoop; readonly primaryMiss?:number }
 /** Bounded first-plan translation seam for sqlite3WhereBegin/wherecode.c. */
 function sqlite3WhereBegin(ops: Op[], rootPage: number): FullScanPlan {
   ops.push({code:"OpenRead",p1:rootPage}); const rewindIndex=ops.length;
@@ -6123,6 +6155,7 @@ function sqlite3WhereEnd(ops: Op[], plan: FullScanPlan, continueAt: number): voi
   if(plan.primaryMiss!==undefined)(ops[plan.primaryMiss] as {jump:number}).jump=ops.length;
   const iterators=plan.inIterators??[];
   if(!plan.singleRow)ops.push(plan.indexCursor===undefined?(plan.reverse?{code:"Prev",p2:continueAt}:{code:"Next",p2:continueAt}):(plan.reverse?{code:"IndexPrev",p1:plan.indexCursor,p2:continueAt}:{code:"IndexNext",p1:plan.indexCursor,p2:continueAt}));
+  if(plan.nullPartition){endNullPartition(ops,plan.nullPartition);return;}
   // where.c:sqlite3WhereEnd unwinds aInLoop inside-out. On outer
   // advancement execution falls through the next inner slot's Integer reset.
   let inAdvance:number|undefined;
@@ -8612,6 +8645,7 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
   // for rowid tables, mapped primary-key fields for WITHOUT ROWID tables).
 
   let selectedOr:WhereLoop|null=null,selectedOrClause:import("./where-plan.ts").WhereClause|null=null;
+  let selectedNullPartition:IndexNullPartition|undefined;
   let selectedPhysical:PhysicalIndex|null=null,selectedNeedsTableLookup=false,selectedEqualities:readonly IndexConstraintAdmission[]=Object.freeze([]),selectedIndexLower:IndexConstraintAdmission|null=null,selectedIndexUpper:IndexConstraintAdmission|null=null,selectedIndexReverse=false,selectedNSkip=0,selectedNEq=0,selectedInSeekScan=false,selectedClauseTerms:readonly WhereTerm[]=Object.freeze([]),whereAccounting:Program["whereAccounting"],rowidEquality:WhereTerm|null=null,rowidLower:WhereTerm|null=null,rowidUpper:WhereTerm|null=null,rowidReverse=false,rowidOrderConsumed=false,indexOrderConsumed=false;
   try {
     // Covering is determined from every value read after positioning: result,
@@ -8623,13 +8657,13 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
     ]);
     // resolve.c:sqlite3ExprColUsed marks generated references as all columns.
     if(table.withoutRowid&&[...needed].some(column=>'generatedStorage' in column&&column.generatedStorage))for(const column of table.columns)needed.add(column);
-    const orderBy=resolvedWhereOrder(expanded);
+    const orderBy=resolvedWhereOrder(expanded,true);
     const selection=planWhere(expanded,{likePrefixes:true,neededColumns:[needed],orderBy,planBudget:Object.assign(builder.wherePlanBudget,{reserveProbe:(bytes:number)=>database.reserveSchemaTemporary(bytes)})}),loop=selection.path?.loops[0];
     if(loop?.kind==="multi-or"){selectedOr=loop;selectedOrClause=selection.analysis.clause;}
     whereAccounting=Object.freeze({plannerCandidates:selection.plannerCandidates,plannerPaths:selection.plannerPaths});selectedClauseTerms=selection.analysis.clause.terms;
     if(loop?.kind==="table-scan"&&loop.capability){rowidReverse=loop.capability.reverse;rowidOrderConsumed=select.orderBy.length>0&&loop.capability.orderTermsSatisfied===select.orderBy.length;}
     if(loop?.kind==="rowid"&&loop.capability){rowidEquality=loop.capability.rowidEquality?.term??null;rowidLower=loop.capability.rowidLower?.term??null;rowidUpper=loop.capability.rowidUpper?.term??null;rowidReverse=loop.capability.reverse;rowidOrderConsumed=selection.orderSatisfiedByRowidShortcut===true||(select.orderBy.length>0&&loop.capability.orderTermsSatisfied===select.orderBy.length);}
-    if(loop?.kind==="index"&&loop.capability){selectedPhysical=loop.capability.physicalIndex;selectedNeedsTableLookup=loop.capability.needsTableLookup;selectedEqualities=loop.capability.equalitySlots.filter((slot):slot is IndexConstraintAdmission=>slot!==null);selectedNSkip=loop.capability.nSkip;selectedNEq=loop.capability.nEq;selectedInSeekScan=!!loop.capability.inSeekScan;selectedIndexLower=loop.capability.lower;selectedIndexUpper=loop.capability.upper;selectedIndexReverse=loop.capability.reverse;indexOrderConsumed=select.orderBy.length>0&&!loop.capability.equalitySlots.some(admission=>admission?.operator==="in")&&loop.capability.orderTermsSatisfied===select.orderBy.length&&(!orderBy.some(term=>term.expressionIdentity!==undefined)||selection.path?.orderTermsSatisfied===select.orderBy.length);}
+    if(loop?.kind==="index"&&loop.capability){selectedPhysical=loop.capability.physicalIndex;selectedNullPartition=loop.capability.nullPartition;selectedNeedsTableLookup=loop.capability.needsTableLookup;selectedEqualities=loop.capability.equalitySlots.filter((slot):slot is IndexConstraintAdmission=>slot!==null);selectedNSkip=loop.capability.nSkip;selectedNEq=loop.capability.nEq;selectedInSeekScan=!!loop.capability.inSeekScan;selectedIndexLower=loop.capability.lower;selectedIndexUpper=loop.capability.upper;selectedIndexReverse=loop.capability.reverse;indexOrderConsumed=select.orderBy.length>0&&!loop.capability.equalitySlots.some(admission=>admission?.operator==="in")&&loop.capability.orderTermsSatisfied===select.orderBy.length&&(!orderBy.some(term=>term.expressionIdentity!==undefined)||selection.path?.orderTermsSatisfied===select.orderBy.length);}
   } catch(error) { if(error instanceof WherePlanningUnsupportedError)throw new JSQLiteError("unsupported",error.message,{unsupportedClassification:"temporary"});throw error; }
   const wrPrimary=table.withoutRowid&&(!selectedPhysical||selectedNeedsTableLookup||selectedPhysical.index.origin==='primary-key')?requireWrPrimary(table):undefined;
   // A logical VIRTUAL read missing from this primary record is not a
@@ -8831,7 +8865,7 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
   // still use the direct-column fast path.
   if(select.hasDistinct)ops.push({code:"OpenEphemeral",p1:distinctCursor,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:projected.length,keyFieldCount:projected.length,terms:resolvedResultKeyTerms(expanded)})});
   const emitPosition=(positionCursor=accessCursor):FullScanPlan=>{
-  let rewindIndex:number,prefixLoop:PrefixLoop|undefined;const inIterators:number[]=[],startNullGuards:number[]=[],equalityNullGuards:number[]=[];
+  let rewindIndex:number,prefixLoop:PrefixLoop|undefined,nullPartition:NullPartitionScan|undefined;const inIterators:number[]=[],startNullGuards:number[]=[],equalityNullGuards:number[]=[];
   const like=selectedIndexLower?.term.likePrefix;
   const likeRepeat=like?{counter:builder.register(),entry:0}:undefined;
   const likeBlobPass=(selectedIndexReverse!==!!selectedPhysical?.fields[selectedNEq]?.descending)?1:0;
@@ -8903,6 +8937,9 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
     // start: its NULL key must remain searchable.
     if(start&&!start.term.virtualNull){startNullGuards.push(ops.length);ops.push({code:"IsNull",p1:keys[keys.length-1]!,p2:0});}
     const affinities=admissions.map(a=>a.term.inSelectRhs?"blob" as const:a.comparison.kind==="comparison"?a.comparison.affinity:"blob" as const);prefixLoop=emitPrefixSeek(ops,prefixEntry,positionCursor,[...skippedKeys,...keys],[...skippedAffinities,...affinities],selectedPhysical.keyInfo,selectedIndexReverse,!!start&&(start.bound==="lower-exclusive"||start.bound==="upper-exclusive"),{enabled:selectedInSeekScan,rowLogEst:selectedPhysical.index.rowLogEst[0]??99,hasRange:!!(selectedIndexLower||selectedIndexUpper)});rewindIndex=prefixLoop.seek;
+  }else if(selectedPhysical&&selectedNullPartition){
+    nullPartition=beginNullPartition(ops,()=>builder.register(),positionCursor,selectedPhysical,selectedNullPartition);
+    rewindIndex=nullPartition.first;
   }else {
     // wherecode.c Case 4 aStartOp: an unconstrained reverse index loop
     // positions with OP_Last, paired with OP_Prev in sqlite3WhereEnd.
@@ -8915,7 +8952,7 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
   // Pinned where.c whereLoopAddBtreeIndex marks a PRIMARY KEY loop WHERE_ONEROW
   // once nEq reaches nKeyCol. wherecode.c then omits the loop-step opcode. This
   // is safe for WITHOUT ROWID PKs because every key term is non-NULL and unique.
-  const scan:FullScanPlan={...(likeRepeat?{likeRepeat}:{}),rewindIndex,loopStart:ops.length,...(prefixLoop?{prefixLoop}:{}),startNullGuards,...(equalityNullGuards.length?{equalityNullGuards}:{}),...(selectedPhysical?{indexCursor:positionCursor}:{}),...(rowidEquality||selectedPrimarySingleRow?{singleRow:true}:{}),...(inIterators.length?{inIterators}:{}),...(selectedPhysical&&selectedIndexReverse?{reverse:true}:{}),...(!selectedPhysical&&rowidReverse?{reverse:true}:{})};
+  const scan:FullScanPlan={...(nullPartition?{nullPartition}:{}),...(likeRepeat?{likeRepeat}:{}),rewindIndex,loopStart:nullPartition?.top??ops.length,...(prefixLoop?{prefixLoop}:{}),startNullGuards,...(equalityNullGuards.length?{equalityNullGuards}:{}),...(selectedPhysical?{indexCursor:positionCursor}:{}),...(rowidEquality||selectedPrimarySingleRow?{singleRow:true}:{}),...(inIterators.length?{inIterators}:{}),...(selectedPhysical&&selectedIndexReverse?{reverse:true}:{}),...(!selectedPhysical&&rowidReverse?{reverse:true}:{})};
   if(selectedPhysical&&selectedNEq){const seek=prefixLoop??ops[rewindIndex] as Extract<Op,{code:"IndexSeekPrefix"}>;ops.push({code:"IndexPrefixEnd",p1:positionCursor,keys:seek.keys.slice(0,selectedNEq),affinities:seek.affinities.slice(0,selectedNEq),keyInfo:selectedPhysical.keyInfo,p2:0});}
   const rangeBackwards=selectedIndexReverse!==!!selectedPhysical?.fields[selectedNEq]?.descending;
   const indexEnd=rangeBackwards?selectedIndexLower:selectedIndexUpper,indexStart=rangeBackwards?selectedIndexUpper:selectedIndexLower;
