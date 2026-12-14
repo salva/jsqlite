@@ -203,8 +203,13 @@ This is bounded author evidence, not whole-window/R4 acceptance.
   adapter uses `predicateTermUsage` for source prerequisites and the two
   `wherecode.c` residual passes (`TERM_VARSELECT` comes from resolved child
   correlation, not SELECT syntax). Retained derived input has its own continuation
-  targets; its consumer phases do not implement `select.c` arm flattening,
-  rowid bound consumption, or `propagateConstants` (`EP_FixedCol`). The ordinary
+  targets. For unordered physical UNION ALL with direct rowid outputs, the
+  retained INNER ON caller can supply a parameterized upper bound through
+  `compoundArmRowidEnds` (`select.c:pushDownWhereTerms`/`substExpr`).
+  `compileSimpleTableCompound` emits the bound at each arm's positioning site
+  (`wherecode.c`, rowid inequality Case 3), with numeric comparison and
+  false/NULL exhaustion before delivery. Consumer residuals stay in place;
+  general arm flattening/predicate transfer is not implemented. The ordinary
   physical single-table caller separately supports raw-AND integer rowid facts
   for direct, pre-loop-ready comparisons (`physicalFixedRowidOperands`): the
   expression compiler emits the value with column affinity without replacing

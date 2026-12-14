@@ -429,7 +429,16 @@ this can reach a deterministic Function before a later guard, but an attached
 SELECT does not become a pre-input term. Rejection and seek miss go to input
 cleanup and aggregate finalization, not past the NULL aggregate result. FILTER
 and accumulator values are unchanged. This does not implement general SELECT
-flattening, retained-frame propagation, or compound-arm ON pushdown.
+flattening or retained-frame propagation. Separately, the retained INNER JOIN
+consumer can supply a bounded `pushDownWhereTerms`/`substExpr` equivalent to an
+unordered physical UNION ALL: a direct rowid output in every arm and an upper
+comparison with a parameter, without producer WHERE, DISTINCT, LIMIT, or ORDER.
+The original ON stays on the consumer. Each arm reads its key once after
+rewind and evaluates the numeric-affinity comparison on each positioned row;
+false/NULL exhausts that arm (`wherecode.c`, rowid inequality Case 3) before
+projection and spool insertion. This uses the shared Mem comparison, not the
+integer-only seek-key path. It does not flatten the JOIN into the arms or copy
+arbitrary ON terms.
 Resolver callbacks run before generic expression descent (`walker.c`,
 `resolve.c`). Function lookup, arity and permission checks set a pending
 prepare diagnostic before the explicit argument-list walk. Direct lookup may

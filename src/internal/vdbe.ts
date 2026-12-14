@@ -6212,10 +6212,16 @@ function ordinaryPhysicalUnionAll(select:SelectNode):boolean {
   return ordinaryPhysicalCompound(select)&&!select.hasOrderBy&&select.arms.slice(1).every(arm=>arm.operatorFromPrior==='union-all');
 }
 
+// select.c:pushDownWhereTerms / substExpr and wherecode.c Case 3.
+// This carrier represents the bounded direct-rowid substitution only; it is
+// not a list of consumer residuals or permission to move their evaluation.
+type CompoundArmRowidEnd = {readonly op:'<'|'<=';readonly rhs:Expression};
+type SimpleCompoundDestination = {builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest;rowidEnds?:readonly CompoundArmRowidEnd[]};
+
 function compileSimpleTableCompound(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner:undefined,recursiveOwner:NonNullable<SelectNode['with']>['ctes'][number]):Program;
 function compileSimpleTableCompound(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner?:undefined,recursiveOwner?:undefined,prepared?:readonly ResolvedSelect[],matchedColumns?:readonly number[]):Program;
-function compileSimpleTableCompound(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner:{builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest},recursiveOwner?:undefined,prepared?:readonly ResolvedSelect[],matchedColumns?:readonly number[]): {columns:Program['columns']};
-function compileSimpleTableCompound(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner?:{builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest},recursiveOwner?:NonNullable<SelectNode['with']>['ctes'][number],prepared?:readonly ResolvedSelect[],matchedColumns?:readonly number[]):Program|{columns:Program['columns']} {
+function compileSimpleTableCompound(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner:SimpleCompoundDestination,recursiveOwner?:undefined,prepared?:readonly ResolvedSelect[],matchedColumns?:readonly number[]): {columns:Program['columns']};
+function compileSimpleTableCompound(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner?:SimpleCompoundDestination,recursiveOwner?:NonNullable<SelectNode['with']>['ctes'][number],prepared?:readonly ResolvedSelect[],matchedColumns?:readonly number[]):Program|{columns:Program['columns']} {
   const grouped=physicalGroupedCompound(select)&&!recursiveOwner;
   if(!grouped&&select.arms.some(arm=>arm.hasGroupBy||arm.hasHaving))throw new JSQLiteError("unsupported","grouped compound table arms are not implemented",{unsupportedClassification:"temporary"});
   if(select.arms.some(arm=>!arm.from.items.length||arm.origin!=="select"))throw new JSQLiteError("unsupported","complex compound table arms are not implemented",{unsupportedClassification:"temporary"});
@@ -6343,7 +6349,15 @@ function compileSimpleTableCompound(select:SelectNode,schema:SchemaGraph,databas
       return;
     }
 if(item.table.kind!=='table')throw new JSQLiteError('internal','physical compound source lost');
-    const distinct=item.arm.hasDistinct?builder.cursor():undefined; if(distinct!==undefined){const distinctTerms=resolvedResultKeyTerms(item.plan);for(const {collation} of distinctTerms)if(collation!=="binary"&&collation!=="nocase"&&collation!=="rtrim")throw new JSQLiteError("sqlite",`no such collation sequence: ${collation}`,{code:1});ops.push({code:"OpenEphemeral",p1:distinct,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:width,keyFieldCount:width,terms:distinctTerms})});}const cursor=builder.cursor();ops.push({code:"OpenRead",p1:item.table.rootPage,p2:cursor});const rewind=ops.length;ops.push({code:"Rewind",p1:cursor,p2:0});const body=ops.length;
+    const distinct=item.arm.hasDistinct?builder.cursor():undefined; if(distinct!==undefined){const distinctTerms=resolvedResultKeyTerms(item.plan);for(const {collation} of distinctTerms)if(collation!=="binary"&&collation!=="nocase"&&collation!=="rtrim")throw new JSQLiteError("sqlite",`no such collation sequence: ${collation}`,{code:1});ops.push({code:"OpenEphemeral",p1:distinct,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:width,keyFieldCount:width,terms:distinctTerms})});}const cursor=builder.cursor();ops.push({code:"OpenRead",p1:item.table.rootPage,p2:cursor});const rewind=ops.length;ops.push({code:"Rewind",p1:cursor,p2:0});
+    const endKeys=owner?.rowidEnds?.map(({op,rhs})=>({op,key:compileExpressionTree(rhs,ops,()=>builder.register(),parameters)}))??[];
+    const body=ops.length;
+    // Case 3 exhausts the ascending arm at the first false/NULL upper
+    // comparison. Use the same Mem comparison as the residual: the bound
+    // may be REAL or TEXT after affinity, not just an int64 seek key.
+    const armEnds=compileWhereConjuncts(endKeys.map(({op,key}):Expression=>({
+      kind:'binary',op,left:{kind:'column',index:-1,name:'rowid',cursor,affinity:'integer'},right:{kind:'register',index:key},
+    })),ops,()=>builder.register(),parameters);
     const filtered=compileWhereConjuncts(whereConjuncts(item.plan).map(term=>
       bindResolvedExpression(expressionFromReduction(term),resolvedExpressionCarrier(item.plan,term),()=>cursor,true)),ops,()=>builder.register(),parameters);
     const emitProjection=()=>item.plan.result.forEach((result,index)=>{
@@ -6362,7 +6376,9 @@ if(item.table.kind!=='table')throw new JSQLiteError('internal','physical compoun
       const next=ops.length;
       delivery.continueAt(next);
       ops.push({code:'Next',p1:cursor,p2:body});
-      (ops[rewind] as {p2:number}).p2=delivery.finish();
+      const armEnd=delivery.finish();
+      (ops[rewind] as {p2:number}).p2=armEnd;
+      for(const at of armEnds)(ops[at] as {p2:number}).p2=armEnd;
       for(const at of filtered)(ops[at] as {p2:number}).p2=next;
       return;
     }
@@ -6685,7 +6701,41 @@ function describeArmColumns(arm:SelectNode,schema:SchemaGraph):Program['columns'
   try{return expandAndResolveSelect(arm,schema).result.map(result=>Object.freeze({name:result.name,declaredType:result.descriptor.declaredType,database:result.descriptor.database,table:result.descriptor.table,origin:result.descriptor.origin}));}catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}
 }
 
-function compileTableCompoundProducer(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner?:{builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest;prepareCompoundArms?:()=>readonly ResolvedSelect[]|undefined;matchedCompoundOrder?:readonly number[]}):Program|{columns:Program['columns']}|void {
+// Admit only a direct rowid (including an INTEGER PRIMARY KEY alias) output
+// in every ascending physical arm. Keep the original ON on the consumer.
+// No arm expression, WHERE, DISTINCT, LIMIT or ORDER may be bypassed.
+function compoundArmRowidEnds(child:SelectNode,plans:readonly ResolvedSelect[],parent:ResolvedSelect,terms:readonly Reduction[],bind:(term:Reduction)=>Expression):CompoundArmRowidEnd[] {
+  if(!ordinaryPhysicalUnionAll(child)||child.hasLimit||child.with||child.arms.some(arm=>arm.where||arm.hasDistinct))return [];
+  if(plans.length!==child.arms.length||plans.some(plan=>{
+    const source=plan.sources[0];
+    return !source||plan.sources.length!==1||source.table.kind!=='table'||source.table.withoutRowid||source.indexedBy!==null||
+      plan.result.some(result=>result.resolution!=='direct'||result.source!==source||result.mergedSources!==null);
+  }))return [];
+  const ends:CompoundArmRowidEnd[]=[];
+  for(const term of terms){
+    const carrier=resolvedExpressionCarrier(parent,term);
+    if(carrier.children.length!==2||!carrier.children.some(child=>child.column?.source===parent.sources[0])||
+      !carrier.children.some(child=>child.reduction.signature==='expr ::= VARIABLE'))continue;
+    const tree=bind(term);
+    if(tree.kind!=='binary'||!['<','<=','>','>='].includes(tree.op))continue;
+    const reverse=tree.op==='>'||tree.op==='>=';
+    const column=carrier.children[reverse?1:0]?.column;
+    const rhs=reverse?tree.left:tree.right;
+    // Only parameters here: no deferred SELECT, function, or collation may
+    // acquire an earlier evaluation site through this adapter.
+    if(rhs.kind!=='variable'||!column||column.source!==parent.sources[0]||column.selectDepth!==0||column.columnIndex<0||column.mergedSources)continue;
+    if((reverse?tree.right:tree.left).kind!=='register')continue;
+    if(!plans.every(plan=>{
+      const output=plan.result[column.columnIndex];
+      return output&&output.columnIndex!==null&&(output.columnIndex===-1||isIntegerPrimaryKeyAlias(plan.sources[0]!.table,output.columnIndex))&&
+        (!output.expression.reduction||!!resolvedExpressionCarrier(plan,output.expression.reduction as Reduction).column);
+    }))continue;
+    ends.push({op:tree.op.length===1?'<':'<=',rhs});
+  }
+  return ends;
+}
+
+function compileTableCompoundProducer(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner?:SimpleCompoundDestination&{prepareCompoundArms?:()=>readonly ResolvedSelect[]|undefined;matchedCompoundOrder?:readonly number[]}):Program|{columns:Program['columns']}|void {
   if(physicalGroupedCompound(select))return owner
     ?compileSimpleTableCompound(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,owner)
     :compileSimpleTableCompound(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits);
@@ -7454,7 +7504,11 @@ function compileDerivedProducer(select:SelectNode,schema:SchemaGraph,database:Bt
   const preLoopSkips=phased?emitOn(onTerms.filter(term=>term.preLoop),0):[];
   ops.push({code:'SorterOpen',p1:spool,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:0,keyFieldCount:0,terms:[]})});
   const destination:SelectDest={kind:'sorter',cursor:spool,keyCount:0};
-  if(child.hasCompound)compileTableCompoundProducer(child,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,parameters,destination});
+  if(child.hasCompound){
+    const prepared=prepareOrderedPhysicalCompoundArms(child,schema);
+    const rowidEnds=phased&&prepared?compoundArmRowidEnds(child,prepared,parentPlan,onTerms.map(({term})=>term),bind):[];
+    compileTableCompoundProducer(child,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,parameters,destination,rowidEnds,...(prepared?{prepareCompoundArms:()=>prepared}:{})});
+  }
   else if(selectHasWindow(child))compileWindowSelectLowering(resolveTransientArm(child,schema),database.encoding,database,maxWorkUnits,maxResultBytes,privateStateLimits,schema,undefined,{builder,parameters,destination});
   else if(selectHasAggregate(child)||child.hasGroupBy||child.hasHaving)compileAggregateSelect(child,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,ops,parameters,destination});
   else if(child.from.items.length)compileInnerTableSelect(child,resolveTransientArm(child,schema),database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,ops,parameters,destination});

@@ -17,7 +17,21 @@ const wrapped=`((${and}) COLLATE binary)`;
 const fails=e=>e.code===1&&e.extendedCode===1&&e.message==='integer overflow';
 const moduleChild='(SELECT abs(-9223372036854775808+(j.value-j.value)))';
 const compoundJoin='SELECT 7 AS x FROM (SELECT id FROM o UNION ALL SELECT id FROM o) d JOIN o b ON';
+const compoundRowError='abs(-9223372036854775808+(d.id-d.id))';
+const compoundBound=`((SELECT ${overflow}) AND d.id<?1)`;
 const cases=[
+ ...[`${compoundRowError} AND d.id<?1`,compoundBound].flatMap((predicate,index)=>[
+  [`compound arm bound ${index} raw`,`${compoundJoin} (${predicate})`,0n,'done'],
+  [`compound arm bound ${index} wrapped`,`${compoundJoin} ((${predicate}) COLLATE binary)`,0n,'done'],
+ ]),
+ ['compound arm bound numeric text',`${compoundJoin} ${compoundBound}`,'0','done'],
+ ['compound arm bound fractional real',`${compoundJoin} ${compoundBound}`,0.5,'done'],
+ ['compound arm bound NULL',`${compoundJoin} ${compoundBound}`,null,'done'],
+ ['compound arm bound reached SELECT',`${compoundJoin} ${compoundBound}`,1.5,'error'],
+ ['compound arm bound nonnumeric text',`${compoundJoin} ${compoundBound}`,'not numeric','error'],
+ ['compound arm bound commuted inclusive',`${compoundJoin} ((SELECT ${overflow}) AND ?1>=d.id)`,1n,'error'],
+ ['compound LIMIT fences arm bounds',`SELECT 7 AS x FROM (SELECT id FROM o UNION ALL SELECT id FROM o LIMIT 1) d JOIN o b ON ${compoundBound}`,0n,'error'],
+ ['compound arm bound keeps accepted rows',`${compoundJoin} (1 AND d.id<?1) LIMIT 1`,2n,7n],
  // I-C92 source order is deliberate: the rejecting guard is written second.
  ['mixed WHERE correlated term follows ready guard',`SELECT 7 AS x FROM o JOIN json_each('[0]') j ON o.id=1 WHERE ((${moduleChild} AND j.value<?1) COLLATE binary)`,0n,'done'],
  ['mixed INNER ON correlated term follows ready guard',`SELECT 7 AS x FROM o JOIN json_each('[0]') j ON ((${moduleChild} AND j.value<?1) COLLATE binary) WHERE o.id=1`,0n,'done'],
@@ -165,6 +179,26 @@ test('compound-derived INNER ON separates invariant and positioned reject edges'
  const secondRewind=positioned.findIndex((op,i)=>i>data&&op.code==='Rewind');
  assert(data>=0&&data<guard&&guard<subroutine&&subroutine<secondRewind);
  assert.equal(positioned[positioned[guard].p2].code,'SorterNext');
+});
+
+test('compound rowid end exhausts each arm before delivery; ON stays on the consumer',()=>{
+ const ops=compileFixtureProgram(`${compoundJoin} (${compoundBound} COLLATE binary)`);
+ const sort=ops.findIndex(op=>op.code==='SorterSort');
+ const ends=ops.flatMap((op,i)=>i<sort&&op.code==='Binary'&&op.op==='<'&&op.affinity==='integer'?[i]:[]);
+ assert.equal(ends.length,2);
+ for(const [arm,cmp] of ends.entries()){
+  const reject=ops[cmp+1];
+  const rewind=ops.findLastIndex((op,i)=>i<cmp&&op.code==='Rewind');
+  const key=ops.findIndex((op,i)=>i>rewind&&op.code==='Variable');
+  const next=ops.findIndex((op,i)=>i>cmp&&op.code==='Next');
+  assert(rewind>=0&&key>rewind&&key<ops[next].p2&&ops[next].p2<cmp);
+  assert.equal(ops[ops[next].p2].code,'Rowid');
+  assert.equal(reject.code,'IfNot');
+  assert(next>cmp+1&&reject.p2===next+1);
+  assert.equal(ops[reject.p2].code,arm===0?'OpenRead':'SorterSort');
+ }
+ assert(ops.slice(sort).some(op=>op.code==='Binary'&&op.op==='<'));
+ assert(ops.findIndex(op=>op.code==='Function')>sort);
 });
 
 test('materialized derived ON rejects to the physical row advance',()=>{
