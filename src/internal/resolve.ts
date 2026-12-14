@@ -1743,6 +1743,16 @@ export function resultAffinity(result:ResolvedResult,plan:ResolvedSelect):Column
  if(result.expression.reduction)return resolvedExpressionAffinity(result.expression.reduction,plan);
  return result.columnIndex===-1?'integer':columnExpressionAffinity(resolvedResultColumn(result));
 }
+// select.c compoundHasDifferentAffinities (flattenSubquery restriction 17h).
+// Compare the expanded, bound ELists, not transient type propagation or values.
+export function compoundHasDifferentAffinities(plans:readonly ResolvedSelect[]):boolean {
+ const terminal=plans.at(-1)!;
+ const prior=plans.slice(0,-1).reverse();
+ return terminal.result.some((result,index)=>{
+  const affinity=resultAffinity(result,terminal);
+  return prior.some(plan=>resultAffinity(plan.result[index]!,plan)!==affinity);
+ });
+}
 function resultDataType(result:ResolvedResult,plan:ResolvedSelect):number {
  if(result.expression.reduction)return resolvedExpressionDataType(result.expression.reduction,plan);
  const aff=resultAffinity(result,plan);return aff==='text'?6:aff&&aff!=='blob'?5:7;
@@ -1789,8 +1799,7 @@ function preparedValuesResult(arm:SelectNode['arms'][number],rows:readonly Resol
 }
 
 export function resolvedDerivedField(plans:readonly ResolvedSelect[],index:number):DerivedField {
- const first=plans[0]!,item=first.result[index]!,node=item.expression.reduction;
- const collation=first.valuesResultColumns?first.valuesResultColumns[index]!.collation:node?resolvedExpressionCollation(node,first):resolvedResultColumn(item)?.collation;
+ const collation=resolvedResultCollation(plans[0]!,index);
  // callback.c sqlite3FindCollSeq: a generated TK_COLUMN with no stored
  // CollSeq uses pDfltColl. Raw expressions still distinguish absence.
  return Object.freeze({affinity:subqueryColumnAffinity(plans,index),collation:collation??'binary'});
@@ -1895,10 +1904,25 @@ function vectorFirstExpression(node:ExprReduction):ExprReduction|undefined{
  return undefined;
 }
 
+// CollSeq belongs to the prepared EList entry, including columns generated
+// by star expansion (TK_COLUMN in SQLite). An unaffiliated literal has none.
+function resolvedResultCollation(plan:ResolvedSelect,index:number):string|undefined {
+ if(plan.valuesResultColumns)return plan.valuesResultColumns[index]?.collation;
+ const result=plan.result[index];
+ if(!result)return undefined;
+ const expression=result.expression.reduction;
+ if(expression)return resolvedExpressionCollation(expression,plan);
+ const column=resolvedResultColumn(result);
+ return column?column.collation??'binary':undefined;
+}
+
 // select.c multiSelectCollSeq: pPrior before current, first non-null wins.
 // Do not default BINARY at each expression: literals have no collation.
 export function resolvedCompoundCollation(plans:readonly ResolvedSelect[],index:number):string|undefined{
- for(const plan of plans){if(plan.valuesResultColumns){const collation=plan.valuesResultColumns[index]?.collation;if(collation!==undefined)return collation;continue;}const expression=plan.result[index]?.expression.reduction;if(!expression)continue;const collation=resolvedExpressionCollation(expression,plan);if(collation!==undefined)return collation;}
+ for(const plan of plans){
+  const collation=resolvedResultCollation(plan,index);
+  if(collation!==undefined)return collation;
+ }
  return undefined;
 }
 

@@ -53,7 +53,7 @@ import { BtreeFormatError, BtreeLimitError, type BtreeDatabase, type IndexCursor
 import type { PhysicalIndex, SchemaGraph, TableNode, ViewNode } from "./schema.ts";
 import type { DatabaseEncoding } from "./record.ts";
 import { bindSelectNames } from './resolve.ts';
-import { type ResolvedAggregatePhaseCarrier, transientColumnNames as uniqueTransientColumnNames, expandAndResolveSelect, resolveExpressionSelect, resolveOrdinaryUnionAll, resolveAdjacentCompoundArms, resolvePhysicalCompoundDerived, bindCompoundDerivedProjection, resolveExpandedPhysicalCompoundArms, resolveCompoundOrderColumns, hasRetainedValuesProducer, resolveRetainedValuesTable, retainedValuesExportNames, resultStarQualifier, NameResolutionError, preparedValuesAffinityTerms, subqueryColumnAffinity, transientSelectColumn, columnExpressionAffinity, resolvedDerivedField, bindTransientProducer, prepareUnusedChildOrder, transientProducerPlan, resolvedExpressionDeclaredType, resolvedCompoundCollation, resolvedExpressionAffinity, resolvedExpressionCollation } from "./resolve.ts";
+import { type ResolvedAggregatePhaseCarrier, transientColumnNames as uniqueTransientColumnNames, expandAndResolveSelect, resolveExpressionSelect, resolveOrdinaryUnionAll, resolveAdjacentCompoundArms, resolvePhysicalCompoundDerived, compoundHasDifferentAffinities, bindCompoundDerivedProjection, resolveExpandedPhysicalCompoundArms, resolveCompoundOrderColumns, hasRetainedValuesProducer, resolveRetainedValuesTable, retainedValuesExportNames, resultStarQualifier, NameResolutionError, preparedValuesAffinityTerms, subqueryColumnAffinity, transientSelectColumn, columnExpressionAffinity, resolvedDerivedField, bindTransientProducer, prepareUnusedChildOrder, transientProducerPlan, resolvedExpressionDeclaredType, resolvedCompoundCollation, resolvedExpressionAffinity, resolvedExpressionCollation } from "./resolve.ts";
 import { sqliteAsciiFold, sqliteIdentifierEqual, sqlName } from "./sqlite-case.ts";
 import type { LemonValue } from "./lemon-runtime.ts";
 import type { SqlToken } from "./tokenize.ts";
@@ -6440,7 +6440,8 @@ export function supportsUngroupedTableAggregateAll(select:SelectNode):boolean {
 type PhysicalCompoundResolution=ReturnType<typeof resolvePhysicalCompoundDerived>;
 
 /** Bounded compound FROM adapter. Unordered arms use the common TK_ALL
- * continuation; the ordered prefix retains its own sorter and drain. */
+ * continuation; ordered arms use the common merge. Only a retained consumer
+ * with its own ORDER adds another sorter. */
 function prepareSingleCompoundDerived(select:SelectNode,schema:SchemaGraph) {
  const derived=select.from.derived;
  if(!derived||derived.index!==0||select.from.items.length!==1||!derived.select.hasCompound||select.where||select.hasDistinct||select.hasGroupBy||select.hasHaving||select.limit||select.offset)return undefined;
@@ -6473,9 +6474,8 @@ function compileSingleCompoundDerived(select:SelectNode,schema:SchemaGraph,datab
  // This prefix emits ordinary rows only; retain preparation for aggregate delivery.
  if(arms.some(selectHasAggregate))return undefined;
  const firstColumns=plans[0]!.result,metadataColumns=plans.at(-1)!.result;
- // Preserve this legacy prefix's literal-only admission until the compound
- // ORDER owner can supply effective CollSeq. A constructed TRUEFALSE can
- // lower to a bigint, but must never enter the sorter as a result position.
+ // Preserve this prefix's literal-only admission. A constructed TRUEFALSE
+ // can lower to a bigint, but must never become a result position.
  const prefixPosition=(term:SelectNode['orderBy'][number],width:number)=>{
   let tree=expressionFromReduction(term.expr.reduction!);while(tree.kind==='collate')tree=tree.value;
   const n=legacyLiteralOrderOrdinal(term.expr,tree);
@@ -6483,59 +6483,85 @@ function compileSingleCompoundDerived(select:SelectNode,schema:SchemaGraph,datab
  };
  const ordinal=select.orderBy.map(term=>prefixPosition(term,indices.length));
  if(ordinal.some(index=>index<0)||indices.some((index,i)=>index!==i)||ordinal.some((index,i)=>index!==i))return undefined;
- const flattenedOrder=!derived.select.hasOrderBy&&!derived.select.offset&&select.hasOrderBy;
- const childTerms=flattenedOrder?select.orderBy:derived.select.orderBy;
- const childOrder=flattenedOrder?childTerms.map(term=>prefixPosition(term,firstColumns.length)):resolution.orderColumns;
+ const flattenedOrder=!derived.select.hasOrderBy&&!derived.select.offset&&select.hasOrderBy&&!compoundHasDifferentAffinities(plans);
+ const childTerms=derived.select.orderBy;
  // A matched name is not literal-prefix admission. Read the match for the
- // slot but leave nonliteral keys to multiSelectByMerge.
- if(!flattenedOrder&&childTerms.some(term=>prefixPosition(term,firstColumns.length)<0))return undefined;
- if(childOrder.some((index,position)=>index!==position))return undefined;
- const childCollations=childOrder.map((slot,i)=>sqliteAsciiFold(explicitCollation(expressionFromReduction(childTerms[i]!.expr.reduction!))??(flattenedOrder?'binary':resolvedCompoundCollation(plans,slot)??'binary')));
- if(childCollations.some(name=>name!=='binary'&&name!=='nocase'&&name!=='rtrim'))return undefined;
+ // slot but leave nonliteral keys to multiSelectByMerge's other callers.
+ if(childTerms.some(term=>prefixPosition(term,firstColumns.length)<0)||resolution.orderColumns.some((index,position)=>index!==position))return undefined;
+ const keyTerm=(term:SelectNode['orderBy'][number],resultIndex:number,inherited:()=>string|undefined,projectionCollation?:string)=>({
+  resultIndex,
+  collation:requireCollation(sqliteAsciiFold(explicitCollation(expressionFromReduction(term.expr.reduction!))??projectionCollation??inherited()??'binary')),
+  desc:term.descending,
+  nullsLarge:term.nulls==='last'?!term.descending:term.nulls==='first'?term.descending:false,
+ });
+ // The outer ordinal refers to the substituted projection, with its own
+ // explicit COLLATE or the implicit collation of the leftmost child slot.
+ const consumerOrder=select.orderBy.map((term,i)=>{
+  const slot=indices[ordinal[i]!]!;
+  return keyTerm(term,slot,()=>resolvedDerivedField(plans,slot).collation,explicitCollation(expressionFromReduction(select.result[ordinal[i]!]!.reduction!)));
+ });
+ const childOrder=flattenedOrder?consumerOrder:childTerms.map((term,i)=>{
+  const slot=resolution.orderColumns[i]!;
+  return keyTerm(term,slot,()=>resolvedCompoundCollation(plans,slot));
+ });
  const builder=parent?.builder??new SelectProgramBuilder<Op>(),ops=builder.ops,parameters:ParameterBuilder=parent?.parameters??{maximum:0,names:[],named:new Map()};
- const sorter=select.hasOrderBy?builder.cursor():-1;
- const childSorter=derived.select.hasOrderBy||flattenedOrder?builder.cursor():-1;
+ const sorter=select.hasOrderBy&&!flattenedOrder?builder.cursor():-1;
  const cursorBase=builder.cursors,cursorFor=(source:ResolvedSource)=>cursorBase+source.cursorId;
  builder.reserveCursorsThrough(cursorBase+resolution.nextCursor-1);
- const destination:SelectDest=childSorter>=0?{kind:'sorter',cursor:childSorter,keyCount:childOrder.length}:sorter>=0?{kind:'sorter',cursor:sorter,keyCount:ordinal.length}:parent?.destination??{kind:'output'};
+ const target=parent?.destination??{kind:'output'};
+ const destination:SelectDest=sorter>=0?{kind:'sorter',cursor:sorter,keyCount:consumerOrder.length}:target;
  // Bounds can emit before the first arm. Assign anonymous variables from the
  // original parser positions before either producer or sorter emits them.
  retainSelectParameters(select,parameters,[derived.select]);
- if(childSorter>=0)ops.push({code:'SorterOpen',p1:childSorter,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:childOrder.length,keyFieldCount:childOrder.length,terms:childTerms.map((term,index)=>({collation:childCollations[index] as BuiltinCollation,desc:term.descending,nullsLarge:term.nulls==='last'?!term.descending:term.nulls==='first'?term.descending:false}))})});
- if(sorter>=0)ops.push({code:"SorterOpen",p1:sorter,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:ordinal.length,keyFieldCount:ordinal.length,terms:select.orderBy.map(term=>({collation:'binary',desc:term.descending,nullsLarge:term.nulls==='last'?!term.descending:term.nulls==='first'?term.descending:false}))})});
- if(childSorter>=0){
-  const sharedLimit=computeLimitRegisters(derived.select,ops,()=>builder.register(),parameters);
-  // Ordered/flattened sorting owns delivery after the producer scans.
-  for(let i=0;i<arms.length;i++)compileInnerTableSelect(arms[i]!,plans[i]!,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,ops,parameters,destination,cursorFor});
-  const output=builder.range(firstColumns.length),sortAt=ops.length;
-  ops.push({code:'SorterSort',p1:childSorter,emptyJump:0},{code:'SorterData',p1:childSorter,p2:output,count:firstColumns.length});
-  const offsetAt=sharedLimit?.offset===undefined?-1:ops.length;
-  if(sharedLimit?.offset!==undefined)ops.push({code:'IfPos',p1:sharedLimit.offset,p2:0,p3:1});
-  emitSelectDestination(ops,sorter>=0?{kind:'sorter',cursor:sorter,keyCount:ordinal.length}:parent?.destination??{kind:'output'},output,firstColumns.length);
-  const limitAt=sharedLimit?ops.length:-1;
-  if(sharedLimit)ops.push({code:'DecrJumpZero',p1:sharedLimit.count,p2:0});
-  const next=ops.length;ops.push({code:'SorterNext',p1:childSorter,p2:sortAt+1});
-  const done=ops.length;(ops[sortAt] as {emptyJump:number}).emptyJump=done;
-  if(offsetAt>=0)(ops[offsetAt] as {p2:number}).p2=next;
-  if(limitAt>=0)(ops[limitAt] as {p2:number}).p2=done;
-  if(sharedLimit)(ops[sharedLimit.ifZero] as {p2:number}).p2=ops.length;
+ const emitArm=(arm:SelectNode,plan:ResolvedSelect,dest:SelectDest,bounds?:CompoundSelectLimit)=>{
+  compileInnerTableSelect(arm,plan,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{schema,builder,ops,parameters,destination:dest,...(bounds?{compoundLimit:bounds}:{}),cursorFor});
+ };
+ // select.c multiSelectByMerge: ordered arms have a common key and separate
+ // stores, and the compound output loop owns OFFSET/LIMIT. On flattening,
+ // that key is the consumer's substituted ORDER and there is no second sort.
+ const retainedSorters:number[]=[];
+ const emitOrdered=(dest:SelectDest)=>{
+  const terms=firstColumns.map(()=>({collation:'binary' as const})); // ALL has no duplicate key.
+  const keyInfo=new KeyInfo({encoding:database.encoding,totalFieldCount:terms.length,keyFieldCount:terms.length,terms});
+  emitCompoundMerge({...derived.select,hasOrderBy:true},builder,dest,{
+   encoding:database.encoding,terms,keyInfo,order:childOrder,hasPreparedArms:true,orderedAllPositioned:true,retainedSorters,
+   emitBounds:()=>computeLimitRegisters(derived.select,ops,()=>builder.register(),parameters),
+   isSingletonProducer:()=>false,
+   emitArm:(_arm,_emitRow,armDest,index)=>emitArm(arms[index]!,plans[index]!,armDest),
+   emitScalarArm:()=>{throw new JSQLiteError('internal','missing prepared compound arm');},
+  });
+ };
+ if(flattenedOrder&&indices.length===firstColumns.length&&target.kind!=='mem'&&target.kind!=='exists'){
+  emitOrdered(target);
  }else{
+  if(sorter>=0)ops.push({code:'SorterOpen',p1:sorter,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:consumerOrder.length,keyFieldCount:consumerOrder.length,terms:consumerOrder})});
   const first=builder.range(firstColumns.length),register=builder.register();
   const ready=builder.label(),loop=builder.label(),done=builder.label();
   builder.jump(ready,{code:'InitCoroutine',p1:register,p2:0,p3:ops.length+1},(op,pc)=>({...op,p2:pc}));
-  const sharedLimit=computeLimitRegisters(derived.select,ops,()=>builder.register(),parameters);
-  emitPreparedUnionAll(builder,arms.map((arm,index)=>({arm,plan:plans[index]!})),{kind:'coroutine',register,first},sharedLimit,({arm,plan},dest,bounds)=>{
-   compileInnerTableSelect(arm,plan,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,ops,parameters,destination:dest,compoundLimit:bounds,cursorFor});
-  });
+  const producer:SelectDest={kind:'coroutine',register,first};
+  if(childOrder.length)emitOrdered(producer);
+  else{
+   const sharedLimit=computeLimitRegisters(derived.select,ops,()=>builder.register(),parameters);
+   emitPreparedUnionAll(builder,arms.map((arm,index)=>({arm,plan:plans[index]!})),producer,sharedLimit,({arm,plan},dest,bounds)=>emitArm(arm,plan,dest,bounds));
+  }
   ops.push({code:'EndCoroutine',p1:register,p2:0});
   builder.mark(ready);builder.mark(loop);
   builder.jump(done,{code:'Yield',p1:register,p2:0},(op,pc)=>({...op,p2:pc}));
   emitSelectDestination(ops,destination,first,indices.length);
   if(destination.kind!=='mem'&&destination.kind!=='exists')builder.jump(loop,{code:'Goto',p2:0},(op,pc)=>({...op,p2:pc}));
   builder.mark(done);
+  for(const cursor of retainedSorters)ops.push({code:'PrivateCursorClose',p1:cursor});
  }
 
- if(sorter>=0){const output=builder.range(indices.length),sortAt=ops.length;ops.push({code:'SorterSort',p1:sorter,emptyJump:0},{code:'SorterData',p1:sorter,p2:output,count:indices.length} );emitSelectDestination(ops,parent?.destination??{kind:'output'},output,indices.length);ops.push({code:'SorterNext',p1:sorter,p2:sortAt+1});(ops[sortAt] as {emptyJump:number}).emptyJump=ops.length;}
+ if(sorter>=0){
+  const output=builder.range(indices.length),sortAt=ops.length;
+  ops.push({code:'SorterSort',p1:sorter,emptyJump:0},{code:'SorterData',p1:sorter,p2:output,count:indices.length});
+  emitSelectDestination(ops,target,output,indices.length);
+  if(target.kind!=='mem'&&target.kind!=='exists')ops.push({code:'SorterNext',p1:sorter,p2:sortAt+1});
+  (ops[sortAt] as {emptyJump:number}).emptyJump=ops.length;
+  ops.push({code:'PrivateCursorClose',p1:sorter});
+ }
+ if(select.hasOrderBy)publishCoroutineOrder(target,ordinal);
  if(!parent)ops.push({code:'Halt'});
  const columns=indices.map((index,result)=>Object.freeze({name:select.result[result]!.alias??transientNames[index]!,declaredType:metadataColumns[index]!.descriptor.declaredType,database:metadataColumns[index]!.descriptor.database,table:metadataColumns[index]!.descriptor.table,origin:metadataColumns[index]!.descriptor.origin}));
  if(parent)return {columns:Object.freeze(columns)};

@@ -716,7 +716,14 @@ additional CTE/view producers or imply whole-product compatibility.
 [G44 focused evidence](research/g44-compound-evidence.md).
 
 A prepared physical compound derived table exposes its first arm's column names;
-column origin metadata remains tied to the terminal arm. The bounded ordered
+column origin metadata remains tied to the terminal arm. In the ordinary
+physical UNION ALL prefix, a bounded child can absorb the consumer's literal
+ordinal ORDER only if the resolved affinity of every corresponding output
+agrees across all arms (including outputs the consumer does not project).
+When retained, the child applies its own ORDER and LIMIT/OFFSET before the
+consumer sorts with its own collations. Without an explicit child ORDER
+collation, the child merge uses the first available collation for the result
+slot across the arms, including columns supplied by `*`. The bounded ordered
 aggregate ALL producer also serves direct column projections, in addition to
 `*`, with the existing literal `ORDER BY 1` shape. Prepared physical compounds
 can mix ordinary and aggregate arms in either order. Named aggregate ordering
