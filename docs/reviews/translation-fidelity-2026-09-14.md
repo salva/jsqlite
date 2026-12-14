@@ -161,9 +161,10 @@ original applicability; none is a fresh execution.
   flag keyed by SQL spelling instead of the lowered function name and missing
   live subtype on JSONB array/object constructors. The positioned fixture checks
   both recomputation for subtype readers and continued raw slot reads for
-  ordinary consumers.
-
-- Review239's advanced-index observer correction checks the reached surviving
+  ordinary consumers. The staged physical first arm of ordered ALL now puts
+  an already-plain indexed value into the sorter record. The independent
+  scalar sort still tests stripping a live subtype on serialization; both
+  routes continue to assert actual record insertion and reload. observer correction checks the reached surviving
   conjuncts and physical deferred rowid positioning on the unchanged engine.
   The native split/rejection and deferred-move comparisons justify the observer
   boundaries, not source parity for selected expression supply. Positioned

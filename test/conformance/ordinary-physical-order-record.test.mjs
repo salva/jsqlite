@@ -90,6 +90,7 @@ for(const encoding of encodings)for(const family of ['j','mixed'])test(`${encodi
    assert.deepEqual(ops.filter(op=>op.p1===indexes[0].p2&&/^Index(?:Seek|Last|Rewind|Next|Prev)/.test(op.code)).map(op=>op.code),move,sql);
    const sorts=ops.filter(op=>op.code.startsWith('Sorter')), staged=move[0]==='IndexRewind';
    if(staged){
+    assert.ok(ops.some(op=>op.code==='Column'&&op.p3===indexes[0].p2&&op.p1===0),sql);
     const opens=sorts.filter(op=>op.code==='SorterOpen');assert.equal(opens.length,1,sql);
     assert.ok(opens[0].orderRecord&&sorts.every(op=>op.p1===opens[0].p1),sql);
     for(const code of ['SorterInsert','SorterSort','SorterData'])assert.ok(sorts.some(op=>op.code===code),sql);
@@ -114,9 +115,11 @@ for(const encoding of encodings)for(const family of ['j','mixed'])test(`${encodi
      await checkRow(0);await checkRow(1);assert.equal(await stmt.step(),'done',sql);
      assert.equal(privateAccounting(stmt).openCursors,0,sql);
      if(staged){
-      // For mixed ASC the NULL wins; rejected non-NULL payloads need not be packed.
-      assert.ok(writes.length&&reads.length>=2&&reads.every(([,s])=>s===0),sql);
-      if(family!=='mixed'||suffix.startsWith('COLLATE nocase DESC'))assert.ok(writes.some(([,s])=>s===74),sql);
+      // The physical first arm packs its already-plain indexed expression.
+      // The separate scalar sort above still proves live-to-record subtype loss.
+      assert.ok(writes.length&&reads.length>=2,sql);
+      assert.ok(writes.every(([,s])=>s===0),sql);
+      assert.ok(reads.every(([cursor,s])=>s===0&&writes.some(([owner])=>owner===cursor)),sql);
      }
      else {assert.deepEqual(writes,[],sql);assert.deepEqual(reads,[],sql);}
      stmt.reset();
@@ -137,7 +140,10 @@ for(const encoding of encodings)for(const family of ['j','mixed'])test(`${encodi
    assert.deepEqual(ops.filter(op=>op.p1===opened.p2&&/^Index(?:Seek|Last|Rewind|Next|Prev)/.test(op.code)).map(op=>op.code),move,sql);
    const sorts=ops.filter(op=>op.code.startsWith('Sorter')), staged=move[0]==='IndexRewind';
    assert.equal(sorts.filter(op=>op.code==='SorterOpen').length,Number(staged),sql);
-   if(staged){assert.ok(sorts[0].orderRecord&&sorts.every(op=>op.p1===sorts[0].p1),sql);}
+   if(staged){
+    assert.ok(ops.some(op=>op.code==='Column'&&op.p3===opened.p2&&op.p1===0),sql);
+    assert.ok(sorts[0].orderRecord&&sorts.every(op=>op.p1===sorts[0].p1),sql);
+   }
    else assert.deepEqual(sorts,[],sql);
    const stmt=db.prepare(sql).statement;
    try{
@@ -149,7 +155,10 @@ for(const encoding of encodings)for(const family of ['j','mixed'])test(`${encodi
      assert.equal(stmt.column(0),value,sql);
      assert.equal(await stmt.step(),'done',sql);
      assert.equal(privateAccounting(stmt).openCursors,0,sql);
-     if(staged)assert.ok(writes.some(([,s])=>s===74)&&reads.length&&reads.every(([,s])=>s===0),sql);
+     if(staged){
+      assert.ok(writes.length&&writes.every(([,s])=>s===0)&&reads.length,sql);
+      assert.ok(reads.every(([cursor,s])=>s===0&&writes.some(([owner])=>owner===cursor)),sql);
+     }
      else assert.deepEqual([writes,reads],[[],[]],sql);
      stmt.reset();
     }
