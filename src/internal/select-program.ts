@@ -26,7 +26,7 @@ export function publishCoroutineOrder(destination:SelectDest,slots:readonly numb
   if(destination.kind==='coroutine'&&slots.length)destination.orderedResultSlots?.(slots);
 }
 
-export type SelectDest = TableDestination | Readonly<{kind:"queue";cursor:number;history?:number;priority?:Readonly<{indexes:readonly number[];first:number}>}>|CoroutineDestination|Readonly<{kind:"ephemeral";cursor:number}>|Readonly<{kind:"output"}>|Readonly<{kind:"sorter";cursor:number; keyCount?:number; capacity?:number; keys?:Readonly<{first:number; indexes:readonly number[]}>}>|Readonly<{kind:"mem"|"exists"; register:number; found?:number; width?:number}>|Readonly<{kind:"set"; cursor:number; packedRegister?:number; width?:number; affinities?:readonly MemAffinity[]}>|Readonly<{kind:"aggregate-expression"; register:number; name:"count"|"sum"|"avg"|"total"|"min"|"max"|"group_concat"|"string_agg"; collation:BuiltinCollation; emitArgument?:(first:number,count:number)=>readonly number[]; emitWhere?:(first:number,count:number)=>number; emitFilter?:(first:number,count:number)=>number; distinctCursor?:number; order?:Readonly<{cursor:number; emitKeys:(first:number,count:number)=>readonly number[]; keyStart:number; payload:number}>}>;
+export type SelectDest = TableDestination | Readonly<{kind:"queue";cursor:number;history?:number;priority?:Readonly<{indexes:readonly number[];first:number}>}>|CoroutineDestination|Readonly<{kind:"ephemeral";cursor:number}>|Readonly<{kind:"output"}>|Readonly<{kind:"sorter";cursor:number; keyCount?:number; capacity?:number; keys?:Readonly<{first:number; indexes:readonly number[]}>}>|Readonly<{kind:"mem"|"exists"; register:number; found?:number; width?:number}>|Readonly<{kind:"set"; cursor:number; packedRegister?:number; width?:number; affinities?:readonly MemAffinity[]}>|Readonly<{kind:"aggregate-expression"; register:number; name:"count"|"sum"|"avg"|"total"|"min"|"max"|"group_concat"|"string_agg"; collation:BuiltinCollation; emitArgument?:(first:number,count:number)=>readonly number[]; emitWhereSkips?:(first:number,count:number)=>readonly number[]; emitFilter?:(first:number,count:number)=>number; distinctCursor?:number; order?:Readonly<{cursor:number; emitKeys:(first:number,count:number)=>readonly number[]; keyStart:number; payload:number}>}>;
 // vdbeaux.c:sqlite3VdbeNoJumpsOutsideSubrtn permits an escaped target
 // only when its consecutive Return chain reaches the owning return register.
 // TS has no Noop/Explain opcodes. This is verification, not target rewriting.
@@ -114,8 +114,7 @@ export function emitSelectDestination<Op extends {readonly code:string}>(ops:Op[
   else if(dest.kind==="aggregate-expression"){
     // select.c:sqlite3Select applies outer WHERE before updateAccumulator;
     // the aggregate FILTER is a separate, later gate for this function.
-    const where=dest.emitWhere?.(first,count);
-    const reject=where===undefined?-1:ops.push({code:"IfNot",p1:where,p2:0} as unknown as Op)-1;
+    const rejects=dest.emitWhereSkips?.(first,count)??[];
     const filter=dest.emitFilter?.(first,count);
     const skip=filter===undefined?-1:ops.push({code:"IfNot",p1:filter,p2:0} as unknown as Op)-1;
     const keys=dest.order?.emitKeys(first,count);
@@ -130,7 +129,7 @@ export function emitSelectDestination<Op extends {readonly code:string}>(ops:Op[
     }else ops.push({code:"AggStep",name:dest.name,args:[...arguments_],p2:dest.register,collation:dest.collation} as unknown as Op);
     if(duplicate>=0)(ops[duplicate] as unknown as {jump:number}).jump=ops.length;
     if(skip>=0)(ops[skip] as unknown as {p2:number}).p2=ops.length;
-    if(reject>=0)(ops[reject] as unknown as {p2:number}).p2=ops.length;
+    for(const reject of rejects)(ops[reject] as unknown as {p2:number}).p2=ops.length;
   }
   else if(dest.kind==="set"){if(dest.affinities)for(let i=0;i<count;i++)ops.push({code:"Affinity",p1:first+i,affinity:dest.affinities[i]} as unknown as Op);if(dest.packedRegister!==undefined){ops.push({code:"MakeRecord",p1:first,p2:count,p3:dest.packedRegister} as unknown as Op);ops.push({code:"IdxInsert",p1:dest.cursor,p2:dest.packedRegister,keyStart:first,keyCount:count,consumeRecord:true} as unknown as Op);}else ops.push({code:"IdxInsert",p1:dest.cursor,keyStart:first,keyCount:count} as unknown as Op);}
   else if(dest.kind==="exists")ops.push({code:"Integer",p1:1n,p2:dest.register} as unknown as Op);

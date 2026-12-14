@@ -21,6 +21,9 @@ subquery. Only the selected CASE/IF result expression is evaluated. Explicit
 `COLLATE` on a WHEN condition can require computing the condition as a value
 before testing it. In represented WHERE and ON paths, top-level conjuncts are
 instead tested separately, so a failed term can skip a later erroring term.
+Projection and ORDER BY expressions in mixed table/module queries are values,
+not predicates; a false AND operand does not necessarily skip the other operand.
+An aggregate FILTER is a separate condition, not part of the SELECT's WHERE.
 
 Represented ordinary single-reference recursive steps use linked resolution and
 positioned Current registers through the shared SELECT WHERE/EList/Queue owner.

@@ -4232,8 +4232,12 @@ export function compileScalarSelect(select: SelectNode, encoding: DatabaseEncodi
         const keyStart=orderCursor===undefined?undefined:selectProgramBuilder.range(aggregate.orderBy.length);
         const payload=orderCursor===undefined?undefined:selectProgramBuilder.range(arguments_.length);
         if(orderCursor!==undefined)resultOps.push({code:'SorterOpen',p1:orderCursor,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:aggregate.orderBy.length,keyFieldCount:aggregate.orderBy.length,terms:aggregate.orderBy.map(term=>({collation:argumentCollation(term.expression),desc:term.descending,nullsLarge:term.nullsLarge}))})});
+        // WHERE owns term rejection; FILTER still tests its whole expression.
+        const aggregateWhereTerms=nested.where?.reduction?.kind==='reduction'
+          ?wherePredicateTerms(nested.where.reduction,expression.resolved).map(expressionFromReduction)
+          :nested.where?.reduction?[expressionFromReduction(nested.where.reduction)]:[];
         compileInnerTableSelect(materialized.select,expanded,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,
-          {builder:selectProgramBuilder,ops:resultOps,parameters,cursorFor:source=>producerCursors.get(source)!,destination:{kind:'aggregate-expression',register:accumulator,name:aggregate.name as 'count'|'sum'|'avg'|'total'|'min'|'max'|'group_concat'|'string_agg',collation:argument?argumentCollation(argument):'binary',...(distinctCursor!==undefined?{distinctCursor}:{}),...(orderCursor!==undefined?{order:{cursor:orderCursor,keyStart:keyStart!,payload:payload!,emitKeys:(first:number)=>aggregate.orderBy.map(term=>compileExpressionTree(bindArgument(term.expression,first),resultOps,allocate,parameters,compileSubquery))}}:{}),...(aggregate.filter?{emitFilter:(first:number)=>compileExpressionTree(bindArgument(aggregate.filter!,first),resultOps,allocate,parameters,compileSubquery,'false-or-null')}:{}),...(nested.where?.reduction?{emitWhere:(first:number)=>compileExpressionTree(bindArgument(expressionFromReduction(nested.where!.reduction!),first),resultOps,allocate,parameters,compileSubquery,'false-or-null')}:{}),...(arguments_.length?{emitArgument:(first:number)=>arguments_.map(arg=>compileExpressionTree(bindArgument(arg,first),resultOps,allocate,parameters,compileSubquery))}:{})}});
+          {builder:selectProgramBuilder,ops:resultOps,parameters,cursorFor:source=>producerCursors.get(source)!,destination:{kind:'aggregate-expression',register:accumulator,name:aggregate.name as 'count'|'sum'|'avg'|'total'|'min'|'max'|'group_concat'|'string_agg',collation:argument?argumentCollation(argument):'binary',...(distinctCursor!==undefined?{distinctCursor}:{}),...(orderCursor!==undefined?{order:{cursor:orderCursor,keyStart:keyStart!,payload:payload!,emitKeys:(first:number)=>aggregate.orderBy.map(term=>compileExpressionTree(bindArgument(term.expression,first),resultOps,allocate,parameters,compileSubquery))}}:{}),...(aggregate.filter?{emitFilter:(first:number)=>compileExpressionTree(bindArgument(aggregate.filter!,first),resultOps,allocate,parameters,compileSubquery,'false-or-null')}:{}),...(nested.where?.reduction?{emitWhereSkips:(first:number)=>compileWhereConjuncts(aggregateWhereTerms.map(term=>bindArgument(term,first)),resultOps,allocate,parameters,compileSubquery)}:{}),...(arguments_.length?{emitArgument:(first:number)=>arguments_.map(arg=>compileExpressionTree(bindArgument(arg,first),resultOps,allocate,parameters,compileSubquery))}:{})}});
         if(orderCursor!==undefined){
           const sort=resultOps.length;
           resultOps.push({code:'SorterSort',p1:orderCursor,emptyJump:0},{code:'SorterData',p1:orderCursor,p2:payload!,count:arguments_.length},{code:'AggStep',name:aggregate.name,args:arguments_.map((_,index)=>payload!+index),p2:accumulator,collation:argumentCollation(argument!)},{code:'SorterNext',p1:orderCursor,p2:sort+1});
@@ -8076,12 +8080,14 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
       residualOn.push(equality);
     }
     const childDependent=(plan:ReturnType<typeof expandAndResolveSelect>|undefined):boolean=>!plan||plan.columnUses.some(use=>use.source===moduleSource||use.mergedSources?.some(ref=>ref.source===moduleSource))||plan.nested.some(childDependent)||!!plan.compoundArms?.some(childDependent);
-    const compilePredicate=(tree:Expression,inner:boolean,outerOn=false):number=>compileExpressionTree(tree,ops,allocate,parameters,expression=>{
+    // select.c loads EList and sorter keys as values. Only WHERE/ON
+    // callers request predicate demand, independently of row binding.
+    const compileMixedExpression=(tree:Expression,inner:boolean,demand:false|'false-or-null',outerOn=false):number=>compileExpressionTree(tree,ops,allocate,parameters,expression=>{
       builder.registers=registers;
       const result=compileWideSubquery(expression,expression.resolved,builder,ops,parameters,{schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits},predicateBinding(inner));
       registers=builder.registers;
       return result;
-    },'false-or-null',outerOn);
+    },demand,outerOn);
     const innerDependent=(tree:Expression):boolean=>{
       switch(tree.kind){
         case 'register':return tree.index===jsonIdentity||(tree.index>=rowStart&&tree.index<rowStart+sourceColumns.length);
@@ -8104,7 +8110,7 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
         const residual=terms.filter(innerDependent),ready=terms.filter(term=>!innerDependent(term));
         // TERM_VARSELECT is deferred to another pass at this same ready level.
         for(const term of [...ready.filter(term=>!hasChild(term)),...ready.filter(hasChild)]){
-          const test=compilePredicate(term,false);outerSkips.push(ops.length);ops.push({code:'IfNot',p1:test,p2:0});
+          const test=compileMixedExpression(term,false,'false-or-null');outerSkips.push(ops.length);ops.push({code:'IfNot',p1:test,p2:0});
         }
         return residual;
       };
@@ -8119,7 +8125,7 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
     ops.push(metadata?{code:"MetadataFilter",p1:1,...(input===undefined?{}:{input}),...(root===undefined?{}:{database:root}),schema,module:jsonItem.tableName.toLowerCase(),rowStart,rowIdentity:jsonIdentity,p2:0}:{code:"JsonTableRewind",p1:1,...filterArgs,recursive:jsonItem.tableName.toLowerCase().endsWith("tree"),binaryContainers:jsonItem.tableName.toLowerCase().startsWith("jsonb_"),rowStart,columns:mixedColumns,rowIdentity:jsonIdentity,p2:0});
     const innerLoop=ops.length;
     const onSkips:number[]=[];
-    for(const term of residualOn){const test=compilePredicate(term,true,left);onSkips.push(ops.length);ops.push({code:"IfNot",p1:test,p2:0});}
+    for(const term of residualOn){const test=compileMixedExpression(term,true,'false-or-null',left);onSkips.push(ops.length);ops.push({code:"IfNot",p1:test,p2:0});}
     if(matched!==null)ops.push({code:"Integer",p1:1n,p2:matched});
     const call=ops.length;ops.push({code:"Gosub",p1:returnReg,p2:0});
     const innerNext=ops.length;for(const at of onSkips)(ops[at] as {p2:number}).p2=innerNext;
@@ -8133,14 +8139,14 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
     const consume=ops.length;(ops[call] as {p2:number}).p2=consume;if(extendedCall!==null)(ops[extendedCall] as {p2:number}).p2=consume;
     const whereSkips:number[]=[];
     if(select.where&&!select.where.reduction)throw new JSQLiteError("unsupported","this JSON filter is not implemented",{unsupportedClassification:"temporary"});
-    for(const term of residualWhere){const test=compilePredicate(term,true);whereSkips.push(ops.length);ops.push({code:"IfNot",p1:test,p2:0});}
-    const outputTrees=projection.map(({tree})=>{if(!tree)throw new JSQLiteError("unsupported","this mixed JSON projection is not implemented",{unsupportedClassification:"temporary"});return tree;}),outputs=outputTrees.map(tree=>compilePredicate(tree,true)),out=registers+1;
+    for(const term of residualWhere){const test=compileMixedExpression(term,true,'false-or-null');whereSkips.push(ops.length);ops.push({code:"IfNot",p1:test,p2:0});}
+    const outputTrees=projection.map(({tree})=>{if(!tree)throw new JSQLiteError("unsupported","this mixed JSON projection is not implemented",{unsupportedClassification:"temporary"});return tree;}),outputs=outputTrees.map(tree=>compileMixedExpression(tree,true,false)),out=registers+1;
     for(const output of outputs){registers++;ops.push({code:"Copy",p1:output,p2:registers});}
     const deliver=()=>{if(shared?.consume){builder.registers=registers;shared.consume(out,outputs.length);registers=builder.registers;}else emitSelectDestination(ops,shared?.destination??{kind:"output"},out,outputs.length);};
     let duplicate:number|null=null,offsetSkip:number|null=null,limitDone:number|null=null;
     if(distinct!==null){duplicate=ops.length;ops.push({code:"Found",p1:distinct,keyStart:out,keyCount:outputs.length,jump:0},{code:"IdxInsert",p1:distinct,keyStart:out,keyCount:outputs.length});}
     if(sorter!==null){
-      const keys=orderTrees.map(tree=>compilePredicate(tree,true)),keyStart=registers+1;
+      const keys=orderTrees.map(tree=>compileMixedExpression(tree,true,false)),keyStart=registers+1;
       for(const key of keys){registers++;ops.push({code:"Copy",p1:key,p2:registers});}
       ops.push({code:"SorterInsert",p1:sorter,keyStart,keyCount:keys.length,payload:out,payloadCount:outputs.length});
     }else{

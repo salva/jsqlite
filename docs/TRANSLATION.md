@@ -404,6 +404,10 @@ value. Ordinary unsimplified operands remain eager in projection. Branch
 consumers preserve their own polarity and NULL policy. The physical single-table
 WHERE compiler consumes the planner's `sqlite3WhereSplit` conjuncts even on a
 full scan; it does not feed the original unsplit AND back to `ExprIfFalse`.
+The linked derived aggregate consumer likewise rejects on individual WHERE
+terms before its separate FILTER and accumulator work. The mixed physical/module
+producer shares row binding across callers but compiles projection and sorter
+keys as values, unlike its WHERE and ON predicates.
 After LIMIT setup, the physical producer emits ordered, nonvirtual,
 prerequisite-free deterministic WHERE base terms before cursor positioning.
 False or NULL exits the producer, bypassing any sorter drain. This includes

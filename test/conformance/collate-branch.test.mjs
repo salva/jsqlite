@@ -35,8 +35,13 @@ const cases=[
  ['physical WHERE',`SELECT 7 AS x FROM o WHERE ((id<?1 AND ${rowOverflow}) COLLATE binary)`,0n,'done'],
  ['derived producer WHERE',`SELECT (SELECT v FROM (SELECT 1 AS v WHERE ${wrapped} LIMIT 1)) AS x`,0n,null],
  ['compound WHERE',`SELECT (SELECT 7 WHERE ${wrapped} UNION ALL SELECT 8) AS x`,0n,8n],
+ ['linked derived aggregate WHERE',`SELECT (SELECT sum(d.v) FROM (SELECT id AS v FROM o WHERE id=1) d WHERE ((d.v<?1 AND abs(-9223372036854775808+(d.v-d.v))) COLLATE binary)) AS x`,0n,null],
+ ['linked derived aggregate WHERE reached RHS',`SELECT (SELECT sum(d.v) FROM (SELECT id AS v FROM o WHERE id=1) d WHERE ((d.v<?1 AND abs(-9223372036854775808+(d.v-d.v))) COLLATE binary)) AS x`,2n,'error'],
+ ['linked derived aggregate FILTER value boundary',`SELECT (SELECT sum(d.v) FILTER (WHERE ((d.v<?1 AND abs(-9223372036854775808+(d.v-d.v))) COLLATE binary)) FROM (SELECT id AS v FROM o WHERE id=1) d) AS x`,0n,'error'],
  ['JSON WHERE',`SELECT 7 AS x FROM json_each('[0]') WHERE ((value<?1 AND abs(-9223372036854775808+(value-value))) COLLATE binary)`,0n,'done'],
  ['JSON aggregate input WHERE',`SELECT count(*) AS x FROM json_each('[0]') WHERE ((value<?1 AND abs(-9223372036854775808+(value-value))) COLLATE binary)`,0n,0n],
+ ['mixed projection value',`SELECT (?1 AND abs(-9223372036854775808+(j.value-j.value))) AS x FROM o JOIN json_each('[0]') j ON o.id=1`,0n,'error'],
+ ['mixed ORDER key value',`SELECT 7 AS x FROM o JOIN json_each('[0]') j ON o.id=1 ORDER BY (?1 AND abs(-9223372036854775808+(j.value-j.value)))`,0n,'error'],
  ['mixed JSON ON',`SELECT 7 AS x FROM o JOIN json_each('[0]') j ON ((j.value<?1 AND abs(-9223372036854775808+(j.value-j.value))) COLLATE binary) WHERE o.id=1`,0n,'done'],
  ['mixed JSON LEFT ON',`SELECT 7 AS x FROM o LEFT JOIN json_each('[0]') j ON ((j.value<?1 AND abs(-9223372036854775808+(j.value-j.value))) COLLATE binary) WHERE o.id=1 AND j.value IS NULL`,0n,7n],
  ['physical INNER ON',`SELECT 7 AS x FROM o a JOIN o b ON ((b.id<?1 AND abs(-9223372036854775808+(b.id-b.id))) COLLATE binary) WHERE a.id=1 AND b.id=1`,0n,'done'],
@@ -75,11 +80,28 @@ for(const [encoding,header] of [['utf8',1],['utf16le',2],['utf16be',3]]){
  });
 }
 
-test('materialized derived ON rejects to the physical row advance',()=>{
- const sql=cases.find(([name])=>name==='spooled INNER ON')[1];
+function compileFixtureProgram(sql){
  const storage=ImmutableStorage.open(readFileSync('test/fixtures/or-rowid/utf8.db'));
  const db=btreeFromStorage(storage);
- const {ops}=compileSelect(parseSql(sql).statement,loadSchemaGraph({[storageOwner]:storage}),db,db.encoding,100,10_000_000,1_000_000_000,{maxEntries:100,maxBytes:1_000_000,maxKeyBytes:1_000_000},false);
+ return compileSelect(parseSql(sql).statement,loadSchemaGraph({[storageOwner]:storage}),db,db.encoding,100,10_000_000,1_000_000_000,{maxEntries:100,maxBytes:1_000_000,maxKeyBytes:1_000_000},false).ops;
+}
+
+test('linked derived aggregate WHERE skips the entire accumulator update',()=>{
+ const ops=compileFixtureProgram(cases.find(([name])=>name==='linked derived aggregate WHERE')[1]);
+ const load=ops.findIndex(op=>op.code==='Variable');
+ const fn=ops.findIndex(op=>op.code==='Function');
+ const step=ops.findIndex(op=>op.code==='AggStep');
+ const rejects=ops.slice(load,step).filter(op=>op.code==='IfNot');
+ assert(load>=0&&fn>load&&step>fn);
+ assert.equal(rejects.length,2);
+ assert(ops.indexOf(rejects[0])<fn&&fn<ops.indexOf(rejects[1]));
+ assert.equal(rejects[0].p2,step+1);
+ assert.equal(rejects[1].p2,step+1);
+});
+
+test('materialized derived ON rejects to the physical row advance',()=>{
+ const sql=cases.find(([name])=>name==='spooled INNER ON')[1];
+ const ops=compileFixtureProgram(sql);
  const data=ops.findIndex(op=>op.code==='SorterData');
  const fn=ops.findIndex(op=>op.code==='Function');
  const rejects=ops.map((op,i)=>[op,i]).filter(([op,i])=>i>data&&op.code==='IfNot');
