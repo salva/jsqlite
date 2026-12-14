@@ -125,6 +125,7 @@ for(const encoding of ['utf8','utf16le','utf16be'])test(`shared SELECT vector co
   ]){const st=db.prepare(sql).statement;try{for(let run=0;run<2;run++){if(check){await check(st,expected,sql);}else{for(const value of expected){assert.equal(await st.step(),'row');assert.equal(st.column(0),value,sql);assert.equal(st.columnType(0),value===null?'null':'integer');}assert.equal(await st.step(),'done');}st.reset();}}finally{st.finalize();}}
   // FROM producers see enclosing SELECTs, but never sibling FROM items.
   for(const [sql,expected] of [
+   ['SELECT (SELECT * FROM (SELECT a FROM pairs r WHERE r.id=p.id)) AS result FROM pairs p ORDER BY p.id',[1n,2n,null,1n]],
    ['SELECT (SELECT (SELECT * FROM (SELECT a FROM pairs r WHERE r.id=p.id))) AS result FROM pairs p ORDER BY p.id',[1n,2n,null,1n]],
    ['SELECT (SELECT p.a FROM pairs p WHERE p.id=2) AS result FROM pairs p ORDER BY p.id',[2n,2n,2n,2n]],
    ['SELECT (SELECT (SELECT * FROM (SELECT a FROM pairs r WHERE r.id=p.id LIMIT 1 OFFSET 0))) AS result FROM pairs p ORDER BY p.id',[1n,2n,null,1n]],
