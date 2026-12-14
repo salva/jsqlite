@@ -204,7 +204,11 @@ This is bounded author evidence, not whole-window/R4 acceptance.
   `wherecode.c` residual passes (`TERM_VARSELECT` comes from resolved child
   correlation, not SELECT syntax). Retained derived input has its own continuation
   targets; its consumer phases do not implement `select.c` arm flattening,
-  rowid bound consumption, or `propagateConstants` (`EP_FixedCol`). See `collate-branch.test.mjs`
+  rowid bound consumption, or `propagateConstants` (`EP_FixedCol`). The ordinary
+  physical single-table caller separately supports raw-AND integer rowid facts
+  for direct, pre-loop-ready comparisons (`physicalFixedRowidOperands`): the
+  expression compiler emits the value with column affinity without replacing
+  the equality's seek operand. See `collate-branch.test.mjs`
   for paired CASE/WHERE/ON controls, `right-residual.test.mjs` for match-phase and
   NULL-bypass controls, and `resolver-prepare.test.mjs` for alias and diagnostic
   controls. The linked derived aggregate destination consumes WHERE term skips

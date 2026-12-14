@@ -232,11 +232,53 @@ function whereExpressionIsDeterministic(tree:ExprReduction,resolved:ResolvedSele
  };
  return deterministic(tree);
 }
-export function physicalPreLoopTerms(terms:readonly WhereTerm[],resolved:ResolvedSelect):readonly WhereTerm[] {
+/** select.c propagateConstants, bounded to ordinary rowid = integer-literal
+ * facts and direct comparison operands in the physical WHERE caller. Collect
+ * from raw AND (not WhereSplit), right-first. A fact's own column occurrence
+ * stays live for the seek/residual; other occurrences keep column affinity.
+ * Do not infer this from the chosen access path or rewrite projected columns. */
+export function physicalFixedRowidOperands(terms:readonly WhereTerm[],resolved:ResolvedSelect):ReadonlyMap<ExprReduction,bigint> {
+ const fixed=new Map<ExprReduction,bigint>();
+ const root=resolved.source.where?.reduction,source=resolved.sources[0];
+ if(root?.kind!=='reduction'||stripExprParens(root).signature!=='expr ::= expr AND expr'||
+    resolved.sources.length!==1||source?.table.kind!=='table'||source.table.withoutRowid||source.table.rootPage<=0)return fixed;
+ const rowidUses=new Set(resolved.columnUses.filter(use=>
+  use.selectDepth===0&&use.source===source&&use.columnIndex<0&&!use.mergedSources).map(use=>use.expression));
+ if(!rowidUses.size)return fixed;
+ let fact:{column:ExprReduction;value:bigint}|undefined;
+ const collect=(node:ExprReduction):void=>{
+  if(fact)return;
+  const plain=stripExprParens(node),children=exprChildren(plain);
+  if(plain.signature==='expr ::= expr AND expr'){collect(children[1]!);collect(children[0]!);return;}
+  if(comparisonOperator(plain,resolved)!=='eq'||children.length!==2)return;
+  for(const [left,right] of [[children[0]!,children[1]!],[children[1]!,children[0]!]] as const){
+   const column=stripExprParens(left),rhs=stripExprParens(right);
+   if(!rowidUses.has(column)||rhs.signature!=='expr ::= term')continue;
+   const value=exprInteger32(rhs);
+   if(value!==null&&effectiveCollation(children[0]!,children[1],resolved)==='binary'){fact={column,value};return;}
+  }
+ };
+ collect(root);
+ if(!fact)return fixed;
+ for(const term of terms){
+  const tree=term.expression.reduction;
+  if(term.virtual||term.origin.kind!=='where'||tree?.kind!=='reduction')continue;
+  const op=comparisonOperator(tree,resolved),children=exprChildren(tree);
+  if(!op||!['eq','lt','le','gt','ge','is'].includes(op)||children.length!==2)continue;
+  for(const [left,right] of [[children[0]!,children[1]!],[children[1]!,children[0]!]] as const){
+   const column=stripExprParens(left);
+   if(column!==fact.column&&rowidUses.has(column)&&predicateTermUsage(resolved,right).preLoop)fixed.set(column,fact.value);
+  }
+ }
+ return fixed;
+}
+
+export function physicalPreLoopTerms(terms:readonly WhereTerm[],resolved:ResolvedSelect,fixed:ReadonlyMap<ExprReduction,bigint>=new Map()):readonly WhereTerm[] {
  const hasRight=resolved.sources.some(source=>effectiveSourceJoin(resolved,source).right);
  return terms.filter(term=>!term.virtual&&(term.origin.kind==="where"||
-  (term.origin.kind==="join-on"&&term.origin.join==='inner'&&!hasRight))&&!term.outerOn&&term.prereqAll===0n&&
-  term.expression.reduction?.kind==="reduction"&&whereExpressionIsDeterministic(term.expression.reduction,resolved));
+  (term.origin.kind==="join-on"&&term.origin.join==='inner'&&!hasRight))&&!term.outerOn&&
+  term.expression.reduction?.kind==="reduction"&&whereExpressionIsDeterministic(term.expression.reduction,resolved)&&
+  (term.prereqAll===0n||fixed.size>0&&exprChildren(term.expression.reduction).some(child=>fixed.has(stripExprParens(child)))));
 }
 /** constructAutomaticIndex's all-ready key expansion and covering layout.
  * A resolved owner supplies source-safe partial-build predicates separately

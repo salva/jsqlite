@@ -17,7 +17,7 @@ export type Expression =
  | {kind:"variable";spelling:string;startByte?:number}
  | {kind:"mem";value:Mem;collation?:BuiltinCollation}
  | {kind:"literal";value:null|bigint|number|string|Uint8Array;integerTokenTruth?:boolean;booleanKeyword?:boolean; emptyListTruthFlag?:true}
- | {kind:"column";knownNotNull?:boolean;indexedVirtual?:{cursor:number;slot:number};defaultColumn?:TableNode['columns'][number]|null|undefined;resolvedSource?:ResolvedSource;identifierTokens?:readonly {text:string}[];generated?:Expression;strictGenerated?:{table:string;column:string;type:string};index:number;name:string;cursor?:number;payloadIndex?:number;physicalColumnIndex?:number|undefined;aggregateColumn?:{owner:import("./resolve.ts").AggregateColumnOwner;iAgg:number};collation?:BuiltinCollation;affinity?:MemAffinity}
+ | {kind:"column";fixedRowid?:bigint;knownNotNull?:boolean;indexedVirtual?:{cursor:number;slot:number};defaultColumn?:TableNode['columns'][number]|null|undefined;resolvedSource?:ResolvedSource;identifierTokens?:readonly {text:string}[];generated?:Expression;strictGenerated?:{table:string;column:string;type:string};index:number;name:string;cursor?:number;payloadIndex?:number;physicalColumnIndex?:number|undefined;aggregateColumn?:{owner:import("./resolve.ts").AggregateColumnOwner;iAgg:number};collation?:BuiltinCollation;affinity?:MemAffinity}
  | {kind:"if-null-row";cursor:number;value:Expression}
  | {kind:"unary";op:string;value:Expression}
  | {kind:"binary";op:string;left:Expression;right:Expression;resolvedIsComparison?:true}
@@ -346,6 +346,9 @@ export function createExpressionCompiler(expressionFromReduction:(node:LemonValu
      const negated=allocate();ops.push({code:"Not",p1:result,p2:negated});return negated;
    }
    if(expression.kind==="column") {
+     // expr.c TK_COLUMN + EP_FixedCol codes the value without a cursor read,
+     // while comparison affinity/collation still come from the column node.
+     if(expression.fixedRowid!==undefined){const target=destination();ops.push({code:"Integer",p1:expression.fixedRowid,p2:target},{code:"Affinity",p1:target,affinity:'integer'});return target;}
      const aggregate=expression.aggregateColumn;
      if(aggregate?.owner.directMode&&!aggregate.owner.useSortingIdx&&aggregate.owner.sourceRegisters!==undefined){
        const target=allocate();ops.push({code:"Copy",p1:aggregate.owner.sourceRegister?.(aggregate.iAgg)??aggregate.owner.sourceRegisters+aggregate.iAgg,p2:target});

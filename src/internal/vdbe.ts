@@ -59,7 +59,7 @@ import type { LemonValue } from "./lemon-runtime.ts";
 import type { SqlToken } from "./tokenize.ts";
 import { tokenIds } from "../generated/parser-tables.ts";
 import {jsonWhereLoops} from './where-json-loops.ts';
-import {sameWherePredicate, rowValueIsSliceSignature, termCoveredByIndex, branchConsumedTerms, physicalPreLoopTerms, predicateTermUsage, partitionWhereConjuncts, wherePredicateTerms, whereConjuncts, analyzeWhere, btreeLoops, orRuntimeArmClause, wherePathSolver, type WhereLoop, type WhereClause, rightJoinResidual, planWhere, resolvedWhereOrder, ROWID_NEEDED, type NeededColumn, WherePlanningUnsupportedError, expressionStructuralIdentity, exprInteger32, type IndexConstraintAdmission, type WhereTerm } from "./where-plan.ts";
+import {sameWherePredicate, rowValueIsSliceSignature, termCoveredByIndex, branchConsumedTerms, physicalFixedRowidOperands, physicalPreLoopTerms, predicateTermUsage, partitionWhereConjuncts, wherePredicateTerms, whereConjuncts, analyzeWhere, btreeLoops, orRuntimeArmClause, wherePathSolver, type WhereLoop, type WhereClause, rightJoinResidual, planWhere, resolvedWhereOrder, ROWID_NEEDED, type NeededColumn, WherePlanningUnsupportedError, expressionStructuralIdentity, exprInteger32, type IndexConstraintAdmission, type WhereTerm } from "./where-plan.ts";
 import { builtinFunction, builtinFunctionAccepts } from "./functions.ts";
 import { SQLITE_COMPILE_OPTIONS, SQLITE_SOURCE_ID, SQLITE_VERSION, asText, asUtf8, decodeUnistr, firstCodePoint, quoteValue, scalarText, secureRandom, utf8Length } from "./ordinary-scalars.ts";
 import {sqliteFormat,sqliteRound} from "./printf.ts";
@@ -2484,13 +2484,17 @@ function expressionFromReduction(n:LemonValue<SqlToken>):Expression{return expre
 /** window.c:selectWindowRewriteExprCb replaces exact owned terminals before
  * expr.c lowering. Keep surrounding CASE/operators/scalar calls on the shared
  * expression compiler; no result-expression identity substitution. */
-function expressionWithTerminals(n:LemonValue<SqlToken>,terminals?:ReadonlyMap<LemonValue<SqlToken>,number>,nestedPlans?:ReadonlyMap<SelectNode,ReturnType<typeof expandAndResolveSelect>>):Expression{
+function expressionWithTerminals(n:LemonValue<SqlToken>,terminals?:ReadonlyMap<LemonValue<SqlToken>,number>,nestedPlans?:ReadonlyMap<SelectNode,ReturnType<typeof expandAndResolveSelect>>,fixedRowids?:ReadonlyMap<Reduction,bigint>):Expression{
  const lower=(n:LemonValue<SqlToken>):Expression=>{
  const terminal=terminals?.get(n);if(terminal!==undefined)return {kind:'register',index:terminal};
   const transferred=transferredColumnName(n);
   if(transferred!==undefined)return {kind:'column',name:transferred,index:-1};
   const expression=expressionFromReductionImpl(n);
- if(expression.kind==='scalar-subquery'||expression.kind==='in-subquery'){
+  if(expression.kind==='column'&&n.kind==='reduction'){
+   const value=fixedRowids?.get(n);
+   if(value!==undefined)return {...expression,fixedRowid:value,affinity:'integer',collation:'binary',knownNotNull:true};
+  }
+  if(expression.kind==='scalar-subquery'||expression.kind==='in-subquery'){
   const plan=nestedPlans?.get(expression.select);
   if(plan)return {...expression,resolved:plan};
  }
@@ -8550,6 +8554,7 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
   const assignTableExpression=(input:Expression,allowAlias=true,armReader?:Case5Secondary):Expression=>{
     const assign=(e:Expression):Expression=>{
       if(e.kind==="column"){
+        if(e.fixedRowid!==undefined)return e;
         try{
           // resolve.c distinguishes TK_ID from TK_DOT by tree structure,
           // never by dots inside an identifier spelling. Retain the Lemon
@@ -8678,10 +8683,12 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
   const accessCursor=selectedOr?builder.cursor():selectedPhysical&&selectedNeedsTableLookup?3:0;
   // where.c emits prerequisite-free guards once, before access positioning.
   // Their rejection bypasses access but still reaches a demanded sort tail.
-  const preLoopTerms=physicalPreLoopTerms(selectedClauseTerms,expanded);
+  const fixedWhereRowids=physicalFixedRowidOperands(selectedClauseTerms,expanded);
+  const preLoopTerms=physicalPreLoopTerms(selectedClauseTerms,expanded,fixedWhereRowids);
   const preLoopCoded=new Set(preLoopTerms);
   for(const term of preLoopTerms){
-    const output=compileExpressionTree(resolveExpression(term.expression),ops,()=>builder.register(),parameters,undefined,'false-or-null');
+    const predicate=assignTableExpression(expressionWithTerminals(term.expression.reduction!,undefined,nestedPlans,fixedWhereRowids));
+    const output=compileExpressionTree(predicate,ops,()=>builder.register(),parameters,undefined,'false-or-null');
     builder.jump(keyInfo?sortTail:producerExit,{code:"IfNot",p1:output,p2:0,residual:true},(op,pc)=>({...op,p2:pc} as Op));
   }
   if(selectedPhysical){

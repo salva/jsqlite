@@ -415,6 +415,13 @@ execution-time parameters, not arbitrary volatile or attached SELECT terms,
 and excludes ON-origin terms. The same term identity marks it coded for the
 positioned residual and Case 5 factoring paths; it does not change rowid or
 index constraint admission, arm-local residuals, or OR deduplication.
+The ordinary single-table caller also admits a bounded `select.c`
+`propagateConstants` case: raw-AND BINARY rowid equality with an integer literal
+fixes other direct rowid comparison operands whose other side is pre-loop
+eligible. The founding column remains a cursor operand for access planning;
+the fixed use emits an integer with column affinity, not a literal replacement
+in the comparison or a rewrite of projections. This does not propagate across
+retained SELECT frames, joins, or general column expressions.
 Resolver callbacks run before generic expression descent (`walker.c`,
 `resolve.c`). Function lookup, arity and permission checks set a pending
 prepare diagnostic before the explicit argument-list walk. Direct lookup may

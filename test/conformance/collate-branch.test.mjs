@@ -28,6 +28,13 @@ const cases=[
  ['spooled INNER ON deterministic term runs before derived-ready guard',`${compoundJoin} ((d.id<?1 AND ${overflow}) COLLATE binary)`,0n,'error'],
  ['spooled INNER ON invariant guard runs before uncorrelated subquery',`${compoundJoin} (((SELECT ${overflow}) AND ?1) COLLATE binary)`,0n,'done'],
  ['linked aggregate WHERE correlated term follows rejecting guard',`SELECT (SELECT sum(d.v) FROM (SELECT id AS v FROM o WHERE id=1) d WHERE (((SELECT abs(-9223372036854775808+(d.v-d.v))) AND d.v<?1) COLLATE binary)) AS x`,0n,null],
+ ['physical fixed rowid rejects before deterministic overflow',`SELECT 7 AS x FROM o WHERE id=1 AND ((id<?1 AND ${overflow}) COLLATE binary)`,0n,'done'],
+ ['physical fixed rowid rejects before uncorrelated SELECT',`SELECT 7 AS x FROM o WHERE id=1 AND (((SELECT ${overflow}) AND id<?1) COLLATE binary)`,0n,'done'],
+ ['physical earlier invariant error stays reached',`SELECT 7 AS x FROM o WHERE id=1 AND ((${overflow} AND id<?1) COLLATE binary)`,0n,'error'],
+ ['physical fixed rowid preserves integer affinity',`SELECT 7 AS x FROM o WHERE 1=id AND (((SELECT ${overflow}) AND id<?1) COLLATE binary)`,'0','done'],
+ ['physical fixed rowid admits a reached error',`SELECT 7 AS x FROM o WHERE id=1 AND (((SELECT ${overflow}) AND id<?1) COLLATE binary)`,2n,'error'],
+ ['physical COLLATE at the raw WHERE root does not supply a rowid fact',`SELECT 7 AS x FROM o WHERE (id=1 AND (((SELECT ${overflow}) AND id<?1) COLLATE binary)) COLLATE binary`,0n,'error'],
+ ['physical fixed rowid rejects a NULL bound',`SELECT 7 AS x FROM o WHERE id=1 AND (((SELECT ${overflow}) AND id<?1) COLLATE binary)`,null,'done'],
  ['no-FROM WHERE retains uncorrelated term order',`SELECT 7 AS x WHERE (((SELECT ${overflow}) AND ?1) COLLATE binary)`,0n,'error'],
  ['searched CASE',`SELECT CASE WHEN ${wrapped} THEN 1 ELSE 7 END AS x`,0n,'error'],
  ['bare WHEN',`SELECT CASE WHEN ${and} THEN 1 ELSE 7 END AS x`,0n,7n],
@@ -98,6 +105,19 @@ function compileFixtureProgram(sql){
  const db=btreeFromStorage(storage);
  return compileSelect(parseSql(sql).statement,loadSchemaGraph({[storageOwner]:storage}),db,db.encoding,100,10_000_000,1_000_000_000,{maxEntries:100,maxBytes:1_000_000,maxKeyBytes:1_000_000},false).ops;
 }
+
+test('fixed rowid comparison rejects before positioning without removing the rowid seek',()=>{
+ const ops=compileFixtureProgram(cases.find(([name])=>name==='physical fixed rowid rejects before uncorrelated SELECT')[1]);
+ const affinity=ops.findIndex(op=>op.code==='Affinity'&&op.affinity==='integer');
+ const comparison=ops.findIndex(op=>op.code==='Binary'&&op.op==='<'&&op.affinity==='integer');
+ const reject=comparison+1;
+ const open=ops.findIndex(op=>op.code==='OpenRead');
+ const seek=ops.findIndex(op=>op.code==='SeekRowid');
+ const fn=ops.findIndex(op=>op.code==='Function');
+ assert(affinity>=0&&comparison>affinity&&open>reject&&seek>open&&fn>seek);
+ assert.equal(ops[reject].code,'IfNot');
+ assert.equal(ops[ops[reject].p2].code,'Halt');
+});
 
 test('linked derived aggregate WHERE skips the entire accumulator update',()=>{
  const ops=compileFixtureProgram(cases.find(([name])=>name==='linked derived aggregate WHERE')[1]);
