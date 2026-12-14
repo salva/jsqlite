@@ -420,8 +420,16 @@ The ordinary single-table caller also admits a bounded `select.c`
 fixes other direct rowid comparison operands whose other side is pre-loop
 eligible. The founding column remains a cursor operand for access planning;
 the fixed use emits an integer with column affinity, not a literal replacement
-in the comparison or a rewrite of projections. This does not propagate across
-retained SELECT frames, joins, or general column expressions.
+in the comparison or a rewrite of projections. For a single ungrouped aggregate
+with an eligible uncorrelated physical derived input, resolved substitution
+places the child WHERE before the parent WHERE before collecting these facts
+(`flattenSubquery`). Its physical input can also fix rowid occurrences inside
+local deterministic WHERE terms. Prerequisite-free terms keep clause order:
+this can reach a deterministic Function before a later guard, but an attached
+SELECT does not become a pre-input term. Rejection and seek miss go to input
+cleanup and aggregate finalization, not past the NULL aggregate result. FILTER
+and accumulator values are unchanged. This does not implement general SELECT
+flattening, retained-frame propagation, or compound-arm ON pushdown.
 Resolver callbacks run before generic expression descent (`walker.c`,
 `resolve.c`). Function lookup, arity and permission checks set a pending
 prepare diagnostic before the explicit argument-list walk. Direct lookup may

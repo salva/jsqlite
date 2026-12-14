@@ -237,7 +237,7 @@ function whereExpressionIsDeterministic(tree:ExprReduction,resolved:ResolvedSele
  * from raw AND (not WhereSplit), right-first. A fact's own column occurrence
  * stays live for the seek/residual; other occurrences keep column affinity.
  * Do not infer this from the chosen access path or rewrite projected columns. */
-export function physicalFixedRowidOperands(terms:readonly WhereTerm[],resolved:ResolvedSelect):ReadonlyMap<ExprReduction,bigint> {
+export function physicalFixedRowidOperands(terms:readonly WhereTerm[],resolved:ResolvedSelect,includeDeterministicTerms=false):ReadonlyMap<ExprReduction,bigint> {
  const fixed=new Map<ExprReduction,bigint>();
  const root=resolved.source.where?.reduction,source=resolved.sources[0];
  if(root?.kind!=='reduction'||stripExprParens(root).signature!=='expr ::= expr AND expr'||
@@ -263,6 +263,11 @@ export function physicalFixedRowidOperands(terms:readonly WhereTerm[],resolved:R
  for(const term of terms){
   const tree=term.expression.reduction;
   if(term.virtual||term.origin.kind!=='where'||tree?.kind!=='reduction')continue;
+  if(includeDeterministicTerms&&whereExpressionIsDeterministic(tree,resolved)){
+   // A transferred physical rowid has integer affinity. In this caller
+   // EP_FixedCol can remove its prerequisite even inside scalar arguments.
+   for(const column of rowidUses)if(column!==fact.column&&reductionContains(tree,column))fixed.set(column,fact.value);
+  }
   const op=comparisonOperator(tree,resolved),children=exprChildren(tree);
   if(!op||!['eq','lt','le','gt','ge','is'].includes(op)||children.length!==2)continue;
   for(const [left,right] of [[children[0]!,children[1]!],[children[1]!,children[0]!]] as const){
@@ -278,7 +283,7 @@ export function physicalPreLoopTerms(terms:readonly WhereTerm[],resolved:Resolve
  return terms.filter(term=>!term.virtual&&(term.origin.kind==="where"||
   (term.origin.kind==="join-on"&&term.origin.join==='inner'&&!hasRight))&&!term.outerOn&&
   term.expression.reduction?.kind==="reduction"&&whereExpressionIsDeterministic(term.expression.reduction,resolved)&&
-  (term.prereqAll===0n||fixed.size>0&&exprChildren(term.expression.reduction).some(child=>fixed.has(stripExprParens(child)))));
+  (term.prereqAll===0n||fixed.size>0&&prereq(resolved,term.expression.reduction,fixed)===0n));
 }
 /** constructAutomaticIndex's all-ready key expansion and covering layout.
  * A resolved owner supplies source-safe partial-build predicates separately
@@ -1450,7 +1455,7 @@ export function termCoveredByIndex(resolved:ResolvedSelect,node:ExprReduction,so
  };
  return visit(node);
 }
-function prereq(resolved:ResolvedSelect,node:ExprReduction):SourceMask {
+function prereq(resolved:ResolvedSelect,node:ExprReduction,fixed?:ReadonlyMap<ExprReduction,bigint>):SourceMask {
  // whereexpr.c:ExprUsageFull/exprSelectUsage uses the enclosing MaskSet:
  // child-local cursor identities have no bit there. Correlated carriers live
  // on the child NameContext, not in the parent's depth-zero columnUses.
@@ -1478,7 +1483,7 @@ function prereq(resolved:ResolvedSelect,node:ExprReduction):SourceMask {
  };
  const usage=(owner:ResolvedSelect,root:ExprReduction):SourceMask=>{
    let mask=0n;
-   for(const use of owner.columnUses)if(reductionContains(root,use.expression))for(const ref of use.mergedSources??[use])mask|=bitFor(ref.source);
+   for(const use of owner.columnUses)if(!fixed?.has(use.expression)&&reductionContains(root,use.expression))for(const ref of use.mergedSources??[use])mask|=bitFor(ref.source);
    for(const [alias,value] of owner.aliasUses??[])if(reductionContains(root,alias))mask|=usage(owner,value);
    const walk=(tree:ExprReduction):void=>{
      const child=plans.get(tree.semantic as SelectNode);

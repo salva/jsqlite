@@ -56,6 +56,14 @@ const cases=[
  ['derived producer WHERE',`SELECT (SELECT v FROM (SELECT 1 AS v WHERE ${wrapped} LIMIT 1)) AS x`,0n,null],
  ['compound WHERE',`SELECT (SELECT 7 WHERE ${wrapped} UNION ALL SELECT 8) AS x`,0n,8n],
  ['linked derived aggregate WHERE',`SELECT (SELECT sum(d.v) FROM (SELECT id AS v FROM o WHERE id=1) d WHERE ((d.v<?1 AND abs(-9223372036854775808+(d.v-d.v))) COLLATE binary)) AS x`,0n,null],
+ ['linked derived aggregate deterministic-first raw AND',`SELECT (SELECT sum(d.v) FROM (SELECT id AS v FROM o WHERE id=1) d WHERE (abs(-9223372036854775808+(d.v-d.v)) AND d.v<?1)) AS x`,0n,'error'],
+ ['linked derived aggregate deterministic-first COLLATE',`SELECT (SELECT sum(d.v) FROM (SELECT id AS v FROM o WHERE id=1) d WHERE ((abs(-9223372036854775808+(d.v-d.v)) AND d.v<?1) COLLATE binary)) AS x`,0n,'error'],
+ ['linked derived aggregate uncorrelated-first raw AND',`SELECT (SELECT sum(d.v) FROM (SELECT id AS v FROM o WHERE id=1) d WHERE ((SELECT ${overflow}) AND d.v<?1)) AS x`,0n,null],
+ ['linked derived aggregate uncorrelated-first COLLATE',`SELECT (SELECT sum(d.v) FROM (SELECT id AS v FROM o WHERE id=1) d WHERE (((SELECT ${overflow}) AND d.v<?1) COLLATE binary)) AS x`,0n,null],
+ ['linked derived aggregate uncorrelated-first NULL bound',`SELECT (SELECT sum(d.v) FROM (SELECT id AS v FROM o WHERE id=1) d WHERE (((SELECT ${overflow}) AND d.v<?1) COLLATE binary)) AS x`,null,null],
+ ['linked derived aggregate uncorrelated-first reached',`SELECT (SELECT sum(d.v) FROM (SELECT id AS v FROM o WHERE id=1) d WHERE (((SELECT ${overflow}) AND d.v<?1) COLLATE binary)) AS x`,2n,'error'],
+ ['linked derived aggregate uncorrelated-first empty seek',`SELECT (SELECT sum(d.v) FROM (SELECT id AS v FROM o WHERE id=99) d WHERE (((SELECT ${overflow}) AND d.v<?1) COLLATE binary)) AS x`,100n,null],
+ ['linked derived aggregate successful seek',`SELECT (SELECT sum(d.v) FROM (SELECT id AS v FROM o WHERE id=1) d WHERE d.v<?1) AS x`,2n,1n],
  ['linked derived aggregate WHERE reached RHS',`SELECT (SELECT sum(d.v) FROM (SELECT id AS v FROM o WHERE id=1) d WHERE ((d.v<?1 AND abs(-9223372036854775808+(d.v-d.v))) COLLATE binary)) AS x`,2n,'error'],
  ['linked derived aggregate FILTER value boundary',`SELECT (SELECT sum(d.v) FILTER (WHERE ((d.v<?1 AND abs(-9223372036854775808+(d.v-d.v))) COLLATE binary)) FROM (SELECT id AS v FROM o WHERE id=1) d) AS x`,0n,'error'],
  ['JSON WHERE',`SELECT 7 AS x FROM json_each('[0]') WHERE ((value<?1 AND abs(-9223372036854775808+(value-value))) COLLATE binary)`,0n,'done'],
@@ -119,18 +127,28 @@ test('fixed rowid comparison rejects before positioning without removing the row
  assert.equal(ops[ops[reject].p2].code,'Halt');
 });
 
-test('linked derived aggregate WHERE skips the entire accumulator update',()=>{
- const ops=compileFixtureProgram(cases.find(([name])=>name==='linked derived aggregate WHERE')[1]);
- const load=ops.findIndex(op=>op.code==='Variable');
- const fn=ops.findIndex(op=>op.code==='Function');
- const step=ops.findIndex(op=>op.code==='AggStep');
- const rejects=ops.slice(load,step).filter(op=>op.code==='IfNot');
- assert(load>=0&&fn>load&&step>fn);
- assert.equal(rejects.length,2);
- assert(ops.indexOf(rejects[0])<fn&&fn<ops.indexOf(rejects[1]));
- assert.equal(rejects[0].p2,step+1);
- assert.equal(rejects[1].p2,step+1);
-});
+for (const name of ['linked derived aggregate WHERE','linked aggregate WHERE correlated term follows rejecting guard','linked derived aggregate uncorrelated-first raw AND','linked derived aggregate uncorrelated-first COLLATE']){
+ test(`${name}: fixed guard precedes input and rejects to aggregate finalization`,()=>{
+  const ops=compileFixtureProgram(cases.find(([label])=>label===name)[1]);
+  const cmp=ops.findIndex(op=>op.code==='Binary'&&op.op==='<'&&op.affinity==='integer');
+  const open=ops.findIndex(op=>op.code==='OpenRead');
+  const seek=ops.findIndex(op=>op.code==='SeekRowid');
+  const fn=ops.findIndex(op=>op.code==='Function');
+  const step=ops.findIndex(op=>op.code==='AggStep');
+  assert(cmp>=0&&open>cmp+1&&seek>open&&fn>cmp+1&&step>Math.max(fn,seek));
+  // Deterministic fixed arguments can make the call a pre-input term;
+  // an attached SELECT remains positioned, even if uncorrelated.
+  assert(name==='linked derived aggregate WHERE'?fn<open:fn>seek);
+  const reject=ops[cmp+1];
+  assert.equal(reject.code,'IfNot');
+  const exit=ops[reject.p2];
+  assert.equal(exit.code,'Goto');
+  assert(exit.p2>step);
+  assert.equal(ops[exit.p2].code,'ScanCursorClose');
+  assert.equal(ops[exit.p2+1].code,'AggFinal');
+  assert.equal(ops[seek].p2,exit.p2);
+ });
+}
 
 test('compound-derived INNER ON separates invariant and positioned reject edges',()=>{
  const invariant=compileFixtureProgram(cases.find(([name])=>name.includes('deterministic term runs before'))[1]);

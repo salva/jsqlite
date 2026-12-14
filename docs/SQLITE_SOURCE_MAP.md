@@ -211,9 +211,13 @@ This is bounded author evidence, not whole-window/R4 acceptance.
   the equality's seek operand. See `collate-branch.test.mjs`
   for paired CASE/WHERE/ON controls, `right-residual.test.mjs` for match-phase and
   NULL-bypass controls, and `resolver-prepare.test.mjs` for alias and diagnostic
-  controls. The linked derived aggregate destination consumes WHERE term skips
-  before FILTER, keys, arguments, or `AggStep`; FILTER still uses the separate
-  `select.c:updateAccumulator` branch consumer.
+  controls. The bounded ungrouped derived-aggregate path uses
+  `select.c:flattenSubquery` WHERE transfer (`spliceResolvedSource`) before
+  `physicalFixedRowidOperands`. Deterministic local WHERE terms can lose their
+  input prerequisite through fixed occurrences; attached SELECTs retain their
+  positioning and residual order. `compileInnerTableSelect` owns scan cleanup
+  before `AggFinal` on pre-input rejection or seek miss. FILTER still uses the
+  separate `select.c:updateAccumulator` branch consumer.
 - `select.c:innerLoopLoadRow` and `pushOntoSorter` → `vdbe.ts` mixed physical/module
   projection and ORDER key compilation request values, not WHERE/ON branch demand.
   The module-row binding is shared without sharing the consumer's demand.

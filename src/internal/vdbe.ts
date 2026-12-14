@@ -4134,7 +4134,7 @@ export function compileScalarSelect(select: SelectNode, encoding: DatabaseEncodi
     }
     // A retained bounded child needs its own producer; the unbounded
     // expression shortcut below still has a separate inline input path.
-    const flattenedAggregate=selectHasAggregate(nested)?flattenUnusedAggregateSource(nested,schema):undefined;
+    const flattenedAggregate=selectHasAggregate(nested)?flattenAggregateRowidSource(nested,schema)??flattenUnusedAggregateSource(nested,schema):undefined;
     const materialized=nested.from.derived;
     if(!flattenedAggregate&&materialized?.index===0&&nested.from.items.length===1&&
        nested.result.length===1&&nested.result[0]?.reduction&&
@@ -4760,8 +4760,8 @@ interface ScalarScanResources {
 }
 
 function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof expandAndResolveSelect>,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner?:undefined,schema?:SchemaGraph):Program;
-function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof expandAndResolveSelect>,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner:{schema?:SchemaGraph;builder:SelectProgramBuilder<Op>;ops:Op[];parameters:ParameterBuilder;destination:SelectDest;sharedLimit?:LimitRegisters;emitPhysicalScalarLimit?:()=>LimitRegisters;widthDiagnostics?:WidthDiagnostics|undefined;scalarPrepared?:boolean;expressionBinding?:ResolvedExpressionBinding;cursorFor?:(source:ResolvedSource)=>number;retainedCursors?:ReadonlySet<number>;retainedSorters?:readonly number[];sourceProducers?:ReadonlyMap<ResolvedSource,{coroutine?:{register:number;first:number;entry:number};materialize?:{register:number;entry:number}}>;publishInputRows?:(rows:bigint|undefined)=>void;sourceRowPolicy?:'all'|'modules';positionedRows?:ReadonlyMap<ResolvedSource,{first:number}>;sourceRow?:(source:ResolvedSource,first:number,rowIdentity:number)=>void;consumeRow?:(columnAccess:(source:ResolvedSource,column:number)=>{cursor:number;physicalColumnIndex?:number})=>void;rightJoinDrain?:{borrowedCursor:number;scalarResources:ScalarScanResources|undefined;neededColumns:ReadonlySet<NeededColumn>;moduleRow?:{first:number;rowid:number;cursor:number;columns:ReadonlySet<number>}};closeScan?:boolean;projectedRow?:(first:number,count:number)=>void;compoundLimit?:CompoundSelectLimit}):NonNullable<Program["whereAccounting"]>;
-function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof expandAndResolveSelect>,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner?:{schema?:SchemaGraph;builder:SelectProgramBuilder<Op>;ops:Op[];parameters:ParameterBuilder;destination:SelectDest;sharedLimit?:LimitRegisters;emitPhysicalScalarLimit?:()=>LimitRegisters;widthDiagnostics?:WidthDiagnostics|undefined;scalarPrepared?:boolean;expressionBinding?:ResolvedExpressionBinding;cursorFor?:(source:ResolvedSource)=>number;retainedCursors?:ReadonlySet<number>;retainedSorters?:readonly number[];sourceProducers?:ReadonlyMap<ResolvedSource,{coroutine?:{register:number;first:number;entry:number};materialize?:{register:number;entry:number}}>;publishInputRows?:(rows:bigint|undefined)=>void;sourceRowPolicy?:'all'|'modules';positionedRows?:ReadonlyMap<ResolvedSource,{first:number}>;sourceRow?:(source:ResolvedSource,first:number,rowIdentity:number)=>void;consumeRow?:(columnAccess:(source:ResolvedSource,column:number)=>{cursor:number;physicalColumnIndex?:number})=>void;rightJoinDrain?:{borrowedCursor:number;scalarResources:ScalarScanResources|undefined;neededColumns:ReadonlySet<NeededColumn>;moduleRow?:{first:number;rowid:number;cursor:number;columns:ReadonlySet<number>}};closeScan?:boolean;projectedRow?:(first:number,count:number)=>void;compoundLimit?:CompoundSelectLimit},schema=owner?.schema):Program|NonNullable<Program["whereAccounting"]> {
+function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof expandAndResolveSelect>,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner:{schema?:SchemaGraph;builder:SelectProgramBuilder<Op>;ops:Op[];parameters:ParameterBuilder;destination:SelectDest;sharedLimit?:LimitRegisters;emitPhysicalScalarLimit?:()=>LimitRegisters;widthDiagnostics?:WidthDiagnostics|undefined;scalarPrepared?:boolean;expressionBinding?:ResolvedExpressionBinding;cursorFor?:(source:ResolvedSource)=>number;retainedCursors?:ReadonlySet<number>;retainedSorters?:readonly number[];sourceProducers?:ReadonlyMap<ResolvedSource,{coroutine?:{register:number;first:number;entry:number};materialize?:{register:number;entry:number}}>;publishInputRows?:(rows:bigint|undefined)=>void;sourceRowPolicy?:'all'|'modules';positionedRows?:ReadonlyMap<ResolvedSource,{first:number}>;sourceRow?:(source:ResolvedSource,first:number,rowIdentity:number)=>void;consumeRow?:(columnAccess:(source:ResolvedSource,column:number)=>{cursor:number;physicalColumnIndex?:number})=>void;rightJoinDrain?:{borrowedCursor:number;scalarResources:ScalarScanResources|undefined;neededColumns:ReadonlySet<NeededColumn>;moduleRow?:{first:number;rowid:number;cursor:number;columns:ReadonlySet<number>}};fixedInputRowids?:ReadonlyMap<Reduction,bigint>;closeScan?:boolean;projectedRow?:(first:number,count:number)=>void;compoundLimit?:CompoundSelectLimit}):NonNullable<Program["whereAccounting"]>;
+function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof expandAndResolveSelect>,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner?:{schema?:SchemaGraph;builder:SelectProgramBuilder<Op>;ops:Op[];parameters:ParameterBuilder;destination:SelectDest;sharedLimit?:LimitRegisters;emitPhysicalScalarLimit?:()=>LimitRegisters;widthDiagnostics?:WidthDiagnostics|undefined;scalarPrepared?:boolean;expressionBinding?:ResolvedExpressionBinding;cursorFor?:(source:ResolvedSource)=>number;retainedCursors?:ReadonlySet<number>;retainedSorters?:readonly number[];sourceProducers?:ReadonlyMap<ResolvedSource,{coroutine?:{register:number;first:number;entry:number};materialize?:{register:number;entry:number}}>;publishInputRows?:(rows:bigint|undefined)=>void;sourceRowPolicy?:'all'|'modules';positionedRows?:ReadonlyMap<ResolvedSource,{first:number}>;sourceRow?:(source:ResolvedSource,first:number,rowIdentity:number)=>void;consumeRow?:(columnAccess:(source:ResolvedSource,column:number)=>{cursor:number;physicalColumnIndex?:number})=>void;rightJoinDrain?:{borrowedCursor:number;scalarResources:ScalarScanResources|undefined;neededColumns:ReadonlySet<NeededColumn>;moduleRow?:{first:number;rowid:number;cursor:number;columns:ReadonlySet<number>}};fixedInputRowids?:ReadonlyMap<Reduction,bigint>;closeScan?:boolean;projectedRow?:(first:number,count:number)=>void;compoundLimit?:CompoundSelectLimit},schema=owner?.schema):Program|NonNullable<Program["whereAccounting"]> {
   // select.c selectInnerLoop: a positioned module row feeds the same
   // destination and LIMIT registers as an ordinary table row. The selected
   // virtual loop owns argv; EList is evaluated only outside SRT_Exists.
@@ -5041,7 +5041,11 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
   const borrowedDrainCursor=owner?.rightJoinDrain?.borrowedCursor;
   // A retained FROM reader enters the same WHERE invocation before its
   // first coroutine pull or materialization call (where.c sqlite3WhereBegin).
-  const schedulePreLoop=ownsScalarScan||owner?.rightJoinDrain!==undefined||!!owner?.sourceProducers?.size;
+  // Predicate ownership is invocation-local; keep the same clause for
+  // pre-loop admission, access consumption and residual code generation.
+  const constraintClause=analyzeWhere(expanded,true,false).clause;
+  const fixedWhereRowids=owner?.fixedInputRowids;
+  const schedulePreLoop=ownsScalarScan||fixedWhereRowids!==undefined||owner?.rightJoinDrain!==undefined||!!owner?.sourceProducers?.size;
   const openSelectedIndexes=()=>{
     for(const [ordinal,loop] of selectedBySource){
       const physical=loop.capability?.physicalIndex;
@@ -5170,7 +5174,7 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
   const predicateTree=(carrier:ResolvedExpressionCarrier):Expression=>{
     if(omittedMetadataConstraints.has(carrier.reduction)||omittedSelectedConstraints.has(carrier.reduction))return {kind:'literal',value:1n};
     if(carrier.reduction.signature==='expr ::= expr AND expr')return {kind:'binary',op:'AND',left:predicateTree(carrier.children[0]!),right:predicateTree(carrier.children[1]!)};
-    return resolveTree(expressionFromReduction(carrier.reduction),carrier.reduction);
+    return resolveTree(expressionWithTerminals(carrier.reduction,undefined,undefined,fixedWhereRowids),carrier.reduction);
   };
   const compilePredicate=(expression:SelectNode['where'],outerOn=false)=>{
     if(!expression?.reduction)return undefined;
@@ -5210,9 +5214,6 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
     (ops[success] as {p2:number}).p2=ops.length;
     return at;
   };
-  // wherecode.c code_outer_join_constraints: compile-time TERM_CODED
-  // belongs to this WHERE invocation, not the immutable analysis or a scan.
-  const constraintClause=analyzeWhere(expanded,true,false).clause;
   const whereTerms=constraintClause.terms.filter(term=>!term.virtual&&term.origin.kind==='where');
   const codedWhere=new Set<number>();
   // disableTerm is invocation-owned; planner ids belong to another analysis.
@@ -5317,7 +5318,7 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
   // copied RIGHT singleton enters here after NullRow even though its table
   // cursor belongs to the enclosing scan. False takes this invocation's tail.
   const preScanGuards:number[]=[];
-  for(const term of physicalPreLoopTerms(constraintClause.terms,expanded)){
+  for(const term of physicalPreLoopTerms(constraintClause.terms,expanded,fixedWhereRowids)){
     if(!schedulePreLoop&&term.origin.kind==='where')continue;
     const at=compileTermPredicate(term);
     if(at!==undefined){preScanGuards.push(at);(term.origin.kind==='join-on'?codedOn:codedWhere).add(term.id);}
@@ -9499,6 +9500,30 @@ function flattenUnusedAggregateSource(select:SelectNode,schema:SchemaGraph,linke
  return Object.freeze({...linked,source,sources:producer.sources});
 }
 
+// select.c:flattenSubquery installs the child's WHERE before propagation.
+// Admit the physical, uncorrelated aggregate tranche with an executable
+// rowid fact. Retained inputs and their residuals still own other shapes.
+function flattenAggregateRowidSource(select:SelectNode,schema:SchemaGraph,linked?:ResolvedSelect):ResolvedSelect|undefined {
+ const derived=select.from.derived,child=derived?.select;
+ if(derived?.index!==0||!child||select.from.items.length!==1||select.with||select.hasCompound||
+    select.hasGroupBy||select.hasHaving||select.hasOrderBy||select.hasDistinct||!select.where||selectHasWindow(select)||
+    select.from.cteDerived?.length||child.with||child.hasCompound||child.hasValues||child.hasDistinct||
+    child.hasGroupBy||child.hasHaving||child.hasOrderBy||child.hasLimit||!child.where||child.from.items.length!==1||
+    child.from.derived||child.from.derivedSources?.length||child.from.cteDerived?.length)return;
+ const plainResults=(node:SelectNode)=>node.result.every(expr=>expr.reduction&&
+    !(expr.tokens.at(-1)?.text==='*'&&expr.tokens.length<=3));
+ if(!plainResults(select)||!plainResults(child))return;
+ const plan=linked??resolveTransientArm(select,schema);
+ if(plan.correlated||!plan.aggregateSelect||plan.windows.length)return;
+ const table=plan.sources[0]?.table;
+ const producer=table?.kind==='table'?transientProducerPlan(table):undefined;
+ const physical=producer?.sources[0]?.table;
+ if(!producer||producer.correlated||producer.aggregateSelect||producer.windows.length||physical?.kind!=='table'||
+    physical.rootPage<=0||physical.withoutRowid)return;
+ const transferred=resolveTransientArm(spliceResolvedSource(plan,producer,0),schema);
+ return physicalFixedRowidOperands(analyzeWhere(transferred,true,false).clause.terms,transferred).size?transferred:undefined;
+}
+
 // select.c:sqlite3Select, isSimpleCount branch. Schema owns index linkage,
 // physical widths (including stat1) and the selected KeyInfo diagnostic.
 function simpleCountRoot(table:TableNode,notIndexed:boolean):{root:number;kind:'table'|'index'}|undefined {
@@ -9544,14 +9569,19 @@ export function compileAggregateSelect(select:SelectNode,schema:SchemaGraph|unde
   });
  }
 
- const flattened=!parent?.input&&!parent?.cursorFor&&!parent?.retainedCursors?.size&&schema
-  ?flattenUnusedAggregateSource(select,schema,parent?.linkedPlan):undefined;
+ const rowidFlattened=!parent?.input&&!parent?.retainedCursors?.size&&schema
+  ?flattenAggregateRowidSource(select,schema,parent?.linkedPlan):undefined;
+ const flattened=rowidFlattened??(!parent?.input&&!parent?.cursorFor&&!parent?.retainedCursors?.size&&schema
+  ?flattenUnusedAggregateSource(select,schema,parent?.linkedPlan):undefined);
  if(flattened){
   const builder=parent?.builder??new SelectProgramBuilder<Op>();
   const parameters=parent?.parameters??{maximum:0,names:[],named:new Map()};
   retainSelectParameters(select,parameters);
+  // Re-resolution creates new local source identities. A supplied cursor
+  // map addresses the old identities; the transferred input owns a fresh scan.
+  const transferredParent=parent&&(rowidFlattened?(({cursorFor: _previous,...local})=>local)(parent):parent);
   const program=compileAggregateSelect(flattened.source,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,
-   parent?{...parent,linkedPlan:flattened}:{builder,ops:builder.ops,parameters,destination:{kind:'output'},linkedPlan:flattened});
+   transferredParent?{...transferredParent,linkedPlan:flattened}:{builder,ops:builder.ops,parameters,destination:{kind:'output'},linkedPlan:flattened});
   if(parent)return program;
   builder.ops.push({code:'Halt'});
   return Object.freeze({...program,ops:builder.finish()});
@@ -10298,6 +10328,9 @@ const outputStart=selectProgramBuilder.range(select.result.length);
   if(captureSeen!==undefined)(ops[guard] as {p2:number}).p2=ops.length;
   if(captureSeen!==undefined)ops.push({code:'Integer',p1:1n,p2:captureSeen});
  };
+ const fixedInputRowids=aggregateSources.length===1&&!parent?.input&&!parent?.retainedCursors?.size
+  ?physicalFixedRowidOperands(analyzeWhere(aggregatePlan,true,false).clause.terms,aggregatePlan,true):undefined;
+ const fixedAggregateInput=!!fixedInputRowids?.size;
  if(parent?.input){
   emitRetainedAggregateInput(()=>{
    const rejects=parent.input?.whereOwned?[]:compileWhereConjuncts(where,ops,allocate,parameters,compileAggregateSubquery);
@@ -10305,7 +10338,7 @@ const outputStart=selectProgramBuilder.range(select.result.length);
    for(const at of rejects)(ops[at] as {p2:number}).p2=ops.length;
   });
  }
- else if(aggregateSources.length>1){
+ else if(aggregateSources.length>1||fixedAggregateInput){
   // select.c:sqlite3WhereBegin/updateAccumulator/WhereEnd. The shared WHERE
   // producer owns candidate admission, ON/WHERE timing and outer continuation;
   // the callback consumes physical cursors before aggregate finalization.
@@ -10314,7 +10347,8 @@ const outputStart=selectProgramBuilder.range(select.result.length);
   whereAccounting=compileInnerTableSelect(inputSelect,aggregatePlan,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{
    builder:selectProgramBuilder,ops,parameters,destination:{kind:'output'},
    cursorFor:source=>aggregateSources[aggregatePlan.sources.indexOf(source)]!.cursor,
-   ...(parent?.retainedCursors?{retainedCursors:parent.retainedCursors}:{}),expressionBinding:resultLocation,consumeRow:emitPhysicalAccumulator
+   ...(parent?.retainedCursors?{retainedCursors:parent.retainedCursors}:{}),expressionBinding:resultLocation,consumeRow:emitPhysicalAccumulator,
+   ...(fixedAggregateInput?{fixedInputRowids:fixedInputRowids!,closeScan:true}:{})
   });
  }
  else if(table){
