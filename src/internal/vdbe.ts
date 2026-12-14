@@ -7051,8 +7051,13 @@ function installResolvedTableSources(select:SelectNode,schema:SchemaGraph,databa
   const compound=transientCompoundPreparations.get(tables.get(source.index)!);
   const linkedProducer=!cte&&!source.select.hasValues?transientProducerPlan(tables.get(source.index)!):undefined;
   if(!linkedProducer?.correlated)compileChild(source.select,undefined,undefined,compound);
-  else if(!ordinaryPhysicalScalar(source.select)||linkedProducer.sources.some(ref=>ref.table.kind!=='table'||ref.table.rootPage<=0)||source.select.from.cteDerived?.length)
-   throw new JSQLiteError('unsupported','this correlated retained SELECT producer is not implemented',{unsupportedClassification:'temporary'});
+  else {
+   if(!owner?.expressionBinding||!ordinaryPhysicalScalar(source.select)||linkedProducer.sources.some(ref=>ref.table.kind!=='table'||ref.table.rootPage<=0)||source.select.from.cteDerived?.length)
+    throw new JSQLiteError('unsupported','this correlated retained SELECT producer is not implemented',{unsupportedClassification:'temporary'});
+   // Validate against the same lexical bindings as live delivery, but in
+   // a separate builder and before pruning the child's result columns.
+   compileChild(source.select,{builder:new SelectProgramBuilder<Op>(),parameters:{maximum:0,names:[],named:new Map()},destination:{kind:'output'}},linkedProducer,compound);
+  }
   const child=source.select;
   const prepared=child.from.items.length&&!child.hasCompound&&!child.from.derived&&!child.from.cteDerived?.length&&!selectHasWindow(child)&&!selectHasAggregate(child)&&!child.hasGroupBy&&!child.hasHaving
     ?disableUnusedRetainedResults(child,transientProducerPlan(tables.get(source.index)!)!,jsonColumnDemand(expanded,resolved),!!cte):undefined;
