@@ -5005,7 +5005,15 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
     throw error;
   }
   whereAccounting=Object.freeze({plannerCandidates:multiWhere.plannerCandidates,plannerPaths:multiWhere.plannerPaths});
-  const multiOrderConsumed=rightLevels.length===0&&!owner?.scalarPrepared&&multiOrder.length===select.orderBy.length&&multiWhere.path?.orderTermsSatisfied===select.orderBy.length;
+  const scalarLoop=multiWhere.path?.loops.length===1?multiWhere.path.loops[0]:undefined;
+  // Linked scalar producers position this same cursor before yielding the
+  // first qualifying row. Only admit the selected persistent scan here;
+  // keep the existing scalar guard for other access and join shapes.
+  const scalarIndexOrder=scalarLoop?.kind==='index'&&scalarLoop.capability?.nEq===0
+    &&!scalarLoop.capability.lower&&!scalarLoop.capability.upper
+    &&multiOrder.some(term=>term.expressionIdentity!==undefined);
+  const multiOrderConsumed=rightLevels.length===0&&(!owner?.scalarPrepared||scalarIndexOrder)
+    &&multiOrder.length===select.orderBy.length&&multiWhere.path?.orderTermsSatisfied===select.orderBy.length;
   const sorterCursor=builder.cursor(),distinctCursor=builder.cursor(),rightMatchCursor=builder.cursor();
   const selectedBySource=new Map(multiWhere.path?.loops.map(loop=>[loop.sourceOrdinal,loop])??[]),indexCursors=new Map<number,number>();
   // wherecode.c Case 6 ignores access-path positioning for recursive Current.
@@ -8621,7 +8629,7 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
     whereAccounting=Object.freeze({plannerCandidates:selection.plannerCandidates,plannerPaths:selection.plannerPaths});selectedClauseTerms=selection.analysis.clause.terms;
     if(loop?.kind==="table-scan"&&loop.capability){rowidReverse=loop.capability.reverse;rowidOrderConsumed=select.orderBy.length>0&&loop.capability.orderTermsSatisfied===select.orderBy.length;}
     if(loop?.kind==="rowid"&&loop.capability){rowidEquality=loop.capability.rowidEquality?.term??null;rowidLower=loop.capability.rowidLower?.term??null;rowidUpper=loop.capability.rowidUpper?.term??null;rowidReverse=loop.capability.reverse;rowidOrderConsumed=selection.orderSatisfiedByRowidShortcut===true||(select.orderBy.length>0&&loop.capability.orderTermsSatisfied===select.orderBy.length);}
-    if(loop?.kind==="index"&&loop.capability){selectedPhysical=loop.capability.physicalIndex;selectedNeedsTableLookup=loop.capability.needsTableLookup;selectedEqualities=loop.capability.equalitySlots.filter((slot):slot is IndexConstraintAdmission=>slot!==null);selectedNSkip=loop.capability.nSkip;selectedNEq=loop.capability.nEq;selectedInSeekScan=!!loop.capability.inSeekScan;selectedIndexLower=loop.capability.lower;selectedIndexUpper=loop.capability.upper;selectedIndexReverse=loop.capability.reverse;indexOrderConsumed=select.orderBy.length>0&&!loop.capability.equalitySlots.some(admission=>admission?.operator==="in")&&loop.capability.orderTermsSatisfied===select.orderBy.length;}
+    if(loop?.kind==="index"&&loop.capability){selectedPhysical=loop.capability.physicalIndex;selectedNeedsTableLookup=loop.capability.needsTableLookup;selectedEqualities=loop.capability.equalitySlots.filter((slot):slot is IndexConstraintAdmission=>slot!==null);selectedNSkip=loop.capability.nSkip;selectedNEq=loop.capability.nEq;selectedInSeekScan=!!loop.capability.inSeekScan;selectedIndexLower=loop.capability.lower;selectedIndexUpper=loop.capability.upper;selectedIndexReverse=loop.capability.reverse;indexOrderConsumed=select.orderBy.length>0&&!loop.capability.equalitySlots.some(admission=>admission?.operator==="in")&&loop.capability.orderTermsSatisfied===select.orderBy.length&&(!orderBy.some(term=>term.expressionIdentity!==undefined)||selection.path?.orderTermsSatisfied===select.orderBy.length);}
   } catch(error) { if(error instanceof WherePlanningUnsupportedError)throw new JSQLiteError("unsupported",error.message,{unsupportedClassification:"temporary"});throw error; }
   const wrPrimary=table.withoutRowid&&(!selectedPhysical||selectedNeedsTableLookup||selectedPhysical.index.origin==='primary-key')?requireWrPrimary(table):undefined;
   // A logical VIRTUAL read missing from this primary record is not a

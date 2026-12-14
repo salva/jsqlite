@@ -880,6 +880,14 @@ partial path nor the unforced scan neighbors do point positioning.
 `inProbes` increments only for executed index-backed IN probes and is zero on the
 four current partial/expression non-IN fallback cases.
 
+`expression-index-order.test.mjs` uses separate 3.53.4 fixtures in all three
+encodings. It checks which physical descriptor opens, paired forward/reverse
+movement, full versus partial ORDER proof, and typed scalar and correlated
+results across reset. The wrong index, rowid order, different expression,
+and mismatched collation retain their sort. Real-sort JSON payload handling
+is not certified by these structural controls and the frozen accounting
+is unchanged.
+
 The expanded review gate is
 `node --experimental-strip-types --test test/conformance/run-advanced-index-ts.test.mjs`.
 The historical **18/40 pass, 22 fail** result is superseded by focused current

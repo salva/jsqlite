@@ -674,6 +674,13 @@ access, `DeferredSeek` saves the rowid without moving; an uncovered `Column`
 materializes it via the rowid cursor's `tablePosition`. Observe that operation,
 not the `tableSeek` facade or the deferred opcode itself. Neither observation
 establishes that a positioned index supplies a later expression value.
+For ORDER BY, the selected rowid-table index may prove expression order by
+resolved source occurrence and structural identity against its own physical
+key field, with a separate effective collation check and consistent traversal
+direction. A candidate's matching key is not a path proof. Ordinary SELECT
+retains its prefix/IN guards; linked scalar SELECT accepts the complete proof
+for a single unbounded persistent scan, preserving residual and first-row
+delivery. A surviving sort is a separate SELECT payload boundary.
 Non-rowid NOTNULL outside outer ON produces linked TERM_VNULL (`x > NULL`)
 with parent dependencies and zero RHS prerequisites. Range callers suppress the
 ordinary SQL-NULL guard for this virtual bound. Prefix emission uses Rewind/Last

@@ -60,7 +60,7 @@ export interface BtreeCapability {readonly inSeekScan?:boolean;readonly index:In
 export type WhereLoop = BtreeWhereLoop | JsonWhereLoop | MetadataWhereLoop;
 export interface BtreeWhereLoop {readonly source:ResolvedSource;readonly sourceOrdinal:number;readonly prereq:SourceMask;readonly capability:BtreeCapability|null;readonly kind:"table-scan"|"rowid"|"index"|"multi-or"|"automatic-index";readonly plannerIndexOnly?:boolean;readonly selfCulling?:boolean;readonly automatic?:AutomaticIndexCandidate;readonly orInfo?:Extract<WhereTermInfo,{kind:"or"}>;readonly sortIdentity?:number;readonly indexRowSize?:LogicalEstimate;readonly setupCost:LogicalEstimate;readonly runCost:LogicalEstimate;readonly outputRows:LogicalEstimate;readonly terms:readonly WhereTerm[]}
 export interface WherePath {readonly loops:readonly WhereLoop[];readonly ready:SourceMask;readonly reverse:SourceMask;readonly rows:LogicalEstimate;readonly cost:LogicalEstimate;readonly unsortedCost:LogicalEstimate;readonly orderTermsSatisfied:number|null}
-export interface OrderRequirement {readonly sourceOrdinal:number;readonly column:ColumnNode|null;readonly descending:boolean;readonly collation:BuiltinCollation;readonly nulls?:"first"|"last"|null}
+export type OrderRequirement = {readonly sourceOrdinal:number;readonly descending:boolean;readonly collation:BuiltinCollation;readonly nulls?:"first"|"last"|null}&({readonly column:ColumnNode|null;readonly expressionIdentity?:never}|{readonly column:null;readonly expressionIdentity:string});
 export const ROWID_NEEDED=Object.freeze({kind:"rowid" as const});
 export type NeededColumn=ColumnNode|typeof ROWID_NEEDED;
 export interface CandidateOptions {/** Singleton WHERE_RIGHT_JOIN re-entry, not the matched join. */readonly rightJoinDrain?:true;/** Internal opt-in only after the caller can lower automatic loops. No SQL caller currently supplies it. */readonly automaticIndex?:AutomaticIndexContext;readonly sampleProbe?:Stat4Probe|undefined;readonly sampleCounts?:readonly (bigint|null)[]|undefined;readonly forcedIndex:IndexNode|null;readonly notIndexed?:boolean;readonly sourcePrereq?:SourceMask;readonly neededColumns:ReadonlySet<NeededColumn>;readonly orderBy:readonly OrderRequirement[];readonly resolved?:ResolvedSelect;readonly planBudget?:WherePlanBudget;readonly orSet?:WhereOrSet;readonly ordinaryLoops?:readonly WhereLoop[];readonly completion?:{done:boolean};/** Internal optimization control; source default enabled. */readonly skipScan?:boolean;/** Internal optimization control; source default enabled. */readonly inSeekScan?:boolean}
@@ -380,6 +380,13 @@ export function admitIndexConstraint(term:WhereTerm,physical:PhysicalIndex,field
 }
 function isIntegerPrimaryKeyAlias(table:IndexNode["table"],column:ColumnNode|null):boolean {return column===null&&!table.withoutRowid||column!==null&&integerPrimaryKeyColumn(table)===column;}
 function fieldMatchesColumn(physical:PhysicalIndex,field:PhysicalIndexField,wanted:ColumnNode|null):boolean {return wanted!==null&&field.column===wanted||(field.role==="rowid-tail"&&isIntegerPrimaryKeyAlias(physical.index.table,wanted));}
+/** where.c:5397 / expr.c:sqlite3ExprCompareSkip: compare this physical
+ * field's expression. Effective collation is checked separately. */
+function fieldMatchesOrder(physical:PhysicalIndex,field:PhysicalIndexField,wanted:OrderRequirement):boolean {
+ if(!field.expression)return wanted.expressionIdentity===undefined&&fieldMatchesColumn(physical,field,wanted.column);
+ const node=field.expression.reduction;
+ return wanted.expressionIdentity!==undefined&&node?.kind==='reduction'&&expressionStructuralIdentity(asExpr(unwrap(node as ExprReduction)))===wanted.expressionIdentity;
+}
 function orderContribution(physical:PhysicalIndex,equality:readonly (IndexConstraintAdmission|null)[],order:readonly OrderRequirement[],ordinal:number):{count:number;reverse:boolean}{
  // where.c:5289: bUnordered indexes provide no physical order proof,
  // even when stat1 still permits equality and skip-scan admission.
@@ -388,8 +395,8 @@ function orderContribution(physical:PhysicalIndex,equality:readonly (IndexConstr
  // where.c:wherePathSatisfiesOrderBy (eqOpMask): EQ/IS/ISNULL
  // may be skipped to reach later ORDER terms. IN is not a fixed column:
  // it must itself match the next ORDER term or the suffix is not ordered.
- while(fieldOrdinal<equality.length){const field=physical.fields[fieldOrdinal]!,admission=equality[fieldOrdinal];const wanted=relevant[requested];if(wanted&&fieldMatchesColumn(physical,field,wanted.column)&&field.collation===wanted.collation){if(!admission||admission.operator==="in"){const reverse=field.descending!==wanted.descending;if(direction!==null&&direction!==reverse)return {count,reverse:direction};direction=reverse;}requested++;count++;}else if(!admission||admission.operator==="in")return {count,reverse:direction??false};fieldOrdinal++;}
- for(;requested<relevant.length;requested++,fieldOrdinal++){const field=physical.fields[fieldOrdinal],wanted=relevant[requested]!;if(!field||!fieldMatchesColumn(physical,field,wanted.column)||field.collation!==wanted.collation)break;const reverse=field.descending!==wanted.descending;if(direction!==null&&direction!==reverse)break;direction=reverse;count++;}return {count,reverse:direction??false};
+ while(fieldOrdinal<equality.length){const field=physical.fields[fieldOrdinal]!,admission=equality[fieldOrdinal];const wanted=relevant[requested];if(wanted&&fieldMatchesOrder(physical,field,wanted)&&field.collation===wanted.collation){if(!admission||admission.operator==="in"){const reverse=field.descending!==wanted.descending;if(direction!==null&&direction!==reverse)return {count,reverse:direction};direction=reverse;}requested++;count++;}else if(!admission||admission.operator==="in")return {count,reverse:direction??false};fieldOrdinal++;}
+ for(;requested<relevant.length;requested++,fieldOrdinal++){const field=physical.fields[fieldOrdinal],wanted=relevant[requested]!;if(!field||!fieldMatchesOrder(physical,field,wanted)||field.collation!==wanted.collation)break;const reverse=field.descending!==wanted.descending;if(direction!==null&&direction!==reverse)break;direction=reverse;count++;}return {count,reverse:direction??false};
 }
 function admissionOrder(a:IndexConstraintAdmission,b:IndexConstraintAdmission):number {const ap=a.term.prereqRight,bp=b.term.prereqRight;if(ap!==bp)return ap<bp?-1:1;return a.bound.localeCompare(b.bound)||a.term.id-b.term.id;}
 // build.c recomputes colNotIdxed when creating the implicit UNIQUE index,
@@ -720,7 +727,7 @@ function usablePartialIndex(index:IndexNode,terms:readonly WhereTerm[],source:Re
 }
 /** where.c:indexMightHelpWithOrderBy tests usefulness before full proof. */
 function indexMightHelpWithOrderBy(index:IndexNode|null,ordinal:number,table:ResolvedSource["table"],order:readonly OrderRequirement[]):boolean {
- return table.kind==='table'&&!index?.unordered&&order.some(term=>term.sourceOrdinal===ordinal&&(isIntegerPrimaryKeyAlias(table,term.column)||!!index?.physical?.fields.some(field=>field.role==="declared"&&fieldMatchesColumn(index.physical!,field,term.column))));
+ return table.kind==='table'&&!index?.unordered&&order.some(term=>term.sourceOrdinal===ordinal&&(term.expressionIdentity===undefined&&isIntegerPrimaryKeyAlias(table,term.column)||!!index?.physical?.fields.some(field=>field.role==="declared"&&fieldMatchesOrder(index.physical!,field,term))));
 }
 /** expr.c:2899 sqlite3ExprIsInteger with pParse=0: EP_IntValue only,
  * unary signs recurse; parentheses are transparent parse nodes. Do not use
@@ -852,7 +859,7 @@ export function btreeLoops(source:ResolvedSource,sourceOrdinal:number,clause:Whe
  const primary=source.table.withoutRowid?source.table.indexes.find(index=>index.origin==="primary-key"):undefined;
  const completion=options.completion??{done:false};completion.done=false;
  const sourcePrereq=options.sourcePrereq??0n;
- const scanOrder=options.orderBy.find(term=>term.sourceOrdinal===sourceOrdinal&&isIntegerPrimaryKeyAlias(table,term.column)&&!(term.nulls!=null&&term.nulls!==(term.descending?"last":"first")))??null;
+ const scanOrder=options.orderBy.find(term=>term.sourceOrdinal===sourceOrdinal&&term.expressionIdentity===undefined&&isIntegerPrimaryKeyAlias(table,term.column)&&!(term.nulls!=null&&term.nulls!==(term.descending?"last":"first")))??null;
  const scanCapability:BtreeCapability=freeze({index:null,physicalIndex:null,nEq:0,nSkip:0,equalitySlots:Object.freeze([]),lower:null,upper:null,constrainedFields:0,orderTermsSatisfied:scanOrder?1:0,reverse:scanOrder?.descending??false,covering:true,needsTableLookup:false,rowidEquality:null,rowidLower:null,rowidUpper:null});
  // whereScanNext walks pWC then pOuter for constraint lookup. Keep the
  // clause-local residual inventory separate: outer constraints are not owned
@@ -1219,7 +1226,7 @@ export function wherePathChoiceWidth(sourceCount:number):1|5|12{return sourceCou
 // Case5's recursive SrcList excludes already-positioned enclosing sources.
 // Original source ordinals remain stable here: initialReady represents those
 // outer sources, never remaining/unpositioned sources. Normal planning uses0.
-/** wherePathSatisfiesOrderBy: direct-column ORDER proof for physical rowid
+/** wherePathSatisfiesOrderBy: ORDER proof for physical rowid
  * loops. Keep the matched mask and order-distinct state across loop boundaries;
  * a unique rowid prefix may be followed by an ordered inner loop. */
 function joinedOrder(loops:readonly WhereLoop[],order:readonly OrderRequirement[],clause?:WhereClause):number|null {
@@ -1234,8 +1241,8 @@ function joinedOrder(loops:readonly WhereLoop[],order:readonly OrderRequirement[
   // residual can make a materialized prefix's ORDER column constant.
   for(let i=0;i<order.length;i++){
    const term=order[i]!;
-   if(term.sourceOrdinal!==loop.sourceOrdinal||matched&(1n<<BigInt(i)))continue;
-   const fixed=clause?.terms.find(t=>t.left?.source===loop.source&&t.left.column===term.column
+   if(term.sourceOrdinal!==loop.sourceOrdinal||term.expressionIdentity!==undefined||matched&(1n<<BigInt(i)))continue;
+   const fixed=clause?.terms.find(t=>t.left?.source===loop.source&&t.left.columnIndex!==-2&&t.left.column===term.column
     && (t.prereqRight&~ready)===0n&&t.outerJoinSafe.mayDrive
     &&leftTargetCompatible(t,loop.source,loop.sourceOrdinal)
     &&(t.operator==='eq'||t.operator==='is'||t.operator==='is-null'));
@@ -1244,7 +1251,7 @@ function joinedOrder(loops:readonly WhereLoop[],order:readonly OrderRequirement[
   ready|=sourceBit(loop.sourceOrdinal);
   if(matched===done)break;
   const table=loop.source.table;
-  const same=(term:OrderRequirement,column:ColumnNode|null)=>term.sourceOrdinal===loop.sourceOrdinal&&(term.column===column||isIntegerPrimaryKeyAlias(table,term.column)&&isIntegerPrimaryKeyAlias(table,column));
+  const same=(term:OrderRequirement,column:ColumnNode|null)=>term.sourceOrdinal===loop.sourceOrdinal&&term.expressionIdentity===undefined&&(term.column===column||isIntegerPrimaryKeyAlias(table,term.column)&&isIntegerPrimaryKeyAlias(table,column));
   const fixed=cap.rowidEquality?[{column:null,operator:cap.rowidEquality.operator,collation:"binary"}]:cap.equalitySlots.flatMap(a=>a&&!a.field.expression&&a.operator!=="in"?[{column:a.field.column,operator:a.operator,collation:a.field.collation}]:[]);
   for(let i=0;i<order.length;i++)if(fixed.some(f=>same(order[i]!,f.column)&&order[i]!.collation===f.collation))matched|=1n<<BigInt(i);
   if(cap.rowidEquality)continue; // WHERE_ONEROW
@@ -1253,13 +1260,18 @@ function joinedOrder(loops:readonly WhereLoop[],order:readonly OrderRequirement[
   let reverse:boolean|null=null,rowidMatched=false;
   for(let j=0;j<fields.length;j++){
    const field=fields[j]!;
-   if('expression' in field&&field.expression){distinct=false;break;}
+   // Expression nullability is not proved by the physical descriptor.
+   const expressionField=cap.physicalIndex?.fields[j];
+   const isExpression=!!expressionField?.expression;
+   if(isExpression)distinct=false;
    const eq=cap.equalitySlots[j];
    if(eq&&eq.operator!=="in"){if(eq.operator==="is"||eq.operator==="is-null")distinct=false;continue;}
    if(field.column&&!field.column.notNull)distinct=false;
    const i=order.findIndex((_,i)=>(matched&(1n<<BigInt(i)))===0n),term=order[i];
-   const rowid=field.role==="rowid-tail"||isIntegerPrimaryKeyAlias(loop.source.table,field.column);
-   if(!term||!same(term,field.column)||(!rowid&&term.collation!==field.collation)||term.nulls!=null&&term.nulls!==(term.descending?"last":"first")){
+   const rowid=!isExpression&&(field.role==="rowid-tail"||isIntegerPrimaryKeyAlias(loop.source.table,field.column));
+   const matches=term&&term.sourceOrdinal===loop.sourceOrdinal&&(isExpression
+    ?fieldMatchesOrder(cap.physicalIndex!,expressionField!,term):same(term,field.column));
+   if(!term||!matches||(!rowid&&term.collation!==field.collation)||term.nulls!=null&&term.nulls!==(term.descending?"last":"first")){
     if(j===0||j<(cap.index?.terms.length??1))distinct=false;
     break;
    }
@@ -1388,8 +1400,8 @@ function binding(resolved:ResolvedSelect,node:ExprReduction):ColumnBinding|null 
 // expr.c sqlite3ExprCompare substitutes the query cursor for schema cursor -1.
 // Resolve each leaf before discarding qualification; another alias of the same
 // table must not become the indexed source merely because names match.
-function indexedExpressionIdentity(resolved:ResolvedSelect,node:ExprReduction,source:ResolvedSource):string {
- return expressionStructuralIdentity(asExpr(node),true,part=>{if(!['expr ::= ID|INDEXED|JOIN_KW','expr ::= nm DOT nm','expr ::= nm DOT nm DOT nm'].includes(part.signature))return null;const use=binding(resolved,part);if(!use)return null;if(use.source!==source)return `other-source(${use.sourceOrdinal},${use.columnIndex})`;return `r(expr ::= ID|INDEXED|JOIN_KW:t(id:${JSON.stringify(sqliteAsciiFold(use.column?.name??'rowid'))}))`;});
+function indexedExpressionIdentity(resolved:ResolvedSelect,node:ExprReduction,source:ResolvedSource,strict=false):string {
+ return expressionStructuralIdentity(asExpr(node),true,part=>{if(!['expr ::= ID|INDEXED|JOIN_KW','expr ::= nm DOT nm','expr ::= nm DOT nm DOT nm'].includes(part.signature))return null;const use=binding(resolved,part);if(!use)return strict?"unbound-column":null;if(use.source!==source)return `other-source(${use.sourceOrdinal},${use.columnIndex})`;return `r(expr ::= ID|INDEXED|JOIN_KW:t(id:${JSON.stringify(sqliteAsciiFold(use.column?.name??'rowid'))}))`;});
 }
 function indexedBinding(resolved:ResolvedSelect,node:ExprReduction):ColumnBinding|null {
  const direct=binding(resolved,node);if(direct)return direct;
@@ -2240,9 +2252,9 @@ function planWhereInvocation(resolved:ResolvedSelect,request:WherePlanRequest):W
  return freeze({analysis,...(orderSatisfiedByRowidShortcut?{orderSatisfiedByRowidShortcut:true as const}:{}),truth:publishTruth(planBudget.truth),path,plannerCandidates:groups.reduce((sum,group)=>sum+group.length,0),plannerPaths:path.loops.length});
 }
 
-/** SELECT resolver owns alias/ordinal precedence. Only a complete resolved
- * direct-column ORDER list may authorize this bounded physical-order proof.
- * Expression aliases retain the sorter; no token-spelling reconstruction. */
+/** SELECT resolution owns alias/ordinal precedence and effective collation.
+ * An expression requirement is local to one resolved source occurrence, and
+ * only the selected loop may prove it from its physical key. */
 export function resolvedWhereOrder(resolved:ResolvedSelect):readonly OrderRequirement[] {
  const requirements:OrderRequirement[]=[];
  for(const [index,term] of resolved.source.orderBy.entries()){
@@ -2257,15 +2269,26 @@ export function resolvedWhereOrder(resolved:ResolvedSelect):readonly OrderRequir
   if(result?.resolution==="coalesce"||use?.mergedSources)return Object.freeze([]);
   const direct=!node&&result?.resolution==="direct"?result:null;
   const source=use?.source??direct?.source,columnIndex=use?.columnIndex??direct?.columnIndex;
-  if(!source||columnIndex==null)return Object.freeze([]);
-  const sourceOrdinal=resolved.sources.indexOf(source);
+  const mask=!source&&node?prereq(resolved,node):0n;
+  const sourceOrdinal=source?resolved.sources.indexOf(source):resolved.sources.findIndex((_,i)=>mask===sourceBit(i));
   if(sourceOrdinal<0)return Object.freeze([]);
-  const column=columnIndex===-1?null:source.table.columns[columnIndex];if(column===undefined||column===null&&source.table.kind==='table'&&source.table.withoutRowid)return Object.freeze([]);
+  const owner=resolved.sources[sourceOrdinal]!;
+  const column=columnIndex==null||columnIndex===-1?null:owner.table.columns[columnIndex];
+  if(column===undefined||columnIndex===-1&&owner.table.kind==='table'&&owner.table.withoutRowid)return Object.freeze([]);
   // Resolve the effective ORDER comparator before narrowing to built-ins.
   // In particular, an unavailable explicit name must not become BINARY.
   const collation=sqliteAsciiFold(effectiveOrderTerm(resolved,index).collation??column?.collation??"binary");
   if(collation!=="binary"&&collation!=="nocase"&&collation!=="rtrim")return Object.freeze([]);
-  requirements.push(freeze({sourceOrdinal,column,descending:term.descending,collation,nulls:term.nulls}));
+  const shape: Pick<OrderRequirement,'sourceOrdinal'|'descending'|'collation'|'nulls'>={sourceOrdinal,descending:term.descending,collation,nulls:term.nulls};
+  if(columnIndex!=null)requirements.push(freeze({...shape,column}));
+  else if(node&&owner.table.kind==='table'&&!owner.table.withoutRowid&&resolved.sources.length===1){
+   const requirement=freeze({...shape,column:null,expressionIdentity:indexedExpressionIdentity(resolved,skipCollateAndLikely(node,resolved),owner,true)});
+   // This only inventories a supported key shape. The selected path must
+   // still match its own fields, collation, prefix and direction.
+   if(!owner.table.indexes.some(index=>index.physical?.fields.some(field=>fieldMatchesOrder(index.physical!,field,requirement))))return Object.freeze([]);
+   requirements.push(requirement);
+  }
+  else return Object.freeze([]);
  }
  return Object.freeze(requirements);
 }

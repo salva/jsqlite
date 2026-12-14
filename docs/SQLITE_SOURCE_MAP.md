@@ -239,6 +239,14 @@ This is bounded author evidence, not whole-window/R4 acceptance.
   emission on that proof, retaining collation validation. `expr.c:4895ff,
   5333–5343` → shared key lowering and demanded unbound-aggregate error.
   Controls: `resolver-prepare.test.mjs`, `cases/order-aggregate-demand-native.json`.
+- `where.c:5289–5454`, `expr.c:6685` → `where-plan.ts:resolvedWhereOrder`,
+  `fieldMatchesOrder`, `orderContribution` and `joinedOrder`: match a single
+  rowid-table occurrence's expression to the selected physical field, then
+  check effective collation and direction. `select.c:8308–8322` →
+  `vdbe.ts:compileTableSelectProducer` / `compileInnerTableSelect`: consume
+  complete order on the retained cursor/direction, including linked scalar
+  full scans. `expression-index-order.test.mjs` distinguishes this from a
+  surviving sort; it does not certify sorter payload semantics.
 
 ## Reviewed G55 checkpoint deltas
 
