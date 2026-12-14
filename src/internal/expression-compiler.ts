@@ -392,8 +392,9 @@ export function createExpressionCompiler(expressionFromReduction:(node:LemonValu
      (ops[guard] as {p2:number}).p2=ops.length;
      return target;
    }
-   // expr.c TK_COLLATE annotates consumers; coding its value just descends.
-   if(expression.kind==="collate")return emit(expression.value,predicateContext,requestedTarget);
+   // ExprIfTrue/False use their value fallback for TK_COLLATE. Only
+   // WhereClause term construction skips this wrapper for predicate coding.
+   if(expression.kind==="collate")return emit(expression.value,false,requestedTarget);
    if(expression.kind==="cast") {
      const r=destination();emitTo(expression.value,r);
      ops.push({code:"Cast",p1:r,affinity:expression.affinity});return r;

@@ -224,7 +224,9 @@ function whereExpressionIsDeterministic(tree:ExprReduction,resolved:ResolvedSele
  return deterministic(tree);
 }
 export function physicalPreLoopTerms(terms:readonly WhereTerm[],resolved:ResolvedSelect):readonly WhereTerm[] {
- return terms.filter(term=>!term.virtual&&term.origin.kind==="where"&&!term.outerOn&&term.prereqAll===0n&&
+ const hasRight=resolved.sources.some(source=>effectiveSourceJoin(resolved,source).right);
+ return terms.filter(term=>!term.virtual&&(term.origin.kind==="where"||
+  (term.origin.kind==="join-on"&&term.origin.join==='inner'&&!hasRight))&&!term.outerOn&&term.prereqAll===0n&&
   term.expression.reduction?.kind==="reduction"&&whereExpressionIsDeterministic(term.expression.reduction,resolved));
 }
 /** constructAutomaticIndex's all-ready key expansion and covering layout.
@@ -1279,12 +1281,12 @@ function unwrap(node:ExprReduction):ExprReduction {let at=node;while(at.signatur
 /** expr.c:sqlite3ExprSkipCollateAndLikely, with parse.y parentheses as
  * transparent carriers. Resolved builtin likely/unlikely/likelihood calls
  * carry EP_Unlikely upstream; do not skip arbitrary function arguments. */
-function skipCollateAndLikely(node:ExprReduction,resolved:ResolvedSelect):ExprReduction {
+function skipCollateAndLikely(node:ExprReduction,resolved?:ResolvedSelect):ExprReduction {
  // C resolveAlias has already replaced identifiers before this loop. In TS,
  // follow that carrier at every step, including function-list arguments.
  const copied=(value:ExprReduction):ExprReduction=>{
   let at=unwrap(value);
-  while(resolved.aliasUses?.has(at))at=unwrap(resolved.aliasUses.get(at)!);
+  while(resolved?.aliasUses?.has(at))at=unwrap(resolved.aliasUses.get(at)!);
   return at;
  };
  let at=copied(node);
@@ -1517,12 +1519,18 @@ function singleIndexMask(term:WhereTerm):SourceMask {
 }
 /** WHERE codegen consumes separate top-level AND terms, including on aggregate input. */
 export function whereConjuncts(resolved:ResolvedSelect):readonly ExprReduction[] {
- const parts:ExprReduction[]=[];
  const reduction=resolved.source.where?.reduction;
- if(reduction?.kind==='reduction')splitAnd(reduction,parts,resolved);
- return parts;
+ return reduction?.kind==='reduction'?wherePredicateTerms(reduction,resolved):[];
 }
-function splitAnd(node:ExprReduction,out:ExprReduction[],resolved:ResolvedSelect):void {
+/** Base terms for local WHERE producers without a physical WhereClause. */
+export function wherePredicateTerms(node:ExprReduction,resolved?:ResolvedSelect):readonly ExprReduction[] {
+ const parts:ExprReduction[]=[];
+ splitAnd(node,parts,resolved);
+ // whereClauseInsert stores the unwrapped expression even for an unsplit
+ // term. This is not a rule of generic ExprIfTrue/False dispatch.
+ return parts.map(part=>skipCollateAndLikely(part,resolved));
+}
+function splitAnd(node:ExprReduction,out:ExprReduction[],resolved?:ResolvedSelect):void {
  // parse.y LP expr RP returns the same Expr; unlike COLLATE it is not an
  // opcode that WhereSplit must preserve as an unsplit residual term.
  let at=node;
@@ -1613,7 +1621,11 @@ export interface WhereAnalysis {readonly clause:WhereClause;readonly plannerElig
 export function analyzeWhere(resolved:ResolvedSelect,includeRightTerms=false,likePrefixes=true,reprepare?:ReprepareContext):WhereAnalysis {return analyzeClause(resolved,includeRightTerms,undefined,null,'and',null,likePrefixes,reprepare);}
 function analyzeClause(resolved:ResolvedSelect,includeRightTerms:boolean,input?:readonly {node:ExprReduction;origin:TermOrigin}[],outer:WhereClause|null=null,split:"and"|"or"="and",orOwner:WhereClause|null=null,likePrefixes=false,reprepare?:ReprepareContext):WhereAnalysis {
  if(!includeRightTerms&&resolved.sources.some(source=>effectiveSourceJoin(resolved,source).right||effectiveSourceJoin(resolved,source).outer||effectiveLeftOfRightJoin(resolved,source)))return freeze({clause:whereClause([]),plannerEligible:false,fallback:"right-full"});
- const specs:{node:ExprReduction;origin:TermOrigin}[]=[];for(const node of whereConjuncts(resolved))specs.push({node,origin:{kind:"where"}});
+ const specs:{node:ExprReduction;origin:TermOrigin}[]=[];
+ const base:ExprReduction[]=[];
+ const where=resolved.source.where?.reduction;
+ if(where?.kind==='reduction')splitAnd(where,base,resolved);
+ for(const node of base)specs.push({node,origin:{kind:"where"}});
  resolved.sources.forEach((source,index)=>{if(source.on?.reduction?.kind!=="reduction")return;const parts:ExprReduction[]=[];splitAnd(source.on.reduction as ExprReduction,parts,resolved);for(const node of parts)specs.push({node,origin:{kind:"join-on",rightSource:index,join:effectiveSourceJoin(resolved,source).left||effectiveSourceJoin(resolved,source).right?"left":"inner"}});});
  if(input){specs.length=0;specs.push(...input);}
  type Draft={predicate?:NonNullable<WhereTerm['predicate']>;rowValueRole?:WhereTerm['rowValueRole'];likePrefix?:WhereTerm['likePrefix'];inField?:number;inRhs?:SelectInLoopRhs;virtualNull?:boolean;node:ExprReduction;origin:TermOrigin;operator:WhereOperator|null;left:ColumnBinding|null;rightNode:ExprReduction;orientation:"left"|"right";prereqAll:SourceMask;prereqRight:SourceMask;collation:BuiltinCollation|null;parentId:number|null;childIds:number[];virtual:boolean;outerJoinSafe:{mayDrive:boolean;mayOmitResidual:boolean}};

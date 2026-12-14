@@ -17,7 +17,10 @@ operand guard can skip evaluation of a subquery; a skipped subquery cannot raise
 an execution error. `IS`/`IS NOT`, row-value comparisons, and the synthesized
 comparisons in simple CASE and BETWEEN have separate rules. In particular, a
 NULL saved operand does not by itself suppress an entered bound or WHEN
-subquery. Only the selected CASE/IF result expression is evaluated.
+subquery. Only the selected CASE/IF result expression is evaluated. Explicit
+`COLLATE` on a WHEN condition can require computing the condition as a value
+before testing it. In represented WHERE and ON paths, top-level conjuncts are
+instead tested separately, so a failed term can skip a later erroring term.
 
 Represented ordinary single-reference recursive steps use linked resolution and
 positioned Current registers through the shared SELECT WHERE/EList/Queue owner.

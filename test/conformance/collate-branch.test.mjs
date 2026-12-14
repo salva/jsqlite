@@ -1,0 +1,109 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import test from 'node:test';
+import {open} from '../../src/index.ts';
+import {parseSql} from '../../src/internal/parse.ts';
+import {compileScalarSelect} from '../../src/internal/vdbe.ts';
+import {compileSelect} from '../../src/internal/select-compiler.ts';
+import {btreeFromStorage} from '../../src/internal/btree.ts';
+import {loadSchemaGraph} from '../../src/internal/schema.ts';
+import {ImmutableStorage,storageOwner} from '../../src/internal/storage.ts';
+
+// Pinned native controls on the same fixtures, not canonical test credit.
+const overflow='abs(-9223372036854775808)';
+const rowOverflow='abs(-9223372036854775808+(id-id))';
+const and=`?1 AND ${overflow}`;
+const wrapped=`((${and}) COLLATE binary)`;
+const fails=e=>e.code===1&&e.extendedCode===1&&e.message==='integer overflow';
+const cases=[
+ ['searched CASE',`SELECT CASE WHEN ${wrapped} THEN 1 ELSE 7 END AS x`,0n,'error'],
+ ['bare WHEN',`SELECT CASE WHEN ${and} THEN 1 ELSE 7 END AS x`,0n,7n],
+ ['IF',`SELECT if(${wrapped},1,7) AS x`,0n,'error'],
+ ['IIF',`SELECT iif(${wrapped},1,7) AS x`,null,'error'],
+ ['unreached WHEN',`SELECT CASE WHEN ?1=0 THEN 7 WHEN ${wrapped} THEN 1 END AS x`,0n,7n],
+ ['NOT polarity',`SELECT CASE WHEN NOT ((?1 OR ${overflow}) COLLATE binary) THEN 1 ELSE 7 END AS x`,1n,'error'],
+ ['projection',`SELECT ${wrapped} AS x`,0n,'error'],
+ ['bare WHERE',`SELECT 7 AS x WHERE ${and}`,0n,'done'],
+ ['wrapped WHERE',`SELECT 7 AS x WHERE ${wrapped}`,0n,'done'],
+ ['wrapped WHERE NULL',`SELECT 7 AS x WHERE ${wrapped}`,null,'done'],
+ ['wrapped WHERE true',`SELECT 7 AS x WHERE ${wrapped}`,1n,'error'],
+ ['WHERE subquery',`SELECT 7 AS x WHERE ((?1 AND (SELECT ${overflow})) COLLATE binary)`,0n,'done'],
+ ['unsplit WHERE OR',`SELECT 7 AS x WHERE ((?1 OR ${overflow}) COLLATE binary)`,1n,7n],
+ ['nested WHERE value boundary',`SELECT 7 AS x WHERE ${wrapped} OR ?1`,0n,'error'],
+ ['linked singleton WHERE',`SELECT (SELECT 7 WHERE ${wrapped}) AS x`,0n,null],
+ ['linked physical WHERE',`SELECT (SELECT 7 FROM o WHERE ((id<?1 AND ${rowOverflow}) COLLATE binary)) AS x`,0n,null],
+ ['physical WHERE',`SELECT 7 AS x FROM o WHERE ((id<?1 AND ${rowOverflow}) COLLATE binary)`,0n,'done'],
+ ['derived producer WHERE',`SELECT (SELECT v FROM (SELECT 1 AS v WHERE ${wrapped} LIMIT 1)) AS x`,0n,null],
+ ['compound WHERE',`SELECT (SELECT 7 WHERE ${wrapped} UNION ALL SELECT 8) AS x`,0n,8n],
+ ['JSON WHERE',`SELECT 7 AS x FROM json_each('[0]') WHERE ((value<?1 AND abs(-9223372036854775808+(value-value))) COLLATE binary)`,0n,'done'],
+ ['JSON aggregate input WHERE',`SELECT count(*) AS x FROM json_each('[0]') WHERE ((value<?1 AND abs(-9223372036854775808+(value-value))) COLLATE binary)`,0n,0n],
+ ['mixed JSON ON',`SELECT 7 AS x FROM o JOIN json_each('[0]') j ON ((j.value<?1 AND abs(-9223372036854775808+(j.value-j.value))) COLLATE binary) WHERE o.id=1`,0n,'done'],
+ ['mixed JSON LEFT ON',`SELECT 7 AS x FROM o LEFT JOIN json_each('[0]') j ON ((j.value<?1 AND abs(-9223372036854775808+(j.value-j.value))) COLLATE binary) WHERE o.id=1 AND j.value IS NULL`,0n,7n],
+ ['physical INNER ON',`SELECT 7 AS x FROM o a JOIN o b ON ((b.id<?1 AND abs(-9223372036854775808+(b.id-b.id))) COLLATE binary) WHERE a.id=1 AND b.id=1`,0n,'done'],
+ ['spooled INNER ON',`SELECT 7 AS x FROM (SELECT id FROM o UNION ALL SELECT id FROM o) d JOIN o b ON (((b.id-b.id)<?1 AND abs(-9223372036854775808+(b.id-b.id))) COLLATE binary)`,0n,'done'],
+ ['physical WHEN',`SELECT CASE WHEN ((id<?1 AND ${rowOverflow}) COLLATE binary) THEN 1 ELSE 7 END AS x FROM o WHERE id=1`,0n,'error'],
+ ['direct target',`SELECT CAST((coalesce(?1,${overflow})) COLLATE binary AS INTEGER) AS x`,7n,7n],
+];
+
+for(const [encoding,header] of [['utf8',1],['utf16le',2],['utf16be',3]]){
+ test(`${encoding}: COLLATE value boundaries and WHERE conjuncts`,async t=>{
+  const bytes=readFileSync(new URL(`../fixtures/or-rowid/${encoding}.db`,import.meta.url));
+  assert.equal(bytes.readUInt32BE(56),header);
+  const fetch=globalThis.fetch;globalThis.fetch=async()=>new Response(bytes);
+  let db;try{db=await open('https://fixture.invalid/collate-branch.db');}finally{globalThis.fetch=fetch;}
+  try{
+   for(const [name,sql,binding,want] of cases)await t.test(name,async()=>{
+    const {statement:s}=db.prepare(sql);
+    try{
+     assert.deepEqual(s.columnMetadata(0),{name:'x',declaredType:null,database:null,table:null,origin:null});
+     s.bind(1,binding);
+     for(let cycle=0;cycle<2;cycle++){
+      if(want==='error'){
+       await assert.rejects(s.step(),fails);
+       assert.throws(()=>s.reset(),fails);
+      }else{
+       if(want!=='done'){
+        assert.equal(await s.step(),'row');
+        assert.deepEqual([s.columnType(0),s.column(0)],[want===null?'null':'integer',want]);
+       }
+       assert.equal(await s.step(),'done');s.reset();
+      }
+     }
+    }finally{s.finalize();}
+   });
+  }finally{db.close();}
+ });
+}
+
+test('materialized derived ON rejects to the physical row advance',()=>{
+ const sql=cases.find(([name])=>name==='spooled INNER ON')[1];
+ const storage=ImmutableStorage.open(readFileSync('test/fixtures/or-rowid/utf8.db'));
+ const db=btreeFromStorage(storage);
+ const {ops}=compileSelect(parseSql(sql).statement,loadSchemaGraph({[storageOwner]:storage}),db,db.encoding,100,10_000_000,1_000_000_000,{maxEntries:100,maxBytes:1_000_000,maxKeyBytes:1_000_000},false);
+ const data=ops.findIndex(op=>op.code==='SorterData');
+ const fn=ops.findIndex(op=>op.code==='Function');
+ const rejects=ops.map((op,i)=>[op,i]).filter(([op,i])=>i>data&&op.code==='IfNot');
+ assert(data>=0&&rejects.length===2);
+ assert(rejects[0][1]<fn&&fn<rejects[1][1]);
+ assert.equal(rejects[0][0].p2,rejects[1][0].p2);
+ assert.equal(ops[rejects[0][0].p2].code,'Next');
+});
+
+test('singleton WHERE owns separate rejection branches; CASE tests a value',()=>{
+ const compile=sql=>compileScalarSelect(parseSql(sql).statement,'utf8').ops;
+ const where=compile(`SELECT 7 AS x WHERE ${wrapped}`);
+ const fn=where.findIndex(op=>op.code==='Function');
+ const rejects=where.filter(op=>op.code==='IfNot');
+ assert.equal(rejects.length,2);
+ assert(where.indexOf(rejects[0])<fn&&fn<where.indexOf(rejects[1]));
+ assert.equal(rejects[0].p2,rejects[1].p2);
+ assert.equal(where[rejects[0].p2].code,'Halt');
+ assert(!where.some(op=>op.code==='ShortCircuit'||op.code==='Boolean'));
+ const searched=compile(`SELECT CASE WHEN ${wrapped} THEN 1 ELSE 7 END AS x`);
+ const call=searched.findIndex(op=>op.code==='Function');
+ const boolean=searched.findIndex(op=>op.code==='Boolean');
+ const branch=searched.findIndex(op=>op.code==='IfNot');
+ assert(call>=0&&call<boolean&&boolean<branch);
+ assert.equal(searched[boolean].p3,searched[branch].p1);
+ assert(!searched.some(op=>op.code==='ShortCircuit'));
+});

@@ -590,7 +590,11 @@ saved value for each comparison. BETWEEN uses GE/LE under synthetic AND; simple
 CASE uses ordinary EQ and rejects false or NULL before demanding the THEN.
 A matching THEN skips all later WHENs and the ELSE. Predicate polarity/NULL
 policy belongs to branch consumers, not a global boolean mode. CASE base and
-result arms retain value boundaries.
+result arms retain value boundaries. Explicit COLLATE encountered by the generic
+predicate compiler also codes its child as a value, then lets the caller branch.
+In contrast, WHERE clause construction splits top-level AND through COLLATE and
+likelihood hints and removes wrappers from each term root before predicate coding.
+This does not remove COLLATE nested inside an unsplit term.
 Resolved bare TRUE/FALSE retains keyword provenance after column lookup; IS tests
 numeric truth rather than integer equality, including through RHS COLLATE wrappers
 as in resolve.c TK_IS. Numeric literals, CAST and unary + remain ordinary operands.

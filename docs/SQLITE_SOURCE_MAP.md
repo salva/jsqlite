@@ -185,10 +185,24 @@ This is bounded author evidence, not whole-window/R4 acceptance.
   and parent collations or sort flags in GROUP mode. See
   `grouped-output-order.test.mjs` for direct GROUP, retained coroutine, and
   separate final sorter paths.
-- `where.c:6941`, `whereexpr.c:1599ff` → `where-plan.ts` `whereConjuncts`
-  shared by physical WHERE analysis and local aggregate producers. See
-  `resolver-prepare.test.mjs` for direct vs alias calls, diagnostic precedence,
-  AND compilation vs OR folding, and rejection/reuse across the three images.
+- `expr.c:sqlite3ExprCodeTarget` (TK_COLLATE) and `sqlite3ExprIfFalse` (TK_CASE
+  caller and default branch path) → `expression-compiler.ts`: explicit COLLATE
+  codes its child as a value, retaining the requested destination but not the
+  branch demand. A reached wrapped WHEN can therefore evaluate both operands
+  of AND even when an unwrapped WHEN would skip the RHS. IF/IIF share CASE.
+- `where.c:6941,7034`, `whereexpr.c:whereClauseInsert/sqlite3WhereSplit` →
+  `where-plan.ts` `wherePredicateTerms`/`whereConjuncts` and physical term analysis.
+  Split top-level AND through COLLATE/likely, then unwrap each term root for
+  predicate coding, not its nested operands. Physical analysis keeps occurrence
+  identity separate from normalized expression; local producers emit rejection
+  jumps to their own candidate exit or row advance. `select.c:sqlite3ProcessJoin`
+  transfers ON into the same term construction, with separate join provenance.
+  Physical INNER ON admits eligible prerequisite-free deterministic terms to the
+  pre-loop bypass (`where.c`); outer ON stays in the match phase. Deferred ON
+  keeps its term owner separate from the loop it rejects. See `collate-branch.test.mjs`
+  for paired CASE/WHERE/ON controls, `right-residual.test.mjs` for match-phase and
+  NULL-bypass controls, and `resolver-prepare.test.mjs` for alias and diagnostic
+  controls.
 
 ## ORDER permission, satisfaction and residual key demand
 

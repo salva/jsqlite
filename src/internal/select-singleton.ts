@@ -31,7 +31,7 @@ export function beginSingletonSelect(builder: SelectProgramBuilder<Op>) {
     compileProjection: (expression: T, diagnostics: WidthDiagnostics) => Projection;
     projectionName: (expression: T) => string;
     compileBounds: () => LimitRegisters | undefined;
-    compileWhere: (() => number) | undefined;
+    compileWhere: (() => readonly number[]) | undefined;
   }): Projection[] {
     const { result, distinct, owner, compileProjection, projectionName, compileBounds, compileWhere } = options;
     const exists = owner?.destination?.kind === 'exists';
@@ -46,12 +46,7 @@ export function beginSingletonSelect(builder: SelectProgramBuilder<Op>) {
 
     // CodeSubselect may already have normalized LIMIT and emitted its guard.
     const limit = owner?.sharedLimit ?? (owner?.scalarPrepared ? undefined : compileBounds());
-    let whereSkip: number | undefined;
-    if (compileWhere) {
-      const predicate = compileWhere();
-      whereSkip = ops.length;
-      ops.push({ code: 'IfNot', p1: predicate, p2: 0 });
-    }
+    const whereSkips = compileWhere?.() ?? [];
     const offset = owner?.unorderedArmOffset ?? limit?.offset;
     const distinctBeforeOffset = distinct && !exists;
     let offsetSkip: number | undefined;
@@ -76,7 +71,7 @@ export function beginSingletonSelect(builder: SelectProgramBuilder<Op>) {
     // For a borrowed builder the caller supplies the continuation, not Halt.
     const exit = ops.length;
     if (!owner) ops.push({ code: 'Halt' });
-    if (whereSkip !== undefined) patch(whereSkip, exit);
+    for (const at of whereSkips) patch(at, exit);
     if (limit) patch(limit.ifZero, exit);
     if (offsetSkip !== undefined) patch(offsetSkip, exit);
     return expressions;

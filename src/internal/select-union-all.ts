@@ -41,7 +41,7 @@ interface ArmCompilers {
   compileInnerTableSelect(select:SelectNode,plan:Plan,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner:ArmOwner&{schema?:SchemaGraph}):unknown;
   compileScalarSelect(select:SelectNode,encoding:BtreeDatabase['encoding'],maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,owner:{builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;emitRow:RowEmitter;destination?:SelectDest;linkedPlan?:Plan;expressionBinding?:ResolvedExpressionBinding;scalarPrepared?:boolean}):Columns;
   compileAggregateSelect(...args:[...CompileArgs,ArmOwner&{linkedPlan?:Plan;input?:{first:number;emit:(consume:()=>void)=>void}}]):Columns;
-  emitPredicate(expr:NonNullable<ExprNode['reduction']>,ops:Op[],allocate:()=>number,parameters:ParameterBuilder):number;
+  emitWhere(expr:NonNullable<ExprNode['reduction']>,ops:Op[],allocate:()=>number,parameters:ParameterBuilder):readonly number[];
   compileExpression(expr:ExprNode,ops:Op[],allocate:()=>number,parameters:ParameterBuilder):{register:number};
 }
 
@@ -97,7 +97,7 @@ export function createUnionAllCompiler({
   compileSimpleTableCompound,retainSelectParameters,computeLimitRegisters,prepareGroupedPhysicalArms,
   compileWindowSelectLowering,compileDerivedProducer,resolveTransientArm,
   compoundArmColumns,compileInnerTableSelect,compileScalarSelect,compileAggregateSelect,
-  emitPredicate,compileExpression,
+  emitWhere,compileExpression,
 }:ArmCompilers) {
   function compileCteUnionAll(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits):Program|undefined;
   function compileCteUnionAll(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner:CompoundSelectOwner): {columns:Program['columns']}|undefined;
@@ -264,12 +264,12 @@ export function createUnionAllCompiler({
           if(!arm.hasValues&&!arm.hasGroupBy&&!arm.hasHaving){
             compileScalarSelect(arm,database.encoding,maxWorkUnits,maxResultBytes,privateStateLimits,schema,database,maxRows,scalarOwner);
           }else{
-            const allocate=()=>builder.register();let skip=-1;
-            if(arm.where?.reduction){const predicate=emitPredicate(arm.where.reduction,ops,allocate,parameters);skip=ops.length;ops.push({code:'IfNot',p1:predicate,p2:0});}
+            const allocate=()=>builder.register();
+            const skips=arm.where?.reduction?emitWhere(arm.where.reduction,ops,allocate,parameters):[];
             const first=builder.range(width);
             arm.result.forEach((item,index)=>{const value=compileExpression(item,ops,allocate,parameters).register;ops.push({code:'Copy',p1:value,p2:first+index});});
             emitRow(first,width);
-            if(skip>=0)(ops[skip] as {p2:number}).p2=ops.length;
+            for(const at of skips)(ops[at] as {p2:number}).p2=ops.length;
           }
         }
       }else{

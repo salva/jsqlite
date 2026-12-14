@@ -85,12 +85,19 @@ test('simple CASE emits one base producer, two comparisons and guarded demand',(
  const resume=ops[skipFirst.p2-1].p2;
  assert.ok(otherwise<resume&&resume<=end);
  for(const guard of [skipFirst,skipSecond])assert.deepEqual(ops[guard.p2-1],{code:'Goto',p2:resume});
- const target=ops[resume-1].p2;
- assert.equal(ops[resume-1].code,'Copy');
- for(const guard of [skipFirst,skipSecond]){
-  assert.equal(ops[guard.p2-2].code,'Copy');
-  assert.equal(ops[guard.p2-2].p2,target);
+ const publish=ops[end-1];
+ assert.equal(publish.code,'Copy');
+ assert.equal(publish.p2,ops[end].p1);
+ const target=publish.p1;
+ const armWrites=[ops[skipFirst.p2-2],ops[skipSecond.p2-2],ops[resume-1]];
+ assert.deepEqual(armWrites.map(op=>[op.code,op.p2]),[['Copy',target],['Integer',target],['Copy',target]]);
+ for(const [write,variable] of [[armWrites[0],variables[1]],[armWrites[2],variables[3]]]){
+  const at=ops.indexOf(write);
+  assert.deepEqual(ops[at-1],{code:'Function',name:'abs',args:[variable.p2],p2:write.p1});
+  assert.equal(ops[at-3].code,'Once');
+  assert.equal(ops[at-3].p2,at);
  }
+ assert.equal(armWrites[1].p1,7n);
  for(const compare of comparisons){
   const copy=ops.findIndex(op=>op.code==='Copy'&&op.p1===base.p2&&op.p2===compare.p1);
   assert.ok(ops.indexOf(base)<copy&&copy<ops.indexOf(compare));
