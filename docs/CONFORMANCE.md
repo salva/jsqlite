@@ -889,8 +889,10 @@ is not certified by these structural controls and the frozen accounting
 is unchanged. `expression-index-null-order.test.mjs` adds ASC/DESC physical
 keys and ASC NULLS LAST/DESC NULLS FIRST across all three encodings. It
 checks same-cursor seek, bounded restart and advance; mixed, single-partition
-and empty inputs; ordinary LIMIT/OFFSET and scalar/linked first and reset;
-and mismatched, wider and range-constrained orders that retain a sort.
+and empty inputs; ordinary LIMIT/OFFSET and scalar/linked first and reset.
+The mixed cases include a compatible physical rowid suffix in both scan
+directions and retain sorting for incompatible direction, term identity,
+collation, later non-default NULL placement or a range-constrained scan.
 
 The expanded review gate is
 `node --experimental-strip-types --test test/conformance/run-advanced-index-ts.test.mjs`.

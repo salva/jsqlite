@@ -151,8 +151,9 @@ original applicability; none is a fresh execution.
   separate physical divergences. The private Review240 ORDER correction proves
   and consumes order on the selected expression-index path, including linked
   scalar scans. The explicit-NULL slice adds the gated no-range, first-field
-  two-pass scan on that same cursor, leaving other non-default placements to
-  sorting. The real serialized-sort JSON subtype divergence remains a
+  two-pass scan on that same cursor. R9 corrects the proof to continue matching
+  the physical suffix in a common direction, not reject every multi-term ORDER.
+  Incomplete matches and unsupported NULL placements retain sorting. The real serialized-sort JSON subtype divergence remains a
   SELECT delivery obligation. Neither the observer gate nor these focused
   controls close that chain or add frozen credit.
 

@@ -246,10 +246,12 @@ This is bounded author evidence, not whole-window/R4 acceptance.
   `vdbe.ts:compileTableSelectProducer` / `compileInnerTableSelect`: consume
   complete order on the retained cursor/direction, including linked scalar
   full scans. `expression-index-order.test.mjs` distinguishes this from a
-  surviving sort; it does not certify sorter payload semantics. For one
-  unbounded expression field, `where.c:5426` (`j==nEq`),
-  `wherecode.c:1933–1963,2015–2087,2119–2160` and `where.c:7601–7603`
-  map to the producer-gated partition proof and `vdbe.ts:beginNullPartition`
+  surviving sort; it does not certify sorter payload semantics. For the
+  unbounded single-loop partition, `where.c:5414–5445` limits BIGNULL to
+  `j==nEq` but continues matching the physical suffix in a common direction.
+  The full proof (including a matching rowid tail when requested) gates
+  emission. `wherecode.c:1933–1963,2015–2087,2119–2160` and `where.c:7601–7603`
+  map to `vdbe.ts:beginNullPartition`
   / `endNullPartition`: a NULL-prefix seek and a bounded edge restart on the
   same cursor, initialized at each scan entry. See `expression-index-null-order.test.mjs`.
 

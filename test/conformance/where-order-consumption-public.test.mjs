@@ -30,8 +30,15 @@ test('resolved ORDER consumption agrees with pinned native through public execut
     for(let j=0;j<c.metadata.length;j++){const meta=statement.columnMetadata(j);assert.equal(meta.name,c.metadata[j].name);assert.equal(meta.declaredType,c.metadata[j].declaredType);}
     const rows=[];while(await statement.step()==='row')rows.push(Array.from({length:statement.columnCount},(_,j)=>cell(statement.column(j))));
     const accounting=privateAccounting(statement);runs.push({rows,accounting});
+    const expressionPartition=c.sql.includes('INDEXED BY ep_expr');
     const needsSorter=c.sql.includes('NULLS LAST')&&c.sql.includes('ASC')||c.sql.includes('NULLS FIRST')&&c.sql.includes('DESC')||c.sql.includes(' AS ')||c.sql.startsWith('SELECT k');
-    if(needsSorter&&!c.sql.includes('ORDER BY 1'))assert.ok(accounting.sorterRows>0,c.sql);
+    if(expressionPartition){
+     // ep_expr has ASC expression and ASC rowid tail. ASC consumes both;
+     // DESC NULLS FIRST with id ASC requires sorting the incompatible suffix.
+     const sorts=c.sql.includes('DESC NULLS FIRST');
+     assert.equal(native.nativeCounters.sortOperations>0,sorts,c.sql);
+     assert.equal(accounting.sorterRows>0,sorts,c.sql);
+    }else if(needsSorter&&!c.sql.includes('ORDER BY 1'))assert.ok(accounting.sorterRows>0,c.sql);
     if(c.sql.includes('FROM t NOT INDEXED'))assert.equal(accounting.sorterRows,0,c.sql);
     if(c.sql.includes('INDEXED BY t_a ORDER'))assert.equal(accounting.indexNext,4,c.sql);
     try{assert.deepEqual(rows,native.rows);}catch{failures.push({encoding:variant.encoding,sql:c.sql,replay,expected:native.rows,actual:rows,accounting});}

@@ -395,21 +395,34 @@ function orderContribution(physical:PhysicalIndex,equality:readonly (IndexConstr
  if(physical.index.unordered)return {count:0,reverse:false};
  const relevant=order.filter(item=>item.sourceOrdinal===ordinal);
  if(!relevant.length)return {count:0,reverse:false};
- if(relevant.some(bigNullOrder)){
-  // where.c:5426: j==nEq. These producers implement the unbounded
-  // single-loop case, so the first unfixed field must be field zero.
-  const term=relevant[0]!,field=physical.fields[0];
-  if(order.length!==1||!term.partitionEmission||!unbounded||equality.length||!field?.expression||
-     !fieldMatchesOrder(physical,field,term)||field.collation!==term.collation)return {count:0,reverse:false};
-  const reverse=field.descending!==term.descending;
-  return {count:1,reverse,nullPartition:freeze({field:0,nullFirst:term.descending,reverse})};
+ const partitioned=relevant.some(bigNullOrder);
+ if(partitioned){
+  // where.c:5414–5445: BIGNULL belongs to the first unfixed field,
+  // but subsequent fields still match in the same traversal direction.
+  // The supported producers start at field zero of an unbounded single loop.
+  if(relevant.length!==order.length||!bigNullOrder(relevant[0]!)||!relevant[0]!.partitionEmission||
+     !unbounded||equality.length||!physical.fields[0]?.expression)return {count:0,reverse:false};
  }
  let direction:boolean|null=null,count=0,requested=0,fieldOrdinal=0;
  // where.c:wherePathSatisfiesOrderBy (eqOpMask): EQ/IS/ISNULL
  // may be skipped to reach later ORDER terms. IN is not a fixed column:
  // it must itself match the next ORDER term or the suffix is not ordered.
  while(fieldOrdinal<equality.length){const field=physical.fields[fieldOrdinal]!,admission=equality[fieldOrdinal];const wanted=relevant[requested];if(wanted&&fieldMatchesOrder(physical,field,wanted)&&field.collation===wanted.collation){if(!admission||admission.operator==="in"){const reverse=field.descending!==wanted.descending;if(direction!==null&&direction!==reverse)return {count,reverse:direction};direction=reverse;}requested++;count++;}else if(!admission||admission.operator==="in")return {count,reverse:direction??false};fieldOrdinal++;}
- for(;requested<relevant.length;requested++,fieldOrdinal++){const field=physical.fields[fieldOrdinal],wanted=relevant[requested]!;if(!field||!fieldMatchesOrder(physical,field,wanted)||field.collation!==wanted.collation)break;const reverse=field.descending!==wanted.descending;if(direction!==null&&direction!==reverse)break;direction=reverse;count++;}return {count,reverse:direction??false};
+ for(;requested<relevant.length;requested++,fieldOrdinal++){
+  const field=physical.fields[fieldOrdinal],wanted=relevant[requested]!;
+  if(!field||!fieldMatchesOrder(physical,field,wanted)||field.collation!==wanted.collation||
+     (bigNullOrder(wanted)&&fieldOrdinal!==0))break;
+  const reverse=field.descending!==wanted.descending;
+  if(direction!==null&&direction!==reverse)break;
+  direction=reverse;count++;
+ }
+ const reverse=direction??false;
+ // These callers consume a complete partitioned order, not a block-sort prefix.
+ if(partitioned){
+  if(count!==order.length)return {count:0,reverse:false};
+  return {count,reverse,nullPartition:freeze({field:0,nullFirst:relevant[0]!.descending,reverse})};
+ }
+ return {count,reverse};
 }
 function admissionOrder(a:IndexConstraintAdmission,b:IndexConstraintAdmission):number {const ap=a.term.prereqRight,bp=b.term.prereqRight;if(ap!==bp)return ap<bp?-1:1;return a.bound.localeCompare(b.bound)||a.term.id-b.term.id;}
 // build.c recomputes colNotIdxed when creating the implicit UNIQUE index,

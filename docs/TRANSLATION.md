@@ -680,10 +680,13 @@ key field, with a separate effective collation check and consistent traversal
 direction. A candidate's matching key is not a path proof. Ordinary SELECT
 retains its prefix/IN guards; linked scalar SELECT accepts the complete proof
 for a single unbounded persistent scan, preserving residual and first-row
-delivery. Non-default NULL placement is proved only for one unbounded
-expression key at the first unfixed field, with no equality prefix and with a
-producer that can emit the two passes. Both producers seek into the first
-partition and restart once at the edge of the same cursor; the second pass
+delivery. Non-default NULL placement is proved on the first unfixed field
+of an unbounded expression-index scan, with no equality prefix and with a
+producer that can emit the two passes. The proof continues through any
+requested physical suffix with exact identity, collation and common traversal
+(including the actual rowid tail); incomplete matches retain the sort. Both
+producers seek into the first partition and restart once at the edge of the
+same cursor; the second pass
 checks its NULL boundary before each row. Pass state initializes at the scan
 entry, including linked re-entry. Other non-default shapes retain their sort.
 A surviving sort is a separate SELECT payload boundary.

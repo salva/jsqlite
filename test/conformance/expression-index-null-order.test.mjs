@@ -30,12 +30,23 @@ for(const encoding of ['UTF-8','UTF-16le','UTF-16be'])test(`${encoding}: explici
    const reverse=physicalDesc!==nullFirst;
    const expected=ordered[Number(nullFirst)],scalar=jsonArray(expected[1]);
    const cases=[
-    [`SELECT a ${from} ${order}`,expected],
-    [`SELECT a ${from} ${order} LIMIT 2 OFFSET 1`,expected.slice(1,3)],
-    [`SELECT json_array((SELECT json(a) ${from} ${order} LIMIT 1 OFFSET 1))`,[scalar]],
-    [`SELECT json_array((SELECT json(a) ${from} WHERE ${table}.id>=o.id ${order} LIMIT 1 OFFSET 1)) FROM o`,[scalar,table==='mixed'?'[[1]]':'[null]']],
+    [`SELECT a ${from} ${order}`,expected,1],
+    [`SELECT a ${from} ${order} LIMIT 2 OFFSET 1`,expected.slice(1,3),1],
+    [`SELECT json_array((SELECT json(a) ${from} ${order} LIMIT 1 OFFSET 1))`,[scalar],1],
+    [`SELECT json_array((SELECT json(a) ${from} WHERE ${table}.id>=o.id ${order} LIMIT 1 OFFSET 1)) FROM o`,[scalar,table==='mixed'?'[[1]]':'[null]'],1],
    ];
-   for(const [sql,expectedRows] of cases){
+   if(table==='mixed'){
+    // R9: the rowid tail is physically ASC even on the DESC expression index.
+    const suffix=`${order}, id ${reverse?'DESC':'ASC'}`,offset=nullFirst?2:0;
+    const nullIds=reverse?[3n,1n]:[1n,3n];
+    const ids=nullFirst?[...nullIds,4n,2n]:[2n,4n,...nullIds];
+    cases.push(
+     [`SELECT id ${from} ${suffix}`,ids,2],
+     [`SELECT json_array((SELECT json(a) ${from} ${suffix} LIMIT 1 OFFSET ${offset}))`,[nullFirst?'[[1]]':'[[0]]'],2],
+     [`SELECT json_array((SELECT json(a) ${from} WHERE mixed.id>=o.id ${suffix} LIMIT 1 OFFSET ${offset})) FROM o ORDER BY o.id`,nullFirst?['[[1]]','[[0]]']:['[[0]]','[[0]]'],2],
+    );
+   }
+   for(const [sql,expectedRows,terms] of cases){
     const parsed=parseSql(sql).statement;
     const {ops}=compileTableSelect(parsed,graph,btreeFromConnection(db),100);
     const source=graph.findTable(table),physical=source.indexes.find(i=>i.name===`${table}_${physicalDesc?'desc':'asc'}`).physical;
@@ -52,12 +63,17 @@ for(const encoding of ['UTF-8','UTF-16le','UTF-16be'])test(`${encoding}: explici
     assert.equal(scan[0].reverse,reverse,sql);
     assert.equal(scan[2].field,0,sql);
     assert.equal(ops[scan[3].p2].code,'IfPos',sql);
-    if(sql.startsWith('SELECT a ')){
+    const restart=ops[scan[0].p2];
+    assert.equal(restart.code,'IfPos',sql);
+    assert.equal(restart.p2,ops.indexOf(scan[1]),sql);
+    assert.equal(restart.p3,1,sql);
+    assert.equal(scan[2].p2,scan[0].p2,sql);
+    if(sql.startsWith('SELECT a ')||sql.startsWith('SELECT id ')){
      const resolved=expandAndResolveSelect(parsed,graph);
      const path=(emits)=>planWhere(resolved,{neededColumns:[new Set([...source.columns,ROWID_NEEDED])],orderBy:resolvedWhereOrder(resolved,emits)}).path;
      assert.equal(path(false).orderTermsSatisfied,0,sql);
      const selected=path(true);
-     assert.equal(selected.orderTermsSatisfied,1,sql);
+     assert.equal(selected.orderTermsSatisfied,terms,sql);
      assert.deepEqual(selected.loops[0].capability.nullPartition,{field:0,nullFirst,reverse},sql);
     }
     const stmt=db.prepare(sql).statement;
@@ -72,6 +88,8 @@ for(const encoding of ['UTF-8','UTF-16le','UTF-16be'])test(`${encoding}: explici
   for(const sql of [
    'SELECT a FROM mixed INDEXED BY mixed_asc ORDER BY json(a) COLLATE NOCASE ASC NULLS LAST',
    'SELECT a FROM mixed INDEXED BY mixed_asc ORDER BY json(a) ASC NULLS LAST, id DESC',
+   'SELECT a FROM mixed INDEXED BY mixed_asc ORDER BY json(a) ASC NULLS LAST, +id ASC',
+   'SELECT a FROM mixed INDEXED BY mixed_asc ORDER BY json(a) ASC NULLS LAST, id ASC NULLS LAST',
    "SELECT a FROM mixed INDEXED BY mixed_asc WHERE json(a)>'' ORDER BY json(a) ASC NULLS LAST",
   ]){
    const {ops}=compileTableSelect(parseSql(sql).statement,graph,btreeFromConnection(db),100);
