@@ -154,7 +154,15 @@ class AdvancedIndexContract(unittest.TestCase):
    else:self.assertEqual(probes,{'exact':0})
    returned=len(captured[case['id']]['rows']);self.assertEqual(p['derivation']['returnedRows'],{'exact':returned})
    if p['accessMode']=='base-scan':
-    cardinality=p['derivation']['fullScanCardinality'];self.assertGreater(cardinality,returned);self.assertEqual(p['counters']['residualTests'],{'exact':cardinality});self.assertEqual(p['counters']['tableNext'],{'min':cardinality-1,'max':cardinality})
+    cardinality=p['derivation']['fullScanCardinality'];self.assertGreater(cardinality,returned)
+    reached=p['derivation'].get('reachedResidualConjuncts',[cardinality])
+    # The first physical WHERE conjunct visits each row; later conjuncts
+    # are charged only on rows surviving the previous rejection branch.
+    self.assertEqual(reached[0],cardinality)
+    self.assertEqual(reached,sorted(reached,reverse=True))
+    self.assertTrue(all(isinstance(n,int) and returned<=n<=cardinality for n in reached))
+    self.assertEqual(p['counters']['residualTests'],{'exact':sum(reached)})
+    self.assertEqual(p['counters']['tableNext'],{'min':cardinality-1,'max':cardinality})
    if p['accessMode'] in {'covering','deferred-unused'}:self.assertEqual((p['counters']['tableSeeks'],p['counters']['tableNext']),({'exact':0},{'exact':0}))
    if p['accessMode']=='deferred-base':self.assertEqual(p['counters']['tableSeeks'],{'exact':returned})
    has_sort='USE TEMP B-TREE' in ' '.join(captured[case['id']]['eqp']);sort_min=p['counters']['sorterRows'].get('exact',p['counters']['sorterRows'].get('min',0));self.assertGreaterEqual(sort_min,returned if has_sort else 0)

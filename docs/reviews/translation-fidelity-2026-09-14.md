@@ -143,6 +143,16 @@ original applicability; none is a fresh execution.
 
 ## Current dispositions and open obligations
 
+- Review239's advanced-index observer correction checks the reached surviving
+  conjuncts and physical deferred rowid positioning on the unchanged engine.
+  The native split/rejection and deferred-move comparisons justify the observer
+  boundaries, not source parity for selected expression supply. Positioned
+  expression-slot reuse and VIRTUAL generated-definition enrollment remain
+  separate physical divergences. JSON subtype-sensitive scalar and correlated
+  projections still need the selected-expression ORDER proof and SELECT
+  delivery to distinguish index-consumed order from a real serialized sort.
+  A passing observer gate does not close these repairs or add frozen credit.
+
 - Private WR selected-reader correction separates KeyInfo demand, Case 4
   primary positioning and per-use payload. All-encoding RIGHT controls now
   exercise matched selected VIRTUAL supply on the bounded two-table RIGHT

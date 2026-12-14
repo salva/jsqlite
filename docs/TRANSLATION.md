@@ -668,6 +668,12 @@ fanout and the broader solver domain remain uncertified; no claim that every
 such path is rejected. [Attribution](research/card-s-i/original225-residual-attribution.md).
 Canonical NOTNULL carries one column-use identity; partial proof does not omit a
 different conjunct. [OR/source decisions](research/card-s-f-or/verification.md).
+The advanced-index controls count each reached surviving conjunct, not each
+visited row: an earlier false or NULL branch may skip later tests. For rowid
+access, `DeferredSeek` saves the rowid without moving; an uncovered `Column`
+materializes it via the rowid cursor's `tablePosition`. Observe that operation,
+not the `tableSeek` facade or the deferred opcode itself. Neither observation
+establishes that a positioned index supplies a later expression value.
 Non-rowid NOTNULL outside outer ON produces linked TERM_VNULL (`x > NULL`)
 with parent dependencies and zero RHS prerequisites. Range callers suppress the
 ordinary SQL-NULL guard for this virtual bound. Prefix emission uses Rewind/Last

@@ -869,6 +869,14 @@ corruption companions per encoding require unrelated off-path success before and
 after the exact selected `SQLITE_CORRUPT`.
 
 All public executions retain the nine-family private accounting contract.
+`residualTests` counts reached rejection tests, not rows. In `expression-mismatch`
+the first conjunct runs on three rows and the second on two (zero with a NULL
+first binding). The forced nested-COLLATE controls likewise retain both tests
+without an equality seek. These counts do not identify the cursor supplying an
+expression. Physical rowid movement is checked at `tablePosition`: the exact
+expression prefix positions its owning table once (zero on NULL), the forced
+mismatch positions ids 1, 3, 2 in index order, and neither the deferred-unused
+partial path nor the unforced scan neighbors do point positioning.
 `inProbes` increments only for executed index-backed IN probes and is zero on the
 four current partial/expression non-IN fallback cases.
 

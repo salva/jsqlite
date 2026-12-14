@@ -669,6 +669,13 @@ descriptor and build-predicate checks in `where-plan.ts` use the effective
 join flags rather than the unreduced SrcItem flags. `wherePathSatisfiesOrderBy`
 maps to the joined ORDER proof in `where-plan.ts`: ready scalar WHERE terms
 can satisfy a direct ORDER column independently of the selected access keys.
+For the advanced-index observers, `whereexpr.c:sqlite3WhereSplit` and
+`wherecode.c:2620–2685` identify the separate surviving rejection tests counted
+as `residualTests`. `OP_DeferredSeek` and `vdbeaux.c:sqlite3VdbeFinishMoveto`
+identify the setup/movement split: the TS rowid cursor calls
+`BtreeDatabase.tablePosition` at the uncovered read, which the advanced runner
+observes. These mappings do not certify `whereAddIndexedExpr` or
+`sqlite3IndexedExprLookup` value supply.
 The native oracle
 can flatten some of those inputs after binding (`select.c:4667–4682,7655,7879`);
 this route does not implement that substitution.
