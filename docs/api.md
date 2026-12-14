@@ -535,6 +535,11 @@ and original field metadata are retained through the shared producer. Aggregate
 output IN callers use the same linked SELECT/Set producer and comparison descriptors,
 with outer references reading finalized group state; correlated RHS storage rebuilds
 per invocation and uncorrelated Once state is reset on statement reset.
+An ordinary derived FROM term in an expression SELECT can refer to an enclosing
+SELECT, not to the containing SELECT's sibling FROM terms. In the represented
+single-source retained physical route, a child LIMIT/OFFSET is applied per outer
+row and scalar column metadata follows the child's prepared result slot. This
+is not lateral FROM support or general correlated derived-shape admission.
 EXISTS is
 INTEGER0/1 and does not evaluate an unused projection, but still resolves it.
 Represented linked Window EXISTS children do not evaluate outer projection or

@@ -4509,7 +4509,7 @@ function compileWideSubquery(expression:SubqueryExpression,plan:ReturnType<typeo
  const local=new Map(completeAll?[]:plan?.sources.map(ref=>[ref,builder.cursor()])??[]);
  const cursorFor=(ref:ResolvedSource)=>local.get(ref)??ref.cursorId;
  const childBinding:ResolvedExpressionBinding|undefined=binding?{policy:binding.policy,...(binding.aggregateOutput?{aggregateOutput:binding.aggregateOutput}:{}),positionedSources:binding.positionedSources??new Set(),location:ref=>local.has(ref.source)?{kind:'cursor',cursor:cursorFor(ref.source)}:binding.location(ref,0)}:undefined;
- const owner={builder,ops,parameters,destination:dest,cursorFor,widthDiagnostics,...(childBinding?{expressionBinding:childBinding}:{})};
+ const owner={builder,ops,parameters,destination:dest,cursorFor,widthDiagnostics,...(environment.schema?{schema:environment.schema}:{}),...(childBinding?{expressionBinding:childBinding}:{})};
  // Scalar SELECTs install LIMIT 1, vector IN retains its own child LIMIT.
  const child=selected;
  const compileClause=(expression:SubqueryExpression)=>compileWideSubquery(expression,expression.resolved??plan?.nested.find(nested=>nested.source===expression.select),builder,ops,parameters,environment,childBinding);
@@ -4622,6 +4622,13 @@ function resolvedScalarSubqueryEmitter(expanded:ReturnType<typeof expandAndResol
     // producer. Destination/normalized scalar limits belong to compileWideSubquery;
     // do not reclassify source-free scalar compounds in the join shape owner.
     if(expression.select.hasCompound&&(expression.select.arms.every(arm=>!arm.from.items.length)||sharedCompoundArms(expression.select)||completeScalarUnionAll(expression)))return compileWideSubquery(expression,expression.resolved??nestedPlans.get(expression.select)?.plan,builder,ops,parameters,environment,outerBinding,compileJoinSubquery,undefined,diagnostics);
+    if(linked?.correlated&&schema&&expression.select.from.derived&&
+       expression.select.from.items.length===1&&!expression.select.hasCompound&&!expression.select.hasOrderBy&&!expression.select.hasDistinct&&
+       !expression.select.hasGroupBy&&!expression.select.hasHaving&&!selectHasAggregate(expression.select)&&!selectHasWindow(expression.select)&&
+       ordinaryPhysicalScalar(expression.select.from.derived.select)&&expression.select.from.derived.select.from.items.length===1&&
+       expression.select.from.derived.select.hasLimit&&
+       (!expression.select.from.derived.select.hasOrderBy||!!expression.select.from.derived.select.offset&&!expression.select.where))
+      return compileWideSubquery(expression,linked,builder,ops,parameters,environment,outerBinding,compileJoinSubquery,undefined,diagnostics);
     // sqlite3CodeRhsOfIN delegates DISTINCT to SELECT/SRT_Set too. The
     // isCandidateForInOpt DISTINCT test declines an index optimization, not SQL.
     // CodeSubselect prepares physical DISTINCT Mem through this same owner;
@@ -6962,12 +6969,13 @@ function compileRetainedFilter(select:SelectNode,schema:SchemaGraph,database:Btr
 // select.c tag-select-0488 / where.c: the positioned reader calls the
 // fill after its parent's LIMIT gate. Once is local to the fill and resets
 // with the statement; a skipped reader never opens the destination.
-function emitRetainedTableFill(builder:SelectProgramBuilder<Op>,fill:()=>void):{register:number;entry:number} {
+function emitRetainedTableFill(builder:SelectProgramBuilder<Op>,fill:()=>void,correlated=false):{register:number;entry:number} {
  const ops=builder.ops,register=builder.register(),skip=ops.length;
- ops.push({code:'Goto',p2:0});const entry=ops.length,once=ops.length;
- ops.push({code:'Once',p1:builder.register(),p2:0});
+ ops.push({code:'Goto',p2:0});const entry=ops.length,once=correlated?undefined:ops.length;
+ if(once!==undefined)ops.push({code:'Once',p1:builder.register(),p2:0});
  fill();
- (ops[once] as {p2:number}).p2=ops.length;ops.push({code:'Return',p1:register});(ops[skip] as {p2:number}).p2=ops.length;
+ if(once!==undefined)(ops[once] as {p2:number}).p2=ops.length;
+ ops.push({code:'Return',p1:register});(ops[skip] as {p2:number}).p2=ops.length;
  return {register,entry};
 }
 
@@ -6984,11 +6992,11 @@ function installResolvedTableSources(select:SelectNode,schema:SchemaGraph,databa
  let positionedRows:ResolvedSelect|undefined;
  for(const source of sources){
   const table=owner?.plan?.sources[source.index]?.table;
-  const linked=table?.kind==='table'&&source.select.hasValues?table:undefined;
+  const linked=table?.kind==='table'&&(source.select.hasValues||(!('use' in source)&&transientProducerPlan(table)?.correlated))?table:undefined;
   if(source.select===positionedValues&&(destination.kind==='set'||
     destination.kind==='mem'&&destination.width===1&&owner?.scalarPrepared&&owner.sharedLimit&&positionedValuesMemSource(select)))
    positionedRows=positionedValuesRows(select,linked,owner?.expressionBinding);
-  rejectCorrelatedRetainedValues(linked,source.select===positionedValues?positionedRows:undefined);
+  rejectCorrelatedRetainedValues(source.select.hasValues?linked:undefined,source.select===positionedValues?positionedRows:undefined);
   tables.set(source.index,linked??transientSourceTable(source.select,select.from.items[source.index]!.tableName,schema,'use' in source));
  }
  let expanded:ReturnType<typeof expandAndResolveSelect>;
@@ -7019,7 +7027,7 @@ function installResolvedTableSources(select:SelectNode,schema:SchemaGraph,databa
    ?compileAggregateSelect(child,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,shared?{...shared,ops:shared.builder.ops}:undefined)
    :child.from.items.length
     ?shared&&!child.hasCompound&&!child.from.derived&&!child.from.cteDerived?.length&&!selectHasWindow(child)
-      ?compileInnerTableSelect(child,prepared??expandAndResolveSelect(child,schema,null,shared.builder.cursors),database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{...shared,schema,ops:shared.builder.ops,closeScan:!!owner?.closeScan,...(prepared?{cursorFor:allocatedSourceCursors(prepared,shared.builder)}:{})})
+      ?compileInnerTableSelect(child,prepared??expandAndResolveSelect(child,schema,null,shared.builder.cursors),database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{...shared,schema,ops:shared.builder.ops,closeScan:!!owner?.closeScan||!!prepared?.correlated,...(prepared?{cursorFor:allocatedSourceCursors(prepared,shared.builder)}:{}),...(prepared?.correlated&&owner?.expressionBinding?{expressionBinding:owner.expressionBinding}:{})})
       :compileTableSelect(child,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,shared,delivery?.plans,delivery?.orderColumns)
     :compileScalarSelect(child,database.encoding,maxWorkUnits,maxResultBytes,privateStateLimits,schema,database,maxRows,shared?{...shared,...(finiteValuesProducer(child)?{retainedSorters}:{}),emitRow:(first,count)=>emitSelectDestination(ops,shared.destination,first,count)}:undefined,positionedValues);
  };
@@ -7041,7 +7049,10 @@ function installResolvedTableSources(select:SelectNode,schema:SchemaGraph,databa
   // Preserve all prepare-time lowering gates in an unpublished program. None
   // of this validation bytecode executes or enters the enclosing builder.
   const compound=transientCompoundPreparations.get(tables.get(source.index)!);
-  compileChild(source.select,undefined,undefined,compound);
+  const linkedProducer=!cte&&!source.select.hasValues?transientProducerPlan(tables.get(source.index)!):undefined;
+  if(!linkedProducer?.correlated)compileChild(source.select,undefined,undefined,compound);
+  else if(!ordinaryPhysicalScalar(source.select)||linkedProducer.sources.some(ref=>ref.table.kind!=='table'||ref.table.rootPage<=0)||source.select.from.cteDerived?.length)
+   throw new JSQLiteError('unsupported','this correlated retained SELECT producer is not implemented',{unsupportedClassification:'temporary'});
   const child=source.select;
   const prepared=child.from.items.length&&!child.hasCompound&&!child.from.derived&&!child.from.cteDerived?.length&&!selectHasWindow(child)&&!selectHasAggregate(child)&&!child.hasGroupBy&&!child.hasHaving
     ?disableUnusedRetainedResults(child,transientProducerPlan(tables.get(source.index)!)!,jsonColumnDemand(expanded,resolved),!!cte):undefined;
@@ -7064,7 +7075,7 @@ function installResolvedTableSources(select:SelectNode,schema:SchemaGraph,databa
       :{kind:'ephemeral' as const,cursor};
     if(destination.kind==='ephemeral')ops.push({code:'OpenEphemeral',p1:cursor,insertionOrder:true,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:width,keyFieldCount:width,terms:Array.from({length:width},()=>({collation:'binary' as const}))})});
     compileChild(child,{builder,parameters,destination},prepared,compound);
-   });
+   },prepared?.correlated);
    sourceProducers.set(resolved,{materialize:{register,entry}});
    if(cte)materializations.set(cte.use,{cursor,register,entry});
   }
@@ -7134,7 +7145,7 @@ function compileDerivedProducer(select:SelectNode,schema:SchemaGraph,database:Bt
  if(!owner?.scalarRetained&&select.from.items.length>1&&retained.length&&
     !select.hasCompound&&!select.hasGroupBy&&!select.hasHaving&&!selectHasAggregate(select)&&!selectHasWindow(select)&&
     retained.every(({index,select:child})=>(!preservesJoinColumnDomain(select.from,index)||child.hasDistinct||child.hasOrderBy||child.hasLimit||child.hasGroupBy||child.hasHaving||selectHasAggregate(child))&&!child.hasCompound&&!selectHasWindow(child)&&child.from.items.length===1&&!child.from.derived&&!child.from.cteDerived?.length))
-   return compileResolvedTableProducer(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,owner);
+   return compileResolvedTableProducer(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,owner?{...owner,...(owner.linkedPlan?{plan:owner.linkedPlan}:{}),...(owner.emitRow?{projectedRow:owner.emitRow}:{})}:undefined);
   if(owner?.scalarRetained){
     const child=select.from.derived?.select;
     if(!child||select.from.items.length!==1||select.where||select.hasDistinct||select.hasGroupBy||select.hasHaving||select.hasOrderBy||!owner.scalarRetained&&(!!select.limit||!!select.offset)||child.from.items.length>1||child.from.derived||child.hasCompound&&!owner.scalarRetained||selectHasWindow(child))throw new JSQLiteError('unsupported','retained derived destination shape is not implemented',{unsupportedClassification:'temporary'});
@@ -8535,7 +8546,7 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
     }
   }
   let expanded;
-  try { expanded=expandAndResolveSelect(select,schema); }
+  try { expanded=shared?.linkedPlan??expandAndResolveSelect(select,schema); }
   catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError("sqlite",error.message,{code:1,extendedCode:error.extendedCode});throw error;}
   // select.c invokes sqlite3WindowRewrite after resolution/aggregate analysis and
   // before WHERE planning. Construct the complete immutable handoff here. Only

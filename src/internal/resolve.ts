@@ -1342,7 +1342,7 @@ function resolveSelect(select:SelectNode,schema:ResolutionSchema,outer:NameConte
  // The parser can splice a SrcList before resolveSelectStep. Resolve its
  // original producer in its own frame before any consumer expression, even
  // when the consumer discards all projected values.
- if(select.from.flattenedDerived)resolveSelect(select.from.flattenedDerived.select,schema,null,cursorBase,new Map(),undefined,undefined,undefined,false,false,false,deferredWidths);
+ const flattenedProducer=select.from.flattenedDerived&&resolveSelect(select.from.flattenedDerived.select,schema,outer,cursorBase,new Map(),undefined,undefined,undefined,false,false,false,deferredWidths);
  // selectExpander installs transient columns before each arm's NameContext.
  const primary=select.from.derived;
  const producers=fromSourceProducers(select.from);
@@ -1350,7 +1350,8 @@ function resolveSelect(select:SelectNode,schema:ResolutionSchema,outer:NameConte
   if(transientTables.has(derived.index))continue;
   const cte='use' in derived;
   const retained=hasRetainedValuesProducer(derived.select)&&!cte&&!derived.select.arms[0]?.result.some(item=>item.alias!==undefined);
-  const producer=(primary?.index===derived.index?preparedProducer:undefined)??(!retained?resolveSelect(derived.select,schema,null,cursorBase,new Map(),undefined,undefined,undefined,omitProjectionTree,false,omitProjectionTree,deferredWidths):undefined);
+  // resolve.c:1940–1964: skip the containing SrcList, not its enclosing frames.
+  const producer=(primary?.index===derived.index?preparedProducer:undefined)??(!retained?resolveSelect(derived.select,schema,cte?null:outer,cursorBase,new Map(),undefined,undefined,undefined,omitProjectionTree,false,omitProjectionTree,deferredWidths):undefined);
   const name=select.from.items[derived.index]!.tableName;
   if(!producer){
    const leaf=(source:SelectNode,frame:NameContext|null)=>resolveSelect(source,schema,frame,cursorBase,new Map(),undefined,undefined,undefined,omitProjectionTree,false,omitProjectionTree,deferredWidths);
@@ -1398,7 +1399,7 @@ function resolveSelect(select:SelectNode,schema:ResolutionSchema,outer:NameConte
  // storage cursor is supplied later by the derived producer, not schema lookup.
  const derived=child.from.derived;
  const childBindings=new Map<number,TableNode>();
- if(derived&&derived.index===0&&child.from.items.length===1){
+ if(derived&&derived.index===0&&child.from.items.length===1&&(derived.select.hasCompound||derived.select.hasValues||child.from.cteDerived?.some(source=>source.index===derived.index))){
   // sqlite3ExpandSubquery creates this relationship for ordinary and
   // compound producers alike; pPrior only changes which output owns names.
   const arms=derived.select.hasCompound?derived.select.arms:[derived.select];
@@ -1409,11 +1410,12 @@ function resolveSelect(select:SelectNode,schema:ResolutionSchema,outer:NameConte
   else if(first&&first.result.length&&arms.every(arm=>arm.result.length===first.result.length)){
    // select.c:sqlite3ColumnsFromExprList resolves TK_COLUMN before naming
    // a transient Table. Qualified token text is not its column name.
-   const armPlans=arms.map(arm=>resolveChildFrame({...derived.select,result:arm.result,from:arm.from,where:arm.where,arms:Object.freeze([arm]),hasCompound:false,hasOrderBy:false,orderBy:Object.freeze([])} as SelectNode,null));
+   const fromOuter=child.from.cteDerived?.some(source=>source.index===derived.index)?null:outerContext;
+   const armPlans=arms.map(arm=>resolveChildFrame({...derived.select,result:arm.result,from:arm.from,where:arm.where,arms:Object.freeze([arm]),hasCompound:false,hasOrderBy:false,orderBy:Object.freeze([])} as SelectNode,fromOuter));
    const firstResolved=armPlans[0]!;
    const affinityPlans=armPlans.flatMap((plan,i)=>{
     const arm=derived.select.arms[i];
-    return arm?preparedValuesAffinityTerms(derived.select,arm,plan,row=>resolveChildFrame(row,null)):plan;
+    return arm?preparedValuesAffinityTerms(derived.select,arm,plan,row=>resolveChildFrame(row,fromOuter)):plan;
    });
    // VALUES nexprlist carries no SELECT result-span name (parse.y).
    const names=transientColumnNames(firstResolved.result.map((item,index)=>!child.from.cteDerived?.some(source=>source.index===derived.index)&&derived.select.arms[0]?.origin==='values'&&!item.expression.alias?`column${index+1}`:item.name));
@@ -1427,7 +1429,9 @@ function resolveSelect(select:SelectNode,schema:ResolutionSchema,outer:NameConte
    });
    const name=child.from.items[0]!.tableName;
    const table={integerPrimaryKey:null,szTabRow:1,nRowLogEst:200,hasStat1:false,kind:'table',name,tableName:name,rootPage:0,columns,indexes:[],withoutRowid:false,noVisibleRowid:true,primaryKey:[],primaryKeyTerms:[],storageKey:[],checks:[],foreignKeys:[],referencedBy:[],sql:''} as TableNode;
-   bindTransientProducer(table,armPlans.at(-1)!);
+   const terminal=armPlans.at(-1)!;
+   const correlated=affinityPlans.some(plan=>plan.correlated);
+   bindTransientProducer(table,correlated&&!terminal.correlated?Object.freeze({...terminal,correlated}):terminal);
    childBindings.set(derived.index,table);
   }
  }
@@ -1583,10 +1587,9 @@ function resolveSelect(select:SelectNode,schema:ResolutionSchema,outer:NameConte
   else resolveAgainstSources(expression,sources,select.result,false,false,false,windowDefinitions,context,resolveNested);
  }
  const resolvedWindowGraph=groupResolvedWindows(select,windowUses.values(),columnUses);
- const correlated=context.nRef>0||producers.some(producer=>{
+ const correlated=!!flattenedProducer?.correlated||context.nRef>0||producers.some(producer=>{
   const table=sources[producer.index]?.table;
-  const info=table?.kind==='table'?retainedTypeInfo.get(table):undefined;
-  return info?.select===producer.select&&info.correlated;
+  return table?.kind==='table'&&transientProducerPlan(table)?.correlated===true;
  });
  const plan:ResolvedSelect=Object.freeze({...(schema instanceof SchemaGraph?{metadataSchema:schema}:{}),aggregateSelect,orderByRequired:context.orderByRequired===true,aggregateUses:context.aggregateUses!,aliasUses:context.aliasUses!,orderResultColumns:Object.freeze(orderResultColumns),source:select,sources,result:Object.freeze(output),correlated,nested:Object.freeze(nested),columnUses:Object.freeze(columnUses),windowDefinitions,windows:resolvedWindowGraph.windows,multipleWindowPartitions:resolvedWindowGraph.multiple});
  const metadataResults=plan.result.map(item=>{
@@ -1954,8 +1957,8 @@ export function resolvedExpressionMetadata(expression:LemonValue<SqlToken>,plan:
  }
  if(expression.signature==='expr ::= LP select RP'){
   const select=expression.children.find((child):child is ExprReduction=>child.kind==='reduction'&&child.signature.startsWith('select ::='))?.semantic;
-  const nested=plan.nested.find(nested=>nested.source===select),first=nested?.result[0]?.expression.reduction;
-  return nested&&first?resolvedExpressionMetadata(first,nested):empty;
+  const nested=plan.nested.find(nested=>nested.source===select),first=nested?.result[0];
+  return nested&&first?(first.expression.reduction?resolvedExpressionMetadata(first.expression.reduction,nested):first.descriptor):empty;
  }
  if(expression.signature!=='expr ::= ID|INDEXED|JOIN_KW'&&!expression.signature.startsWith('expr ::= nm DOT'))return empty;
  const result=plan.result.find(result=>result.expression.reduction===expression&&result.resolution==='direct');

@@ -37,6 +37,12 @@ column again when the copied expression is resolved. Brief86's post-LIMIT regist
 separate: the forced sorter drains a
 predicate-only field into a register read by the linked child, without an
 exhausted source-cursor read or a Once guard on the correlated predicate.
+Brief162 (Root488 successor candidate) separates the earlier resolution loss
+from that positioning problem: FROM resolution must skip the containing
+SrcList but preserve enclosing frames. The bounded retained physical scalar
+control now reads a linked child per outer row, including NULL, with native
+column origin after star expansion. It does not qualify every materialization
+or the exact nested local-shadowing shape, which still hits a lowering gate.
 The OFFSET-retained producer and legacy positioned scan remain separate
 continuations; this is not general flattening or sorter parity. Brief89's
 retained-slot control distinguishes the expanded result descriptor, the sort

@@ -123,6 +123,33 @@ for(const encoding of ['utf8','utf16le','utf16be'])test(`shared SELECT vector co
    ['SELECT EXISTS(SELECT * FROM pairs r WHERE r.id=p.id AND p.id=1) AS result FROM pairs p JOIN pairs q ON p.id=q.id',[1n,0n,0n,0n]],
    ['SELECT (SELECT * FROM pairs r WHERE r.id=p.id) IN (SELECT id,a,b FROM pairs r WHERE r.id=p.id) AS result FROM pairs p JOIN pairs q ON p.id=q.id',[1n,1n,null,1n]],
   ]){const st=db.prepare(sql).statement;try{for(let run=0;run<2;run++){if(check){await check(st,expected,sql);}else{for(const value of expected){assert.equal(await st.step(),'row');assert.equal(st.column(0),value,sql);assert.equal(st.columnType(0),value===null?'null':'integer');}assert.equal(await st.step(),'done');}st.reset();}}finally{st.finalize();}}
+  // FROM producers see enclosing SELECTs, but never sibling FROM items.
+  for(const [sql,expected] of [
+   ['SELECT (SELECT (SELECT * FROM (SELECT a FROM pairs r WHERE r.id=p.id))) AS result FROM pairs p ORDER BY p.id',[1n,2n,null,1n]],
+   ['SELECT (SELECT p.a FROM pairs p WHERE p.id=2) AS result FROM pairs p ORDER BY p.id',[2n,2n,2n,2n]],
+   ['SELECT (SELECT (SELECT * FROM (SELECT a FROM pairs r WHERE r.id=p.id LIMIT 1 OFFSET 0))) AS result FROM pairs p ORDER BY p.id',[1n,2n,null,1n]],
+  ]){
+   const {statement:st}=(()=>{try{return db.prepare(sql);}catch(cause){throw new Error(sql,{cause});}})();
+   try{
+    assert.deepEqual(st.columnMetadata(0),{name:'result',declaredType:'NUMERIC',database:'main',table:'pairs',origin:'a'},sql);
+    for(let run=0;run<2;run++){
+     for(const value of expected){
+      assert.equal(await st.step(),'row',sql);
+      assert.equal(st.columnType(0),value===null?'null':'integer',sql);
+      assert.equal(st.column(0),value,sql);
+     }
+     assert.equal(await st.step(),'done',sql);
+     const {openCursors,ownedBytes}=privateAccounting(st);
+     assert.equal(openCursors,0,sql);
+     assert.equal(ownedBytes,0,sql);
+     st.reset();
+    }
+   }finally{st.finalize();}
+  }
+  for(const [sql,missing] of [
+   ['SELECT (SELECT * FROM (SELECT a FROM pairs r WHERE r.id=p.missing)) AS result FROM pairs p','p.missing'],
+   ['SELECT d.a AS result FROM pairs p, (SELECT a FROM pairs r WHERE r.id=p.id) d','p.id'],
+  ])assert.throws(()=>db.prepare(sql),{message:`no such column: ${missing}`,code:1,extendedCode:1});
   // The exact ordinary table UNION is supported by the shared Mem producer.
   const unionSql='SELECT (SELECT id,a,b FROM pairs WHERE id=1 UNION SELECT id,a,b FROM pairs WHERE id=2)=(SELECT id,a,b FROM pairs WHERE id=1) AS result';
   const union=db.prepare(unionSql).statement;

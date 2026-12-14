@@ -1097,9 +1097,14 @@ exports ordinal names. Neither lookup nor the public result label supplies those
 names. The linked resolver checks packed VALUES arity, then resolves the terminal
 bound in an empty context and binds ELists right-to-left with adjacent width
 checks. For a FROM child of an expression SELECT, the child sees the enclosing
-NameContext, not the containing SELECT's local sources. Type enrichment follows
-binding. A successful lookup through that scope does not admit a correlated
-retained FROM producer to execution. The resolver binds compound ORDER slots
+NameContext, not the containing SELECT's local sources (`resolve.c:1940–1964`).
+The ordinary FROM descriptor walk uses the same enclosing frame for retained and
+flattened sources. The linked retained physical producer carries its prepared
+columns into emission and uses the caller's positioned outer binding; a correlated
+fill must not use the uncorrelated `Once` guard (`select.c:8114`). Name visibility
+alone does not admit every correlated retained shape. Type enrichment follows
+binding, and scalar metadata uses the prepared result slot for expanded `*`.
+The resolver binds compound ORDER slots
 left-to-right before parent projection lookup; the merge uses the same slot rule.
 For this Set route, the live scalar or vector LHS follows RHS production and
 uses its enclosing expression compiler, including for nested IN under scalar
