@@ -706,8 +706,12 @@ selected persistent opens in `vdbe.ts` (`enrollIndexedValues`); `insert.c`
 VIRTUAL column's declared affinity. `expr.c:4697–4827,4968` maps to the
 bound value annotation and guarded emission in `expression-compiler.ts`.
 `resolve.c:947–972,1209ff` maps to argument/result demand in `resolve.ts` and
-reuse of that linked child in scalar producers. See `expression-index-order`
-and `run-advanced-index-ts` for separate supply and seek assertions.
+reuse of that linked child in scalar producers. `json.c:jsonArrayFunc`,
+`jsonObjectFunc` and the `JFUNCTION` registrations map to `json.ts:jsonConstruct`
+and `functions.ts` capability flags; `parse.y` PTR's `->` becomes `json_arrow`
+in `vdbe.ts` before the `expr.c` subtype-capability walk. See
+`expression-index-order` and `run-advanced-index-ts` for separate supply and
+seek assertions.
 The native oracle
 can flatten some of those inputs after binding (`select.c:4667–4682,7655,7879`);
 this route does not implement that substitution.

@@ -45,6 +45,26 @@ const cases=[
 ];
 
 for(const encoding of ['UTF-8','UTF-16le','UTF-16be']){
+ test(`${encoding}: subtype demand distinguishes live arrow/JSONB producers from stored slots`,async()=>{
+  const bytes=readFileSync(new URL(`./fixtures/positioned-arrow-${encoding}.db`,import.meta.url));
+  await withIndexFixture(bytes,async db=>{
+   const graph=loadSchemaGraph(db);
+   for(const [index,sql,slots,functions,rows] of [
+    ['ix','SELECT subtype(a -> 0),a -> 0 FROM t INDEXED BY ix',[0],['json_arrow','subtype'],[[74n,'1'],[74n,'2']]],
+    ['iy','SELECT json_array(json(a) -> 0) FROM t INDEXED BY iy',[],['json','json_arrow','json_array'],[['[1]'],['[2]']]],
+    ['iy','SELECT subtype(+json(a)),json(a) FROM t INDEXED BY iy',[0],['json','subtype'],[[74n,'[1]'],[74n,'[2]']]],
+    ['iz',"SELECT subtype(jsonb_array(a)),subtype(jsonb_object('k',a)),hex(jsonb_array(a)),hex(jsonb_object('k',a)) FROM t INDEXED BY iz",[0,1],['jsonb_array','subtype','jsonb_object','subtype','hex','hex'],[[74n,74n,'4B375B315D','6C176B375B315D'],[74n,74n,'4B375B325D','6C176B375B325D']]],
+   ]){
+    const physical=graph.indexes.get(index).physical;
+    const {ops}=compileTableSelect(parseSql(sql).statement,graph,btreeFromConnection(db),100);
+    const opened=ops.find(op=>op.code==='OpenIndex'&&op.physical===physical);
+    assert.ok(opened);
+    assert.deepEqual(ops.filter(op=>op.code==='Column'&&op.p3===opened.p2).map(op=>op.p1),slots);
+    assert.deepEqual(ops.filter(op=>op.code==='Function').map(op=>op.name),functions);
+    await checkRows(db,sql,rows);
+   }
+  });
+ });
  for(const variant of ['g-blob','generated'])test(`${encoding}: VIRTUAL expression supply ${variant}`,async()=>{
   const bytes=readFileSync(new URL(`./fixtures/positioned-${variant}-${encoding}.db`,import.meta.url));
   await withIndexFixture(bytes,async db=>{

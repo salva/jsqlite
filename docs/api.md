@@ -964,8 +964,10 @@ compatibility credit.
 
 JSON scalar inspection, constructors, mutation/merge patch, json/jsonb,
 json_valid, json_extract and ->/->> execute through ordinary Statement values.
-Canonical JSON is TEXT with private subtype 74; SQLite JSONB is a subtype-0 BLOB
-(`Uint8Array`), not PostgreSQL JSONB. Malformed JSON raises a SQLite error; work,
+Canonical JSON is TEXT with private subtype 74. SQLite JSONB is a BLOB
+(`Uint8Array`), not PostgreSQL JSONB. Live `jsonb_array` and `jsonb_object`
+results also have subtype 74; persisted values have no subtype. Malformed JSON
+raises a SQLite error; work,
 result-byte, cancellation and deadline limits still apply. Strict `json_valid` JSONB validation and `json_error_position` binary/TEXT scanning cooperatively checkpoint after input admission; superficial flags4 does not perform a deep scan. See [finite execution evidence](research/card-r-a-json-validation-progress.md). `json_pretty` accepts
 one or two arguments and returns ordinary TEXT (subtype 0), or NULL for a NULL
 document. Omitted/NULL indentation defaults to four spaces; other indentation

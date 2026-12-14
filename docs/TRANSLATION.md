@@ -320,8 +320,11 @@ stored affinity class. An unmatched expression still computes normally, and
 this enrollment never admits a seek. A possible null-extended row branches to
 original expression evaluation with indexed lookup disabled. Resolver subtype
 demand protects capable function arguments and follows the scalar SELECT's
-attached result list (the terminal arm of a compound, not every arm). A
-persisted slot or serialized record does not carry the expression's subtype.
+attached result list (the terminal arm of a compound, not every arm). The
+capability check uses lowered function identities (including `json_arrow`),
+with independent input and result flags. Live JSONB array/object constructors
+set subtype 74 just like their TEXT counterparts; a persisted slot or
+serialized record does not carry the expression's subtype.
 
 ## Parsing, resolution and SELECT construction
 

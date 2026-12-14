@@ -930,10 +930,18 @@ function renderedTextToBlob(bytes:Uint8Array,charge:(n:number)=>void=()=>{}):Mem
  const result=visit(0);if(i!==bytes.length)throw malformed();const out=new Mem();out.setBlob(result);return out;
 }
 export function jsonQuote(value:Mem):Mem{return jsonTextResult(jsonNodeFromSqlValue(value))}
+function jsonConstructResult(node:JsonNode,blob:boolean):Mem{
+ if(!blob)return jsonTextResult(node);
+ // json.c jsonArrayFunc/jsonObjectFunc set JSON_SUBTYPE after returning
+ // either representation. This is live Mem metadata, not record content.
+ const binary=renderedTextToBlob(renderJsonBytes(node));
+ binary.setSubtype(74);
+ return binary;
+}
 export function jsonConstruct(kind:"array"|"object",values:readonly Mem[],blob=false):Mem{
- if(kind==="array"){const node:JsonNode={kind:"array",values:values.map(jsonNodeFromSqlValue)};return blob?renderedTextToBlob(renderJsonBytes(node)):jsonTextResult(node)}
+ if(kind==="array")return jsonConstructResult({kind:"array",values:values.map(jsonNodeFromSqlValue)},blob);
  if(values.length%2)throw new JSQLiteError("sqlite","json_object() labels must be TEXT",{code:1});
- const entries:(readonly[string,JsonNode])[]=[];for(let i=0;i<values.length;i+=2){const key=values[i]!;if(key.initialStorageClass!=="text")throw new JSQLiteError("sqlite","json_object() labels must be TEXT",{code:1});entries.push([key.textValue(),jsonNodeFromSqlValue(values[i+1]!)])}const node:JsonNode={kind:"object",entries};return blob?renderedTextToBlob(renderJsonBytes(node)):jsonTextResult(node);
+ const entries:(readonly[string,JsonNode])[]=[];for(let i=0;i<values.length;i+=2){const key=values[i]!;if(key.initialStorageClass!=="text")throw new JSQLiteError("sqlite","json_object() labels must be TEXT",{code:1});entries.push([key.textValue(),jsonNodeFromSqlValue(values[i+1]!)])}return jsonConstructResult({kind:"object",entries},blob);
 }
 const jsonTypeName=(node:JsonNode):string=>node.kind==="number"?(nodeNumber(node)===null?"null":(nodeNumber(node)!.type<5?"integer":"real")):node.kind==="string"?"text":node.kind;
 // sqlite3_value_text on a private Mem; preserve full text except at path callers.

@@ -157,7 +157,11 @@ original applicability; none is a fresh execution.
   on its early persistent scan route. The `run-advanced-index-ts` controls
   distinguish slot 1 supply from mismatched slot 0 seek admission. Neither
   slice changes frozen selected-path credit or closes retained-destination
-  initialization sequencing.
+  initialization sequencing. The follow-up source check found the `->` result
+  flag keyed by SQL spelling instead of the lowered function name and missing
+  live subtype on JSONB array/object constructors. The positioned fixture checks
+  both recomputation for subtype readers and continued raw slot reads for
+  ordinary consumers.
 
 - Review239's advanced-index observer correction checks the reached surviving
   conjuncts and physical deferred rowid positioning on the unchanged engine.

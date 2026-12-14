@@ -884,8 +884,10 @@ four current partial/expression non-IN fallback cases.
 on the first arm of correlated ordered/unordered UNION ALL, direct subtype
 readers, the consumed-ORDER and serialized-sort scalar pair, LEFT null-row
 recomputation, malformed selected slot (code 11) versus off-path table access,
-and eligible versus typed VIRTUAL expression supply. The two VIRTUAL variants
-use the SQL in `fixtures/positioned-generated.sql`. `run-advanced-index-ts`
+and eligible versus typed VIRTUAL expression supply. The `positioned-arrow.sql`
+fixture also compares live `->`, `jsonb_array` and `jsonb_object` subtype
+producers with their stored slots, including demand through `->` and unary plus.
+The two VIRTUAL variants use the SQL in `fixtures/positioned-generated.sql`. `run-advanced-index-ts`
 checks slot 1 in residuals and projection on forced ordinary/CROSS scans with
 no seek on mismatched slot 0, including NULL rebind. These controls do not
 change frozen selected-path accounting.
