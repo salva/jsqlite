@@ -645,8 +645,19 @@ representative use exists. `resolve.c:68–105` clause COLLATE substitution →
 `effectiveOrderTerm` before WHERE narrows to available comparators.
 `wherecode.c:1496,1781–1806` reverse positioning/advance → selected capabilities
 consumed by `compileTableSelectProducer` and `compileInnerTableSelect`; local
-LIMIT/OFFSET ownership stays with each producer. Unproved comparison/order
-keeps the existing sorter route. `test/conformance/resolved-star-order.test.mjs`
+LIMIT/OFFSET ownership stays with each producer. A selected proof must cover
+all ORDER terms before staging is removed, including any suffix following the
+supported single-loop NULL partition mapped above. A partial or
+unsupported proof still stages records. `select.c:3510–3599`
+`multiSelectByMerge` → `emitCompoundMerge` passes terminal ORDER slots and
+per-arm capacity to eligible ordinary physical coroutine producers before proof choice.
+`select.c:704–864,1755ff` and `vdbe.c:MakeRecord,IdxInsert,SorterData,Column`
+→ physical `SorterOpen.orderRecord` and `Mem.orderRecordField`: retain owned
+decoded record fields, not live Mem flags/subtype. The record mode is not used
+by consumed order or by unrelated private stores. Check both JSON witnesses,
+including NULL partition and terminal-only ALL, in
+`test/conformance/ordinary-physical-order-record.test.mjs`.
+`test/conformance/resolved-star-order.test.mjs`
 checks both consumers, bounded delivery and representative sorter controls.
 The mixed JSON RIGHT/FULL SELECT and direct AggInfo callers install retained
 operands through `installResolvedTableSources` before emitting the shared WHERE

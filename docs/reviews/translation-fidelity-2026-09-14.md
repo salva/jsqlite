@@ -101,6 +101,14 @@ secondary slot survived to Halt. Both now join producer completion before
 caller continuation, without re-owning the RHS alias. Error fallback remains
 statement-scoped. See the
 [scalar source map](../SQLITE_SOURCE_MAP.md#ordinary-ordered-physical-scalar-mem).
+For ordinary physical ORDER, a demanded sorter snapshots decoded record
+fields rather than live Mem; full selected traversal (including the supported
+NULL partition with a compatible suffix) adds no record boundary.
+Terminal-only ordered ALL gives an eligible physical arm the merge's ORDER
+slots and its own capacity before deciding whether it needs a sorter. Bounded
+physical coroutine arms test keys before evaluating result-only payload; this
+is not the eager scalar Mem path. The distinction is observable through JSON
+subtype, rejected result expressions and per-arm cursor ownership.
 
 The separate enclosing physical aggregate Exists slice replaces first-input
 presence with linked SELECT output admission. Its bind/reset and filtered,

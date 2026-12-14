@@ -66,7 +66,7 @@ export type Op =
   | { readonly code: "ScanCursorClose"; readonly p1:number }
   | { readonly code: "PrivateCursorClose"; readonly p1:number }
   | { readonly code: "JsonTableNext"; readonly p1:number; readonly rowStart:number; readonly columns?:ReadonlySet<number>; readonly rowIdentity?:number; readonly p2:number }
-  | { readonly code: "SorterOpen"; readonly p1:number; readonly keyInfo:KeyInfo }
+  | { readonly code: "SorterOpen"; readonly p1:number; readonly keyInfo:KeyInfo; readonly orderRecord?:true }
   | { readonly code: "SorterAdmit"; readonly p1:number; readonly keyStart:number; readonly keyCount:number; readonly capacity:number; readonly slot:number; readonly jump:number }
   | { readonly code: "SorterInsert"; readonly p1:number; readonly keyStart:number; readonly keyCount:number; readonly payload:number; readonly payloadCount:number; readonly topN?:number; readonly admittedSlot?:number }
   | { readonly code: "SorterSort"; readonly p1:number; readonly emptyJump:number }

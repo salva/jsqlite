@@ -135,7 +135,11 @@ function compareEntry(a:Entry,b:Entry,keyInfo:KeyInfo,control:PrivateStateContro
 export class SorterCursor {
   readonly kind="sorter" as const; readonly keyInfo:KeyInfo; readonly limits:PrivateStateLimits;
   #entries:Entry[]=[];#sequence=0;#at=-1;#closed=false;readonly #budget:PrivateStateByteBudget;
-  constructor(keyInfo:KeyInfo,limits:PrivateStateLimits,budget=new PrivateStateByteBudget(limits.maxBytes)){this.keyInfo=keyInfo;this.limits=limits;this.#budget=budget}
+  readonly #snapshot:(values:readonly Mem[])=>Mem[];
+  constructor(keyInfo:KeyInfo,limits:PrivateStateLimits,budget=new PrivateStateByteBudget(limits.maxBytes),orderRecord=false){
+   this.keyInfo=keyInfo;this.limits=limits;this.#budget=budget;
+   this.#snapshot=orderRecord?values=>values.map(Mem.orderRecordField):copyCells;
+  }
   async insert(key:readonly Mem[],payload:readonly Mem[],control:PrivateStateControl):Promise<void>{
    this.#live();const keyBytes=logicalBytes(key),bytes=keyBytes+logicalBytes(payload);
    if(key.length!==this.keyInfo.keyFieldCount)throw new Error("sorter key width does not match KeyInfo");
@@ -146,7 +150,7 @@ export class SorterCursor {
    try { await control.checkpoint(1+bytes); // admitted record plus every logical byte copied
    await control.checkpoint(0);      // immediately before bounded growth
    } catch(error){this.#budget.release(bytes);throw error}
-   let entry:Entry;try { entry={key:copyCells(key),payload:copyCells(payload),sequence:this.#sequence++,bytes}; }
+   let entry:Entry;try { entry={key:this.#snapshot(key),payload:this.#snapshot(payload),sequence:this.#sequence++,bytes}; }
    catch(error){this.#budget.release(bytes);throw error}
    this.#entries.push(entry);
    try { await control.checkpoint(0); } // cancellation/deadline immediately after growth
@@ -177,7 +181,7 @@ export class SorterCursor {
    this.#budget.observeDemand(this.#entries.length,keyBytes);
    this.#budget.replace(old.bytes,bytes,"sorter exceeds total byte limit");
    try{await control.checkpoint(1+bytes);await control.checkpoint(0)}catch(error){this.#budget.replace(bytes,old.bytes);throw error}
-   let replacement:Entry;try{replacement={key:copyCells(key),payload:copyCells(payload),sequence:this.#sequence++,bytes}}catch(error){this.#budget.replace(bytes,old.bytes);throw error}
+   let replacement:Entry;try{replacement={key:this.#snapshot(key),payload:this.#snapshot(payload),sequence:this.#sequence++,bytes}}catch(error){this.#budget.replace(bytes,old.bytes);throw error}
    this.#entries[worst]=replacement;
    try{await control.checkpoint(0)}catch(error){this.#entries[worst]=old;this.#sequence--;releaseEntry(replacement);this.#budget.replace(bytes,old.bytes);throw error}
    releaseEntry(old);

@@ -6,6 +6,41 @@ import {EphemeralIndexCursor,PrivateStateByteBudget,PrivateStateLimitError,Sorte
 const m=n=>{const x=new Mem();n===null?x.setNull():x.setInt64(BigInt(n));return x};
 const text=value=>{const x=new Mem();x.setText(new TextEncoder().encode(value),'utf-8');return x};
 const noopControl={async checkpoint(){}};
+
+test('ORDER record slots own serial values for append, replacement and rollback',async()=>{
+ const info=new KeyInfo({encoding:'utf-8',totalFieldCount:1,keyFieldCount:1,terms:[{}]});
+ const limits={maxEntries:1,maxKeyBytes:8,maxBytes:128}, budget=new PrivateStateByteBudget(limits.maxBytes);
+ const sorter=new SorterCursor(info,limits,budget,true);
+ const key=m(5),better=m(1), tag=text('[1]'), compact=new Mem(), wide=new Mem(), blob=new Mem();
+ tag.setSubtype(74);
+ compact.setIntReal(-(1n<<47n));wide.setIntReal(1n<<47n);
+ blob.setBlob(Uint8Array.of(7),{zeroTail:2});
+ const input=[tag,compact,wide,blob];
+ try{
+  await sorter.insertBounded([key],input,1n,noopControl);
+  assert.equal(tag.subtypeValue(),74);
+  assert.equal(compact.initialStorageClass,'real');
+  const bytes=budget.usedBytes;
+  const slot=await sorter.admit([better],1n,noopControl);
+  assert.equal(slot,0);
+  let calls=0;
+  const cancelled=new Error('cancel after replacement');
+  await assert.rejects(sorter.insertAdmitted([better],[m(null)],slot,{async checkpoint(){if(++calls===3)throw cancelled}}),error=>error===cancelled);
+  assert.equal(budget.usedBytes,bytes);
+  await sorter.sort(noopControl);assert.equal(sorter.first(),true);
+  tag.setNull();blob.setNull();
+  const [t,c,w,b]=sorter.data();
+  assert.deepEqual([t.subtypeValue(),t.textValue(),c.initialStorageClass,c.integerValue(),w.initialStorageClass,w.realValue(),[...b.blobValue()]],
+   [0,'[1]','integer',-(1n<<47n),'real',Number(1n<<47n),[7,0,0]]);
+  const replacement=text('[2]');replacement.setSubtype(74);
+  try{await sorter.insertAdmitted([better],[replacement],slot,noopControl);}finally{replacement.release();}
+  await sorter.sort(noopControl);assert.equal(sorter.first(),true);
+  assert.deepEqual(sorter.data().map(v=>[v.subtypeValue(),v.textValue()]),[[0,'[2]']]);
+ }finally{sorter.close();for(const cell of [key,better,...input])cell.release();}
+ const closed=budget.snapshot();
+ assert.equal(closed.ownedBytes,0);
+ assert.equal(closed.chargedBytes,closed.refundedBytes);
+});
 test('typed sorter is stable, bounded, and resumable at comparison checkpoints',async()=>{const info=new KeyInfo({encoding:'utf-8',totalFieldCount:1,keyFieldCount:1,terms:[{}]}),s=new SorterCursor(info,{maxEntries:3,maxKeyBytes:8,maxBytes:48});await s.insert([m(2)],[m(20)],noopControl);await s.insert([m(1)],[m(10)],noopControl);await s.insert([m(1)],[m(11)],noopControl);let checks=0;await s.sort({async checkpoint(){checks++;await Promise.resolve()}});const out=[];for(let ok=s.first();ok;ok=s.next())out.push(s.data()[0].integerValue());assert.deepEqual(out,[10n,11n,20n]);assert.ok(checks>0);await assert.rejects(s.insert([m(4)],[m(4)],noopControl),PrivateStateLimitError);s.close();s.close()});
 test('ephemeral index uses Mem equality including NULL and enforces entry limit',async()=>{const info=new KeyInfo({encoding:'utf-8',totalFieldCount:1,keyFieldCount:1,terms:[{}]}),e=new EphemeralIndexCursor(info,{maxEntries:1,maxKeyBytes:8,maxBytes:8}),control={async checkpoint(){}};await e.insert([m(null)],control);assert.equal(await e.found([m(null)],control),true);await assert.rejects(e.insert([m(1)],control),PrivateStateLimitError);e.close();e.close()});
 

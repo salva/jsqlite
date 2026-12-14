@@ -755,6 +755,35 @@ export class Mem {
       this.#bytes = { ...source.#bytes, ownership, ...(token === undefined ? {} : { token }) };
     }
   }
+  /** Decode the value fields of an ORDER record directly into an owned cell.
+   * The browser sorter keeps decoded slots instead of a packed buffer. Like
+   * MakeRecord -> Column, these slots have no live Mem flags or subtype. */
+  static orderRecordField(source: Mem): Mem {
+    const field = new Mem();
+    switch (source.initialStorageClass) {
+      case "null": break;
+      case "integer": field.setInt64(source.integerValue()); break;
+      case "real": {
+        if (source.#numeric?.kind === "int-real") {
+          const n = source.integerValue();
+          // SQLite serial type 5 is the largest integer encoding for IntReal.
+          if (n >= -(1n << 47n) && n < (1n << 47n)) { field.setInt64(n); break; }
+        }
+        field.setDouble(source.realValue()); break;
+      }
+      case "text": {
+        const bytes = source.#checkedBytes();
+        field.setText(bytes.bytes, bytes.encoding!, {ownership: "owned"}); break;
+      }
+      case "blob": {
+        const bytes = source.#checkedBytes();
+        if (bytes.zeroTail) field.adoptBlob(source.blobValue(), bytes.encoding);
+        else field.setBlob(bytes.bytes, {ownership: "owned", ...(bytes.encoding === undefined ? {} : {encoding: bytes.encoding})});
+        break;
+      }
+    }
+    return field;
+  }
   copyFrom(source: Mem): void {
     if (source === this) return;
     if (source.#manifest === "rowset") throw new MemError("invalid-state", "rowset state cannot be copied");

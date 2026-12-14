@@ -836,6 +836,11 @@ compatibility credit.
   by OFFSET. Proof-elided ORDER and unbounded ORDER are not this pruning path.
   Retained result tables in the physical producer do not defer payload this way,
   including when an admitted derived source or view is flattened into that producer.
+  Eligible ordinary physical arms of terminal ordered UNION ALL apply the
+  bounded-key test within each coroutine arm when a real sort is needed.
+  Ordinary physical ORDER staging preserves the values represented in sorter
+  records, not transient expression metadata such as JSON subtype. A selected
+  traversal that satisfies ORDER without sorting adds no such record boundary.
   Ordinary ordered physical scalar subqueries normalize LIMIT to one for a
   nonzero value and zero otherwise (NULL still fails the integer gate). Mem
   retains eager candidate payload. Ordinary physical Exists validates names

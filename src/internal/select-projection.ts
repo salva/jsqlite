@@ -40,8 +40,9 @@ export function createPositionedProjection({ops,allocate,range,bindColumn,compil
   };
 
   return {
-    emitProjection(results:readonly ResolvedResult[],first:number,phaseBinding:boolean):void {
+    emitProjection(results:readonly ResolvedResult[],first:number,phaseBinding:boolean,include?:(index:number)=>boolean):void {
       results.forEach((result,index)=>{
+        if(include&&!include(index))return;
         const target=first+index;
         // A phase binding can redirect even a direct column to a payload register.
         if(phaseBinding&&result.expression.reduction){

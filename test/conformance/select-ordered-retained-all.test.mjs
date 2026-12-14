@@ -215,10 +215,16 @@ for(const enc of ['utf8','utf16le','utf16be'])test(`retained ordered ALL arm cap
       assert.equal(stores.length,2,sql);
       const capacity=program.ops.find(op=>op.code==='OffsetLimit').p2;
       assert.notEqual(stores[0].p1,stores[1].p1,sql);
-      assert.notEqual(stores[0].topN,stores[1].topN,sql);
-      for(const store of stores){
+      const capacities=stores.map(store=>{
+        if(store.admittedSlot===undefined)return store.topN;
+        const admit=program.ops.find(op=>op.code==='SorterAdmit'&&op.p1===store.p1&&op.slot===store.admittedSlot);
+        assert.ok(admit,`${sql}: the store must use admission from its own cursor`);
+        return admit.capacity;
+      });
+      assert.notEqual(capacities[0],capacities[1],sql);
+      for(const localCapacity of capacities){
         // Both stores trace to LIMIT+OFFSET, via the merge's capacity copy.
-        const local=program.ops.find(op=>op.code==='Copy'&&op.p2===store.topN);
+        const local=program.ops.find(op=>op.code==='Copy'&&op.p2===localCapacity);
         assert.ok(local,`${sql}: sorter must receive its own capacity register`);
         assert.ok(program.ops.some(op=>op.code==='Copy'&&op.p1===capacity&&op.p2===local.p1),sql);
       }

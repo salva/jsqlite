@@ -6,6 +6,8 @@ import type {LimitRegisters} from './select-bounds.ts';
 import {emitSelectDestination, publishCoroutineOrder, type SelectDest, type SelectProgramBuilder} from './select-program.ts';
 
 type EmitRow = (first:number,count:number)=>void;
+export type CompoundMergeOrder = readonly {resultIndex:number;collation:BuiltinCollation;desc:boolean;nullsLarge:boolean}[];
+export type OrderedAllLeafEmitter = (arm:SelectNode,destination:SelectDest,armIndex:number,order:CompoundMergeOrder,capacity:number|undefined,cleanup:Op[])=>boolean;
 export type CompoundArmEmitter = (arm:SelectNode,emitRow:EmitRow,destination:SelectDest,armIndex:number)=>void;
 
 export type CompoundTailEmitter = (arm:SelectNode,destination:SelectDest,limit:LimitRegisters|undefined,stops:number[])=>boolean;
@@ -14,7 +16,7 @@ interface CompoundMergeBindings {
   readonly encoding: DatabaseEncoding;
   readonly terms: readonly {collation:BuiltinCollation}[];
   readonly keyInfo: KeyInfo;
-  readonly order: readonly {resultIndex:number;collation:BuiltinCollation;desc:boolean;nullsLarge:boolean}[];
+  readonly order: CompoundMergeOrder;
   readonly hasPreparedArms: boolean;
   readonly orderedAllPositioned: boolean;
   readonly directArmDestination?: boolean;
@@ -22,6 +24,7 @@ interface CompoundMergeBindings {
   emitBounds(): LimitRegisters | undefined;
   isSingletonProducer(arm:SelectNode): boolean;
   emitArm?: CompoundArmEmitter;
+  emitOrderedAllLeaf?: OrderedAllLeafEmitter;
   emitTailArm?: CompoundTailEmitter;
   emitScalarArm(arm:SelectNode,emitRow:EmitRow): void;
   emitUnordered?(destination:SelectDest): void;
@@ -30,13 +33,13 @@ interface CompoundMergeBindings {
 // select.c multiSelectByMerge / generateOutputSubroutine. Branches share the
 // caller's builder; binding and leaf SELECT compilation stay with the caller.
 export function emitCompoundMerge(child:SelectNode,builder:SelectProgramBuilder<Op>,destination:SelectDest,{
-  encoding,terms,keyInfo,order,hasPreparedArms,orderedAllPositioned,directArmDestination,retainedSorters,emitBounds,isSingletonProducer,emitArm,emitTailArm,emitScalarArm,emitUnordered,
+  encoding,terms,keyInfo,order,hasPreparedArms,orderedAllPositioned,directArmDestination,retainedSorters,emitBounds,isSingletonProducer,emitArm,emitOrderedAllLeaf,emitTailArm,emitScalarArm,emitUnordered,
 }:CompoundMergeBindings):void {
     const ops=builder.ops,width=keyInfo.keyFieldCount;
     // select.c convertCompoundSelectToSubquery5502ff: set equality cannot
     // use an alternative ORDER collation. Produce the un-ordered compound
     // with its own merge/duplicate KeyInfo, then sort its surviving payload.
-    const ownsArmDelivery=orderedAllPositioned||directArmDestination||retainedSorters!==undefined;
+    const ownsArmDelivery=orderedAllPositioned||directArmDestination||retainedSorters!==undefined||emitOrderedAllLeaf!==undefined;
     if(emitUnordered){
       const cursor=builder.cursor(),row=builder.range(width),keys=builder.range(order.length),coroutine=builder.register();
       retainedSorters?.push(cursor);
@@ -74,6 +77,7 @@ export function emitCompoundMerge(child:SelectNode,builder:SelectProgramBuilder<
     const permutation=mergeOrder.map(term=>term.resultIndex);
     const limit=emitBounds();
     const ownedSorters:number[]=[];
+    const leafCleanup:Op[]=[];
     const emitMerge=(firstArm:number,count:number,destination:SelectDest,root:boolean,producerLimit?:number)=>{
     const operator=child.arms[firstArm+count-1]!.operatorFromPrior;
     // select.c BalancedMerge splits only the maximal identical UNION/ALL
@@ -106,6 +110,12 @@ export function emitCompoundMerge(child:SelectNode,builder:SelectProgramBuilder<
         const dest={kind:'coroutine',register:returnReg,first:row} as const;
         if(emitArm)emitArm(rowSelect,()=>{},dest,branchFirst);
         else emitScalarArm(rowSelect,(first,count)=>emitSelectDestination(ops,dest,first,count));
+        ops.push({code:'EndCoroutine',p1:returnReg,p2:0});
+        (ops[initArm] as {p2:number}).p2=ops.length;
+        return {returnReg,row};
+      }
+      if(child.hasOrderBy&&operator==='union-all'&&emitOrderedAllLeaf?.(rowSelect,
+        {kind:'coroutine',register:returnReg,first:row},branchFirst,mergeOrder,caps?.[side],leafCleanup)){
         ops.push({code:'EndCoroutine',p1:returnReg,p2:0});
         (ops[initArm] as {p2:number}).p2=ops.length;
         return {returnReg,row};
@@ -173,6 +183,7 @@ export function emitCompoundMerge(child:SelectNode,builder:SelectProgramBuilder<
     if(!sequentialAll)emitMerge(0,lastSet+1,destination,true);
     // Both normal EOF and the compound LIMIT exit release arm-local sorters.
     for(const cursor of ownedSorters)ops.push({code:'PrivateCursorClose',p1:cursor});
+    ops.push(...leafCleanup);
     // The consumer may stop pulling before reaching the producer's EOF.
     retainedSorters?.push(...ownedSorters);
     // multiSelect TK_ALL: same destination/common LIMIT, sequential right

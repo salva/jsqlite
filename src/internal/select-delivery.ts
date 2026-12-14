@@ -2,7 +2,7 @@ import type {LimitRegisters} from './select-bounds.ts';
 import type {SelectDest,SelectProgramBuilder} from './select-program.ts';
 import type {Op} from './program.ts';
 
-type DeliveryBuilder=Pick<SelectProgramBuilder<Op>,'ops'|'label'|'jump'|'mark'|'resolveLabel'>;
+type DeliveryBuilder=Pick<SelectProgramBuilder<Op>,'ops'|'register'|'label'|'jump'|'mark'|'resolveLabel'>;
 
 // select.c selectInnerLoop / generateSortTail: SELECT owns delivery, WHERE
 // owns positioning/continuation. No runtime VDBE policy or source identity here.
@@ -10,7 +10,7 @@ export function createSelectDelivery(builder:DeliveryBuilder,row:{
   first:number;count:number;destination:SelectDest;
   limit?:Pick<LimitRegisters,'count'|'offset'|'capacity'>|undefined;
   compoundStops?:number[]|undefined;distinctCursor?:number|undefined;
-  sort?:{cursor:number;keyCount:number;emitKeys:()=>number}|undefined;
+  sort?:{cursor:number;keyCount:number;emitKeys:()=>number;deferPayload?:()=>void}|undefined;
   emitProjection?:(()=>void)|undefined;
   emitPositionedRow?:(()=>void)|undefined;
 },emitSelectDestination:(ops:Op[],dest:SelectDest,first:number,count:number)=>void) {
@@ -41,6 +41,14 @@ export function createSelectDelivery(builder:DeliveryBuilder,row:{
       // select.c:selectInnerLoop: skip qualified unsorted ALL input before EList.
       const earlyOffset=!row.sort&&row.distinctCursor===undefined&&row.emitProjection!==undefined;
       if(earlyOffset)offset(next);
+      if(row.sort?.deferPayload&&row.limit){
+        const keyStart=row.sort.emitKeys(),slot=builder.register();
+        builder.jump(next,{code:'SorterAdmit',p1:row.sort.cursor,keyStart,keyCount:row.sort.keyCount,capacity:row.limit.capacity,slot,jump:0},(op,pc)=>({...op,jump:pc} as Op));
+        row.sort.deferPayload();
+        ops.push({code:'SorterInsert',p1:row.sort.cursor,keyStart,keyCount:row.sort.keyCount,admittedSlot:slot,payload:row.first,payloadCount:row.count});
+        builder.mark(next);builder.resolveLabel(next);
+        return;
+      }
       row.emitProjection?.();
       if(row.distinctCursor!==undefined){
         distinctAt=ops.length;

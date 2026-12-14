@@ -904,8 +904,16 @@ discarded by OFFSET. OFFSET precedes payload reload in the drain.
 For ordered ordinary physical scalar Mem, linked and width-adapted callers
 share scalar preparation and this producer's ORDER phase. Open the demanded
 sorter before the normalized scalar bounds and scan; a complete order proof
-needs no sorter. Mem retains eager insertion payload, not Output's key-only
-admission, and skips OFFSET records before reloading payload. Ordinary physical
+needs no sorter. Only a demanded physical sorter stores decoded ORDER record
+fields: they have SQLite serial-value types and no live Mem subtype. Selected
+index traversal bypasses that record boundary, including the supported
+single-loop NULL partition when the full selected proof also covers any ORDER
+suffix. Terminal-only UNION ALL binds ORDER result slots and comparators at
+its physical coroutine leaves before access selection, with separate copies
+of the merge capacity; a singleton peer has no sort demand. A bounded sorted
+physical coroutine arm evaluates ORDER keys before admitting its remaining
+payload. Mem retains eager insertion payload, not Output's key-only admission,
+and skips OFFSET records before reloading payload. Ordinary physical
 Exists resolves ORDER and result expressions, but drops runtime ORDER, DISTINCT
 and projection demand, applying OFFSET to eligible scan rows. Inline scalar
 completion releases its own scan and sort slots and clears rowid OR RowSet
