@@ -40,9 +40,13 @@ exhausted source-cursor read or a Once guard on the correlated predicate.
 Brief162 (Root488 successor candidate) separates the earlier resolution loss
 from that positioning problem: FROM resolution must skip the containing
 SrcList but preserve enclosing frames. The bounded retained physical scalar
-control now reads a linked child per outer row, including NULL, with native
-column origin after star expansion. It does not qualify every materialization
-or the exact nested local-shadowing shape, which still hits a lowering gate.
+control reads a linked child per outer row, including NULL, with native column
+origin after star expansion. Both scalar callers now retain the prepared
+ordinary FROM child for the tested local-shadowing shape, without substituting
+a correlation flag for admission. A right-hand CROSS JOIN control executes a
+correlated ephemeral fill (including an empty refill); a STAT4 control observes
+saved-SQL program replacement with the linked child intact. These controls do
+not qualify every retained materialization or derived SELECT shape.
 The OFFSET-retained producer and legacy positioned scan remain separate
 continuations; this is not general flattening or sorter parity. Brief89's
 retained-slot control distinguishes the expanded result descriptor, the sort

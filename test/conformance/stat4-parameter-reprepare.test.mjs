@@ -53,6 +53,24 @@ for(const variant of native.variants)test(`${variant.encoding}: native typed/col
    }
    st.clearBindings();assert.deepEqual(await typedRows(st),[]);st.finalize();st=undefined;
   }
+  // Rebinding the outer search must replace the saved-SQL program while
+  // preserving the linked child, field provenance and physical cursor binding.
+  const linked=db.prepare('SELECT (SELECT * FROM (SELECT r.id FROM t r WHERE r.id=p.id LIMIT 1 OFFSET 0)) AS result FROM t p WHERE p.a=? ORDER BY p.id').statement;
+  try{
+   let previousPlan;
+   for(const run of variant.cases[0].runs.slice(0,3)){
+    linked.bind(1,bound(run.binding));
+    assert.deepEqual(await typedRows(linked),run.rows.map(([id])=>[id]));
+    assert.deepEqual(linked.columnMetadata(0),{name:'result',declaredType:'INTEGER',database:'main',table:'t',origin:'id'});
+    const {openCursors,ownedBytes,planId}=privateAccounting(linked);
+    assert.equal(openCursors,0);
+    assert.equal(ownedBytes,0);
+    assert.ok(planId);
+    assert.notEqual(planId,previousPlan);
+    previousPlan=planId;
+    linked.reset();
+   }
+  }finally{linked.finalize();}
   for(const c of variant.masks){
    st=db.prepare(c.sql).statement;
    for(const run of c.runs){st.bind(run.slot,BigInt(run.value));await typedRows(st);const a=privateAccounting(st);

@@ -124,11 +124,16 @@ for(const encoding of ['utf8','utf16le','utf16be'])test(`shared SELECT vector co
    ['SELECT (SELECT * FROM pairs r WHERE r.id=p.id) IN (SELECT id,a,b FROM pairs r WHERE r.id=p.id) AS result FROM pairs p JOIN pairs q ON p.id=q.id',[1n,1n,null,1n]],
   ]){const st=db.prepare(sql).statement;try{for(let run=0;run<2;run++){if(check){await check(st,expected,sql);}else{for(const value of expected){assert.equal(await st.step(),'row');assert.equal(st.column(0),value,sql);assert.equal(st.columnType(0),value===null?'null':'integer');}assert.equal(await st.step(),'done');}st.reset();}}finally{st.finalize();}}
   // FROM producers see enclosing SELECTs, but never sibling FROM items.
-  for(const [sql,expected] of [
+  for(const [sql,expected,materializes] of [
    ['SELECT (SELECT * FROM (SELECT a FROM pairs r WHERE r.id=p.id)) AS result FROM pairs p ORDER BY p.id',[1n,2n,null,1n]],
    ['SELECT (SELECT (SELECT * FROM (SELECT a FROM pairs r WHERE r.id=p.id))) AS result FROM pairs p ORDER BY p.id',[1n,2n,null,1n]],
    ['SELECT (SELECT p.a FROM pairs p WHERE p.id=2) AS result FROM pairs p ORDER BY p.id',[2n,2n,2n,2n]],
+   ['SELECT (SELECT * FROM (SELECT p.a FROM pairs p WHERE p.id=2)) AS result FROM pairs p ORDER BY p.id',[2n,2n,2n,2n]],
+   ['SELECT (SELECT (SELECT * FROM (SELECT p.a FROM pairs p WHERE p.id=2))) AS result FROM pairs p ORDER BY p.id',[2n,2n,2n,2n]],
    ['SELECT (SELECT (SELECT * FROM (SELECT a FROM pairs r WHERE r.id=p.id LIMIT 1 OFFSET 0))) AS result FROM pairs p ORDER BY p.id',[1n,2n,null,1n]],
+   // A right-hand CROSS JOIN term cannot use a coroutine. The fill must
+   // be rebuilt for p.id, including an empty invocation after a nonempty one.
+   ['SELECT (SELECT d.a FROM pairs q CROSS JOIN (SELECT r.a FROM pairs r WHERE r.id=p.id AND p.id<>3 LIMIT 1 OFFSET 0) d WHERE q.id=1) AS result FROM pairs p ORDER BY p.id',[1n,2n,null,1n],true],
   ]){
    const {statement:st}=(()=>{try{return db.prepare(sql);}catch(cause){throw new Error(sql,{cause});}})();
    try{
@@ -140,7 +145,11 @@ for(const encoding of ['utf8','utf16le','utf16be'])test(`shared SELECT vector co
       assert.equal(st.column(0),value,sql);
      }
      assert.equal(await st.step(),'done',sql);
-     const {openCursors,ownedBytes}=privateAccounting(st);
+     const {openCursors,ownedBytes,executedOps}=privateAccounting(st);
+     if(materializes){
+      assert.ok(executedOps.includes('Gosub')&&executedOps.includes('OpenEphemeral'),sql);
+      assert.ok(!executedOps.includes('InitCoroutine'),sql);
+     }
      assert.equal(openCursors,0,sql);
      assert.equal(ownedBytes,0,sql);
      st.reset();

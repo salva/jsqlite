@@ -1101,8 +1101,10 @@ NameContext, not the containing SELECT's local sources (`resolve.c:1940–1964`)
 The ordinary FROM descriptor walk uses the same enclosing frame for retained and
 flattened sources. The linked retained physical producer carries its prepared
 columns into emission and uses the caller's positioned outer binding; a correlated
-fill must not use the uncorrelated `Once` guard (`select.c:8114`). Name visibility
-alone does not admit every correlated retained shape. Type enrichment follows
+fill must not use the uncorrelated `Once` guard (`select.c:8114`). Both scalar
+callers use the same bounded ordinary FROM admission: a locally bound child
+can use the same prepared producer without being treated as correlated. Name
+visibility alone does not admit every retained shape. Type enrichment follows
 binding, and scalar metadata uses the prepared result slot for expanded `*`.
 The resolver binds compound ORDER slots
 left-to-right before parent projection lookup; the merge uses the same slot rule.

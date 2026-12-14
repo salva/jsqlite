@@ -4442,6 +4442,19 @@ function ordinaryPhysicalScalar(select:SelectNode):boolean {
    !select.hasGroupBy&&!select.hasHaving&&!selectHasAggregate(select)&&!selectHasWindow(select);
 }
 
+// Both scalar expression callers consume the same prepared ordinary FROM
+// producer. Correlation controls execution reuse, not admission to SELECT.
+function ordinaryDerivedScalar(select:SelectNode,plan:ResolvedSelect|undefined):boolean {
+ const derived=select.from.derived;
+ const table=derived&&plan?.sources[derived.index]?.table;
+ return !!(derived&&table?.kind==='table'&&!select.from.cteDerived?.length&&
+   select.from.items.length===1&&!select.hasCompound&&!select.hasOrderBy&&!select.hasDistinct&&
+   !select.hasGroupBy&&!select.hasHaving&&!selectHasAggregate(select)&&!selectHasWindow(select)&&
+   ordinaryPhysicalScalar(derived.select)&&derived.select.from.items.length===1&&!derived.select.from.cteDerived?.length&&
+   transientProducerPlan(table)?.sources.every(ref=>ref.table.kind==='table'&&ref.table.rootPage>0)&&
+   (!derived.select.hasOrderBy||!!derived.select.offset&&!select.where));
+}
+
 function rejectCorrelatedRetainedValues(table:TableNode|undefined,rows?:ResolvedSelect):void {
  if(table&&transientProducerPlan(table)?.correlated&&!rows)
   throw new JSQLiteError('unsupported','correlated retained VALUES producer is not implemented',{unsupportedClassification:'temporary'});
@@ -4622,12 +4635,7 @@ function resolvedScalarSubqueryEmitter(expanded:ReturnType<typeof expandAndResol
     // producer. Destination/normalized scalar limits belong to compileWideSubquery;
     // do not reclassify source-free scalar compounds in the join shape owner.
     if(expression.select.hasCompound&&(expression.select.arms.every(arm=>!arm.from.items.length)||sharedCompoundArms(expression.select)||completeScalarUnionAll(expression)))return compileWideSubquery(expression,expression.resolved??nestedPlans.get(expression.select)?.plan,builder,ops,parameters,environment,outerBinding,compileJoinSubquery,undefined,diagnostics);
-    if(linked?.correlated&&schema&&expression.select.from.derived&&
-       expression.select.from.items.length===1&&!expression.select.hasCompound&&!expression.select.hasOrderBy&&!expression.select.hasDistinct&&
-       !expression.select.hasGroupBy&&!expression.select.hasHaving&&!selectHasAggregate(expression.select)&&!selectHasWindow(expression.select)&&
-       ordinaryPhysicalScalar(expression.select.from.derived.select)&&expression.select.from.derived.select.from.items.length===1&&
-       expression.select.from.derived.select.hasLimit&&
-       (!expression.select.from.derived.select.hasOrderBy||!!expression.select.from.derived.select.offset&&!expression.select.where))
+    if(linked&&schema&&(linked.correlated||expression.kind==='scalar-subquery'&&!expression.exists)&&ordinaryDerivedScalar(expression.select,linked))
       return compileWideSubquery(expression,linked,builder,ops,parameters,environment,outerBinding,compileJoinSubquery,undefined,diagnostics);
     // sqlite3CodeRhsOfIN delegates DISTINCT to SELECT/SRT_Set too. The
     // isCandidateForInOpt DISTINCT test declines an index optimization, not SQL.
@@ -6986,13 +6994,14 @@ type RetainedSourceProducers=ReadonlyMap<ResolvedSource,{coroutine?:{register:nu
  * coroutine locations are mapped by ResolvedSource identity, not EList text. */
 function installResolvedTableSources(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,builder:SelectProgramBuilder<Op>,parameters:ParameterBuilder,destination:SelectDest,owner?:{plan?:ResolvedSelect;expressionBinding?:ResolvedExpressionBinding;scalarPrepared?:boolean;sharedLimit?:LimitRegisters;closeScan?:boolean;sourceProducers?:RetainedSourceProducers}) {
  const sources=fromSourceProducers(select.from);
+ const linkedScalar=owner?.scalarPrepared&&ordinaryDerivedScalar(select,owner.plan);
  const ops=builder.ops;
  const positionedValues=positionedFiniteValuesSource(select)?select.from.derived!.select:undefined;
  const tables=new Map<number,TableNode>();
  let positionedRows:ResolvedSelect|undefined;
  for(const source of sources){
   const table=owner?.plan?.sources[source.index]?.table;
-  const linked=table?.kind==='table'&&(source.select.hasValues||(!('use' in source)&&transientProducerPlan(table)?.correlated))?table:undefined;
+  const linked=table?.kind==='table'&&(source.select.hasValues||(!('use' in source)&&(transientProducerPlan(table)?.correlated||linkedScalar)))?table:undefined;
   if(source.select===positionedValues&&(destination.kind==='set'||
     destination.kind==='mem'&&destination.width===1&&owner?.scalarPrepared&&owner.sharedLimit&&positionedValuesMemSource(select)))
    positionedRows=positionedValuesRows(select,linked,owner?.expressionBinding);
@@ -7050,9 +7059,9 @@ function installResolvedTableSources(select:SelectNode,schema:SchemaGraph,databa
   // of this validation bytecode executes or enters the enclosing builder.
   const compound=transientCompoundPreparations.get(tables.get(source.index)!);
   const linkedProducer=!cte&&!source.select.hasValues?transientProducerPlan(tables.get(source.index)!):undefined;
-  if(!linkedProducer?.correlated)compileChild(source.select,undefined,undefined,compound);
+  if(!linkedProducer||(!linkedProducer.correlated&&!linkedScalar))compileChild(source.select,undefined,undefined,compound);
   else {
-   if(!owner?.expressionBinding||!ordinaryPhysicalScalar(source.select)||linkedProducer.sources.some(ref=>ref.table.kind!=='table'||ref.table.rootPage<=0)||source.select.from.cteDerived?.length)
+   if(linkedProducer.correlated&&(!owner?.expressionBinding||!ordinaryPhysicalScalar(source.select)||linkedProducer.sources.some(ref=>ref.table.kind!=='table'||ref.table.rootPage<=0)||source.select.from.cteDerived?.length))
     throw new JSQLiteError('unsupported','this correlated retained SELECT producer is not implemented',{unsupportedClassification:'temporary'});
    // Validate against the same lexical bindings as live delivery, but in
    // a separate builder and before pruning the child's result columns.
@@ -9013,12 +9022,13 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
     const retainedPlan=expression.resolved??scalarPlans.get(expression.select);
     if(checkRetainedValuesAdmission(expression,retainedPlan,physicalScalarBinding)&&retainedPlan)
       return sharedPhysicalScalar({...expression,select:retainedPlan.source,resolved:retainedPlan});
-    if(expression.select.from.derived?.select.hasLimit&&
+    if((expression.kind==='scalar-subquery'&&!expression.exists&&ordinaryDerivedScalar(expression.select,retainedPlan))||
+       (expression.select.from.derived?.select.hasLimit&&
        !expression.select.hasCompound&&!expression.select.hasDistinct&&
        !expression.select.hasGroupBy&&!expression.select.hasHaving&&!selectHasAggregate(expression.select)&&
        !selectHasWindow(expression.select)&&expression.select.from.derived.select.from.items.length===1&&
-       !expression.select.from.derived.select.hasCompound)
-      return compileWideSubquery(expression,expression.resolved??scalarPlans.get(expression.select),builder,ops,parameters,{database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,schema},physicalScalarBinding,compileExpressionSubquery,undefined,diagnostics);
+       !expression.select.from.derived.select.hasCompound))
+      return compileWideSubquery(expression,retainedPlan,builder,ops,parameters,{database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,schema},physicalScalarBinding,compileExpressionSubquery,undefined,diagnostics);
     // expr.c SRT_Set composes the same SELECT producer in physical callers.
     // Reuse its cache/descriptor/limit owner with actual positioned bindings.
     if(sharedCompoundArms(expression.select)||completeScalarUnionAll(expression))return compileWideSubquery(expression,expression.resolved??scalarPlans.get(expression.select),builder,ops,parameters,{database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,schema},physicalScalarBinding,compileExpressionSubquery,undefined,diagnostics);
