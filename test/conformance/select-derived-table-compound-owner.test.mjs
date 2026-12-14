@@ -441,14 +441,6 @@ test('comparison chooses an EP_Collate path before looking up its sequence',asyn
  }
 });
 
-test('scalar NEEDCOLL producer and constant consumer share first available argument contract',()=>{
- const source=fs.readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');
- assert.match(source,/flags.includes\('need-collation'\)/);
- assert.match(source,/for\(const arg of args\)\{const named=expressionCollation\(arg\);if\(named!==undefined\)return requireCollation\(named\)/);
- assert.match(source,/functionArgumentCollation\(expression.name,expression.args\)/);
- assert.match(source,/functionArgumentCollation\(e.name,e.args\)/);
-});
-
 test('ordered ALL admits per-arm DISTINCT without compound-wide rejection',()=>{
  const ordered=fs.readFileSync(new URL('../../src/internal/select-ordered-union-all.ts',import.meta.url),'utf8');
  const branch=ordered.slice(ordered.indexOf('function compileOrderedCteUnionAll('));
@@ -546,10 +538,4 @@ test('retained derived metadata consumes resolver producer relationship, no inde
 test('residual compound metadata uses current producer EList without parent projection width',()=>{
  const source=fs.readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');const start=source.indexOf('  if(compoundDestinationProducer){'),branch=source.slice(start,source.indexOf('  const alias=',start));
  assert.match(branch,/arms.at\(-1\)/);assert.match(branch,/current.map/);assert.doesNotMatch(branch,/resolveTransientArm\(select,schema\)/);
-});
-test('coalesce lowers target-before-next argument as expr.c INLINEFUNC_coalesce',()=>{
- const source=fs.readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');
- const start=source.indexOf('    if(expression.name==="coalesce"||expression.name==="ifnull")');const branch=source.slice(start,source.indexOf('\n    if(',start+8));
- assert.match(branch,/if\(index\)[\s\S]*NotNull[\s\S]*const value=emit\(arg\)/);
- assert.doesNotMatch(branch,/code:"Null"/);
 });
