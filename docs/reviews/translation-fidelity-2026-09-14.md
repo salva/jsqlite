@@ -151,32 +151,37 @@ original applicability; none is a fresh execution.
 
 ## Current dispositions and open obligations
 
-- Positioned expression supply repair: the linked correlated ALL controls
-  distinguish persisted first-arm values from the terminal arm's subtype
-  demand. Ordinary scalar lowering must keep the linked resolver frame even
-  on its early persistent scan route. The `run-advanced-index-ts` controls
-  distinguish slot 1 supply from mismatched slot 0 seek admission. Neither
-  slice changes frozen selected-path credit or closes retained-destination
-  initialization sequencing. The follow-up source check found the `->` result
-  flag keyed by SQL spelling instead of the lowered function name and missing
-  live subtype on JSONB array/object constructors. The positioned fixture checks
-  both recomputation for subtype readers and continued raw slot reads for
-  ordinary consumers. The staged physical first arm of ordered ALL now puts
-  an already-plain indexed value into the sorter record. The independent
-  scalar sort still tests stripping a live subtype on serialization; both
-  routes continue to assert actual record insertion and reload. observer correction checks the reached surviving
-  conjuncts and physical deferred rowid positioning on the unchanged engine.
-  The native split/rejection and deferred-move comparisons justify the observer
-  boundaries, not source parity for selected expression supply. Positioned
-  expression-slot reuse and VIRTUAL generated-definition enrollment remain
-  separate physical divergences. The private Review240 ORDER correction proves
-  and consumes order on the selected expression-index path, including linked
-  scalar scans. The explicit-NULL slice adds the gated no-range, first-field
-  two-pass scan on that same cursor. R9 corrects the proof to continue matching
-  the physical suffix in a common direction, not reject every multi-term ORDER.
-  Incomplete matches and unsupported NULL placements retain sorting. The real serialized-sort JSON subtype divergence remains a
-  SELECT delivery obligation. Neither the observer gate nor these focused
-  controls close that chain or add frozen credit.
+- **Observer and ORDER history.** Review239's advanced-index observer correction
+  checked reached surviving conjuncts and physical deferred rowid movement on
+  the unchanged engine. The split/rejection and deferred-move comparisons did
+  not prove selected expression-slot reuse or VIRTUAL definition enrollment.
+  Review240 accepted the observer predecessor only. Review241 then accepted
+  the represented selected-loop ORDER proof, including compatible suffixes
+  for the supported explicit-NULL two-pass scan, genuine sorter-record
+  serialization, and bounded scalar/terminal UNION ALL delivery. Incomplete
+  ORDER proofs still require sorting. Review241 did not accept positioned
+  expression supply or retained-destination sequencing.
+
+- **Positioned expression supply — private successor, pending acceptance.**
+  The linked correlated UNION ALL repair supplies the first arm from the
+  selected slot and retains the terminal arm's subtype demand. Both scalar
+  lowering routes keep the linked resolver frame. Ordinary and CROSS scans
+  use slot 1 for the matching residual and projection without admitting a
+  seek on mismatched slot 0. Eligible VIRTUAL definitions supply a slot;
+  the typed-affinity negative and LEFT null-extension fallback recompute.
+  Subtype-sensitive readers recompute `->`, `jsonb_array`, and `jsonb_object`
+  where needed; ordinary consumers can still read their plain stored values.
+  Staged ALL packs that already-plain indexed payload, while the independent
+  scalar sort verifies subtype loss from a live value on serialization. Both
+  routes still verify real sorter insertion and reload.
+
+- **Open boundaries.** The positioned controls do not establish general
+  constant/init factoring, alias/VALUES or reused-plan coverage, or the
+  excluded RIGHT/drain and OR paths. Separately, SELECT delivery still owes
+  retained-destination initialization in native order (`SorterOpen` before
+  `OpenEphemeral`, then bounds validation), including reuse and downstream
+  checks. This is not a reopening of Review241's accepted genuine sorter
+  records. Frozen selected-path credit remains 24/30.
 
 - Private WR selected-reader correction separates KeyInfo demand, Case 4
   primary positioning and per-use payload. All-encoding RIGHT controls now
