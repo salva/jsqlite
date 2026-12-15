@@ -327,8 +327,13 @@ original applicability; none is a fresh execution.
   demand, causing a primary open and probe even when the index owned every
   read. Clean and selectively unreadable primary roots distinguish covering
   and noncovering projections, residual demand, and LEFT null extension in
-  `where-if-empty.test.mjs`. This does
-  not repair planning parity. The signed WHERE consumer is wired, but the live
+  `where-if-empty.test.mjs`. The L2 valid-file regression exposed a second
+  boundary: AggInfo carried outer column locations but lost the enclosing
+  occurrence's `IfNullRow` reader. Nested SELECT/aggregate bindings now
+  inherit position separately from local and saved values, matching the
+  pinned WHERE rewrite (`where.c:7789–7863`), without reopening the primary
+  (`covering-left-null-owner.test.mjs`). This does not repair planning parity.
+  The signed WHERE consumer is wired, but the live
   FROM installer does not yet publish `nSelectRow` (`select.c:8068`). The
   implicit DISTINCT-order solver and previous-key delivery now run in both
   singleton physical compiler routes (`where.c:7044–7052, 6187–6209`;

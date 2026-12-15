@@ -1676,7 +1676,11 @@ secondary has no separate primary reader to probe. Joined rowid access uses
 resolved occurrence demand (including USING and transferred ORDER BY) to
 classify a selected secondary. When it owns all reads, there is no primary
 open, probe, or deferred seek, and LEFT null extension belongs to the index
-reader. A required primary reader (including a Bloom build or a RIGHT
+reader. Nullable position follows that resolved occurrence through correlated
+SELECT and aggregate bindings, independent of where the child reads local,
+saved or sorter column values. Thus a nested `IfNullRow` still tests the same
+reader that receives `NullRow`, as in the pinned WHERE loop-body rewrite. A
+required primary reader (including a Bloom build or a RIGHT
 join/prefix) still opens and follows the ordinary probe rules. Opaque row
 consumers retain primary supply. A LEFT boundary changes the
 halt domain, as does leaving a RIGHT subroutine; neither is a reason to exit

@@ -368,8 +368,11 @@ encoding, collation, direction and NULL order are consumer-owned.
   the common WHERE exit on an empty root. The per-level table open and probe
   precede the selected index open (`where.c:7311–7380`). An index-only rowid
   secondary omits the primary reader, its probe and deferred positioning;
-  LEFT `NullRow` and `IfNullRow` use the index cursor (`where.c:7680ff`, final
-  column/rowid rewrite). A covering WITHOUT ROWID secondary likewise has
+  LEFT `NullRow` and `IfNullRow` use the index cursor (`where.c:7680ff`,
+  `7789–7863`). The inherited position binding transports that cursor into
+  correlated SELECT and aggregate guards independently of AggInfo column
+  locations (`select.c:3825–3851`, `expr.c:5622–5658`;
+  `test/conformance/covering-left-null-owner.test.mjs`). A covering WITHOUT ROWID secondary likewise has
   no separate primary reader to probe. The immutable reader uses root page
   geometry (including the page-1 virtual-root exception), without restoring
   cursor state or decoding a row. `test/conformance/where-if-empty.test.mjs`.

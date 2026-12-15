@@ -2353,6 +2353,13 @@ function enrollIndexedValues(source:ResolvedSource,physical:PhysicalIndex,cursor
     return [{carrier,cursor,slot,maybeNullRow,declaredAffinity:declaredAffinity??'blob'}];
   }).reverse();
 }
+// where.c:7860 rewrites IfNullRow over the enclosing loop body, not just
+// column loads. When layering SELECT bindings, inherit that reader only
+// for outer occurrences, independently of local cursor/payload placement.
+function inheritedNullRowCursor(binding:ResolvedExpressionBinding|undefined,isLocal:(source:ResolvedSource)=>boolean):NonNullable<ResolvedExpressionBinding['nullRowCursor']>{
+  return source=>isLocal(source)?undefined:binding?.nullRowCursor?.(source);
+}
+
 function annotateIndexedValue(value:Expression,carrier:ResolvedExpressionCarrier,plan:ResolvedSelect,entries:ReturnType<typeof enrollIndexedValues>):Expression{
   if(value.kind==='column'||value.kind==='literal'||value.kind==='register'||value.kind==='mem'||value.kind==='variable')return value;
   const affinityClass=(affinity:MemAffinity|undefined)=>!affinity||affinity==='blob'?'blob':affinity==='text'?'text':'numeric';
@@ -4046,7 +4053,7 @@ export function compileScalarSelect(select: SelectNode, encoding: DatabaseEncodi
         // Resolve column ownership from the already built NameContext rather
         // than looking up SQL text or recompiling a child Program.
         // Retain the resolved child NameContext at a positioned source row.
-        const rowBinding:ResolvedExpressionBinding={policy:'scalar',positionedSources:new Set([...(enclosingBinding?.positionedSources??[]),source]),location:(ref,depth)=>ref.source===source?{kind:'cursor',cursor}:enclosingBinding?.location(ref,depth)??{kind:'cursor',cursor:ref.source.cursorId}};
+        const rowBinding:ResolvedExpressionBinding={policy:'scalar',nullRowCursor:inheritedNullRowCursor(enclosingBinding,ref=>ref===source),positionedSources:new Set([...(enclosingBinding?.positionedSources??[]),source]),location:(ref,depth)=>ref.source===source?{kind:'cursor',cursor}:enclosingBinding?.location(ref,depth)??{kind:'cursor',cursor:ref.source.cursorId}};
         const rowSubquery=resolvedScalarSubqueryEmitter(plan,selectProgramBuilder,parameters,{database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits},rowBinding,schema);
         const whereSkips=nested.where?.reduction?.kind==='reduction'
           ?compileWhereConjuncts(wherePredicateTerms(nested.where.reduction,plan).map(term=>bind(expressionFromReduction(term),term)),resultOps,allocate,parameters,rowSubquery):[];
@@ -4118,7 +4125,7 @@ export function compileScalarSelect(select: SelectNode, encoding: DatabaseEncodi
           if(postTree){
             // Drain publishes the retained producer fields. Child-local
             // cursors are layered over this binding by the SELECT emitter.
-            sortedPostSkips=emitPostSkips({policy:'scalar',positionedSources:enclosingBinding?.positionedSources??new Set(),location:(ref,depth)=>{
+            sortedPostSkips=emitPostSkips({policy:'scalar',nullRowCursor:inheritedNullRowCursor(enclosingBinding,ref=>ref===source),positionedSources:enclosingBinding?.positionedSources??new Set(),location:(ref,depth)=>{
               if(ref.source!==source)return enclosingBinding?.location(ref,depth)??{kind:'cursor',cursor:ref.source.cursorId};
               const slot=slots.get(ref.columnIndex);
               if(slot===undefined)throw new JSQLiteError('internal','retained predicate slot missing from sorter payload');
@@ -4548,7 +4555,7 @@ function compileWideSubquery(expression:SubqueryExpression,plan:ReturnType<typeo
  // Complete ALL emits the linked arms, not the rightmost metadata carrier.
  const local=new Map(completeAll?[]:plan?.sources.map(ref=>[ref,builder.cursor()])??[]);
  const cursorFor=(ref:ResolvedSource)=>local.get(ref)??ref.cursorId;
- const childBinding:ResolvedExpressionBinding|undefined=binding?{policy:binding.policy,...(binding.aggregateOutput?{aggregateOutput:binding.aggregateOutput}:{}),positionedSources:binding.positionedSources??new Set(),nullRowCursor:source=>local.has(source)?undefined:binding.nullRowCursor?.(source),location:ref=>local.has(ref.source)?{kind:'cursor',cursor:cursorFor(ref.source)}:binding.location(ref,0)}:undefined;
+ const childBinding:ResolvedExpressionBinding|undefined=binding?{policy:binding.policy,...(binding.aggregateOutput?{aggregateOutput:binding.aggregateOutput}:{}),positionedSources:binding.positionedSources??new Set(),nullRowCursor:inheritedNullRowCursor(binding,source=>local.has(source)),location:ref=>local.has(ref.source)?{kind:'cursor',cursor:cursorFor(ref.source)}:binding.location(ref,0)}:undefined;
  const owner={builder,ops,parameters,destination:dest,cursorFor,widthDiagnostics,...(environment.schema?{schema:environment.schema}:{}),...(childBinding?{expressionBinding:childBinding}:{})};
  // Scalar SELECTs install LIMIT 1, vector IN retains its own child LIMIT.
  const child=selected;
@@ -4688,7 +4695,7 @@ function resolvedScalarSubqueryEmitter(expanded:ReturnType<typeof expandAndResol
     // spelling across the inner and outer SrcLists (rowid is not a column).
     const localCursors=new Map(entry.plan.sources.map(ref=>[ref,ref===source?entry.cursor:builder.cursor()]));
     const cursorFor=(ref:ResolvedSource)=>localCursors.get(ref)??ref.cursorId;
-    const binding:ResolvedExpressionBinding|undefined=outerBinding?{policy:outerBinding.policy,...(outerBinding.aggregateOutput?{aggregateOutput:outerBinding.aggregateOutput}:{}),...(outerBinding.positionedSources?{positionedSources:outerBinding.positionedSources}:{}),location:ref=>localCursors.has(ref.source)?{kind:'cursor',cursor:cursorFor(ref.source)}:outerBinding?.location(ref,0)??{kind:'cursor',cursor:ref.source.cursorId}}:undefined;
+    const binding:ResolvedExpressionBinding|undefined=outerBinding?{policy:outerBinding.policy,nullRowCursor:inheritedNullRowCursor(outerBinding,ref=>localCursors.has(ref)),...(outerBinding.aggregateOutput?{aggregateOutput:outerBinding.aggregateOutput}:{}),...(outerBinding.positionedSources?{positionedSources:outerBinding.positionedSources}:{}),location:ref=>localCursors.has(ref.source)?{kind:'cursor',cursor:cursorFor(ref.source)}:outerBinding?.location(ref,0)??{kind:'cursor',cursor:ref.source.cursorId}}:undefined;
     const result=allocate(),once=entry.plan.correlated?undefined:allocate(),onceAt=once===undefined?-1:ops.length;if(once!==undefined)ops.push({code:'Once',p1:once,p2:0});ops.push(expression.exists?{code:'Integer',p1:0n,p2:result}:{code:'Null',p2:result});const limit=computeScalarLimitRegisters(expression.select,ops,allocate,parameters);
       // expr.c installs scalar LIMIT 1 (or X<>0), keeping OFFSET. Build
       // SELECT's sorter capacity from that prepared count, not raw child X.
@@ -4705,7 +4712,7 @@ function resolvedScalarSubqueryEmitter(expanded:ReturnType<typeof expandAndResol
       const compoundDestination:SelectDest=expression.exists?{kind:'exists',register:result}:{kind:'mem',register:result};
       const emitArm=(_arm:SelectNode,_emitRow:(first:number,count:number)=>void,destination:SelectDest)=>{
         const plan=plans.find(plan=>plan.source.result[0]!.reduction===_arm.result[0]!.reduction)!,local=new Map(plan.sources.map(source=>[source,builder.cursor()]));
-        const armBinding:ResolvedExpressionBinding={policy:'scalar',location:ref=>local.has(ref.source)?{kind:'cursor',cursor:local.get(ref.source)!}:outerBinding?.location(ref,0)??{kind:'cursor',cursor:ref.source.cursorId}};
+        const armBinding:ResolvedExpressionBinding={policy:'scalar',nullRowCursor:inheritedNullRowCursor(outerBinding,ref=>local.has(ref)),location:ref=>local.has(ref.source)?{kind:'cursor',cursor:local.get(ref.source)!}:outerBinding?.location(ref,0)??{kind:'cursor',cursor:ref.source.cursorId}};
         if(plan.sources.length)compileInnerTableSelect(plan.source,plan,environment.database,environment.maxRows,environment.maxWorkUnits,environment.maxResultBytes,environment.privateStateLimits,{builder,ops,parameters,destination,scalarPrepared:true,...(expression.exists?{sharedLimit:preparedLimit}:{}),expressionBinding:armBinding,cursorFor:source=>local.get(source)??source.cursorId});
         else {
           const child=resolvedScalarSubqueryEmitter(plan,builder,parameters,environment,armBinding,schema);
@@ -4811,7 +4818,7 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
   if(owner&&expanded.sources.length===1&&expanded.sources[0]!.table.kind==='json-module'&&!select.hasDistinct&&!select.hasGroupBy&&!select.hasHaving&&!select.hasOrderBy){
     const source=expanded.sources[0]!,builder=owner.builder,ops=owner.ops,parameters=owner.parameters;
     const columns=owner.rightJoinDrain?.moduleRow?.columns??new Set(jsonColumnDemand(expanded,source)),rowStart=owner.rightJoinDrain?.moduleRow?.first??builder.range(10),rowIdentity=owner.rightJoinDrain?.moduleRow?.rowid??builder.register(),cursor=owner.rightJoinDrain?.moduleRow?.cursor??builder.cursor();
-    const binding:ResolvedExpressionBinding={policy:'scalar',positionedSources:new Set([...(owner.expressionBinding?.positionedSources??[]),source]),location:(ref,depth)=>ref.source===source?{kind:'register',register:ref.columnIndex<0?rowIdentity:rowStart+ref.columnIndex,phase:'source-row'}:owner.expressionBinding!.location(ref,depth)};
+    const binding:ResolvedExpressionBinding={policy:'scalar',nullRowCursor:inheritedNullRowCursor(owner.expressionBinding,ref=>ref===source),positionedSources:new Set([...(owner.expressionBinding?.positionedSources??[]),source]),location:(ref,depth)=>ref.source===source?{kind:'register',register:ref.columnIndex<0?rowIdentity:rowStart+ref.columnIndex,phase:'source-row'}:owner.expressionBinding!.location(ref,depth)};
     const bind=(expr:ExprNode)=>{const reduction=expr.reduction;if(reduction?.kind!=='reduction')throw new JSQLiteError('unsupported','JSON expression structure is not implemented',{unsupportedClassification:'temporary'});return bindResolvedExpression(expressionFromReduction(reduction),resolvedExpressionCarrier(expanded,reduction),ref=>owner.cursorFor?.(ref)??ref.cursorId,true,binding);};
     const compileChild=resolvedScalarSubqueryEmitter(expanded,builder,parameters,{database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits},binding,schema);
     // Consume the shared WherePath selection. Outer availability is published
@@ -6020,7 +6027,7 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
     const binding:ResolvedExpressionBinding={policy:'scalar',positionedSources:new Set([
       ...(owner?.expressionBinding?.positionedSources??[]),
       ...levels.slice(0,rightLevel).map(level=>expanded.sources[level.iFrom]!),
-    ]),location:(ref,depth)=>
+    ]),nullRowCursor:inheritedNullRowCursor(nestedBinding,ref=>ref===source),location:(ref,depth)=>
       ref.source===source?{kind:'cursor',cursor:cursorFor(original)}:nestedBinding.location(ref,depth)};
     compileInnerTableSelect(input,sub,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{
       builder,ops,parameters,destination:{kind:'output'},expressionBinding:binding,rightJoinDrain:{borrowedCursor:cursorFor(original),scalarResources,neededColumns,...(moduleRow?{moduleRow}:{})},
@@ -8712,7 +8719,7 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
     const rewind=ops.length;ops.push(metadata?{code:"MetadataFilter",p1:jsonCursor,input:input!,...(root===undefined?{}:{database:root}),schema,module:jsonTableName,rowStart,...(rowIdentity===undefined?{}:{rowIdentity}),p2:0}:{code:"JsonTableRewind",p1:jsonCursor,...(input===undefined?{}:{input}),...(root===undefined?{}:{root}),recursive:jsonTableName.endsWith("tree"),binaryContainers:jsonTableName.startsWith("jsonb_"),rowStart,columns:demandedColumns,...(rowIdentity===undefined?{}:{rowIdentity}),p2:0});
     const loop=ops.length;
     const moduleBinding:ResolvedExpressionBinding|undefined=shared?.linkedPlan?{
-      policy:'scalar',positionedSources:new Set([...(shared.expressionBinding?.positionedSources??[]),...shared.linkedPlan.sources]),
+      policy:'scalar',nullRowCursor:inheritedNullRowCursor(shared.expressionBinding,ref=>shared.linkedPlan!.sources.includes(ref)),positionedSources:new Set([...(shared.expressionBinding?.positionedSources??[]),...shared.linkedPlan.sources]),
       location:(ref,depth)=>shared.linkedPlan!.sources.includes(ref.source)?{kind:'register',register:rowStart+ref.columnIndex,phase:'source-row'}:shared.expressionBinding?.location(ref,depth)??{kind:'cursor',cursor:ref.source.cursorId}
     }:undefined;
     const compileRowSubquery=shared?.linkedPlan?resolvedScalarSubqueryEmitter(shared.linkedPlan,builder,parameters,{database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits},moduleBinding,schema):undefined;
@@ -10261,7 +10268,12 @@ export function compileAggregateSelect(select:SelectNode,schema:SchemaGraph|unde
  for(const tree of rawTrees){const nested=tree&&nestedAggregate(tree);if(nested)throw new JSQLiteError("sqlite",`misuse of aggregate function ${nested}()`,{code:1});}
  // resolve.c:resolveOrderGroupBy preserves a matching source name, then substitutes a result expression when source lookup misses.
  const columnOwner:import("./resolve.ts").AggregateColumnOwner={directMode:true,useSortingIdx:false,sortingIndexRegister:0,columns:new Map(),...(sourceRegisters===undefined?{}:{sourceRegisters}),...(parent?.input?.sourceRegister?{sourceRegister:parent.input.sourceRegister}:{})};
- const resultLocation:ResolvedExpressionBinding={policy:'ordinary-aggregate',location:reference=>{
+ // where.c:7860 rewrites IfNullRow in the enclosing loop body, including
+ // guards in nested aggregate code. Inherit that occurrence's position,
+ // not the AggInfo payload location used for local column values.
+ const resultLocation:ResolvedExpressionBinding={policy:'ordinary-aggregate',
+  nullRowCursor:inheritedNullRowCursor(parent?.expressionBinding,source=>aggregatePlan.sources.includes(source)),
+  location:reference=>{
   const index=aggregatePlan.sources.indexOf(reference.source),source=aggregateSources[index];
   if(!source){if(parent?.expressionBinding)return parent.expressionBinding.location(reference,0);return {kind:'cursor',cursor:parent?.cursorFor?.(reference.source)??reference.source.cursorId};}
   const payload=source.base+(reference.columnIndex<0?(parent?.input?.rowIdentities?source.table.columns.length:source.table.columns.findIndex((_,index)=>isIntegerPrimaryKeyAlias(source.table,index))):reference.columnIndex);
@@ -10349,11 +10361,11 @@ const outputStart=selectProgramBuilder.range(select.result.length);
     if(limit?.kind!=='literal'||limit.value!==1n||tree.kind==='aggregate')throw new JSQLiteError('unsupported','this aggregate expression subquery shape is not implemented',{unsupportedClassification:'temporary'});
    }
    if([...(nestedPlan.aggregateUses?.values()??[])].some(depth=>depth===0))throw new JSQLiteError('unsupported','mixed lexical aggregate scalar ownership is not implemented',{unsupportedClassification:'temporary'});
-   const binding:ResolvedExpressionBinding={policy:'ordinary-aggregate',aggregateOutput:reduction=>{
+   const binding:ResolvedExpressionBinding={...resultLocation,aggregateOutput:reduction=>{
     const output=lexicalAggregateRegisters.get(reduction);
     if(output===undefined)throw new JSQLiteError('unsupported','mixed lexical aggregate scalar ownership is not implemented',{unsupportedClassification:'temporary'});
     return output;
-   },location:(reference,depth)=>resultLocation.location(reference,depth)};
+   }};
    // Keep aggregate-value ownership lexical; SELECT owns child binding,
    // row existence, scalar initialization/limits and the Mem destination.
    return compileWideSubquery(expression,nestedPlan,selectProgramBuilder,ops,parameters,{database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,...(schema?{schema}:{})},binding,compileAggregateSubquery);
