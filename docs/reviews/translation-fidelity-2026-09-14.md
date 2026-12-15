@@ -151,11 +151,11 @@ original applicability; none is a fresh execution.
 
 ## Current dispositions and open obligations
 
-- **Observer and ORDER history.** Review239's advanced-index observer correction
-  checked reached surviving conjuncts and physical deferred rowid movement on
-  the unchanged engine. The split/rejection and deferred-move comparisons did
-  not prove selected expression-slot reuse or VIRTUAL definition enrollment.
-  Review240 accepted the observer predecessor only. Review241 then accepted
+- **Observer and ORDER history.** Review239 accepted the linked SELECT enclosing
+  scope correction at `cf683f29`. Review240 accepted the advanced-index observer
+  and contract correction at its sole child `27b7797f`: reached surviving
+  conjuncts and physical deferred rowid movement, not selected expression-slot
+  reuse or VIRTUAL definition enrollment. Review241 then accepted
   the represented selected-loop ORDER proof, including compatible suffixes
   for the supported explicit-NULL two-pass scan, genuine sorter-record
   serialization, and bounded scalar/terminal UNION ALL delivery. Incomplete
