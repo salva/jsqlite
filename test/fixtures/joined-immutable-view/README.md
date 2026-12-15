@@ -23,3 +23,11 @@ Native `EXPLAIN` identifies flattening (physical opens, no retained-source
 setup), a leftmost bounded coroutine, and a bounded materialized right input
 behind the CROSS JOIN fence. The regression checks these route distinctions
 without freezing instruction addresses or requiring identical opcode streams.
+
+The `star-*` snapshots and goldens are the stored-star controls from the
+independent G16 capture (`record:///status.md?card=card-m-f-g&v=16`,
+`a13-edge/native.py`). They add `vs AS SELECT * FROM a`,
+`vn AS SELECT * FROM vs`, and `ve(x,y) AS SELECT t,k FROM a` to the DDL above;
+`v` and `vl` additionally spell the `k` export as `s.k AS k`. The selected
+queries compare bare, named, qualified, and nested projections, with and
+without outer ORDER BY. Native EXPLAIN scans `a` without a retained reader.

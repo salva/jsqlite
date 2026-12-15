@@ -1,0 +1,416 @@
+{
+  "identity": [
+    "3.53.4",
+    "2026-07-24 19:02:57 bf7c7f30031888f4e796e429ab3978879485813aaca6f641c7b33e4e09459bcc"
+  ],
+  "hashes": {
+    "UTF-8": "ad7875880f07321c3ddd6a2544e5411c78fe5da02dd3d5c9a39a9ea41e57105e",
+    "UTF-16le": "23337252b76bbea5a78c16e5c7a773c14a83e99e07424f2c8250470fbb68d71e",
+    "UTF-16be": "a9c196a0a995359df0acf542c3041a7763b27e00ef3821bba399ef9ebaef7d1d"
+  },
+  "cases": {
+    "bare-star-body": {
+      "sql": "SELECT * FROM vs ORDER BY k",
+      "rows": [
+        [
+          {
+            "type": "integer",
+            "value": "1"
+          },
+          {
+            "type": "text",
+            "utf8Hex": "c3a9"
+          },
+          {
+            "type": "real",
+            "ieee754be": "3ff4000000000000"
+          },
+          {
+            "type": "blob",
+            "hex": "00ff"
+          }
+        ],
+        [
+          {
+            "type": "integer",
+            "value": "2"
+          },
+          {
+            "type": "text",
+            "utf8Hex": "e6bca2"
+          },
+          {
+            "type": "real",
+            "ieee754be": "c004000000000000"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        [
+          {
+            "type": "integer",
+            "value": "3"
+          },
+          {
+            "type": "text",
+            "utf8Hex": "f09f9982"
+          },
+          {
+            "type": "real",
+            "ieee754be": "4013000000000000"
+          },
+          {
+            "type": "blob",
+            "hex": "10"
+          }
+        ]
+      ],
+      "columns": [
+        {
+          "name": "k",
+          "declaredType": "INTEGER",
+          "database": "main",
+          "table": "a",
+          "origin": "k"
+        },
+        {
+          "name": "t",
+          "declaredType": "TEXT",
+          "database": "main",
+          "table": "a",
+          "origin": "t"
+        },
+        {
+          "name": "r",
+          "declaredType": "REAL",
+          "database": "main",
+          "table": "a",
+          "origin": "r"
+        },
+        {
+          "name": "b",
+          "declaredType": "BLOB",
+          "database": "main",
+          "table": "a",
+          "origin": "b"
+        }
+      ]
+    },
+    "unaliased-star-body": {
+      "sql": "SELECT k,t FROM vs ORDER BY k",
+      "rows": [
+        [
+          {
+            "type": "integer",
+            "value": "1"
+          },
+          {
+            "type": "text",
+            "utf8Hex": "c3a9"
+          }
+        ],
+        [
+          {
+            "type": "integer",
+            "value": "2"
+          },
+          {
+            "type": "text",
+            "utf8Hex": "e6bca2"
+          }
+        ],
+        [
+          {
+            "type": "integer",
+            "value": "3"
+          },
+          {
+            "type": "text",
+            "utf8Hex": "f09f9982"
+          }
+        ]
+      ],
+      "columns": [
+        {
+          "name": "k",
+          "declaredType": "INTEGER",
+          "database": "main",
+          "table": "a",
+          "origin": "k"
+        },
+        {
+          "name": "t",
+          "declaredType": "TEXT",
+          "database": "main",
+          "table": "a",
+          "origin": "t"
+        }
+      ]
+    },
+    "qualified-star-body": {
+      "sql": "SELECT q.* FROM vs q ORDER BY q.k",
+      "rows": [
+        [
+          {
+            "type": "integer",
+            "value": "1"
+          },
+          {
+            "type": "text",
+            "utf8Hex": "c3a9"
+          },
+          {
+            "type": "real",
+            "ieee754be": "3ff4000000000000"
+          },
+          {
+            "type": "blob",
+            "hex": "00ff"
+          }
+        ],
+        [
+          {
+            "type": "integer",
+            "value": "2"
+          },
+          {
+            "type": "text",
+            "utf8Hex": "e6bca2"
+          },
+          {
+            "type": "real",
+            "ieee754be": "c004000000000000"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        [
+          {
+            "type": "integer",
+            "value": "3"
+          },
+          {
+            "type": "text",
+            "utf8Hex": "f09f9982"
+          },
+          {
+            "type": "real",
+            "ieee754be": "4013000000000000"
+          },
+          {
+            "type": "blob",
+            "hex": "10"
+          }
+        ]
+      ],
+      "columns": [
+        {
+          "name": "k",
+          "declaredType": "INTEGER",
+          "database": "main",
+          "table": "a",
+          "origin": "k"
+        },
+        {
+          "name": "t",
+          "declaredType": "TEXT",
+          "database": "main",
+          "table": "a",
+          "origin": "t"
+        },
+        {
+          "name": "r",
+          "declaredType": "REAL",
+          "database": "main",
+          "table": "a",
+          "origin": "r"
+        },
+        {
+          "name": "b",
+          "declaredType": "BLOB",
+          "database": "main",
+          "table": "a",
+          "origin": "b"
+        }
+      ]
+    },
+    "simple-star-body": {
+      "sql": "SELECT * FROM vs",
+      "rows": [
+        [
+          {
+            "type": "integer",
+            "value": "1"
+          },
+          {
+            "type": "text",
+            "utf8Hex": "c3a9"
+          },
+          {
+            "type": "real",
+            "ieee754be": "3ff4000000000000"
+          },
+          {
+            "type": "blob",
+            "hex": "00ff"
+          }
+        ],
+        [
+          {
+            "type": "integer",
+            "value": "2"
+          },
+          {
+            "type": "text",
+            "utf8Hex": "e6bca2"
+          },
+          {
+            "type": "real",
+            "ieee754be": "c004000000000000"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        [
+          {
+            "type": "integer",
+            "value": "3"
+          },
+          {
+            "type": "text",
+            "utf8Hex": "f09f9982"
+          },
+          {
+            "type": "real",
+            "ieee754be": "4013000000000000"
+          },
+          {
+            "type": "blob",
+            "hex": "10"
+          }
+        ]
+      ],
+      "columns": [
+        {
+          "name": "k",
+          "declaredType": "INTEGER",
+          "database": "main",
+          "table": "a",
+          "origin": "k"
+        },
+        {
+          "name": "t",
+          "declaredType": "TEXT",
+          "database": "main",
+          "table": "a",
+          "origin": "t"
+        },
+        {
+          "name": "r",
+          "declaredType": "REAL",
+          "database": "main",
+          "table": "a",
+          "origin": "r"
+        },
+        {
+          "name": "b",
+          "declaredType": "BLOB",
+          "database": "main",
+          "table": "a",
+          "origin": "b"
+        }
+      ]
+    },
+    "nested-star-body": {
+      "sql": "SELECT * FROM vn ORDER BY k",
+      "rows": [
+        [
+          {
+            "type": "integer",
+            "value": "1"
+          },
+          {
+            "type": "text",
+            "utf8Hex": "c3a9"
+          },
+          {
+            "type": "real",
+            "ieee754be": "3ff4000000000000"
+          },
+          {
+            "type": "blob",
+            "hex": "00ff"
+          }
+        ],
+        [
+          {
+            "type": "integer",
+            "value": "2"
+          },
+          {
+            "type": "text",
+            "utf8Hex": "e6bca2"
+          },
+          {
+            "type": "real",
+            "ieee754be": "c004000000000000"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        [
+          {
+            "type": "integer",
+            "value": "3"
+          },
+          {
+            "type": "text",
+            "utf8Hex": "f09f9982"
+          },
+          {
+            "type": "real",
+            "ieee754be": "4013000000000000"
+          },
+          {
+            "type": "blob",
+            "hex": "10"
+          }
+        ]
+      ],
+      "columns": [
+        {
+          "name": "k",
+          "declaredType": "INTEGER",
+          "database": "main",
+          "table": "a",
+          "origin": "k"
+        },
+        {
+          "name": "t",
+          "declaredType": "TEXT",
+          "database": "main",
+          "table": "a",
+          "origin": "t"
+        },
+        {
+          "name": "r",
+          "declaredType": "REAL",
+          "database": "main",
+          "table": "a",
+          "origin": "r"
+        },
+        {
+          "name": "b",
+          "declaredType": "BLOB",
+          "database": "main",
+          "table": "a",
+          "origin": "b"
+        }
+      ]
+    }
+  }
+}

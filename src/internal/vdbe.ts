@@ -5394,7 +5394,10 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
   if(schedulePreLoop)openSelectedIndexes();
   expanded.sources.forEach((source,ordinal)=>{
     const cursor=cursorFor(source);
-    if(cursor===borrowedDrainCursor||owner?.positionedRows?.has(source)||moduleRows.has(source)||owner?.retainedCursors?.has(cursor))return;
+    // where.c table opens exclude nonphysical sources; wherecode.c positions
+    // an installed coroutine with InitCoroutine/Yield, not a cursor read.
+    if(cursor===borrowedDrainCursor||owner?.positionedRows?.has(source)||moduleRows.has(source)||
+       owner?.retainedCursors?.has(cursor)||owner?.sourceProducers?.get(source)?.coroutine)return;
     const storage=physicalTable(source),selected=selectedBySource.get(ordinal);
     if(storage.rootPage<=0&&transientProducerPlan(storage))throw new JSQLiteError('unsupported','this retained source scan shape is not implemented',{unsupportedClassification:'temporary'});
     if(storage.withoutRowid&&selected?.kind==='index'){
@@ -6690,7 +6693,19 @@ function compileSingleCompoundDerived(select:SelectNode,schema:SchemaGraph,datab
 // select.c:sqlite3ColumnsFromExprList/transient SrcItem descriptor production.
 // Resolve the arm without generating a metadata VDBE. CTE producer names are
 // lexical NameContext evidence, never persistent schema-table lookup.
-// select.c:flattenSubquery4290ff, bounded single ordinary SrcItem owner.
+// Reify resolved single-source star slots as generated column expressions so
+// substSelect can transfer both explicit and star projections by binding.
+function expandSingletonStars(plan:ResolvedSelect,schema:SchemaGraph):ResolvedSelect {
+  const select=plan.source;
+  if(!select.result.some(expr=>resultStarQualifier(expr)!==undefined))return plan;
+  const source=plan.sources[0]!;
+  const qualifier=source.alias??source.tableName;
+  const result=Object.freeze(plan.result.map(item=>resultStarQualifier(item.expression)===undefined?item.expression:
+    qualifiedReference(qualifier,item.projectionLookupName)));
+  return resolveTransientArm(Object.freeze({...select,result,arms:Object.freeze(select.arms.map(arm=>Object.freeze({...arm,result})))}),schema);
+}
+
+// select.c:flattenSubquery (tag-select-4290), bounded ordinary SrcItem owner.
 // Called on isolated compound arms as well as standalone sqlite3Select.
 function flattenOrdinaryDerived(select:SelectNode,schema:SchemaGraph):SelectNode {
   const derived=select.from.derived;
@@ -6774,25 +6789,26 @@ function flattenOrdinaryDerived(select:SelectNode,schema:SchemaGraph):SelectNode
     if(selectHasWindow(select)||select.with||derived.select.with)return select;
     const parent=resolveTransientArm(select,schema);
     const table=parent.sources[0]!.table;
-    const producer=table.kind==='table'?transientProducerPlan(table):undefined;
-    if(producer?.sources.length!==1)return select;
-    const input=producer.sources[0]!.table;
-    if(input.kind==='table'&&input.rootPage>0&&producer.source.result.every(expr=>resultStarQualifier(expr)===undefined)){
-      // selectExpander expands stars against the exported view descriptor,
-      // not the physical table that will replace the occurrence.
-      if(parent.source.result.some(expr=>resultStarQualifier(expr)!==undefined)){
-        const qualifier=parent.sources[0]!.alias??parent.sources[0]!.tableName;
-        const result=Object.freeze(parent.result.map(item=>resultStarQualifier(item.expression)===undefined?item.expression:
-          Object.freeze({...qualifiedReference(qualifier,item.name),alias:item.name})));
-        const projected=Object.freeze({...select,result,arms:Object.freeze(select.arms.map(arm=>Object.freeze({...arm,result})))});
-        return spliceResolvedSource(resolveTransientArm(projected,schema),producer,0);
-      }
-      return spliceResolvedSource(parent,producer,0);
+    const stored=table.kind==='table'?transientProducerPlan(table):undefined;
+    if(stored?.sources.length!==1)return select;
+    let producer=stored;
+    let input=producer.sources[0]!.table;
+    if(input.kind==='table'&&input.rootPage<=0&&transientProducerPlan(input)){
+      // Flatten the inner occurrence against its own exports first. The
+      // parent's references still address the original view's export slots.
+      const child=attachViewSources(producer.source,schema);
+      if(!child.from.derived?.view)return select;
+      const flattened=flattenOrdinaryDerived(child,schema);
+      if(flattened===child)return select;
+      producer=resolveTransientArm(flattened,schema);
+      input=producer.sources[0]!.table;
     }
-    // Preserve the established nested-view/bare-star substitution path.
-    if(producer.source.result.every(expr=>resultStarQualifier(expr)===undefined))
-      return flattenImmutableView(select,derived.view);
-    return select;
+    if(input.kind!=='table'||input.rootPage<=0||producer.source.from.derived||
+       producer.source.from.derivedSources?.length||producer.source.from.cteDerived?.length)return select;
+    // selectExpander expands each EList in its own frame, before SrcItem
+    // transfer. Use the resolved star slots, not the stored lexical EList or
+    // the names of the physical columns about to replace the outer view.
+    return spliceResolvedSource(expandSingletonStars(parent,schema),expandSingletonStars(producer,schema),0);
   }
     const names=uniqueTransientColumnNames(derived.select.result.map(expression=>expression.alias??expressionName(expression)));
     const producerQualifier=derived.select.from.items[0]!.alias??derived.select.from.items[0]!.tableName;

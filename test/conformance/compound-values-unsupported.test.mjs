@@ -60,8 +60,14 @@ test('supported recursive and expression-owned VALUES WITH execute',async()=>{
  try{
   db=await openFixture(new Request(`http://127.0.0.1:${bridge.port}/fixture/${bridge.token}/empty`));
   const recursive='WITH RECURSIVE q(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM q WHERE x<3) SELECT x FROM q';
-  const recursiveStatement=db.prepare(recursive).statement,rows=[];
-  try{while(await recursiveStatement.step()==='row')rows.push(recursiveStatement.columnInteger(0));assert.deepEqual(rows,[1n,2n,3n])}finally{recursiveStatement.finalize()}
+  const recursiveStatement=db.prepare(recursive).statement;
+  try{
+   for(let run=0;run<2;run++){
+    const rows=[];while(await recursiveStatement.step()==='row')rows.push(recursiveStatement.columnInteger(0));
+    assert.deepEqual(rows,[1n,2n,3n]);
+    if(!run)recursiveStatement.reset();
+   }
+  }finally{recursiveStatement.finalize()}
   const nested='SELECT (WITH q(x) AS (VALUES(1)) SELECT x FROM q)';
   const nestedStatement=db.prepare(nested).statement;
   try{

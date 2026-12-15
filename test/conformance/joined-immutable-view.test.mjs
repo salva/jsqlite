@@ -10,8 +10,10 @@ import { compileTableSelect } from '../../src/internal/vdbe.ts';
 
 const fixture = name => readFileSync(new URL(`../fixtures/joined-immutable-view/${name}`, import.meta.url));
 const { hashes, cases } = JSON.parse(fixture('expected.json'));
+const star = JSON.parse(fixture('star-expected.json'));
 const routes = {
   flatten: ['OpenRead', 'SorterOpen'],
+  'flatten-star': ['OpenRead'],
   retain: ['InitCoroutine', 'Yield', 'EndCoroutine'],
   'retain-right': ['Once', 'OpenEphemeral', 'Gosub'],
 };
@@ -81,9 +83,19 @@ for (const [encoding, hash] of Object.entries(hashes)) {
       }
     });
   }
-  for (const [key, { sql }] of Object.entries({ ...cases, ...controls })) {
-    const route = key.replace(/-(view|derived)$/, '');
-    const expected = cases[key.replace(/-derived$/, '-view')] ?? cases['single-view'];
+  checkRows(encoding, bytes, { ...cases, ...controls }, key => cases[key.replace(/-derived$/, '-view')] ?? cases['single-view']);
+}
+
+for (const [encoding, hash] of Object.entries(star.hashes)) {
+  const bytes = fixture(`star-${encoding}.db`);
+  assert.equal(createHash('sha256').update(bytes).digest('hex'), hash);
+  checkRows(encoding, bytes, star.cases, key => star.cases[key], 'flatten-star');
+}
+
+function checkRows(encoding, bytes, queries, golden, routeOverride) {
+  for (const [key, { sql }] of Object.entries(queries)) {
+    const route = routeOverride ?? key.replace(/-(view|derived)$/, '');
+    const expected = golden(key);
     test(`${encoding} immutable FROM occurrence: ${key}`, async () => {
       let calls = 0;
       const fetch = globalThis.fetch;
@@ -110,7 +122,7 @@ for (const [encoding, hash] of Object.entries(hashes)) {
         const codes = program.ops.map(op => op.code);
         assert.ok(program.ops.filter(op => op.code === 'OpenRead').every(op => op.p1 > 0));
         for (const code of routes[route] ?? ['OpenRead']) assert.ok(codes.includes(code), code);
-        if (route === 'flatten') for (const code of ['InitCoroutine', 'OpenEphemeral', 'Gosub']) assert.ok(!codes.includes(code), code);
+        if (route.startsWith('flatten')) for (const code of ['InitCoroutine', 'OpenEphemeral', 'Gosub']) assert.ok(!codes.includes(code), code);
         if (route === 'retain') assert.ok(!codes.includes('Gosub'));
         if (route === 'retain-right') assert.ok(!codes.includes('InitCoroutine'));
       } finally {

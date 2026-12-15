@@ -1188,9 +1188,13 @@ same regression; see [causal evidence](research/cf05-retained-parent-expression.
 before collision suffixes). `select.c:6030–6061` maps to `attachViewSources`
 in `resolve.ts`: attach the stored Select by SrcItem ordinal before routing,
 then bind its exported descriptor and separate producer plan. `vdbe.ts` uses
-that plan for resolved projection substitution or installs the retained reader
-(0482/0488) before physical opens. The compound source walk likewise consumes
-attached view declarations. For admitted compound arms, `multiSelect` /
+that plan for resolved projection substitution: `select.c:6100ff` star slots
+are reified in both singleton frames before `spliceResolvedSource`; nested
+singletons substitute the inner occurrence first. Retained readers (0482/0488)
+are installed before `where.c:7240ff` physical table opens. The open loop skips
+an installed coroutine by resolved source identity; `wherecode.c:1543ff`
+positioning and advance consume that same owner. The compound source walk
+likewise consumes attached view declarations. For admitted compound arms, `multiSelect` /
 `multiSelectByMerge` pass the arm's resolved plan to the retained-source
 installer, not a physical reader on the view's transient descriptor.
 `joined-immutable-view.test.mjs` pairs ordinary routes with derived equivalents

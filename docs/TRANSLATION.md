@@ -1638,9 +1638,15 @@ SELECT to each view occurrence (including a view beside a physical table),
 without changing the catalog or overriding an existing derived/CTE owner.
 The occurrence keeps the outer alias and binds against the view's exported
 columns; the producer binds in an isolated frame. The resolved view descriptor
-is not a physical table. Eligible flattening uses its bound projection, while
-retained inputs install the ordinary coroutine or materialization reader before
-WHERE opens physical sources. This covers the sampled single-physical-body joins;
+is not a physical table. Eligible singleton flattening expands stars from the
+resolved result slots of both SELECTs before substitution. A nested singleton
+first substitutes the inner occurrence against its own exports; the outer
+reference still addresses the original view's export ordinal. Retained inputs
+install the ordinary coroutine or materialization reader before WHERE opens
+physical sources. The open loop skips an installed coroutine by resolved
+occurrence identity (also for the recursive CTE consumer), while unowned
+transient sources remain prepare-time errors. This covers the sampled
+single-physical-body joins;
 a join inside the stored body still shares the derived-body admission gap.
 An admitted compound arm retains the same occurrence ownership through
 `multiSelect` or `multiSelectByMerge`. The arm's transient descriptor carries
