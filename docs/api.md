@@ -99,6 +99,13 @@ and mixed grouped ALL. Named ORDER BY in the physical table fallback uses the
 same prepared arms and passes the matched result slots to merge without a second
 ORDER match. LIMIT 0 does not bypass preparation; delivery order and
 parameter numbering are unchanged.
+For an isolated ordinary consumer of an explicit derived table or immutable
+view, a body joining physical tables with INNER/CROSS can supply projected
+columns from each joined input. When a child LIMIT must precede the consumer
+filter, the retained child delivers rows before that filter rather than
+moving it below the LIMIT. This does not imply support for arbitrary joined
+view bodies or enclosing join combinations.
+
 For the ordinary table compound FROM prefix, child expansion, the right-to-left
 name walk with adjacent width checks, and child ORDER binding precede lookup of
 the outer projection. When the literal prefix declines, the coroutine uses the

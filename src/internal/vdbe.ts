@@ -6693,16 +6693,36 @@ function compileSingleCompoundDerived(select:SelectNode,schema:SchemaGraph,datab
 // select.c:sqlite3ColumnsFromExprList/transient SrcItem descriptor production.
 // Resolve the arm without generating a metadata VDBE. CTE producer names are
 // lexical NameContext evidence, never persistent schema-table lookup.
-// Reify resolved single-source star slots as generated column expressions so
-// substSelect can transfer both explicit and star projections by binding.
-function expandSingletonStars(plan:ResolvedSelect,schema:SchemaGraph):ResolvedSelect {
+// Reify resolved star slots in this SELECT's frame. Callers must exclude
+// merged USING/NATURAL outputs before transferring multiple SrcItems.
+function expandResolvedStars(plan:ResolvedSelect,schema:SchemaGraph):ResolvedSelect {
   const select=plan.source;
   if(!select.result.some(expr=>resultStarQualifier(expr)!==undefined))return plan;
-  const source=plan.sources[0]!;
-  const qualifier=source.alias??source.tableName;
-  const result=Object.freeze(plan.result.map(item=>resultStarQualifier(item.expression)===undefined?item.expression:
-    qualifiedReference(qualifier,item.projectionLookupName)));
+  const result=Object.freeze(plan.result.map(item=>{
+    if(resultStarQualifier(item.expression)===undefined)return item.expression;
+    const source=item.source!;
+    return qualifiedReference(source.alias??source.tableName,item.projectionLookupName);
+  }));
   return resolveTransientArm(Object.freeze({...select,result,arms:Object.freeze(select.arms.map(arm=>Object.freeze({...arm,result})))}),schema);
+}
+
+// Restrict the joint transfer/delivery lane to ordinary physical INNER/CROSS
+// inputs. USING/NATURAL and outer joins have additional export/null-row owners.
+function ordinaryJoinedFromBody(child:SelectNode,schema:SchemaGraph):boolean {
+  return child.from.items.length>1&&ordinaryPhysicalScalar(child)&&!child.with&&
+    !child.from.derivedSources?.length&&!child.from.cteDerived?.length&&
+    preservesJoinColumnDomain(child.from,0)&&child.from.items.every(item=>
+      !item.joinFromLeft.left&&!item.joinFromLeft.right&&!item.leftOfRightJoin&&item.arguments===null&&
+      (findSchemaTable(schema,item.tableName)?.rootPage??0)>0);
+}
+
+// select.c:6343,7869: a remaining child ORDER and a function/subquery
+// in the consumer EList keep an isolated producer out of flattenSubquery.
+function hasComplexFromConsumerResult(select:SelectNode):boolean {
+  const visit=(node:LemonValue<SqlToken>):boolean=>node.kind==='reduction'&&(
+    node.signature.startsWith('expr ::= ID|INDEXED|JOIN_KW LP')||
+    node.signature.startsWith('select ::=')||node.children.some(visit));
+  return select.result.some(expr=>expr.reduction!==undefined&&visit(expr.reduction));
 }
 
 // select.c:flattenSubquery (tag-select-4290), bounded ordinary SrcItem owner.
@@ -6782,6 +6802,26 @@ function flattenOrdinaryDerived(select:SelectNode,schema:SchemaGraph):SelectNode
       return spliceWithEffectiveOrder(resolveTransientArm(select,schema),0);
     }
   }
+  const joined=derived?.select;
+  if(joined&&derived.index===0&&select.from.items.length===1&&!select.with&&!select.hasCompound&&
+     !selectHasWindow(select)&&!selectHasAggregate(select)&&!select.hasGroupBy&&!select.hasHaving&&
+     ordinaryJoinedFromBody(joined,schema)&&!joined.hasDistinct&&
+     // flattenSubquery (11), (13), (14), (19), (21). The parent has
+     // one SrcItem, so restriction (8) does not count the child's join.
+     !(joined.hasLimit&&(select.hasLimit||select.where||select.hasDistinct||joined.offset))){
+    const parent=expandResolvedStars(resolveTransientArm(select,schema),schema);
+    const table=parent.sources[0]!.table;
+    const stored=derived.view&&table.kind==='table'?transientProducerPlan(table):undefined;
+    let producer=expandResolvedStars(stored??resolveTransientArm(joined,schema),schema);
+    const child=prepareUnusedChildOrder(parent,producer);
+    if(!child.hasOrderBy||(!select.hasOrderBy&&!hasComplexFromConsumerResult(select))){
+      if(child.hasOrderBy){
+        const orderBy=Object.freeze(child.orderBy.map((_,i)=>transferredOrderExpression(producer,i)));
+        producer=resolveTransientArm(Object.freeze({...child,orderBy}),schema);
+      }else if(child!==producer.source)producer=resolveTransientArm(child,schema);
+      return spliceResolvedSource(parent,producer,0);
+    }
+  }
   if(select.hasCompound||!derived||derived.index!==0||select.from.items.length!==1||selectHasWindow(derived.select)||selectHasAggregate(derived.select)||derived.select.hasDistinct||derived.select.hasGroupBy||derived.select.hasHaving||derived.select.hasOrderBy||derived.select.hasLimit||derived.select.hasCompound||derived.select.from.items.length<1)return select;
   if(derived.view){
     // Bind the view's exported names before substitution; never bind q.k in
@@ -6799,7 +6839,9 @@ function flattenOrdinaryDerived(select:SelectNode,schema:SchemaGraph):SelectNode
       const child=attachViewSources(producer.source,schema);
       if(!child.from.derived?.view)return select;
       const flattened=flattenOrdinaryDerived(child,schema);
-      if(flattened===child)return select;
+      if(flattened===child||flattened.from.items.length!==1)return select;
+      // A joined replacement must re-enter the joined eligibility decision
+      // at this parent boundary rather than inherit the inner decision.
       producer=resolveTransientArm(flattened,schema);
       input=producer.sources[0]!.table;
     }
@@ -6808,7 +6850,7 @@ function flattenOrdinaryDerived(select:SelectNode,schema:SchemaGraph):SelectNode
     // selectExpander expands each EList in its own frame, before SrcItem
     // transfer. Use the resolved star slots, not the stored lexical EList or
     // the names of the physical columns about to replace the outer view.
-    return spliceResolvedSource(expandSingletonStars(parent,schema),expandSingletonStars(producer,schema),0);
+    return spliceResolvedSource(expandResolvedStars(parent,schema),expandResolvedStars(producer,schema),0);
   }
     const names=uniqueTransientColumnNames(derived.select.result.map(expression=>expression.alias??expressionName(expression)));
     const producerQualifier=derived.select.from.items[0]!.alias??derived.select.from.items[0]!.tableName;
@@ -7291,7 +7333,7 @@ function positionedRetainedLimitArm(select:SelectNode,physicalSchema?:SchemaGrap
  return !!(derived&&derived.index===0&&select.from.items.length===1&&
     !select.hasCompound&&(!select.hasDistinct||allowDistinct)&&!select.hasGroupBy&&!select.hasHaving&&
     !selectHasAggregate(select)&&!selectHasWindow(select)&&
-    derived.select.hasLimit&&derived.select.from.items.length===1&&!derived.select.from.derived&&!derived.select.from.cteDerived?.length&&
+    derived.select.hasLimit&&(derived.select.from.items.length===1||!!physicalSchema&&ordinaryJoinedFromBody(derived.select,physicalSchema))&&!derived.select.from.derived&&!derived.select.from.cteDerived?.length&&
     !derived.select.hasCompound&&!derived.select.hasValues&&!derived.select.hasDistinct&&
     !derived.select.hasGroupBy&&!derived.select.hasHaving&&!selectHasAggregate(derived.select)&&!selectHasWindow(derived.select)&&
     // The merge adapter installs the ordinary positioned producer directly;
@@ -8701,6 +8743,19 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
     // instruction exist (vdbeaux.c sqlite3VdbeResolveLabel/MakeReady).
     if(!shared)builder.ops.push({code:'Halt'});
     return Object.freeze({...compilation.program,ops:shared?builder.ops:builder.finish(),registers:builder.registers});
+  }
+  // Joined physical bodies share the resolved flattening decision for
+  // explicit and stored producers, before singleton-only delegates.
+  if(derived?.index===0&&select.from.items.length===1&&ordinaryJoinedFromBody(derived.select,schema)){
+    const flattened=flattenOrdinaryDerived(select,schema);
+    if(flattened!==select){
+      retainSelectParameters(select,shared!.parameters,[derived.select]);
+      const {linkedPlan: _preFlattenPlan, ...owner}=shared!;
+      return compileTableSelectProducer(flattened,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,
+        owner,resultTableOpen);
+    }
+    if(!select.with&&positionedRetainedLimitArm(select,schema))
+      return compileResolvedTableProducer(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,shared);
   }
   const retainedFilter=compileRetainedFilter(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,shared);if(retainedFilter)return retainedFilter;
   const cteSources=compileCteDerivedSources(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,shared);if(cteSources){if("ops" in cteSources)return cteSources;return Object.freeze({ops:shared!.builder.ops,registers:shared!.builder.registers,encoding:database.encoding,columns:cteSources.columns,parameters:Object.freeze(shared!.parameters.names.map(name=>Object.freeze({name}))),database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits});}

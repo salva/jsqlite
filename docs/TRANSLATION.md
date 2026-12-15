@@ -1323,6 +1323,23 @@ own registers; the sort tail delivers the payload by ordinal to the coroutine
 window. A narrow scalar saved-predicate adapter remains separate: when it
 cannot substitute an admitted uncorrelated retained row, the positioned parent
 reads the yielded slots before writing its scalar destination.
+For an isolated FROM term whose explicit derived SELECT or immutable view
+body joins ordinary physical tables, use the same flatten/retain decision.
+`flattenOrdinaryDerived` applies unused child ORDER removal and the
+`flattenSubquery` ORDER/LIMIT fences before `spliceResolvedSource` transfers
+the child SrcItems, bound ON/WHERE expressions and exports. Each child
+occurrence gets a fresh alias for re-resolution; it is not identified by the
+physical table name. A transferred ORDER alias or ordinal is resolved in the
+child EList first. If LIMIT must stay ahead of the consumer filter, or child
+ORDER must stay ahead of a complex consumer EList, the bounded single-source
+consumer reaches tag 0482 via `installResolvedTableSources`. Each physical
+input keeps its own cursor; Yield supplies the retained EList, not an
+ephemeral fill. This also applies to the positioned ordered-ALL arm when
+its parent filter precludes flattening. The joined-body lane does not newly
+admit a LEFT-RHS joined substitution, outer-join or USING/NATURAL body,
+or recursive/window/CTE bodies. See `joined-immutable-view.test.mjs` for
+three-encoding route, metadata and public suspension/reset controls.
+
 For the singular physical LIMIT child with a parent filter, the ordered ALL
 adapter feeds those rows through `vdbe.ts:emitScalarCompoundMerge` to
 `select-compound-merge.ts:emitCompoundMerge`, the shared `multiSelectByMerge`

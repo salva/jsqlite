@@ -1,4 +1,5 @@
 import type {ExprNode,SelectNode,SourceList} from './parse.ts';
+import {transferOrderTerm} from './resolve.ts';
 import type {ResolvedSelect,ResolvedSource} from './resolve.ts';
 import type {LemonValue} from './lemon-runtime.ts';
 import type {SqlToken} from './tokenize.ts';
@@ -84,21 +85,26 @@ export function preservesJoinColumnDomain(from:SourceList,ordinal:number):boolea
 }
 
 /** select.c flattenSubquery SrcItem transfer/substSelect for a resolved,
- * eligible producer with one physical SrcItem. Eligibility is
- * deliberately a caller decision; this primitive rejects retained producer
- * destinations and outer-join null-row ownership it cannot transfer. */
+ * eligible physical producer. Multi-item transfer is limited to an isolated
+ * parent SrcItem so no adjacent join or retained source changes ownership. */
 export function spliceResolvedSource(plan:ResolvedSelect,producer:ResolvedSelect,ordinal:number):SelectNode {
  const source=plan.sources[ordinal],inner=producer.sources[0];
- if(!source||!inner||producer.sources.length!==1||plan.source.hasCompound||producer.source.hasCompound)
+ const joined=producer.sources.length>1;
+ if(!source||!inner||joined&&plan.sources.length!==1||plan.source.hasCompound||producer.source.hasCompound)
   throw new Error('resolved splice requires an isolated physical producer');
  if([...plan.source.result,...producer.source.result].some(expr=>expr.tokens.length===1&&expr.tokens[0]!.text==='*'||expr.tokens.length===3&&expr.tokens[1]!.text==='.'&&expr.tokens[2]!.text==='*'))
   throw new Error('resolved splice requires explicit result expressions');
  if(plan.result.length!==plan.source.result.length||producer.result.length!==producer.source.result.length)
   throw new Error('resolved splice requires explicit expanded result expressions');
- if(producer.source.hasDistinct||producer.source.hasGroupBy||producer.source.hasHaving||producer.source.hasOrderBy||producer.source.hasLimit||producer.windows.length||plan.windows.length)
+ const ordered=producer.source.hasOrderBy,limited=producer.source.hasLimit;
+ if(producer.source.hasDistinct||producer.source.hasGroupBy||producer.source.hasHaving||
+    ordered&&(!joined||plan.source.hasOrderBy)||limited&&(!joined||plan.source.hasLimit)||producer.windows.length||plan.windows.length)
   throw new Error('resolved splice requires caller flattening eligibility');
  const original=plan.source.from.items[ordinal]!;
  const nullable=original.joinFromLeft.left;
+ if(joined&&(nullable||original.on||!preservesJoinColumnDomain(producer.source.from,0)||
+    producer.source.from.items.some(item=>item.joinFromLeft.left||item.joinFromLeft.right||item.leftOfRightJoin)))
+  throw new Error('resolved splice cannot transfer this joined producer');
  if(!preservesJoinColumnDomain(plan.source.from,ordinal)||original.joinFromLeft.right||original.leftOfRightJoin||nullable&&plan.source.hasDistinct)
   throw new Error('resolved splice cannot transfer this join owner');
  if(producer.source.from.derived||producer.source.from.derivedSources?.length||producer.source.from.cteDerived?.length)
@@ -111,9 +117,14 @@ export function spliceResolvedSource(plan:ResolvedSelect,producer:ResolvedSelect
   for(const child of node.nested)collect(child);
  };
  collect(plan);collect(producer);
- let alias='__flatten_0',serial=0;
- while(names.has(sqliteAsciiFold(alias)))alias=`__flatten_${++serial}`;
- const qualified=qualifyResolvedSource(producer,inner,alias);
+ let serial=0;
+ const assigned=producer.sources.map(item=>{
+  let alias:string;
+  do{alias=`__flatten_${serial++}`;}while(names.has(sqliteAsciiFold(alias)));
+  return [item,alias] as const;
+ });
+ const alias=assigned[0]![1];
+ const qualified=qualifyResolvedSources(producer,new Map(assigned));
  const replacements=nullable?qualified.result.map((expression,index)=>{
   const original=producer.result[index]!;
   if(original.source===inner&&expression.reduction?.kind==='reduction'&&expression.reduction.signature==='expr ::= nm DOT nm')return expression;
@@ -128,11 +139,13 @@ export function spliceResolvedSource(plan:ResolvedSelect,producer:ResolvedSelect
  // Names were established on the transient Table before substitution in C.
  // Never publish the generated alias as a public result-column name.
  const result=Object.freeze(mapped.result.map((expr,index)=>Object.freeze({...expr,alias:plan.result[index]!.name})));
- const items=Object.freeze(mapped.from.items.map((item,index)=>index===ordinal?Object.freeze({...qualified.from.items[0]!,alias,
-  joinFromLeft:item.joinFromLeft,leftOfRightJoin:item.leftOfRightJoin,
-  // EP_OuterON: evaluate the child predicate on a candidate match, not
-  // after the LEFT null-row path has re-entered the parent body.
-  on:nullable?andPredicates(qualified.where,item.on):item.on}):item));
+ const items=Object.freeze(mapped.from.items.flatMap((item,index)=>index!==ordinal?[item]:
+  qualified.from.items.map((child,i)=>Object.freeze({...child,alias:assigned[i]![1],...(i===0?{
+   joinFromLeft:item.joinFromLeft,leftOfRightJoin:item.leftOfRightJoin,
+   // EP_OuterON: evaluate the child predicate on a candidate match, not
+   // after the LEFT null-row path has re-entered the parent body.
+   on:nullable?andPredicates(qualified.where,item.on):item.on
+  }:{})}))));
  const {derived,derivedSources,cteDerived,...rest}=mapped.from;
  const remainingDerived=derivedSources?.filter(item=>item.index!==ordinal);
  const remainingCte=cteDerived?.filter(item=>item.index!==ordinal);
@@ -142,7 +155,11 @@ export function spliceResolvedSource(plan:ResolvedSelect,producer:ResolvedSelect
   ...(remainingDerived?.length?{derivedSources:Object.freeze(remainingDerived)}:{}),
   ...(remainingCte?.length?{cteDerived:Object.freeze(remainingCte)}:{})}));
  const where=nullable?mapped.where:andPredicates(qualified.where,mapped.where);
- return Object.freeze({...mapped,result,from,where,hasSubquery:mapped.hasSubquery||qualified.hasSubquery,
+ // The caller has expanded producer ORDER aliases/ordinals. Do not bind
+ // them a second time against the replacement consumer EList.
+ const orderBy=ordered?Object.freeze(qualified.orderBy.map(term=>transferOrderTerm(term,producer,undefined))):mapped.orderBy;
+ return Object.freeze({...mapped,result,from,where,orderBy,hasOrderBy:mapped.hasOrderBy||ordered,
+  ...(limited?{hasLimit:true,limit:qualified.limit,offset:qualified.offset}:{}),hasSubquery:mapped.hasSubquery||qualified.hasSubquery,
   arms:Object.freeze(mapped.arms.map((arm,index)=>index===0?Object.freeze({...arm,result,from,where}):arm))});
 }
 
@@ -158,8 +175,13 @@ function andPredicates(left:ExprNode|null,right:ExprNode|null):ExprNode|null {
  * This is not another lookup by spelling. The caller renames the SrcItem and
  * chooses an alias absent from every child NameContext before re-resolution. */
 export function qualifyResolvedSource(plan:ResolvedSelect,source:ResolvedSource,alias:string):SelectNode {
+ return qualifyResolvedSources(plan,new Map([[source,alias]]));
+}
+
+function qualifyResolvedSources(plan:ResolvedSelect,aliases:ReadonlyMap<ResolvedSource,string>):SelectNode {
  return mapResolvedColumns(plan,use=>{
-  if(use.source!==source)return undefined;
+  const source=use.source,alias=aliases.get(source);
+  if(alias===undefined)return undefined;
   const table=source.table;
   // resolve.c canonicalizes an INTEGER PRIMARY KEY to -1. Prefer its real
   // name: a declared `rowid` column may hide the pseudo-column spelling.
