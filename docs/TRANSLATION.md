@@ -1706,9 +1706,15 @@ previous key is reset on each entry and tested before OFFSET/LIMIT; otherwise
 delivery retains the set of seen keys. See the M32 audit entry for the
 remaining profile and DISTINCT access gaps.
 
-This covers the sampled
-single-physical-body joins;
-a join inside the stored body still shares the derived-body admission gap.
+These controls cover joins against views with a single physical input. For
+an isolated ordinary consumer, a stored body that joins ordinary physical
+inputs with INNER/CROSS can also flatten when eligible. When the child's
+ORDER must precede a complex consumer result, the positioned coroutine can
+retain the child even without LIMIT. That joined-body route does not extend
+to LEFT-RHS joined substitution, outer-join or USING/NATURAL bodies, or
+CTE, recursive, or window bodies. The positioned ordered-ALL adapter still
+requires a LIMIT child when its parent filter precludes flattening.
+
 An admitted compound arm retains the same occurrence ownership through
 `multiSelect` or `multiSelectByMerge`. The arm's transient descriptor carries
 exports and lineage; its rows come from the retained-source installer, not
