@@ -14,6 +14,7 @@ const physicalCases = Object.fromEntries(['named','alias','ordinal'].map(route =
   const key = route === 'ordinal' ? '1' : name;
   return [`physical-${route}`, {
     sql:`SELECT d.${name} FROM (SELECT n${route === 'alias' ? ' AS x' : ''} FROM t UNION ALL SELECT n FROM w ORDER BY ${key} LIMIT 2) d`,
+    orderedPhysicalLeaves:route !== 'ordinal',
     native:{bindCount:0,m:[[name,'INTEGER','main','w','n']],runs:[{...physicalRows,reset:0},physicalRows],finalize:0},
   }];
 }));
@@ -75,6 +76,7 @@ for (const equal of [false,true]) for (const key of ['', '1', 'missing']) {
     nestedCases[`nested-${equal}-${key}-${!!limit}-${name}`] = {
       sql:`SELECT z.${name} FROM (SELECT * FROM (${child}) d) z`,
       native:error ? {prepare:[1,error]} : {bindCount:0,m:[['n','INTEGER','main','w','n']],runs:[{...rows,reset:0},rows],finalize:0},
+      orderedPhysicalLeaves:equal && key === '1' && name === 'n',
       calls:{resolvePhysicalCompoundDerived:0,resolveCompoundOrderColumns:equal && key ? 1 : 0,
         resolveCompoundOrderProbe:equal && key === 'missing' ? 2 : 0,resolveTransientArm:3},
     };
@@ -88,6 +90,7 @@ for (const equal of [false,true]) for (const ordered of [false,true]) {
     sql:`WITH d AS MATERIALIZED (${child}) SELECT d.n FROM d`,
     native:equal ? {bindCount:0,m:[['n','INTEGER','main','w','n']],runs:[{...rows,reset:0},rows],finalize:0}
       : {prepare:[1,'SELECTs to the left and right of UNION ALL do not have the same number of result columns']},
+    orderedPhysicalLeaves:equal && ordered,
     calls:{resolvePhysicalCompoundDerived:0,resolveCompoundOrderColumns:equal && ordered ? 1 : 0,
       resolveTransientArm:3,compileTableCompoundProducer:equal ? 1 : 0},
   };
@@ -122,6 +125,7 @@ const cases = {
   ...preparedChildCases,
   ...physicalCases,
   'physical-key': {
+    orderedPhysicalLeaves:true,
     sql:'SELECT d.y FROM (SELECT n AS x, n+10 AS y FROM t UNION ALL SELECT n, m FROM w ORDER BY y LIMIT 2) d',
     native:{bindCount:0,m:[['y','INTEGER','main','w','m']],runs:[{rows:[[['integer','4']], [['integer','11']]],step:'done',reset:0},{rows:[[['integer','4']], [['integer','11']]],step:'done'}],finalize:0},
   },
@@ -152,6 +156,44 @@ const orderCalls = async (session, prepare) => {
   } finally { await post('Profiler.stopPreciseCoverage'); }
 };
 
+// select.c:3584,3599 compile each branch into its own SRT_Coroutine. Pair
+// the lowering counts with the emitted bodies: two calls alone could both
+// lower the same arm, or build a throwaway Program instead of feeding the merge.
+function assertPhysicalLeafBodies(program, name, orderRecord) {
+  const roots = [2,3]; // t, w in each of the three immutable fixtures
+  const leaves = program.flatMap(op => {
+    if (op.code !== 'InitCoroutine') return [];
+    const body = program.slice(op.p3,op.p2);
+    // Parent derived coroutines can enclose both arms; only the immediate
+    // bodies own the physical leaf scans and their return registers.
+    return body.some(op => op.code === 'OpenRead') && !body.some(op => op.code === 'InitCoroutine')
+      ? [{init:op,body}] : [];
+  });
+  assert.equal(leaves.length,roots.length,name);
+  assert.equal(new Set(leaves.map(({init}) => init.p1)).size,roots.length,name);
+  for (const [i,{init,body}] of leaves.entries()) {
+    const ops = code => body.filter(op => op.code === code);
+    assert.deepEqual(ops('OpenRead').map(op => op.p1),[roots[i]],`${name}: leaf ${i} root`);
+    assert.deepEqual(ops('Yield').map(op => op.p1),[init.p1],name);
+    assert.deepEqual(ops('EndCoroutine').map(op => op.p1),[init.p1],name);
+    assert.ok(program.slice(init.p2).some(op => op.code === 'Yield' && op.p1 === init.p1),`${name}: merge resumes leaf ${i}`);
+    const sorters = ops('SorterOpen');
+    assert.deepEqual(sorters.map(op => op.orderRecord),[orderRecord],`${name}: leaf ${i} ORDER record mode`);
+    for (const code of ['SorterInsert','SorterSort','SorterData']) {
+      assert.deepEqual(ops(code).map(op => op.p1),[sorters[0].p1],name);
+    }
+  }
+  assert.deepEqual(program.filter(op => op.code === 'OpenRead').map(op => op.p1),roots,name);
+  if (name === 'retained-true-true') {
+    const inserts = program.flatMap((op,pc) => op.code === 'Insert' ? [{op,pc}] : []);
+    const destinations = program.filter(op => op.code === 'OpenEphemeral' && inserts.some(insert => insert.op.p1 === op.p1));
+    assert.equal(destinations.length,1,`${name}: materialized destination`);
+    const mergeStart = leaves.at(-1).init.p2;
+    const firstResult = program.findIndex(op => op.code === 'ResultRow');
+    assert.ok(inserts.every(({op,pc}) => op.p1 === destinations[0].p1 && pc >= mergeStart && pc < firstResult),name);
+  }
+}
+
 for (const encoding of ['UTF-8','UTF-16le','UTF-16be']) test(`compound Output resolution (${encoding})`, async () => {
   const fetch = globalThis.fetch;
   let db;
@@ -160,7 +202,10 @@ for (const encoding of ['UTF-8','UTF-16le','UTF-16be']) test(`compound Output re
     db = await open('https://fixture.invalid/compound-output-resolution');
   } finally { globalThis.fetch = fetch; }
   try {
-    for (const [name,{sql,native,expected:expectedPublic,calls:expectedCalls}] of Object.entries(cases)) {
+    for (const [name,testCase] of Object.entries(cases)) {
+      const {sql,native,expected:expectedPublic,calls:expectedCalls} = testCase;
+      const orderedPhysicalLeaves = testCase.orderedPhysicalLeaves ??
+        ['merge-expanded','merge-expanded-named','merge-expanded-later'].includes(name);
       let s, actual, program;
       let finished = 0;
       const finish = SelectProgramBuilder.prototype.finish;
@@ -175,7 +220,7 @@ for (const encoding of ['UTF-8','UTF-16le','UTF-16be']) test(`compound Output re
           }); } finally { session.disconnect(); }
           const counts = {resolvePhysicalCompoundDerived:1, resolveAdjacentCompoundArms:1,
             resolveCompoundOrderColumns:1, resolveCompoundOrderProbe:0, resolveTransientArm:0,
-            compileInnerTableSelect:0, compileAggregateSelect:0, ...expectedCalls};
+            compileInnerTableSelect:orderedPhysicalLeaves ? 2 : 0, compileAggregateSelect:0, ...expectedCalls};
           for (const [fn,count] of Object.entries(counts)) assert.equal(calls.get(fn) ?? 0,count,`${name}: ${fn}`);
           if (prepareError) throw prepareError;
           if (expectedCalls.compileAggregateSelect > 1) {
@@ -207,7 +252,8 @@ for (const encoding of ['UTF-8','UTF-16le','UTF-16be']) test(`compound Output re
             resolveTransientArm:0, expandAndResolveSelect:0, compileDerivedProducer:ordinal || refusal ? 0 : 1,
             compileSimpleTableCompound:ordinal || refusal ? 0 : 1, emitScalarCompoundMerge:ordinal || refusal ? 0 : 1,
             compileTableCompoundProducer:name === 'physical-key' ? 1 : 0,
-            compileInnerTableSelect:ordinal ? 2 : 0};
+            // Ordinal takes the retained sorter adapter, but still lowers two scans.
+            compileInnerTableSelect:ordinal || orderedPhysicalLeaves ? 2 : 0};
           for (const [fn,count] of Object.entries(expected)) assert.equal(calls.get(fn) ?? 0,count,`${name}: ${fn}`);
           if (prepareError) throw prepareError;
         } else if (name.startsWith('merge-expanded')) {
@@ -223,7 +269,7 @@ for (const encoding of ['UTF-8','UTF-16le','UTF-16be']) test(`compound Output re
           const expected = {resolveCompoundMergeOrder:1, resolveCompoundOrderColumns:1,
             resolveCompoundOrderProbe:probes, resolveLinkedTableArms:1, resolveAdjacentCompoundArms:1,
             resolveTransientArm:2, expandAndResolveSelect:2, emitScalarCompoundMerge:native.prepare ? 0 : 1,
-            compileTableSelect:probes ? 1 : 0, compileInnerTableSelect:probes ? 0 : 2};
+            compileTableSelect:probes ? 1 : 0, compileInnerTableSelect:orderedPhysicalLeaves ? 2 : 0};
           for (const [fn,count] of Object.entries(expected)) assert.equal(calls.get(fn) ?? 0,count,`${name}: ${fn}`);
           if (prepareError) throw prepareError;
         } else s = db.prepare(sql).statement;
@@ -250,6 +296,9 @@ for (const encoding of ['UTF-8','UTF-16le','UTF-16be']) test(`compound Output re
       } finally { s?.finalize(); }
       assert.deepEqual(actual,expectedPublic ?? native,name);
       assert.equal(finished,(expectedPublic ?? native).prepare ? 0 : 1,name);
+      if (orderedPhysicalLeaves || name === 'physical-ordinal') {
+        assertPhysicalLeafBodies(program,name,orderedPhysicalLeaves ? true : undefined);
+      }
     }
   } finally { await db.close(); }
 });

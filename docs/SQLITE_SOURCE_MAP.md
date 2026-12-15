@@ -658,6 +658,12 @@ decoded record fields, not live Mem flags/subtype. The record mode is not used
 by consumed order or by unrelated private stores. Check both JSON witnesses,
 including NULL partition and terminal-only ALL, in
 `test/conformance/ordinary-physical-order-record.test.mjs`.
+`test/conformance/compound-output-resolution.test.mjs` checks the two
+`sqlite3Select` calls at `select.c:3584,3599` against one physical lowering
+and one live coroutine body per eligible leaf, in one finished Program.
+Named and later-arm ORDER probes resolve the key before lowering; the
+MATERIALIZED consumer still receives the merge output in its own destination.
+The separate retained sorter adapter is not this physical ORDER record path.
 `test/conformance/resolved-star-order.test.mjs`
 checks both consumers, bounded delivery and representative sorter controls.
 The mixed JSON RIGHT/FULL SELECT and direct AggInfo callers install retained
