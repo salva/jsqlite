@@ -1131,6 +1131,12 @@ See `test/conformance/review77-truth/probe.mjs` for failed walks and shadowing.
 
 AggInfo/updateAccumulator → aggregate analysis/register phase and shared step,
 FILTER, DISTINCT/ORDER/private storage. Physical column ordinal is not payload/iAgg.
+For positioned GROUP input, `where.c`'s Rowid-to-IdxRowid substitution and
+`vdbe.c` null-row read map to the producer's location and index-tail column
+read before `SorterInsert`. `expr.c` TK_AGG_COLUMN direct-mode reads and
+`select.c:updateAccumulator` representative writes consume different phases
+of the same occurrence's payload. See `grouped-positioned-identity.test.mjs`
+for physical, retained and null-extended controls.
 `expr.c` CodeIN/scalar/Exists → linked width/correlation/Once/NULL reset and shared
 SELECT destination; EXISTS validates but does not evaluate EList. See seam matrix
 above, not blanket baseline missing-subquery predictions.

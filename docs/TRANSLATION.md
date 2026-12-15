@@ -1786,6 +1786,14 @@ An ORDER/LIMIT child retained by flatten restriction9 feeds the installed
 transient AggInfo identity without a second flatten. Shared builder cursor
 allocation separates child, DISTINCT/order and suspended outer cursors; Mem/Exists
 compound output resumes the enclosing destination, never child ResultRow.
+Physical GROUP input captures each demanded row identity in its own occurrence's
+payload slot, not a declared column ordinal. Joined producers provide the same
+positioned locations for GROUP keys and payload reads that they use for row
+projection: a covering rowid tail stays on the index, and a null-extended
+reader produces NULL before insertion. Retained register inputs keep their
+advertised layouts. Drain reads the sorted slots in direct mode and copies
+representatives separately under the accumulator's existing hit/first-row gate.
+
 GROUP adjacency alone does not prove ORDER. Grouped aggregate ORDER uses the
 linked, substituted ORDER comparator independently of its key register. GROUP
 ordinal substitution also keeps the clause's root COLLATE, so GROUP equality

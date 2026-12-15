@@ -26,7 +26,7 @@ import {beginPrefixLoop,emitPrefixSeek,finishPrefixLoop,type PrefixLoop} from '.
 import { RowSet } from "./rowset.ts";
 import {effectiveSourceJoin,effectiveLeftOfRightJoin,resolveSubstitutionConsumer,resolvePostProducerPredicate,transferredColumnName,bindTransferredColumn,transferredColumnForSources,transferOrderTerm,transferredOrderColumn,orderIntegerOrdinal,effectiveOrderTerm,expressionStructurallyEqual,bindRecursiveCurrent,bindSchemaSourceProvenance,resolvedResultColumn,resolvedProducerProjection} from "./resolve.ts";
 import {findSchemaTable,integerPrimaryKeyColumn,freezeTransientTable,tableColumnToStorage,sqliteLogEst,missingIndexCollation} from "./schema.ts";
-import {resolvedSourceColumnDemand,retainedValuesRowPlan,sameLinkedAggregateExpr,resolvedColumnCarrier,resolvedGeneratedExpressionCarrier,resolvedIndexExpressionCarrier,resolvedExpressionCarrier,type ResolvedExpressionCarrier,type ResolvedSelect,type ResolvedSource,type ResolvedColumnRef,type ResolvedExpressionBinding} from './resolve.ts';
+import {resolvedSourceColumnDemand,retainedValuesRowPlan,sameLinkedAggregateExpr,resolvedColumnCarrier,resolvedGeneratedExpressionCarrier,resolvedIndexExpressionCarrier,resolvedExpressionCarrier,type ResolvedExpressionCarrier,type ResolvedSelect,type ResolvedSource,type ResolvedColumnRef,type ResolvedExpressionBinding,type ResolvedExpressionLocation} from './resolve.ts';
 // First compiled no-FROM scalar SELECT slice. The instruction/register split
 // follows expr.c sqlite3ExprCode* and vdbe.c's opcode loop rather than evaluating
 // the parsed ExprNode directly from Statement.step().
@@ -4822,8 +4822,8 @@ interface ScalarScanResources {
 }
 
 function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof expandAndResolveSelect>,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner?:undefined,schema?:SchemaGraph):Program;
-function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof expandAndResolveSelect>,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner:{schema?:SchemaGraph;builder:SelectProgramBuilder<Op>;ops:Op[];parameters:ParameterBuilder;destination:SelectDest;sharedLimit?:LimitRegisters;emitPhysicalScalarLimit?:()=>LimitRegisters;widthDiagnostics?:WidthDiagnostics|undefined;scalarPrepared?:boolean;expressionBinding?:ResolvedExpressionBinding;cursorFor?:(source:ResolvedSource)=>number;retainedCursors?:ReadonlySet<number>;retainedSorters?:readonly number[];sourceProducers?:ReadonlyMap<ResolvedSource,{coroutine?:{register:number;first:number;entry:number;outputLogEst?:bigint};materialize?:{register:number;entry:number}}>;publishInputRows?:(rows:bigint|undefined)=>void;publishSelectRows?:(rows:bigint)=>void;sourceRowPolicy?:'all'|'modules';positionedRows?:ReadonlyMap<ResolvedSource,{first:number}>;sourceRow?:(source:ResolvedSource,first:number,rowIdentity:number)=>void;consumeRow?:(columnAccess:(source:ResolvedSource,column:number)=>{cursor:number;physicalColumnIndex?:number})=>void;rightJoinDrain?:{borrowedCursor:number;scalarResources:ScalarScanResources|undefined;neededColumns:ReadonlySet<NeededColumn>;moduleRow?:{first:number;rowid:number;cursor:number;columns:ReadonlySet<number>}};fixedInputRowids?:ReadonlyMap<Reduction,bigint>;closeScan?:boolean;mergeLeafCleanup?:Op[];projectedRow?:(first:number,count:number)=>void;compoundLimit?:CompoundSelectLimit}):NonNullable<Program["whereAccounting"]>;
-function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof expandAndResolveSelect>,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner?:{schema?:SchemaGraph;builder:SelectProgramBuilder<Op>;ops:Op[];parameters:ParameterBuilder;destination:SelectDest;sharedLimit?:LimitRegisters;emitPhysicalScalarLimit?:()=>LimitRegisters;widthDiagnostics?:WidthDiagnostics|undefined;scalarPrepared?:boolean;expressionBinding?:ResolvedExpressionBinding;cursorFor?:(source:ResolvedSource)=>number;retainedCursors?:ReadonlySet<number>;retainedSorters?:readonly number[];sourceProducers?:ReadonlyMap<ResolvedSource,{coroutine?:{register:number;first:number;entry:number;outputLogEst?:bigint};materialize?:{register:number;entry:number}}>;publishInputRows?:(rows:bigint|undefined)=>void;publishSelectRows?:(rows:bigint)=>void;sourceRowPolicy?:'all'|'modules';positionedRows?:ReadonlyMap<ResolvedSource,{first:number}>;sourceRow?:(source:ResolvedSource,first:number,rowIdentity:number)=>void;consumeRow?:(columnAccess:(source:ResolvedSource,column:number)=>{cursor:number;physicalColumnIndex?:number})=>void;rightJoinDrain?:{borrowedCursor:number;scalarResources:ScalarScanResources|undefined;neededColumns:ReadonlySet<NeededColumn>;moduleRow?:{first:number;rowid:number;cursor:number;columns:ReadonlySet<number>}};fixedInputRowids?:ReadonlyMap<Reduction,bigint>;closeScan?:boolean;mergeLeafCleanup?:Op[];projectedRow?:(first:number,count:number)=>void;compoundLimit?:CompoundSelectLimit},schema=owner?.schema):Program|NonNullable<Program["whereAccounting"]> {
+function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof expandAndResolveSelect>,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner:{schema?:SchemaGraph;builder:SelectProgramBuilder<Op>;ops:Op[];parameters:ParameterBuilder;destination:SelectDest;sharedLimit?:LimitRegisters;emitPhysicalScalarLimit?:()=>LimitRegisters;widthDiagnostics?:WidthDiagnostics|undefined;scalarPrepared?:boolean;expressionBinding?:ResolvedExpressionBinding;cursorFor?:(source:ResolvedSource)=>number;retainedCursors?:ReadonlySet<number>;retainedSorters?:readonly number[];sourceProducers?:ReadonlyMap<ResolvedSource,{coroutine?:{register:number;first:number;entry:number;outputLogEst?:bigint};materialize?:{register:number;entry:number}}>;publishInputRows?:(rows:bigint|undefined)=>void;publishSelectRows?:(rows:bigint)=>void;sourceRowPolicy?:'all'|'modules';positionedRows?:ReadonlyMap<ResolvedSource,{first:number}>;sourceRow?:(source:ResolvedSource,first:number,rowIdentity:number)=>void;positionedColumnDemand?:true;consumeRow?:(columnAccess:(source:ResolvedSource,column:number)=>{cursor:number;physicalColumnIndex?:number},sourceLocation:(source:ResolvedSource,column:number)=>ResolvedExpressionLocation)=>void;rightJoinDrain?:{borrowedCursor:number;scalarResources:ScalarScanResources|undefined;neededColumns:ReadonlySet<NeededColumn>;moduleRow?:{first:number;rowid:number;cursor:number;columns:ReadonlySet<number>}};fixedInputRowids?:ReadonlyMap<Reduction,bigint>;closeScan?:boolean;mergeLeafCleanup?:Op[];projectedRow?:(first:number,count:number)=>void;compoundLimit?:CompoundSelectLimit}):NonNullable<Program["whereAccounting"]>;
+function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof expandAndResolveSelect>,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner?:{schema?:SchemaGraph;builder:SelectProgramBuilder<Op>;ops:Op[];parameters:ParameterBuilder;destination:SelectDest;sharedLimit?:LimitRegisters;emitPhysicalScalarLimit?:()=>LimitRegisters;widthDiagnostics?:WidthDiagnostics|undefined;scalarPrepared?:boolean;expressionBinding?:ResolvedExpressionBinding;cursorFor?:(source:ResolvedSource)=>number;retainedCursors?:ReadonlySet<number>;retainedSorters?:readonly number[];sourceProducers?:ReadonlyMap<ResolvedSource,{coroutine?:{register:number;first:number;entry:number;outputLogEst?:bigint};materialize?:{register:number;entry:number}}>;publishInputRows?:(rows:bigint|undefined)=>void;publishSelectRows?:(rows:bigint)=>void;sourceRowPolicy?:'all'|'modules';positionedRows?:ReadonlyMap<ResolvedSource,{first:number}>;sourceRow?:(source:ResolvedSource,first:number,rowIdentity:number)=>void;positionedColumnDemand?:true;consumeRow?:(columnAccess:(source:ResolvedSource,column:number)=>{cursor:number;physicalColumnIndex?:number},sourceLocation:(source:ResolvedSource,column:number)=>ResolvedExpressionLocation)=>void;rightJoinDrain?:{borrowedCursor:number;scalarResources:ScalarScanResources|undefined;neededColumns:ReadonlySet<NeededColumn>;moduleRow?:{first:number;rowid:number;cursor:number;columns:ReadonlySet<number>}};fixedInputRowids?:ReadonlyMap<Reduction,bigint>;closeScan?:boolean;mergeLeafCleanup?:Op[];projectedRow?:(first:number,count:number)=>void;compoundLimit?:CompoundSelectLimit},schema=owner?.schema):Program|NonNullable<Program["whereAccounting"]> {
   // select.c selectInnerLoop: a positioned module row feeds the same
   // destination and LIMIT registers as an ordinary table row. The selected
   // virtual loop owns argv; EList is evaluated only outside SRT_Exists.
@@ -4859,7 +4859,10 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
       const value=compileExpressionTree(bind(result.expression),ops,()=>builder.register(),parameters,compileChild);
       ops.push({code:'Copy',p1:value,p2:output+index});
     });
-    if(owner.consumeRow)owner.consumeRow(ref=>({cursor:owner.cursorFor?.(ref)??ref.cursorId}));else emitSelectDestination(ops,owner.destination,output,expanded.result.length);
+    if(owner.consumeRow){
+      const access=(ref:ResolvedSource)=>({cursor:owner.cursorFor?.(ref)??ref.cursorId});
+      owner.consumeRow(access,(_source,column)=>({kind:'register',register:column<0?rowIdentity:rowStart+column,phase:'source-row'}));
+    }else emitSelectDestination(ops,owner.destination,output,expanded.result.length);
     const stops:number[]=[];
     if(owner.sharedLimit){stops.push(ops.length);ops.push({code:'DecrJumpZero',p1:owner.sharedLimit.count,p2:0});}
     else if(!owner.consumeRow&&(owner.destination.kind==='mem'||owner.destination.kind==='exists')){stops.push(ops.length);ops.push({code:'Goto',p2:0});}
@@ -5040,13 +5043,16 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
       &&!source.table.columns.some(column=>column.generatedExpr)&&!effectiveSourceJoin(expanded,source).right);
   // Use linked demand for ordinary readers; opaque positioned-row consumers
   // and generated dependencies still require conservative supply.
+  // Only the GROUP consumer promises to read the linked demand through the
+  // positioned location callback, rather than reading arbitrary cursor fields.
+  const linkedPositionedConsumer=owner?.positionedColumnDemand===true;
   const columnDemand=resolvedSourceColumnDemand(expanded);
   const joinDemand=expanded.sources.flatMap(rhs=>(rhs.usingComparisons??[]).flatMap(comparison=>[...comparison.left,comparison.right]));
   const extraDemand=[...joinDemand,...select.orderBy.map(term=>transferredOrderColumn(term,expanded))];
   const neededColumns=owner?.rightJoinDrain?[owner.rightJoinDrain.neededColumns]:expanded.sources.map(source=>{
     const rowid=source.table.kind==='table'&&!source.table.withoutRowid;
     const full=()=>new Set([...source.table.columns,...(rowid?[ROWID_NEEDED]:[])]);
-    if(source.table.kind!=='table'||owner?.sourceRow||(rowid&&owner?.consumeRow))return full();
+    if(source.table.kind!=='table'||owner?.sourceRow||(rowid&&owner?.consumeRow&&!linkedPositionedConsumer))return full();
     const demand=extraDemand.filter(ref=>ref?.source===source).map(ref=>ref!.columnIndex);
     const used=(index:number)=>columnDemand.get(source)?.has(index)||demand.includes(index);
     const needed=new Set(source.table.columns.filter((_,index)=>used(index)));
@@ -5163,7 +5169,7 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
     if(reader!==undefined&&loop.kind==='index'&&loop.capability?.covering&&
        source.table.kind==='table'&&!source.table.withoutRowid&&source.table.rootPage>0&&
        !effectiveSourceJoin(expanded,source).right&&!effectiveLeftOfRightJoin(expanded,source)&&
-       !bloomLevels.has(ordinal)&&!owner?.consumeRow&&!owner?.rightJoinDrain&&
+       !bloomLevels.has(ordinal)&&(!owner?.consumeRow||linkedPositionedConsumer)&&!owner?.rightJoinDrain&&
        !owner?.retainedCursors?.has(cursorFor(source))&&!owner?.sourceProducers?.has(source)){
       indexOnlyRowids.set(source,reader);
     }
@@ -5934,7 +5940,8 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
         (source,column)=>source.table.kind!=='json-module'||moduleRows.get(source)!.columns.has(column),
         (source,first,identity)=>owner.sourceRow!(source,first,identity),
       );
-      owner.consumeRow!(owner.rightJoinDrain?drainIdentityAccess:columnAccess);
+      const access=owner.rightJoinDrain?drainIdentityAccess:columnAccess;
+      owner.consumeRow!(access,owner.rightJoinDrain?(source,column)=>({kind:'cursor',...access(source,column)}):sourceLocation);
     }:owner?.projectedRow?()=>owner.projectedRow!(resultStart,expanded.result.length):undefined,
   },emitSelectDestination);
   delivery.innerLoop();
@@ -10279,7 +10286,20 @@ export function compileAggregateSelect(select:SelectNode,schema:SchemaGraph|unde
   }
   throw error;
  }
- const aggregateSources=select.from.items.map((item,cursor)=>{const name=sqlName(item.tableName),found=aggregatePlan.sources[cursor]!.table;if(!found)throw new JSQLiteError("sqlite",`no such table: ${name}`,{code:1});return{item,table:found,cursor:parent?.cursorFor?parent.cursorFor(aggregatePlan.sources[cursor]!):parent?parent.builder.cursor():select.from.items.length===1?0:cursor+3,base:0}});let sourceWidth=0;for(const source of aggregateSources){source.base=sourceWidth;sourceWidth+=source.table.columns.length+(parent?.input?.rowIdentities?1:0);}if(aggregateSources.length===1)table=aggregateSources[0]!.table;
+ const groupedDemand=select.hasGroupBy?resolvedSourceColumnDemand(aggregatePlan):undefined;
+ const aggregateSources=select.from.items.map((item,ordinal)=>{
+  const resolved=aggregatePlan.sources[ordinal]!,table=resolved.table;
+  const cursor=parent?.cursorFor?parent.cursorFor(resolved):parent?parent.builder.cursor():select.from.items.length===1?0:ordinal+3;
+  // A positioned rowid is a separate AggInfo column, not a declared field.
+  // Register producers keep their advertised layout (in particular, a
+  // coroutine EList does not manufacture an identity).
+  const hasIdentity=parent?.input?parent.input.rowIdentities===true:
+   !groupedStream&&table.kind==='table'&&!table.withoutRowid&&groupedDemand?.get(resolved)?.has(-1)===true;
+  return {item,table,cursor,base:0,hasIdentity,resolved};
+ });
+ let sourceWidth=0;
+ for(const source of aggregateSources){source.base=sourceWidth;sourceWidth+=source.table.columns.length+Number(source.hasIdentity);}
+ if(aggregateSources.length===1)table=aggregateSources[0]!.table;
  const rawTrees=select.result.map(x=>x.reduction?expressionFromReduction(x.reduction):null);
  // resolve.c resolves aggregate arguments under NC_InAggFunc and rejects a
  // second aggregate before select.c/AggInfo lowering. Keep that diagnostic at
@@ -10296,7 +10316,7 @@ export function compileAggregateSelect(select:SelectNode,schema:SchemaGraph|unde
   location:reference=>{
   const index=aggregatePlan.sources.indexOf(reference.source),source=aggregateSources[index];
   if(!source){if(parent?.expressionBinding)return parent.expressionBinding.location(reference,0);return {kind:'cursor',cursor:parent?.cursorFor?.(reference.source)??reference.source.cursorId};}
-  const payload=source.base+(reference.columnIndex<0?(parent?.input?.rowIdentities?source.table.columns.length:source.table.columns.findIndex((_,index)=>isIntegerPrimaryKeyAlias(source.table,index))):reference.columnIndex);
+  const payload=source.base+(reference.columnIndex<0?(source.hasIdentity?source.table.columns.length:source.table.columns.findIndex((_,index)=>isIntegerPrimaryKeyAlias(source.table,index))):reference.columnIndex);
   return{kind:'cursor',cursor:source.cursor,payloadIndex:payload,aggregateColumn:{owner:columnOwner,iAgg:payload}};
  }};
  const projectionCarriers=select.result.map((expression,index)=>{
@@ -10695,7 +10715,9 @@ const outputStart=selectProgramBuilder.range(select.result.length);
     ops.push({code:"OpenRead",p1:source.table.rootPage,p2:source.cursor});
   });for(let level=0;level<aggregateSources.length;level++){const source=aggregateSources[level]!,isLeft=level>0&&source.item.joinFromLeft.left;if(isLeft){leftMatches[level]=allocate();ops.push({code:"Integer",p1:0n,p2:leftMatches[level]!});}rewinds[level]=ops.length;ops.push({code:"Rewind",p1:source.cursor,p2:0});bodies[level]=ops.length;const on=source.item.on;if(on){const test=compileExpressionTree(bindResolvedExpression(expressionFromReduction(on.reduction!),resolvedExpressionCarrier(aggregatePlan,on.reduction! as Reduction),ref=>ref.cursorId,true,resultLocation),ops,allocate,parameters,undefined,'false-or-null',source.item.joinFromLeft.left||source.item.joinFromLeft.right);const at=ops.length;ops.push({code:"IfNot",p1:test,p2:0});predicateJumps.push({at,level});}afterOn[level]=ops.length;if(isLeft)ops.push({code:"Integer",p1:1n,p2:leftMatches[level]!});}
   }
-  const insertGroupedRow=()=>{
+  const insertGroupedRow=(_access?:unknown,positioned?:(source:ResolvedSource,column:number)=>ResolvedExpressionLocation)=>{
+  const inputBinding:ResolvedExpressionBinding=positioned?{...resultLocation,location:(ref,depth)=>
+   aggregatePlan.sources.includes(ref.source)?positioned(ref.source,ref.columnIndex):resultLocation.location(ref,depth)}:resultLocation;
   const inputReject:number[]=[];
   if(!parent?.input?.whereOwned&&(!sharedJoinInput||parent?.input))for(const at of compileWhereConjuncts(where,ops,allocate,parameters,compileAggregateSubquery)){
    if(parent?.input||aggregateSources.length>1||aggregatePlan.sources.some(source=>source.joinFromLeft.right))inputReject.push(at);
@@ -10703,12 +10725,19 @@ const outputStart=selectProgramBuilder.range(select.result.length);
   }
   // where.c:sqlite3WhereBegin with zero sources still visits one candidate.
   // Its WHERE rejection skips SorterInsert; no Next cursor exists to branch to.
-  const keys=groups.map(group=>compileExpressionTree(group,ops,allocate,parameters)),combined=selectProgramBuilder.range(keyCount+width);keys.forEach((value,i)=>ops.push({code:"Copy",p1:value,p2:combined+i}));for(const source of aggregateSources)for(let i=0;i<source.table.columns.length+(parent?.input?.rowIdentities?1:0);i++){
+  const keys=(positioned?groupCarriers.map(carrier=>bindResolvedExpression(expressionFromReduction(carrier.reduction),carrier,ref=>ref.cursorId,true,inputBinding)):groups)
+   .map(group=>compileExpressionTree(group,ops,allocate,parameters));
+  const combined=selectProgramBuilder.range(keyCount+width);
+  keys.forEach((value,i)=>ops.push({code:'Copy',p1:value,p2:combined+i}));
+  for(const source of aggregateSources)for(let i=0;i<source.table.columns.length+Number(source.hasIdentity);i++){
     const target=combined+keyCount+source.base+i;
-    if(sourceRegisters!==undefined)ops.push({code:'Copy',p1:parent?.input?.sourceRegister?.(source.base+i)??sourceRegisters+source.base+i,p2:target});
+    const index=i===source.table.columns.length?-1:i;
+    if(positioned&&!groupedDemand?.get(source.resolved)?.has(index)){
+      ops.push({code:'Null',p2:target});
+    }else if(sourceRegisters!==undefined)ops.push({code:'Copy',p1:parent?.input?.sourceRegister?.(source.base+i)??sourceRegisters+source.base+i,p2:target});
     else{
-      const identity=aggregatePlan.sources[aggregateSources.indexOf(source)]!;
-      const value=compileExpressionTree(bindResolvedExpression({kind:'column',name:source.table.columns[i]!.name,index:i},resolvedColumnCarrier(identity,i),()=>source.cursor,true,{policy:'scalar',location:ref=>({kind:'cursor',cursor:aggregateSources[aggregatePlan.sources.indexOf(ref.source)]!.cursor})}),ops,allocate,parameters);
+      const column=source.table.columns[i];
+      const value=compileExpressionTree(bindResolvedExpression({kind:'column',name:column?.name??'rowid',index},resolvedColumnCarrier(source.resolved,index),()=>source.cursor,true,inputBinding),ops,allocate,parameters);
       ops.push({code:'Copy',p1:value,p2:target});
     }
   }if(groupCoroutine!==undefined){for(let i=0;i<keyCount+width;i++)ops.push({code:'Copy',p1:combined+i,p2:sortedBase+i});ops.push({code:'Yield',p1:groupCoroutine,p2:0});}else ops.push({code:"SorterInsert",p1:sorter,keyStart:combined,keyCount,payload:combined,payloadCount:keyCount+width});
@@ -10720,7 +10749,7 @@ const outputStart=selectProgramBuilder.range(select.result.length);
     // select.c GROUP BY: sqlite3WhereBegin supplies rows to the group sorter.
     // ON/match/null/drain ownership stays in WHERE, not aggregate-local scans.
     const inputSelect:SelectNode={...select,orderBy:Object.freeze([]),limit:null,offset:null,hasOrderBy:false,hasLimit:false,hasDistinct:false};
-    whereAccounting=compileInnerTableSelect(inputSelect,aggregatePlan,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder:selectProgramBuilder,ops,parameters,destination:{kind:'ephemeral',cursor:sorter},cursorFor:source=>aggregateSources[aggregatePlan.sources.indexOf(source)]!.cursor,...(parent?.retainedCursors?{retainedCursors:parent.retainedCursors}:{}),expressionBinding:resultLocation,consumeRow:insertGroupedRow});
+    whereAccounting=compileInnerTableSelect(inputSelect,aggregatePlan,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder:selectProgramBuilder,ops,parameters,destination:{kind:'ephemeral',cursor:sorter},cursorFor:source=>aggregateSources[aggregatePlan.sources.indexOf(source)]!.cursor,...(parent?.retainedCursors?{retainedCursors:parent.retainedCursors}:{}),expressionBinding:resultLocation,positionedColumnDemand:true,consumeRow:insertGroupedRow});
   }else insertGroupedRow();
   const nextAt:number[]=[];if(streamScan!==undefined){nextAt[0]=ops.length;ops.push({code:"Goto",p2:streamScan});}else if(!parent?.input&&!sharedJoinInput)for(let level=aggregateSources.length-1;level>=0;level--){nextAt[level]=ops.length;ops.push({code:"Next",p1:aggregateSources[level]!.cursor,p2:bodies[level]!});const match=leftMatches[level];if(match!==undefined){emptyAt[level]=ops.length;const guard=ops.length;ops.push({code:"IfPos",p1:match,p2:0,p3:0},{code:"Integer",p1:1n,p2:match},{code:"NullRow",p1:aggregateSources[level]!.cursor},{code:"Goto",p2:afterOn[level]!});(ops[guard] as {p2:number}).p2=ops.length;}}const sortAt=ops.length;if(streamScan!==undefined)(ops[streamScan] as {p2:number}).p2=sortAt;for(let level=0;streamScan===undefined&&!parent?.input&&!sharedJoinInput&&level<aggregateSources.length;level++)(ops[rewinds[level]!] as {p2:number}).p2=emptyAt[level]??(level===0?sortAt:nextAt[level-1]!);for(const jump of predicateJumps)(ops[jump.at] as {p2:number}).p2=jump.level<0?sortAt:nextAt[jump.level]!;if(groupCoroutine!==undefined){ops.push({code:'EndCoroutine',p1:groupCoroutine,p2:0});(ops[groupInit] as {p2:number;p3:number}).p2=ops.length;(ops[groupInit] as {p3:number}).p3=groupStart;ops.push({code:'InitCoroutine',p1:groupCoroutine,p2:0,p3:groupStart});}const groupFirstAt=ops.length;if(groupCoroutine!==undefined)ops.push({code:'Yield',p1:groupCoroutine,p2:0});else ops.push({code:"SorterSort",p1:sorter,emptyJump:0},{code:"SorterData",p1:sorter,p2:sortedBase,count:keyCount+width});
   for(let i=0;i<keyCount+width;i++)ops.push({code:"Copy",p1:sortedBase+i,p2:savedBase+i});

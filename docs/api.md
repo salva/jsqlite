@@ -1177,6 +1177,11 @@ Bounded ordinary single-source compound arms admit expanded multi-column project
 
 ## Reconciliation provenance
 
+In the tested physical GROUP paths, rowid used in a key, aggregate argument,
+or bare result retains its source occurrence; a null-extended join supplies
+SQL NULL. Covering input can supply the identity without opening that table.
+These are read semantics, not an expansion of retained-source rowid admission.
+
 Lexical scalar subqueries consuming an outer aggregate retain local SELECT row
 existence: an empty/rejected child or LIMIT0 yields NULL; otherwise the first
 accepted row supplies the scalar value. Outer finalized aggregate values are not
@@ -1187,6 +1192,9 @@ finalization (including empty count versus sum) and Mem publication. Retiring th
 displaced private scan does not expand admission or change scalar lifetime.
 Ordered lexical composites still require literal LIMIT1. Ordinary ordered scalar
 LIMIT0/negative/bound/OFFSET support retains its existing owner and contract.
+This handoff requires the outer SELECT to enter AggInfo. The unresolved
+syntax-based admission of an owner whose only aggregate use is inside a
+nested SELECT is not covered by this contract.
 [Finite control evidence](research/aggregate-scalar-mem-owner.md).
 
 Complete pre-reconciliation text, staged/work deltas and exact layer identities are preserved in the [G56 historical archive](research/merge-provenance/g56-doc-layers.md). Historical statements do not override current contracts. Proposal adoption and root dirty-intent disposition remain separate.

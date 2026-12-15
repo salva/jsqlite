@@ -333,6 +333,13 @@ original applicability; none is a fresh execution.
   inherit position separately from local and saved values, matching the
   pinned WHERE rewrite (`where.c:7789–7863`), without reopening the primary
   (`covering-left-null-owner.test.mjs`). This does not repair planning parity.
+  The f406 GROUP follow-up fixes a separate AggInfo payload omission: physical
+  rowid has its own sorted slot, fed by the positioned reader before grouping.
+  `grouped-positioned-identity.test.mjs` separates that input from the saved
+  representative and exercises covering LEFT, table LEFT and fresh RIGHT drain.
+  The unrestricted lexical max witness is a separate open SELECT caller issue:
+  the linked owner is marked aggregate but syntax-based dispatch bypasses its
+  accumulator. Existing finalized-register handoff coverage is not closure.
   The ordinary physical FROM installer now publishes the signed final
   SELECT estimate (`select.c:8296,8068`) on the live coroutine occurrence.
   The singleton unique-index shortcut also bypasses the DISTINCT discount
