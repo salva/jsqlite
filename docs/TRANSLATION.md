@@ -1332,7 +1332,10 @@ occurrence gets a fresh alias for re-resolution; it is not identified by the
 physical table name. A transferred ORDER alias or ordinal is resolved in the
 child EList first. If LIMIT must stay ahead of the consumer filter, or child
 ORDER must stay ahead of a complex consumer EList, the bounded single-source
-consumer reaches tag 0482 via `installResolvedTableSources`. Each physical
+consumer reaches tag 0482 via `installResolvedTableSources`. Complexity follows
+`EP_HasFunc|EP_Subquery` on the generated expression edges, not a syntax-tree
+search: LIKE constructs a function, while a COLLATE wrapper does not
+propagate its child's flags. Each physical
 input keeps its own cursor; Yield supplies the retained EList, not an
 ephemeral fill. This also applies to the positioned ordered-ALL arm when
 its parent filter precludes flattening. The joined-body lane does not newly

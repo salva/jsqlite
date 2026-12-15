@@ -172,7 +172,17 @@ function checkRows(encoding, bytes, queries, golden, routeOverride) {
           const opens = program.ops.filter(op => op.code === 'OpenRead');
           assert.equal(opens.length, 2);
           assert.equal(new Set(opens.map(op => op.p2)).size, 2);
-          for (const code of ['Gosub', 'OpenEphemeral', 'IdxInsert', 'EphemeralData']) assert.ok(!codes.includes(code), code);
+          if (key === 'body-retained-vector-in') {
+            // Its membership set is distinct from a materialized FROM body.
+            const eof = codes.indexOf('EndCoroutine');
+            const sets = program.ops.filter(op => op.code === 'OpenEphemeral');
+            assert.equal(sets.length, 1);
+            assert.equal(sets[0].keyInfo.keyFieldCount, 2);
+            assert.ok(program.ops.indexOf(sets[0]) > eof);
+            assert.ok(!codes.includes('EphemeralData'));
+          } else {
+            for (const code of ['Gosub', 'OpenEphemeral', 'IdxInsert', 'EphemeralData']) assert.ok(!codes.includes(code), code);
+          }
           for (const code of ['InitCoroutine', 'Yield', 'EndCoroutine']) assert.equal(codes.includes(code), route === 'body-retain', code);
           if (route === 'body-retain') assert.ok(codes.filter(code => code === 'Yield').length >= 2);
           if (key.includes('-stream-')) {

@@ -859,6 +859,211 @@
           "origin": null
         }
       ]
+    },
+    "body-retained-like": {
+      "sql": "SELECT note LIKE 'a%' AS flag,k FROM vjl",
+      "rows": [
+        [
+          {
+            "type": "integer",
+            "value": "0"
+          },
+          {
+            "type": "integer",
+            "value": "1"
+          }
+        ],
+        [
+          {
+            "type": "integer",
+            "value": "0"
+          },
+          {
+            "type": "integer",
+            "value": "2"
+          }
+        ]
+      ],
+      "columns": [
+        {
+          "name": "flag",
+          "declaredType": null,
+          "database": null,
+          "table": null,
+          "origin": null
+        },
+        {
+          "name": "k",
+          "declaredType": "INTEGER",
+          "database": "main",
+          "table": "a",
+          "origin": "k"
+        }
+      ]
+    },
+    "body-limit-collated-function": {
+      "sql": "SELECT upper(note) COLLATE NOCASE AS label,k FROM vjl",
+      "rows": [
+        [
+          {
+            "type": "text",
+            "utf8Hex": "554e4f"
+          },
+          {
+            "type": "integer",
+            "value": "1"
+          }
+        ],
+        [
+          {
+            "type": "text",
+            "utf8Hex": "444f53"
+          },
+          {
+            "type": "integer",
+            "value": "2"
+          }
+        ]
+      ],
+      "columns": [
+        {
+          "name": "label",
+          "declaredType": null,
+          "database": null,
+          "table": null,
+          "origin": null
+        },
+        {
+          "name": "k",
+          "declaredType": "INTEGER",
+          "database": "main",
+          "table": "a",
+          "origin": "k"
+        }
+      ]
+    },
+    "body-retained-scalar": {
+      "sql": "SELECT (SELECT 7) AS label,k FROM vjl",
+      "rows": [
+        [
+          {
+            "type": "integer",
+            "value": "7"
+          },
+          {
+            "type": "integer",
+            "value": "1"
+          }
+        ],
+        [
+          {
+            "type": "integer",
+            "value": "7"
+          },
+          {
+            "type": "integer",
+            "value": "2"
+          }
+        ]
+      ],
+      "columns": [
+        {
+          "name": "label",
+          "declaredType": null,
+          "database": null,
+          "table": null,
+          "origin": null
+        },
+        {
+          "name": "k",
+          "declaredType": "INTEGER",
+          "database": "main",
+          "table": "a",
+          "origin": "k"
+        }
+      ]
+    },
+    "body-limit-collated-scalar": {
+      "sql": "SELECT (SELECT 'x') COLLATE NOCASE AS label,k FROM vjl",
+      "rows": [
+        [
+          {
+            "type": "text",
+            "utf8Hex": "78"
+          },
+          {
+            "type": "integer",
+            "value": "1"
+          }
+        ],
+        [
+          {
+            "type": "text",
+            "utf8Hex": "78"
+          },
+          {
+            "type": "integer",
+            "value": "2"
+          }
+        ]
+      ],
+      "columns": [
+        {
+          "name": "label",
+          "declaredType": null,
+          "database": null,
+          "table": null,
+          "origin": null
+        },
+        {
+          "name": "k",
+          "declaredType": "INTEGER",
+          "database": "main",
+          "table": "a",
+          "origin": "k"
+        }
+      ]
+    },
+    "body-retained-vector-in": {
+      "sql": "SELECT (k,k) IN ((1,1),(3,3)) AS flag,k FROM vjl",
+      "rows": [
+        [
+          {
+            "type": "integer",
+            "value": "1"
+          },
+          {
+            "type": "integer",
+            "value": "1"
+          }
+        ],
+        [
+          {
+            "type": "integer",
+            "value": "0"
+          },
+          {
+            "type": "integer",
+            "value": "2"
+          }
+        ]
+      ],
+      "columns": [
+        {
+          "name": "flag",
+          "declaredType": null,
+          "database": null,
+          "table": null,
+          "origin": null
+        },
+        {
+          "name": "k",
+          "declaredType": "INTEGER",
+          "database": "main",
+          "table": "a",
+          "origin": "k"
+        }
+      ]
     }
   }
 }

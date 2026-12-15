@@ -42,7 +42,7 @@ import { SelectProgramBuilder, reachesOwningReturn, emitSelectDestination, publi
 import {castTypeAffinity, columnDeclaredAffinity} from './type-affinity.ts';
 import { BorrowLifetime, Mem, type MemAffinity, memFromPublic, memFromRawRecord, memToPublicInitial } from "./mem.ts";
 import {fromSourceProducers,type ExprNode, type SelectNode} from "./parse.ts";
-import {integerReductionTruth,constructedTruthSignature,parsedTruthSignature,parseSql,preparedValuesSpans,hasLinkedValuesRows,valuesHasLocalWindow} from "./parse.ts";
+import {integerReductionTruth,constructedTruthSignature,parsedTruthSignature,parseSql,preparedValuesSpans,hasLinkedValuesRows,valuesHasLocalWindow,expressionHasFunction,expressionHasSubquery} from "./parse.ts";
 import { lowerOrdinaryCtes } from "./cte.ts";
 import { windowRangeTest, arithmeticBinary, bitwiseBinary, bitwiseNot, booleanValue, logicalNot } from "./vdbe-primitives.ts";
 import { compareMem, compareRecordKey, KeyInfo, UnpackedRecordKey, unpackRecordKey, type BuiltinCollation } from "./comparison.ts";
@@ -6719,10 +6719,8 @@ function ordinaryJoinedFromBody(child:SelectNode,schema:SchemaGraph):boolean {
 // select.c:6343,7869: a remaining child ORDER and a function/subquery
 // in the consumer EList keep an isolated producer out of flattenSubquery.
 function hasComplexFromConsumerResult(select:SelectNode):boolean {
-  const visit=(node:LemonValue<SqlToken>):boolean=>node.kind==='reduction'&&(
-    node.signature.startsWith('expr ::= ID|INDEXED|JOIN_KW LP')||
-    node.signature.startsWith('select ::=')||node.children.some(visit));
-  return select.result.some(expr=>expr.reduction!==undefined&&visit(expr.reduction));
+  return select.result.some(({reduction})=>reduction!==undefined&&
+    (expressionHasFunction(reduction)||expressionHasSubquery(reduction)));
 }
 
 // select.c:flattenSubquery (tag-select-4290), bounded ordinary SrcItem owner.

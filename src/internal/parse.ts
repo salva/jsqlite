@@ -549,6 +549,21 @@ export function expressionHasFunction(node:LemonValue<SqlToken>):boolean {
  return node.children.some(expressionHasFunction);
 }
 
+// expr.c:sqlite3PExprAddSelect sets EP_Subquery (also for table-IN
+// and the VALUES SELECT constructed for vector IN). Propagate through
+// Expr/ExprList edges, not through a COLLATE wrapper.
+export function expressionHasSubquery(node:LemonValue<SqlToken>):boolean {
+ if(node.kind!=='reduction')return false;
+ const sig=node.signature;
+ if(sig==='expr ::= expr COLLATE ID|STRING')return false;
+ if(sig==='expr ::= LP select RP'||sig==='expr ::= EXISTS LP select RP'||
+    sig==='expr ::= expr in_op LP select RP'||sig.startsWith('expr ::= expr in_op nm '))return true;
+ if(sig==='expr ::= expr in_op LP exprlist RP'&&vectorReduction(node.children[0]!)&&
+    !!direct(node.children[3]!,'nexprlist ::='))return true;
+ if(!/^(expr|term|exprlist|nexprlist|case_operand|case_exprlist|case_else) ::=/.test(sig))return false;
+ return node.children.some(expressionHasSubquery);
+}
+
 /** parse.y already constructs TK_TRUEFALSE, independent of name lookup. */
 export const constructedTruthSignature='expr ::= semantic TRUEFALSE';
 export const parsedTruthSignature='expr ::= semantic parsed TRUEFALSE';
