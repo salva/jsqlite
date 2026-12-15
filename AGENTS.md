@@ -49,3 +49,19 @@ use project tools and require no service restart or operator approval. Product
 boundaries remain owner-controlled. Do not edit deployment prompts, routing or
 services as engine work; operator refresh is needed only if the static prompt
 wiring or generic responsibilities themselves change, not when design docs evolve.
+
+## Autonomous problem solving
+
+Saivage is for autonomous software development. The main Planner owns resolving
+obstacles through completion. Diagnose failures, try every viable alternative
+within the task's scope, and verify the resulting work without routine approval
+or escalation. If the current approach cannot be recovered, start from a clean
+baseline when that offers a viable path. A failed approach or an unavailable
+tool is not by itself a blocker.
+
+Mark a task blocked only after the evidence shows that none of the authorized
+alternatives can complete it under the current requirements. Try viable routes
+and rule out infeasible ones with concrete evidence. Respect safety, access and
+operator boundaries; do not bypass refusals or replay actions whose effects are
+uncertain. Record the exact blocker, responsible owner and resume condition in
+the normal project record, and retain ownership.
