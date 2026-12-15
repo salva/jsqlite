@@ -2,7 +2,7 @@ import {JSQLiteError} from './sqlite-error.ts';
 import {KeyInfo, type BuiltinCollation} from './comparison.ts';
 import {requireCollation} from './collation.ts';
 import {explicitCollation, type Expression} from './expression-compiler.ts';
-import {expandAndResolveSelect, NameResolutionError, orderIntegerOrdinal, resolvedExpressionCollation, transientColumnNames as uniqueTransientColumnNames} from './resolve.ts';
+import {attachViewSources, expandAndResolveSelect, NameResolutionError, orderIntegerOrdinal, resolvedExpressionCollation, transientColumnNames as uniqueTransientColumnNames} from './resolve.ts';
 import {sqliteAsciiFold, sqliteIdentifierEqual} from './sqlite-case.ts';
 import {SelectProgramBuilder, emitSelectDestination, publishCoroutineOrder, type SelectDest} from './select-program.ts';
 import type {SelectNode} from './parse.ts';
@@ -32,7 +32,7 @@ interface OrderedArmCompilers {
   prepareOrderedPhysicalArms(select:SelectNode,schema:SchemaGraph):readonly Plan[]|undefined;
   compoundArmColumns(select:SelectNode,schema:SchemaGraph):Program['columns'];
   positionedRetainedLimitArm(select:SelectNode,schema:SchemaGraph,allowDistinct?:boolean):boolean;
-  compileResolvedTableProducer(...args:[...CompileArgs,DestinationOwner&{closeScan:true}]):Program;
+  compileResolvedTableProducer(...args:[...CompileArgs,DestinationOwner&{closeScan?:boolean;plan?:Plan}]):Program;
   positionedArmColumns(select:SelectNode,schema:SchemaGraph):Program['columns'];
   emitScalarCompoundMerge(...args:[...CompileArgs,SelectProgramBuilder<Op>,ParameterBuilder,SelectDest,(arm:SelectNode,emitRow:RowEmitter,destination:SelectDest,armIndex:number)=>void,{plans:readonly Plan[];limit:undefined;matchedColumns?:readonly number[]}?,boolean?]):void;
   selectHasAggregate(select:SelectNode):boolean;
@@ -79,7 +79,9 @@ export function createOrderedUnionAllCompiler({
   function compileOrderedCteUnionAll(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner:DestinationOwner): {columns:Program['columns']}|undefined;
   function compileOrderedCteUnionAll(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner?:DestinationOwner):Program|{columns:Program['columns']}|undefined {
     if(!select.orderBy.length||!select.hasCompound||select.arms.slice(1).some(arm=>arm.operatorFromPrior!=="union-all"))return undefined;
-    const arms=select.arms.map(arm=>orderedArm(select,arm));
+    const attached=attachViewSources(select,schema);
+    const arms=attached.arms.map(arm=>orderedArm(attached,arm));
+    const hasView=(arm:SelectNode)=>(arm.from.derivedSources??(arm.from.derived?[arm.from.derived]:[])).some(source=>source.view);
     const retainedJoin=arms[0]!;
     const mergeRetainedJoin=supportsRetainedJoinedOrder(select,{expressionFromReduction,selectHasAggregate,selectHasWindow});
     const joined=(arm:SelectNode)=>mergeRetainedJoin&&arm.from===retainedJoin.from;
@@ -87,7 +89,7 @@ export function createOrderedUnionAllCompiler({
     // but substitute before merge admission/key resolution as sqlite3Select does.
     for(let index=0;index<arms.length;index++){
       const arm=arms[index]!,derived=arm.from.derived,cte=arm.from.cteDerived;
-      if(!derived||joined(arm))continue;
+      if(!derived||hasView(arm)||joined(arm))continue;
       if(!cte?.length){
         const lexicalColumns=arm.result.map(item=>{const tree=expressionFromReduction(item.reduction!);return {name:item.alias??(tree.kind==='column'?tree.name.split('.').at(-1)!:expressionName(item))};});
         const flattened=flattenOrdinaryDerived(arm,schema);
@@ -173,6 +175,11 @@ export function createOrderedUnionAllCompiler({
             {builder,parameters,emitRow:(first,count)=>emitSelectDestination(builder.ops,destination,first,count)});
           return;
         }
+        if(hasView(arm)){
+          const plan=linkedArms?.[armIndex];
+          compileResolvedTableProducer(arm,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,parameters,destination,closeScan:true,...(plan?{plan}:{})});
+          return;
+        }
         if(arm.from.derived){
           const produced=compileDerivedProducer(arm,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,parameters,destination,scalarRetained:true,emitRow});
           if(!produced)throw new JSQLiteError('unsupported','ordered retained arm is not represented',{unsupportedClassification:'temporary'});
@@ -230,7 +237,9 @@ export function createOrderedUnionAllCompiler({
         if(arm.hasHaving)throw new JSQLiteError('sqlite','HAVING clause on a non-aggregate query',{code:1});
         const expanded=collationPlan;
         columns??=arm.hasValues?compoundArmColumns(arm,schema):Object.freeze(expanded.result.map(result=>Object.freeze({name:result.name,declaredType:result.descriptor.declaredType,database:result.descriptor.database,table:result.descriptor.table,origin:result.descriptor.origin})));
-        if(arm.from.derived||arm.from.derivedSources?.length){
+        if(hasView(arm)){
+          compileResolvedTableProducer(arm,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,parameters,destination,plan:expanded});
+        }else if(arm.from.derived||arm.from.derivedSources?.length){
           // select.c tags 0482/0488: install the retained producer before WHERE
           // positions its reader. A transient table descriptor is not an OpenRead root.
           const produced=compileDerivedProducer(arm,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{builder,parameters,destination,linkedPlan:expanded});

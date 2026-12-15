@@ -893,11 +893,10 @@ export function attachViewSources(select:SelectNode,schema:ResolutionSchema):Sel
 
 // select.c:selectExpander locates each FROM table and its INDEXED BY index
 // before resolve.c starts resolving SELECT expressions.
-function expandSourceTable(item:SourceItem,schema:ResolutionSchema,transientTable?:TableNode,omitProjectionTree=false):ResolvedSource['table'] {
+function expandSourceTable(item:SourceItem,schema:ResolutionSchema,transientTable?:TableNode,view?:ViewNode,omitProjectionTree=false):ResolvedSource['table'] {
  if(item.databaseName&&!sqliteIdentifierEqual(item.databaseName,'main'))throw new NameResolutionError(`no such table: ${item.databaseName}.${item.tableName}`);
- const view=schema.views?.get(sqliteAsciiFold(item.tableName));
- const catalogTable=findSchemaTable(schema,item.tableName);
- if(item.arguments!==null&&(view&&!catalogTable||!transientTable&&catalogTable&&!schemaSourceProvenance.has(catalogTable)))throw new NameResolutionError(`'${item.tableName}' is not a function`);
+ const catalogTable=transientTable||view?undefined:findSchemaTable(schema,item.tableName);
+ if(item.arguments!==null&&(view||catalogTable&&!schemaSourceProvenance.has(catalogTable)))throw new NameResolutionError(`'${item.tableName}' is not a function`);
  const table=transientTable??catalogTable??(view?resolvedViewTable(view,schema,omitProjectionTree):moduleSourceSchema(item.tableName));
  if(!table)throw new NameResolutionError(`no such table: ${item.databaseName?`${item.databaseName}.`:''}${item.tableName}`);
  if(table.kind!=='table'&&(item.arguments?.length??0)>2)throw new NameResolutionError(`too many arguments on ${item.tableName}() - max 2`);
@@ -922,7 +921,8 @@ export function expandPhysicalCompoundSources(select:SelectNode,schema:Resolutio
   for(const child of node.children)expression(child);
  };
  const walk=(expr:ExprNode|null|undefined)=>{if(expr?.reduction)expression(expr.reduction);};
- const expand=(node:SelectNode):void=>{
+ const expand=(input:SelectNode):void=>{
+  const node=attachViewSources(input,schema);
   for(let i=node.arms.length-1;i>=0;i--){
    schema.check?.();
    const arm=node.arms[i]!,from=arm.from;
@@ -932,9 +932,10 @@ export function expandPhysicalCompoundSources(select:SelectNode,schema:Resolutio
    if(from.flattenedDerived)expand(from.flattenedDerived.select);
    const sources=from.items.map((item,index)=>{
     const child=producers.find(source=>source.index===index);
-    if(child){expand(child.select);return item.alias??item.tableName;}
-    const table=expandSourceTable(item,schema);
-    if(node===select)tables[i]=table;
+    const view=child&&'view' in child?child.view:undefined;
+    if(child&&!view){expand(child.select);return item.alias??item.tableName;}
+    const table=expandSourceTable(item,schema,undefined,view);
+    if(input===select)tables[i]=table;
     return item.alias??table.name;
    });
    // selectExpander checks nErr after source binding. A missing wildcard
@@ -1398,7 +1399,7 @@ function resolveSelect(select:SelectNode,schema:ResolutionSchema,outer:NameConte
   if(transientTables.has(derived.index))continue;
   if('view' in derived&&derived.view){
    const item=select.from.items[derived.index]!;
-   const table=expandSourceTable(item,schema,undefined,omitProjectionTree);
+   const table=expandSourceTable(item,schema,undefined,derived.view,omitProjectionTree);
    if(table.kind!=='table')throw new Error('schema view did not resolve to a table descriptor');
    transientTables=new Map([...transientTables,[derived.index,table]]);
    continue;
@@ -1428,7 +1429,7 @@ function resolveSelect(select:SelectNode,schema:ResolutionSchema,outer:NameConte
  // neither this SELECT's sources nor an outer correlated frame is visible.
  for(const expression of [select.limit,select.offset])if(expression)resolveAgainstSources(expression,[],[],false,true,true,[],limitContext);
  const bound=preparedSources??select.from.items.map((item,ordinal)=>{
-  const source:ResolvedSource={...item,cursorId:cursorBase+ordinal,table:expandSourceTable(item,schema,transientTables.get(ordinal),omitProjectionTree)};
+  const source:ResolvedSource={...item,cursorId:cursorBase+ordinal,table:expandSourceTable(item,schema,transientTables.get(ordinal))};
   parsedSources.set(source,item);
   return source;
  });

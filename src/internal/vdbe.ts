@@ -6330,6 +6330,9 @@ function compileSimpleTableCompound(select:SelectNode,schema:SchemaGraph,databas
 function compileSimpleTableCompound(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner?:undefined,recursiveOwner?:undefined,prepared?:readonly ResolvedSelect[],matchedColumns?:readonly number[]):Program;
 function compileSimpleTableCompound(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner:SimpleCompoundDestination,recursiveOwner?:undefined,prepared?:readonly ResolvedSelect[],matchedColumns?:readonly number[]): {columns:Program['columns']};
 function compileSimpleTableCompound(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner?:SimpleCompoundDestination,recursiveOwner?:NonNullable<SelectNode['with']>['ctes'][number],prepared?:readonly ResolvedSelect[],matchedColumns?:readonly number[]):Program|{columns:Program['columns']} {
+  // multiSelect invokes sqlite3Select for each arm: its SrcItems must carry
+  // their producers before choosing between positioned and Btree scans.
+  select=attachViewSources(select,schema);
   const grouped=physicalGroupedCompound(select)&&!recursiveOwner;
   if(!grouped&&select.arms.some(arm=>arm.hasGroupBy||arm.hasHaving))throw new JSQLiteError("unsupported","grouped compound table arms are not implemented",{unsupportedClassification:"temporary"});
   if(select.arms.some(arm=>!arm.from.items.length||arm.origin!=="select"))throw new JSQLiteError("unsupported","complex compound table arms are not implemented",{unsupportedClassification:"temporary"});
@@ -6357,10 +6360,13 @@ function compileSimpleTableCompound(select:SelectNode,schema:SchemaGraph,databas
   const left=resolved[0]!,width=left.plan.result.length;
   // Linked preparation has already checked each expanded EList against pNext.
   if(!linkedArms)for(const item of resolved)if(item.plan.result.length!==width)throw new JSQLiteError('sqlite',`SELECTs to the left and right of ${item.arm.operatorFromPrior==='union-all'?'UNION ALL':item.arm.operatorFromPrior?.toUpperCase()} do not have the same number of result columns`,{code:1});
-  if(!recursiveOwner&&resolved.some(item=>item.plan.sources.length>1||item.standalone.from.derived)&&width!==2&&width!==3)throw new JSQLiteError('unsupported','joined compound result width is not implemented',{unsupportedClassification:'temporary'});
+  if(!recursiveOwner&&resolved.some(item=>item.plan.sources.length>1||item.standalone.from.derived&&!item.standalone.from.derived.view)&&width!==2&&width!==3)throw new JSQLiteError('unsupported','joined compound result width is not implemented',{unsupportedClassification:'temporary'});
   for(const item of resolved){
     const retained=item.standalone.from.derivedSources??(item.standalone.from.derived?[item.standalone.from.derived]:[]);
-    for(const {select:child} of retained){
+    for(const {select:child,view} of retained){
+      // A catalog view's resolved producer is installed and admitted by the
+      // ordinary retained-source owner, not the legacy LIMIT-derived adapter.
+      if(view)continue;
       if(child.hasCompound||child.from.derived||child.from.cteDerived?.length||child.from.items.length!==1||child.hasGroupBy||child.hasHaving||selectHasAggregate(child)||selectHasWindow(child)||!child.hasOrderBy||!child.hasLimit)throw new JSQLiteError('unsupported','this compound retained source is not implemented',{unsupportedClassification:'temporary'});
       compileTableSelect(child,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits);
     }

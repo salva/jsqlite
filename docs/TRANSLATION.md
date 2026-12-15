@@ -1642,6 +1642,10 @@ is not a physical table. Eligible flattening uses its bound projection, while
 retained inputs install the ordinary coroutine or materialization reader before
 WHERE opens physical sources. This covers the sampled single-physical-body joins;
 a join inside the stored body still shares the derived-body admission gap.
+An admitted compound arm retains the same occurrence ownership through
+`multiSelect` or `multiSelectByMerge`. The arm's transient descriptor carries
+exports and lineage; its rows come from the retained-source installer, not
+from `OpenRead` on the descriptor's root-page placeholder.
 
 For an already-admitted flattened single-source immutable view, a direct
 qualified projection keeps the exposed column's canonical display name (unless

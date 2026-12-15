@@ -35,6 +35,52 @@ for (const [encoding, hash] of Object.entries(hashes)) {
     'single-qualified-star': { sql: 'SELECT q.* FROM v AS q ORDER BY q.k' },
     'single-bare-star': { sql: 'SELECT * FROM v AS q ORDER BY q.k' },
   };
+  for (const [label, sql, expected] of [
+    ['compound', 'SELECT q.k FROM v AS q UNION ALL SELECT q.k FROM vl AS q', [1n, 2n, 3n, 1n, 2n]],
+    ['ordered compound', 'SELECT q.k FROM v AS q UNION ALL SELECT q.k FROM vl AS q ORDER BY 1', [1n, 1n, 2n, 2n, 3n]],
+    ['view is not callable', 'SELECT q.k FROM v() AS q', "'v' is not a function"],
+    ['view has no physical index', 'SELECT q.k FROM v AS q INDEXED BY bad', 'no such index: bad'],
+    ['scalar destination width', 'SELECT (SELECT k,t FROM v)', 'sub-select returns 2 columns - expected 1'],
+    ['name error before scalar width', 'SELECT (SELECT k,t FROM v),missing', 'no such column: missing'],
+  ]) {
+    test(`${encoding} immutable FROM occurrence: ${label}`, async () => {
+      let calls = 0;
+      const fetch = globalThis.fetch;
+      globalThis.fetch = async request => {
+        assert.ok(request instanceof Request);
+        calls++;
+        return new Response(bytes);
+      };
+      let db, statement;
+      try {
+        db = await openFixture(new Request('https://fixture.invalid/joined-view'));
+        if (typeof expected === 'string') {
+          assert.throws(() => db.prepare(sql), { kind: 'sqlite', code: 1, extendedCode: 1, message: expected });
+        } else {
+          statement = db.prepare(sql).statement;
+          assert.equal(statement.columnCount, 1);
+          assert.deepEqual(statement.columnMetadata(0), cases['single-view'].columns[0]);
+          for (let pass = 0; pass < 2; pass++) {
+            const rows = [];
+            while (await statement.step() === 'row') rows.push(statement.column(0));
+            assert.deepEqual(rows, expected);
+            if (!pass) statement.reset();
+          }
+          statement.finalize();
+          statement = undefined;
+          const program = compileTableSelect(parseSql(sql).statement, loadSchemaGraph(db), btreeFromConnection(db), 100);
+          const reads = program.ops.filter(op => op.code === 'OpenRead');
+          assert.ok(reads.length > 0);
+          assert.ok(reads.every(op => op.p1 > 0));
+        }
+        assert.equal(calls, 1);
+      } finally {
+        statement?.finalize();
+        db?.closeDeferred();
+        globalThis.fetch = fetch;
+      }
+    });
+  }
   for (const [key, { sql }] of Object.entries({ ...cases, ...controls })) {
     const route = key.replace(/-(view|derived)$/, '');
     const expected = cases[key.replace(/-derived$/, '-view')] ?? cases['single-view'];

@@ -1189,8 +1189,12 @@ before collision suffixes). `select.c:6030–6061` maps to `attachViewSources`
 in `resolve.ts`: attach the stored Select by SrcItem ordinal before routing,
 then bind its exported descriptor and separate producer plan. `vdbe.ts` uses
 that plan for resolved projection substitution or installs the retained reader
-(0482/0488) before physical opens. `joined-immutable-view.test.mjs` pairs each
-route with its derived equivalent in all three encodings. Ordinary scalar
+(0482/0488) before physical opens. The compound source walk likewise consumes
+attached view declarations. For admitted compound arms, `multiSelect` /
+`multiSelectByMerge` pass the arm's resolved plan to the retained-source
+installer, not a physical reader on the view's transient descriptor.
+`joined-immutable-view.test.mjs` pairs ordinary routes with derived equivalents
+and checks unordered/ordered view arms in all three encodings. Ordinary scalar
 derived preparation is separate:
 `select.c:selectExpander` / transient typing and `resolve.c:resolveOrderGroupBy`
 map ordinary scalar derived preparation to expanded result descriptors in
