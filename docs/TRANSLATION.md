@@ -1689,10 +1689,14 @@ a record or positioning a row iterator. This is separate from costing a
 coroutine: ordinary physical FROM bodies publish their signed SELECT output
 LogEst after live code generation. The 0482 installer stores it on the resolved
 occurrence's coroutine alongside its entry and registers, before the parent
-WHERE solve. The estimate uses the selected WHERE output (including the
-post-selection DISTINCT reduction) bounded by SELECT's initial estimate and
-any proven positive integer LIMIT. It does not update the table descriptor,
-count runtime rows, or publish from validation. Unrepresented estimates stay
+WHERE solve. The estimate uses the selected WHERE output bounded by SELECT's
+initial estimate and any proven positive integer LIMIT. A represented singleton
+rowid or complete nonpartial unique-key shortcut supplies LogEst 1 and bypasses
+the ordinary post-solve DISTINCT discount. This publication does not change the
+selected access path or its raw rows. Binding a LIMIT at execution does not
+supply a compile-time estimate; SQLite's bound-value case belongs to automatic
+reprepare, not the current retained-program reset. The installer does not update
+the table descriptor, count runtime rows, or publish from validation. Unrepresented estimates stay
 unpublished. Singleton physical SELECT producers, including
 ordinary coroutine bodies, can offer the DISTINCT result keys to WHERE when
 there is no explicit ordering. A selected adjacency proof changes delivery to

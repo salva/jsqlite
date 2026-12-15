@@ -141,6 +141,31 @@ test('WHERE consumes a signed FROM estimate by resolved occurrence before solvin
   assert.equal(source.table.nRowLogEst,200);
 });
 
+test('ordinary FROM WHERE estimate preserves the unique-index one-row shortcut', async t => {
+  const bytes = readFileSync(new URL('../fixtures/wr-wherei-expanded.db',import.meta.url));
+  t.mock.method(globalThis,'fetch',async () => new Response(bytes));
+  const db = await openFixture(new Request('https://fixture.invalid/unique-shortcut'));
+  t.after(() => db.close());
+  const schema=loadSchemaGraph(db);
+  for(const [predicate,estimate] of [['a=1',1n],['a IS 1',1n],['b=\'a\'',null],['a IN (1,2)',null]]) {
+    const sql=`SELECT DISTINCT b FROM t1 WHERE ${predicate}`;
+    const resolved=expandAndResolveSelect(parseSql(sql).statement,schema);
+    const request={neededColumns:resolved.sources.map(s=>new Set(s.table.columns)),orderBy:[]};
+    const {path,whereOutputLogEst}=planWhere(resolved,{...request,wantDistinctOutput:true});
+    assert.ok(path,predicate);
+    assert.equal(whereOutputLogEst,estimate??path.rows-30n,predicate);
+  }
+  const stmt=db.prepare('SELECT q.b FROM (SELECT DISTINCT b FROM t1 WHERE a=1) q').statement;
+  try {
+    for(let pass=0;pass<2;pass++) {
+      assert.equal(await stmt.step(),'row');
+      assert.equal(stmt.column(0),'a');
+      assert.equal(await stmt.step(),'done');
+      if(pass===0) stmt.reset();
+    }
+  } finally { stmt.finalize(); }
+});
+
 test('IfEmpty propagates a root-probe failure before scanning and reset can retry', async t => {
   const bytes = readFileSync(new URL('../fixtures/where-if-empty/UTF-8-0.db', import.meta.url));
   t.mock.method(globalThis,'fetch',async () => new Response(bytes));

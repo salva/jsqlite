@@ -345,9 +345,12 @@ encoding, collation, direction and NULL order are consumer-owned.
   forward `TableScanCursor.payloadChunks` rechecks the owner and captured row
   before each deferred read. `btree-row-admission.test.mjs` covers resumption
   across overflow, movement, failure, EOF and close.
-- `select.c:2535–2545,8068,8255,8296` / `where.c:7114–7122` →
-  `planWhere` publishes selected signed WHERE output separately from raw path
-  rows; `publishOrdinarySelectRows` applies SELECT's initial and LIMIT ceilings.
+- `select.c:2535–2545,8068,8255,8296` / `where.c:6351–6428,7080–7122` →
+  `planWhere` publishes signed WHERE output separately from raw path rows.
+  A represented singleton rowid or full nonpartial unique-key shortcut
+  publishes 1 before the normal DISTINCT discount; unique-key IS requires
+  the same `uniqNotNull` fact used by `physicalIndex` for KeyInfo sizing.
+  `publishOrdinarySelectRows` applies SELECT's initial and literal LIMIT ceilings.
   `installResolvedTableSources` attaches the live result to the resolved
   coroutine occurrence, and `coroutineScans` supplies the scan-only proposal
   before the parent solve (`where-if-empty.test.mjs`). For admitted singleton

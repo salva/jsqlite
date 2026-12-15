@@ -13,7 +13,7 @@ import type {LemonValue} from "./lemon-runtime.ts";
 import type {SqlToken} from "./tokenize.ts";
 import {sqliteAsciiFold} from "./sqlite-case.ts";
 import type {ColumnNode,IndexNode,PhysicalIndexField,PhysicalIndex} from "./schema.ts";
-import {statisticsForIndex,sqliteLogEst,integerPrimaryKeyColumn,missingIndexCollation} from "./schema.ts";
+import {statisticsForIndex,sqliteLogEst,integerPrimaryKeyColumn,missingIndexCollation,indexUniqueNotNull} from "./schema.ts";
 import {Stat4Probe} from "./stat4-probe.ts";
 import {whereKeyStats} from "./stat4-estimate.ts";
 import {stat4SkipScanRange} from "./stat4-skipscan.ts";
@@ -2286,11 +2286,22 @@ function planWhereInvocation(resolved:ResolvedSelect,request:WherePlanRequest):W
  // Publish the bounded proof only for the selected one-source point seek.
  const loop=path.loops[0],source=resolved.sources[0];
  const equality=loop?.kind==='rowid'?loop.capability?.rowidEquality:null;
- const orderSatisfiedByRowidShortcut=resolved.sources.length===1&&source?.indexedBy===null&&!source.notIndexed
-   &&(equality?.operator==='eq'||equality?.operator==='is')&&equality.term.prereqRight===0n;
- // where.c:7080–7122 applies WHERE_WANT_DISTINCT after path selection,
- // outside the one-row shortcut. Do not change the path or its raw rows.
- const whereOutputLogEst=orderSatisfiedByRowidShortcut?1n:path.rows-(request.wantDistinctOutput===true?30n:0n);
+ const shortcutEligible=resolved.sources.length===1&&source?.table.kind==='table'&&source.indexedBy===null&&!source.notIndexed;
+ const orderSatisfiedByRowidShortcut=shortcutEligible&&(equality?.operator==='eq'||equality?.operator==='is')&&equality.term.prereqRight===0n;
+ // whereShortCut also probes complete nonpartial unique keys (including the
+ // WITHOUT ROWID primary), before path selection. Use the same represented
+ // WHERE term/physical-key admission as AddBtree, not the selected path's nEq.
+ const uniqueIndexShortcut=shortcutEligible&&source.table.indexes.some(index=>{
+  const physical=index.physical;
+  if(!physical||!index.unique||index.partialWhere!==null||index.terms.length===0||index.terms.length>3)return false;
+  const allowIs=indexUniqueNotNull(index);
+  return index.terms.every((_,field)=>analysis.clause.terms.some(term=>
+   term.left?.source===source&&term.prereqRight===0n&&(term.operator==='eq'||(allowIs&&term.operator==='is'))&&
+   admitIndexConstraint(term,physical,field)!==null));
+ });
+ // The one-row shortcut publishes 1, bypassing the normal post-solve
+ // DISTINCT discount. This publication does not replace the path or its raw rows.
+ const whereOutputLogEst=orderSatisfiedByRowidShortcut||uniqueIndexShortcut?1n:path.rows-(request.wantDistinctOutput===true?30n:0n);
  return freeze({analysis,whereOutputLogEst,...(distinctOrdered?{distinctOrdered:true as const}:{}),...(orderSatisfiedByRowidShortcut?{orderSatisfiedByRowidShortcut:true as const}:{}),truth:publishTruth(planBudget.truth),path,plannerCandidates:groups.reduce((sum,group)=>sum+group.length,0),plannerPaths:path.loops.length});
 }
 

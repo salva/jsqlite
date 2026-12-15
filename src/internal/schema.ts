@@ -773,16 +773,20 @@ export function missingIndexCollation(index:IndexNode):string|undefined {
  return missing;
 }
 
+/** build.c: uniqNotNull, shared by KeyInfo and whereShortCut. */
+export function indexUniqueNotNull(index:IndexNode):boolean {
+ const allNotNull=index.unique&&index.terms.every(term=>term.column?.notNull===true);
+ return index.table.withoutRowid
+   ? index.origin==="primary-key"||(index.origin==="unique"?index.implicitUniqueNotNull===true:allNotNull)
+   : allNotNull;
+}
+
 export function physicalIndex(index:IndexNode,encoding:DatabaseEncoding):PhysicalIndex|null {
  const layout=index.layout??physicalIndexLayout(index);
  if(layout.fields.some(field=>!builtinCollation(field.collation)))return null;
  const fields=layout.fields as readonly PhysicalIndexField[];
- const allNotNull=index.unique&&index.terms.every(term=>term.column?.notNull===true);
  const wrSecondary=index.table.withoutRowid&&index.origin!=="primary-key";
- const uniqueNotNull=index.table.withoutRowid
-   ? index.origin==="primary-key"||(index.origin==="unique"?index.implicitUniqueNotNull===true:allNotNull)
-   : allNotNull;
- const keyFieldCount=uniqueNotNull?index.terms.length:fields.length;
+ const keyFieldCount=indexUniqueNotNull(index)?index.terms.length:fields.length;
  // sqlite3KeyInfoOfIndex sizes nKeyField from uniqNotNull; OP_Seek*
  // supplies its own nField and a secondary bound can consume a PK suffix.
  const keyInfo=new KeyInfo({encoding,totalFieldCount:fields.length,keyFieldCount,seekFieldCount:wrSecondary?fields.length:keyFieldCount,terms:fields.map(field=>Object.freeze({collation:field.collation,desc:field.descending,nullsLarge:false}))});

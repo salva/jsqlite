@@ -335,6 +335,10 @@ original applicability; none is a fresh execution.
   (`covering-left-null-owner.test.mjs`). This does not repair planning parity.
   The ordinary physical FROM installer now publishes the signed final
   SELECT estimate (`select.c:8296,8068`) on the live coroutine occurrence.
+  The singleton unique-index shortcut also bypasses the DISTINCT discount
+  (`where.c:6351–6428`): a WITHOUT ROWID primary-key point lookup publishes
+  1, not −30. The source-gate controls distinguish EQ/IS on the complete key
+  from a nonunique secondary equality and an IN list; no access path is forced.
   On M32, the DISTINCT body publishes 19 − 30 = −11, selecting the producer
   first in the parent solve at 225/209 (cost/output LogEst). The
   implicit DISTINCT-order solver and previous-key delivery now run in both
