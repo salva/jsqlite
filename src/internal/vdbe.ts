@@ -10,7 +10,7 @@ import {createExpressionCompiler, withWidthDiagnostics, type WidthDiagnostics, s
 import type {Op, ParameterBuilder, Program} from './program.ts';
 export type {Op, ParameterDescriptor, Program} from './program.ts';
 import {codeIntegerValue,decOrHexToI64} from './integer-literal.ts';
-import {isResolvedNullRow,preservesJoinColumnDomain,spliceResolvedSource} from './select-substitute.ts';
+import {isResolvedNullRow,preservesJoinColumnDomain,qualifiedReference,spliceResolvedSource} from './select-substitute.ts';
 import {metadataColumnDeclaredType,metadataSource,metadataHiddenColumns,METADATA_MODULE_COLUMNS,type MetadataValue} from './pragma.ts';
 import {chooseJsonTableIndex,jsonTableArgumentConstraints,type JsonTableSourceConstraint} from './json-table-plan.ts';
 import {PrivateKeyVmCursor} from './private-key-vm.ts';
@@ -52,7 +52,7 @@ import { decodeRecord, CursorRecord, RawRecordReader, RecordFormatError } from "
 import { BtreeFormatError, BtreeLimitError, type BtreeDatabase, type IndexCursor, type TableCursor, type TableScanCursor } from "./btree.ts";
 import type { PhysicalIndex, SchemaGraph, TableNode, ViewNode } from "./schema.ts";
 import type { DatabaseEncoding } from "./record.ts";
-import { bindSelectNames } from './resolve.ts';
+import { bindSelectNames, attachViewSources } from './resolve.ts';
 import { type ResolvedAggregatePhaseCarrier, transientColumnNames as uniqueTransientColumnNames, expandAndResolveSelect, resolveExpressionSelect, resolveOrdinaryUnionAll, resolveAdjacentCompoundArms, resolvePhysicalCompoundDerived, compoundHasDifferentAffinities, bindCompoundDerivedProjection, resolveExpandedPhysicalCompoundArms, resolveCompoundOrderColumns, hasRetainedValuesProducer, resolveRetainedValuesTable, retainedValuesExportNames, resultStarQualifier, NameResolutionError, preparedValuesAffinityTerms, subqueryColumnAffinity, transientSelectColumn, columnExpressionAffinity, resolvedDerivedField, bindTransientProducer, prepareUnusedChildOrder, transientProducerPlan, resolvedExpressionDeclaredType, resolvedCompoundCollation, resolvedExpressionAffinity, resolvedExpressionCollation } from "./resolve.ts";
 import { sqliteAsciiFold, sqliteIdentifierEqual, sqlName } from "./sqlite-case.ts";
 import type { LemonValue } from "./lemon-runtime.ts";
@@ -3702,12 +3702,11 @@ export function compileScalarSelect(select: SelectNode, encoding: DatabaseEncodi
     const nested=expression.select;
     if(nested.from.items.length===1&&!nested.from.derived&&!nested.hasCompound&&!nested.hasValues&&
        !nested.hasGroupBy&&!nested.hasHaving&&!selectHasAggregate(nested)&&!selectHasWindow(nested)){
-      const source=nested.from.items[0]!,view=schema.views.get(sqliteAsciiFold(sqlName(source.tableName)));
-      if(view&&source.databaseName===null&&source.on===null&&source.using===null){
-        // select.c:flattenSubquery and build.c:sqlite3ViewGetColumnNames:
-        // substitute the view-visible columns before entering the same
-        // enclosing-builder direct scan used by ordinary scalar children.
-        const flattened=flattenImmutableView(nested,view);
+      const attached=attachViewSources(nested,schema),view=attached.from.derived?.view;
+      if(view&&nested.from.items[0]!.databaseName===null){
+        // The scalar adapter retains its existing substitution boundary, but
+        // consumes the resolver's view occurrence rather than looking it up.
+        const flattened=flattenImmutableView(attached,view);
         return compileSubquery({...expression,select:flattened,resolved:undefined});
       }
     }
@@ -5397,6 +5396,7 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
     const cursor=cursorFor(source);
     if(cursor===borrowedDrainCursor||owner?.positionedRows?.has(source)||moduleRows.has(source)||owner?.retainedCursors?.has(cursor))return;
     const storage=physicalTable(source),selected=selectedBySource.get(ordinal);
+    if(storage.rootPage<=0&&transientProducerPlan(storage))throw new JSQLiteError('unsupported','this retained source scan shape is not implemented',{unsupportedClassification:'temporary'});
     if(storage.withoutRowid&&selected?.kind==='index'){
       // where.c table-open elision does not apply across a RIGHT barrier.
       if(indexCursors.get(ordinal)===cursor)return; // selected primary owns it
@@ -6736,7 +6736,15 @@ function flattenOrdinaryDerived(select:SelectNode,schema:SchemaGraph):SelectNode
       return tokens.length===1&&tokens[0]!.text==='*'||tokens.length===3&&tokens[1]!.text==='.'&&tokens[2]!.text==='*';
     }))return select;
     const parent=resolveTransientArm(select,schema);
-    return producer.hasOrderBy?spliceWithEffectiveOrder(parent,0):spliceResolvedSource(parent,resolveTransientArm(producer,schema),0);
+    if(producer.hasOrderBy)return spliceWithEffectiveOrder(parent,0);
+    if(derived.view){
+      const table=parent.sources[0]!.table;
+      const stored=table.kind==='table'?transientProducerPlan(table):undefined;
+      const input=stored?.sources[0]?.table;
+      if(!stored||input?.kind!=='table'||input.rootPage<=0)return select;
+      return spliceResolvedSource(parent,stored,0);
+    }
+    return spliceResolvedSource(parent,resolveTransientArm(producer,schema),0);
   }
   // select.c tag-select-0230 runs after name resolution but before the
   // ORDER flattening fence and before a retained producer computes demand.
@@ -6754,6 +6762,32 @@ function flattenOrdinaryDerived(select:SelectNode,schema:SchemaGraph):SelectNode
     }
   }
   if(select.hasCompound||!derived||derived.index!==0||select.from.items.length!==1||selectHasWindow(derived.select)||selectHasAggregate(derived.select)||derived.select.hasDistinct||derived.select.hasGroupBy||derived.select.hasHaving||derived.select.hasOrderBy||derived.select.hasLimit||derived.select.hasCompound||derived.select.from.items.length<1)return select;
+  if(derived.view){
+    // Bind the view's exported names before substitution; never bind q.k in
+    // the stored SELECT's frame. Only transfer a single physical SrcItem.
+    if(selectHasWindow(select)||select.with||derived.select.with)return select;
+    const parent=resolveTransientArm(select,schema);
+    const table=parent.sources[0]!.table;
+    const producer=table.kind==='table'?transientProducerPlan(table):undefined;
+    if(producer?.sources.length!==1)return select;
+    const input=producer.sources[0]!.table;
+    if(input.kind==='table'&&input.rootPage>0&&producer.source.result.every(expr=>resultStarQualifier(expr)===undefined)){
+      // selectExpander expands stars against the exported view descriptor,
+      // not the physical table that will replace the occurrence.
+      if(parent.source.result.some(expr=>resultStarQualifier(expr)!==undefined)){
+        const qualifier=parent.sources[0]!.alias??parent.sources[0]!.tableName;
+        const result=Object.freeze(parent.result.map(item=>resultStarQualifier(item.expression)===undefined?item.expression:
+          Object.freeze({...qualifiedReference(qualifier,item.name),alias:item.name})));
+        const projected=Object.freeze({...select,result,arms:Object.freeze(select.arms.map(arm=>Object.freeze({...arm,result})))});
+        return spliceResolvedSource(resolveTransientArm(projected,schema),producer,0);
+      }
+      return spliceResolvedSource(parent,producer,0);
+    }
+    // Preserve the established nested-view/bare-star substitution path.
+    if(producer.source.result.every(expr=>resultStarQualifier(expr)===undefined))
+      return flattenImmutableView(select,derived.view);
+    return select;
+  }
     const names=uniqueTransientColumnNames(derived.select.result.map(expression=>expression.alias??expressionName(expression)));
     const producerQualifier=derived.select.from.items[0]!.alias??derived.select.from.items[0]!.tableName;
     const columns=new Map(derived.select.result.map((expression,index)=>[sqliteAsciiFold(names[index]!),expression]));
@@ -6968,8 +7002,9 @@ function transientSourceTable(producer:SelectNode,name:string,schema:SchemaGraph
 // share lookupName; later arms are resolved even when only the first arm
 // contributes metadata. This never publishes a physical scan plan.
 function resolveTransientArm(node:SelectNode,schema:SchemaGraph,namesOnly=false,prepared?:ReadonlyMap<number,TableNode>):ReturnType<typeof expandAndResolveSelect>{
+  node=attachViewSources(node,schema);
   const bindings=new Map(prepared);
-  for(const source of fromSourceProducers(node.from))if(!bindings.has(source.index))bindings.set(source.index,transientSourceTable(source.select,node.from.items[source.index]!.tableName,schema,'use' in source));
+  for(const source of fromSourceProducers(node.from))if(!bindings.has(source.index)&&!('view' in source&&source.view))bindings.set(source.index,transientSourceTable(source.select,node.from.items[source.index]!.tableName,schema,'use' in source));
   try{return namesOnly?bindSelectNames(node,schema,bindings):expandAndResolveSelect(node,schema,null,0,bindings);}
   catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}
 }
@@ -7103,13 +7138,17 @@ type RetainedSourceProducers=ReadonlyMap<ResolvedSource,{coroutine?:{register:nu
  * Physical sources keep their resolved cursor identities; retained readers and
  * coroutine locations are mapped by ResolvedSource identity, not EList text. */
 function installResolvedTableSources(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,builder:SelectProgramBuilder<Op>,parameters:ParameterBuilder,destination:SelectDest,owner?:{plan?:ResolvedSelect;expressionBinding?:ResolvedExpressionBinding;scalarPrepared?:boolean;sharedLimit?:LimitRegisters;closeScan?:boolean;sourceProducers?:RetainedSourceProducers}) {
- const sources=fromSourceProducers(select.from);
+ const expandedSelect=attachViewSources(select,schema);
+ const sources=fromSourceProducers(expandedSelect.from);
  const linkedScalar=owner?.scalarPrepared&&ordinaryDerivedScalar(select,owner.plan);
  const ops=builder.ops;
  const positionedValues=positionedFiniteValuesSource(select)?select.from.derived!.select:undefined;
  const tables=new Map<number,TableNode>();
  let positionedRows:ResolvedSelect|undefined;
  for(const source of sources){
+  // The resolver constructs view exports and their isolated producer plan;
+  // do not synthesize generic derived names or resolve the parent twice.
+  if('view' in source&&source.view)continue;
   const table=owner?.plan?.sources[source.index]?.table;
   const linked=table?.kind==='table'&&(source.select.hasValues||(!('use' in source)&&(transientProducerPlan(table)?.correlated||linkedScalar)))?table:undefined;
   if(source.select===positionedValues&&(destination.kind==='set'||
@@ -7119,7 +7158,12 @@ function installResolvedTableSources(select:SelectNode,schema:SchemaGraph,databa
   tables.set(source.index,linked??transientSourceTable(source.select,select.from.items[source.index]!.tableName,schema,'use' in source));
  }
  let expanded:ReturnType<typeof expandAndResolveSelect>;
- try{expanded=owner?.plan??expandAndResolveSelect(select,schema,null,builder.cursors,tables);}catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}
+ try{expanded=owner?.plan??expandAndResolveSelect(expandedSelect,schema,null,builder.cursors,tables);}catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}
+ for(const source of sources)if('view' in source&&source.view){
+  const table=expanded.sources[source.index]!.table;
+  if(table.kind!=='table')throw new JSQLiteError('internal','resolved view lost its descriptor');
+  tables.set(source.index,table);
+ }
  builder.reserveCursorsThrough(Math.max(...expanded.sources.map(source=>source.cursorId)));
  const readers=new Map<ResolvedSource,number>(expanded.sources.map(source=>[source,builder.cursor()]));
  const sourceProducers=new Map<ResolvedSource,{coroutine?:{register:number;first:number;entry:number};materialize?:{register:number;entry:number}}>(owner?.sourceProducers);
@@ -7139,6 +7183,9 @@ function installResolvedTableSources(select:SelectNode,schema:SchemaGraph,databa
     emitRow:(first,count)=>emitSelectDestination(target.ops,dest,first,count)
    },positionedValues);
   }
+  // Resolve the child's own view occurrences before testing the physical
+  // fast path; its view descriptors are not Btree roots either.
+  child=attachViewSources(child,schema);
   const delivery=compound&&ordinaryPhysicalCompound(child)?compound:undefined;
   return positionedValuesAll(child,schema)
    ?compileTableCompoundProducer(child,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,shared)
@@ -7279,13 +7326,13 @@ function compileDerivedProducer(select:SelectNode,schema:SchemaGraph,database:Bt
  // retained child's physical producer. A resolved view table is metadata, not
  // a Btree root. Reuse the ordinary view substitution for this child as well.
  if(derived&&derived.select.from.items.length===1&&!derived.select.from.derived){
-  const child=derived.select,source=child.from.items[0]!;
-  const view=schema.views.get(sqliteAsciiFold(sqlName(source.tableName)));
+  const child=attachViewSources(derived.select,schema),view=child.from.derived?.view;
   if(view){
    // Resolve the stored definition first, including circularity/arity errors,
    // before recursively substituting nested immutable views.
-   resolveTransientArm(child,schema);
-   const expanded=Object.freeze({...derived,select:flattenImmutableView(child,view)});
+   const flattened=flattenOrdinaryDerived(child,schema);
+   if(flattened===child)throw new JSQLiteError('unsupported','this retained view shape is not implemented',{unsupportedClassification:'temporary'});
+   const expanded=Object.freeze({...derived,select:flattened});
    const from=Object.freeze({...select.from,derived:expanded,...(select.from.derivedSources?{derivedSources:Object.freeze(select.from.derivedSources.map(item=>item===derived?expanded:item))}:{})});
    return compileDerivedProducer(Object.freeze({...select,from,arms:Object.freeze(select.arms.map(arm=>arm.from===select.from?Object.freeze({...arm,from}):arm))}),schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,owner);
   }
@@ -7833,8 +7880,11 @@ function flattenImmutableView(select:SelectNode,view:ViewNode):SelectNode{
  * for the first occurrence; this route does not assert planner equivalence. */
 function compileRepeatedImmutableView(select:SelectNode,schema:SchemaGraph,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,parent?:{builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest}):Program|{columns:Program['columns']}|undefined{
  if(select.from.items.length!==2||select.hasDistinct||select.hasGroupBy||select.hasHaving||select.hasCompound||select.where)return undefined;
- const [li,ri]=select.from.items,l=schema.views.get(sqliteAsciiFold(sqlName(li!.tableName))),r=schema.views.get(sqliteAsciiFold(sqlName(ri!.tableName)));
- if(!l||l!==r||!li!.alias||!ri!.alias||!ri!.on?.reduction||ri!.using)return undefined;
+ const [li,ri]=select.from.items;
+ const occurrences=fromSourceProducers(select.from);
+ const viewAt=(index:number)=>{const source=occurrences.find(item=>item.index===index);return source&&'view' in source?source.view:undefined;};
+ const l=viewAt(0),r=viewAt(1);
+ if(!l||l!==r||li!.arguments!==null||ri!.arguments!==null||li!.indexedBy!==null||ri!.indexedBy!==null||!li!.alias||!ri!.alias||!ri!.on?.reduction||ri!.using)return undefined;
  const producer=l.select;
  // Only a physical-table view body uses this producer. Do not publish a
  // partial materialization for an as-yet unlowered view body.
@@ -8102,6 +8152,7 @@ function hasRetainedJoinOperands(select:SelectNode):boolean {
 }
 
 function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, database: BtreeDatabase, maxRows: number, maxWorkUnits = 10_000_000, maxResultBytes = 1_000_000_000, privateStateLimits:PrivateStateLimits=DEFAULT_PRIVATE_STATE_LIMITS, shared?:{builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest;consume?:(first:number,count:number)=>void;scalarPrepared?:boolean;sharedLimit?:LimitRegisters;linkedPlan?:ReturnType<typeof expandAndResolveSelect>;expressionBinding?:ResolvedExpressionBinding;prepareCompoundArms?:()=>readonly ResolvedSelect[]|undefined}, resultTableOpen?:Extract<Op,{code:'OpenEphemeral'}>|Readonly<{code:'OpenEphemeral';p1:number;keyInfo:KeyInfo;insertionOrder:true}>): Program {
+  select=attachViewSources(select,schema);
   const builder=shared?.builder??new SelectProgramBuilder<Op>();
   // The parser's bounded flattenSubquery translation retains the generated
   // child in flattenedDerived even though its SrcList has already been spliced.
@@ -8605,6 +8656,9 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
     if(!shared||!compiled)throw new JSQLiteError('internal','compound destination did not publish columns');
     return Object.freeze({ops:shared.builder.ops,registers:shared.builder.registers,encoding:database.encoding,columns:compiled.columns,parameters:Object.freeze(shared.parameters.names.map(name=>Object.freeze({name}))),database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits});
   }
+  // Preserve the established shared-fill specialization, keyed by the two
+  // attached occurrences (not a fresh lookup of their lexical names).
+  const repeatedView=compileRepeatedImmutableView(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,shared);if(repeatedView){if("ops" in repeatedView)return repeatedView;return Object.freeze({ops:shared!.builder.ops,registers:shared!.builder.registers,encoding:database.encoding,columns:repeatedView.columns,parameters:Object.freeze(shared!.parameters.names.map(name=>Object.freeze({name}))),database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits});}
   const derived=select.from.derived;
   // Window rewrite owns the outer ORDER/FILTER before ordinary flatten/scan
   // admission. A retained source supplies rows to its existing coroutine.
@@ -8628,7 +8682,6 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
   }
   const retainedFilter=compileRetainedFilter(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,shared);if(retainedFilter)return retainedFilter;
   const cteSources=compileCteDerivedSources(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,shared);if(cteSources){if("ops" in cteSources)return cteSources;return Object.freeze({ops:shared!.builder.ops,registers:shared!.builder.registers,encoding:database.encoding,columns:cteSources.columns,parameters:Object.freeze(shared!.parameters.names.map(name=>Object.freeze({name}))),database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits});}
-  const repeatedView=compileRepeatedImmutableView(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,shared);if(repeatedView){if("ops" in repeatedView)return repeatedView;return Object.freeze({ops:shared!.builder.ops,registers:shared!.builder.registers,encoding:database.encoding,columns:repeatedView.columns,parameters:Object.freeze(shared!.parameters.names.map(name=>Object.freeze({name}))),database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits});}
   const preparedDerived=prepareSingleCompoundDerived(select,schema);
   const compoundDerived=preparedDerived&&compileSingleCompoundDerived(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,preparedDerived,shared);if(compoundDerived){if("ops" in compoundDerived)return compoundDerived;return Object.freeze({ops:shared!.builder.ops,registers:shared!.builder.registers,encoding:database.encoding,columns:compoundDerived.columns,parameters:Object.freeze(shared!.parameters.names.map(name=>Object.freeze({name}))),database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits});}
   // A retained LIMIT child must keep its source identity while the parent
@@ -8641,7 +8694,7 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
   // flattenSubquery would otherwise erase the derived owner before
   // compileDerivedProducer can reject this physical-table producer shape.
   // VALUES producers have no FROM item and retain their admitted outer sorter.
-  if(derived&&derived.index===0&&select.from.items.length===1&&select.orderBy.length>0&&derived.select.from.items.length&&!selectHasWindow(derived.select)&&!derived.select.hasOrderBy&&!derived.select.where)
+  if(derived&&!derived.view&&derived.index===0&&select.from.items.length===1&&select.orderBy.length>0&&derived.select.from.items.length&&!selectHasWindow(derived.select)&&!derived.select.hasOrderBy&&!derived.select.where)
     throw new JSQLiteError("unsupported","this derived table scan shape is not implemented",{unsupportedClassification:"temporary"});
   const flattened=flattenOrdinaryDerived(select,schema);
   if(flattened!==select)return shared
@@ -8657,18 +8710,7 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
   // translated coroutine/materialization consumers accepted its complete
   // shape. Reject atomically instead of allowing expandAndResolveSelect() to
   // reinterpret the retained lexical CTE name as a persistent table.
-  if(derived)throw new JSQLiteError("unsupported","this derived CTE composition is not implemented",{unsupportedClassification:"temporary"});
-  // select.c:selectExpander turns an immutable schema view into its stored
-  // generated Select. This first flattenable tranche never reparses schema SQL.
-  if(select.from.items.length===1){
-    const source=select.from.items[0]!,view=schema.views.get(sqliteAsciiFold(sqlName(source.tableName)));
-    if(view){
-      const expandedView=flattenImmutableView(select,view);
-      return shared
-        ?compileTableSelectProducer(expandedView,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,shared,resultTableOpen)
-        :compileTableSelect(expandedView,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits);
-    }
-  }
+  if(derived)throw new JSQLiteError("unsupported",derived.view?"this view shape is not implemented":"this derived CTE composition is not implemented",{unsupportedClassification:"temporary"});
   let expanded;
   try { expanded=shared?.linkedPlan??expandAndResolveSelect(select,schema); }
   catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError("sqlite",error.message,{code:1,extendedCode:error.extendedCode});throw error;}
@@ -10015,9 +10057,10 @@ export function compileAggregateSelect(select:SelectNode,schema:SchemaGraph|unde
  // view column names, origin/type/affinity and inherited collation reach the
  // grouping KeyInfo without mutating the schema-owned Select.
  if(!select.hasCompound&&select.from.items.length===1){
-  const source=select.from.items[0]!,view=schema?.views.get(sqliteAsciiFold(sqlName(source.tableName)));
+  const attached=schema?attachViewSources(select,schema):select;
+  const view=attached.from.derived?.view;
   if(view){
-   const flattened=flattenImmutableView(select,view);
+   const flattened=flattenImmutableView(attached,view);
    // select.c:substSelect replaces column ownership with the substituted
    // producer. Carriers from the view SELECT cannot bind its replacement
    // reductions. Re-resolve the transformed SELECT, retaining VM ownership.

@@ -1185,7 +1185,13 @@ same regression; see [causal evidence](research/cf05-retained-parent-expression.
 
 `build.c:sqlite3ViewGetColumnNames` supplies explicit or inferred names through
 `select.c:sqlite3ColumnsFromExprList` → `transientColumnNames` (ordinal fallback
-before collision suffixes). Ordinary scalar derived preparation is separate:
+before collision suffixes). `select.c:6030–6061` maps to `attachViewSources`
+in `resolve.ts`: attach the stored Select by SrcItem ordinal before routing,
+then bind its exported descriptor and separate producer plan. `vdbe.ts` uses
+that plan for resolved projection substitution or installs the retained reader
+(0482/0488) before physical opens. `joined-immutable-view.test.mjs` pairs each
+route with its derived equivalent in all three encodings. Ordinary scalar
+derived preparation is separate:
 `select.c:selectExpander` / transient typing and `resolve.c:resolveOrderGroupBy`
 map ordinary scalar derived preparation to expanded result descriptors in
 `resolve.ts`. `select.c:substExpr` / `flattenSubquery` map to producer-relative

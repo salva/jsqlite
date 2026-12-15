@@ -1633,6 +1633,16 @@ parent EList before transient names. Derived hidden ORDER keys retain demanded
 producer fields, not visible projection alone. Retained VALUES is a coroutine
 producer, not persistent Btree scanning of a transient table.
 
+In ordinary FROM planning, `resolve.ts:attachViewSources` attaches the stored
+SELECT to each view occurrence (including a view beside a physical table),
+without changing the catalog or overriding an existing derived/CTE owner.
+The occurrence keeps the outer alias and binds against the view's exported
+columns; the producer binds in an isolated frame. The resolved view descriptor
+is not a physical table. Eligible flattening uses its bound projection, while
+retained inputs install the ordinary coroutine or materialization reader before
+WHERE opens physical sources. This covers the sampled single-physical-body joins;
+a join inside the stored body still shares the derived-body admission gap.
+
 For an already-admitted flattened single-source immutable view, a direct
 qualified projection keeps the exposed column's canonical display name (unless
 explicitly aliased). This is the name after transient fallback and collision

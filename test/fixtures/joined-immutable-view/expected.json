@@ -1,0 +1,562 @@
+{
+  "identity": [
+    "3.53.4",
+    "2026-07-24 19:02:57 bf7c7f30031888f4e796e429ab3978879485813aaca6f641c7b33e4e09459bcc"
+  ],
+  "hashes": {
+    "UTF-8": "7537f8c55ec9ad48bc001d49fc3901d747cba73e7e746c1b17c81c60ae8fef4f",
+    "UTF-16le": "af571964bf177c8d33d3770a5c3fed881ecdcae4e6510411f5bd3fef63c27528",
+    "UTF-16be": "a55ee63c66f5b23e6ab6df1266d13fe28ab149dd458422286047c552fddf97a4"
+  },
+  "cases": {
+    "flatten-view": {
+      "sql": "SELECT q.k,q.t,q.r,q.b,j.note,q.r+j.k AS mix FROM v AS q JOIN j ON q.k+0=j.k WHERE length(j.note)>0 ORDER BY mix DESC",
+      "rows": [
+        [
+          {
+            "type": "integer",
+            "value": "3"
+          },
+          {
+            "type": "text",
+            "utf8Hex": "f09f9982"
+          },
+          {
+            "type": "real",
+            "ieee754be": "4013000000000000"
+          },
+          {
+            "type": "blob",
+            "hex": "10"
+          },
+          {
+            "type": "text",
+            "utf8Hex": "74726573"
+          },
+          {
+            "type": "real",
+            "ieee754be": "401f000000000000"
+          }
+        ],
+        [
+          {
+            "type": "integer",
+            "value": "1"
+          },
+          {
+            "type": "text",
+            "utf8Hex": "c3a9"
+          },
+          {
+            "type": "real",
+            "ieee754be": "3ff4000000000000"
+          },
+          {
+            "type": "blob",
+            "hex": "00ff"
+          },
+          {
+            "type": "text",
+            "utf8Hex": "756e6f"
+          },
+          {
+            "type": "real",
+            "ieee754be": "4002000000000000"
+          }
+        ],
+        [
+          {
+            "type": "integer",
+            "value": "2"
+          },
+          {
+            "type": "text",
+            "utf8Hex": "e6bca2"
+          },
+          {
+            "type": "real",
+            "ieee754be": "c004000000000000"
+          },
+          {
+            "type": "null"
+          },
+          {
+            "type": "text",
+            "utf8Hex": "646f73"
+          },
+          {
+            "type": "real",
+            "ieee754be": "bfe0000000000000"
+          }
+        ]
+      ],
+      "columns": [
+        {
+          "name": "k",
+          "declaredType": "INTEGER",
+          "database": "main",
+          "table": "a",
+          "origin": "k"
+        },
+        {
+          "name": "t",
+          "declaredType": "TEXT",
+          "database": "main",
+          "table": "a",
+          "origin": "t"
+        },
+        {
+          "name": "r",
+          "declaredType": "REAL",
+          "database": "main",
+          "table": "a",
+          "origin": "r"
+        },
+        {
+          "name": "b",
+          "declaredType": "BLOB",
+          "database": "main",
+          "table": "a",
+          "origin": "b"
+        },
+        {
+          "name": "note",
+          "declaredType": "TEXT",
+          "database": "main",
+          "table": "j",
+          "origin": "note"
+        },
+        {
+          "name": "mix",
+          "declaredType": null,
+          "database": null,
+          "table": null,
+          "origin": null
+        }
+      ]
+    },
+    "flatten-derived": {
+      "sql": "SELECT q.k,q.t,q.r,q.b,j.note,q.r+j.k AS mix FROM (SELECT s.k,s.t,s.r,s.b FROM a AS s WHERE s.k>0) AS q JOIN j ON q.k+0=j.k WHERE length(j.note)>0 ORDER BY mix DESC"
+    },
+    "retain-view": {
+      "sql": "SELECT q.k,q.t,q.r,q.b,j.note,q.r+j.k AS mix FROM vl AS q JOIN j ON q.k+0=j.k WHERE length(j.note)>0 ORDER BY mix DESC",
+      "rows": [
+        [
+          {
+            "type": "integer",
+            "value": "1"
+          },
+          {
+            "type": "text",
+            "utf8Hex": "c3a9"
+          },
+          {
+            "type": "real",
+            "ieee754be": "3ff4000000000000"
+          },
+          {
+            "type": "blob",
+            "hex": "00ff"
+          },
+          {
+            "type": "text",
+            "utf8Hex": "756e6f"
+          },
+          {
+            "type": "real",
+            "ieee754be": "4002000000000000"
+          }
+        ],
+        [
+          {
+            "type": "integer",
+            "value": "2"
+          },
+          {
+            "type": "text",
+            "utf8Hex": "e6bca2"
+          },
+          {
+            "type": "real",
+            "ieee754be": "c004000000000000"
+          },
+          {
+            "type": "null"
+          },
+          {
+            "type": "text",
+            "utf8Hex": "646f73"
+          },
+          {
+            "type": "real",
+            "ieee754be": "bfe0000000000000"
+          }
+        ]
+      ],
+      "columns": [
+        {
+          "name": "k",
+          "declaredType": "INTEGER",
+          "database": "main",
+          "table": "a",
+          "origin": "k"
+        },
+        {
+          "name": "t",
+          "declaredType": "TEXT",
+          "database": "main",
+          "table": "a",
+          "origin": "t"
+        },
+        {
+          "name": "r",
+          "declaredType": "REAL",
+          "database": "main",
+          "table": "a",
+          "origin": "r"
+        },
+        {
+          "name": "b",
+          "declaredType": "BLOB",
+          "database": "main",
+          "table": "a",
+          "origin": "b"
+        },
+        {
+          "name": "note",
+          "declaredType": "TEXT",
+          "database": "main",
+          "table": "j",
+          "origin": "note"
+        },
+        {
+          "name": "mix",
+          "declaredType": null,
+          "database": null,
+          "table": null,
+          "origin": null
+        }
+      ]
+    },
+    "retain-derived": {
+      "sql": "SELECT q.k,q.t,q.r,q.b,j.note,q.r+j.k AS mix FROM (SELECT s.k,s.t,s.r,s.b FROM a AS s WHERE s.k>0 ORDER BY s.k LIMIT 2) AS q JOIN j ON q.k+0=j.k WHERE length(j.note)>0 ORDER BY mix DESC"
+    },
+    "retain-right-view": {
+      "sql": "SELECT q.k,q.t,q.r,q.b,j.note,q.r+j.k AS mix FROM j CROSS JOIN vl AS q ON q.k+0=j.k WHERE length(j.note)>0 ORDER BY mix DESC",
+      "rows": [
+        [
+          {
+            "type": "integer",
+            "value": "1"
+          },
+          {
+            "type": "text",
+            "utf8Hex": "c3a9"
+          },
+          {
+            "type": "real",
+            "ieee754be": "3ff4000000000000"
+          },
+          {
+            "type": "blob",
+            "hex": "00ff"
+          },
+          {
+            "type": "text",
+            "utf8Hex": "756e6f"
+          },
+          {
+            "type": "real",
+            "ieee754be": "4002000000000000"
+          }
+        ],
+        [
+          {
+            "type": "integer",
+            "value": "2"
+          },
+          {
+            "type": "text",
+            "utf8Hex": "e6bca2"
+          },
+          {
+            "type": "real",
+            "ieee754be": "c004000000000000"
+          },
+          {
+            "type": "null"
+          },
+          {
+            "type": "text",
+            "utf8Hex": "646f73"
+          },
+          {
+            "type": "real",
+            "ieee754be": "bfe0000000000000"
+          }
+        ]
+      ],
+      "columns": [
+        {
+          "name": "k",
+          "declaredType": "INTEGER",
+          "database": "main",
+          "table": "a",
+          "origin": "k"
+        },
+        {
+          "name": "t",
+          "declaredType": "TEXT",
+          "database": "main",
+          "table": "a",
+          "origin": "t"
+        },
+        {
+          "name": "r",
+          "declaredType": "REAL",
+          "database": "main",
+          "table": "a",
+          "origin": "r"
+        },
+        {
+          "name": "b",
+          "declaredType": "BLOB",
+          "database": "main",
+          "table": "a",
+          "origin": "b"
+        },
+        {
+          "name": "note",
+          "declaredType": "TEXT",
+          "database": "main",
+          "table": "j",
+          "origin": "note"
+        },
+        {
+          "name": "mix",
+          "declaredType": null,
+          "database": null,
+          "table": null,
+          "origin": null
+        }
+      ]
+    },
+    "retain-right-derived": {
+      "sql": "SELECT q.k,q.t,q.r,q.b,j.note,q.r+j.k AS mix FROM j CROSS JOIN (SELECT s.k,s.t,s.r,s.b FROM a AS s WHERE s.k>0 ORDER BY s.k LIMIT 2) AS q ON q.k+0=j.k WHERE length(j.note)>0 ORDER BY mix DESC"
+    },
+    "single-view": {
+      "sql": "SELECT q.k,q.t,q.r,q.b FROM v AS q ORDER BY q.k",
+      "rows": [
+        [
+          {
+            "type": "integer",
+            "value": "1"
+          },
+          {
+            "type": "text",
+            "utf8Hex": "c3a9"
+          },
+          {
+            "type": "real",
+            "ieee754be": "3ff4000000000000"
+          },
+          {
+            "type": "blob",
+            "hex": "00ff"
+          }
+        ],
+        [
+          {
+            "type": "integer",
+            "value": "2"
+          },
+          {
+            "type": "text",
+            "utf8Hex": "e6bca2"
+          },
+          {
+            "type": "real",
+            "ieee754be": "c004000000000000"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        [
+          {
+            "type": "integer",
+            "value": "3"
+          },
+          {
+            "type": "text",
+            "utf8Hex": "f09f9982"
+          },
+          {
+            "type": "real",
+            "ieee754be": "4013000000000000"
+          },
+          {
+            "type": "blob",
+            "hex": "10"
+          }
+        ]
+      ],
+      "columns": [
+        {
+          "name": "k",
+          "declaredType": "INTEGER",
+          "database": "main",
+          "table": "a",
+          "origin": "k"
+        },
+        {
+          "name": "t",
+          "declaredType": "TEXT",
+          "database": "main",
+          "table": "a",
+          "origin": "t"
+        },
+        {
+          "name": "r",
+          "declaredType": "REAL",
+          "database": "main",
+          "table": "a",
+          "origin": "r"
+        },
+        {
+          "name": "b",
+          "declaredType": "BLOB",
+          "database": "main",
+          "table": "a",
+          "origin": "b"
+        }
+      ]
+    },
+    "base-join": {
+      "sql": "SELECT q.k,q.t,q.r,q.b,j.note,q.r+j.k AS mix FROM a AS q JOIN j ON q.k+0=j.k WHERE length(j.note)>0 ORDER BY mix DESC",
+      "rows": [
+        [
+          {
+            "type": "integer",
+            "value": "3"
+          },
+          {
+            "type": "text",
+            "utf8Hex": "f09f9982"
+          },
+          {
+            "type": "real",
+            "ieee754be": "4013000000000000"
+          },
+          {
+            "type": "blob",
+            "hex": "10"
+          },
+          {
+            "type": "text",
+            "utf8Hex": "74726573"
+          },
+          {
+            "type": "real",
+            "ieee754be": "401f000000000000"
+          }
+        ],
+        [
+          {
+            "type": "integer",
+            "value": "1"
+          },
+          {
+            "type": "text",
+            "utf8Hex": "c3a9"
+          },
+          {
+            "type": "real",
+            "ieee754be": "3ff4000000000000"
+          },
+          {
+            "type": "blob",
+            "hex": "00ff"
+          },
+          {
+            "type": "text",
+            "utf8Hex": "756e6f"
+          },
+          {
+            "type": "real",
+            "ieee754be": "4002000000000000"
+          }
+        ],
+        [
+          {
+            "type": "integer",
+            "value": "2"
+          },
+          {
+            "type": "text",
+            "utf8Hex": "e6bca2"
+          },
+          {
+            "type": "real",
+            "ieee754be": "c004000000000000"
+          },
+          {
+            "type": "null"
+          },
+          {
+            "type": "text",
+            "utf8Hex": "646f73"
+          },
+          {
+            "type": "real",
+            "ieee754be": "bfe0000000000000"
+          }
+        ]
+      ],
+      "columns": [
+        {
+          "name": "k",
+          "declaredType": "INTEGER",
+          "database": "main",
+          "table": "a",
+          "origin": "k"
+        },
+        {
+          "name": "t",
+          "declaredType": "TEXT",
+          "database": "main",
+          "table": "a",
+          "origin": "t"
+        },
+        {
+          "name": "r",
+          "declaredType": "REAL",
+          "database": "main",
+          "table": "a",
+          "origin": "r"
+        },
+        {
+          "name": "b",
+          "declaredType": "BLOB",
+          "database": "main",
+          "table": "a",
+          "origin": "b"
+        },
+        {
+          "name": "note",
+          "declaredType": "TEXT",
+          "database": "main",
+          "table": "j",
+          "origin": "note"
+        },
+        {
+          "name": "mix",
+          "declaredType": null,
+          "database": null,
+          "table": null,
+          "origin": null
+        }
+      ]
+    }
+  }
+}

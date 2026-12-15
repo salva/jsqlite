@@ -6,7 +6,7 @@ import {builtinCollation} from './collation.ts';
 import {METADATA_MODULE_COLUMNS,metadataHiddenColumns,metadataColumnDeclaredType} from './pragma.ts';
 import {jsonTableDeclaration} from './json-table-plan.ts';
 import {SchemaGraph,integerPrimaryKeyColumn,freezeTransientTable,findSchemaTable} from './schema.ts';
-import {fromSourceProducers} from './parse.ts';
+import {fromSourceProducers,type SourceList} from './parse.ts';
 import {chainWindow,parsedTruthSignature,constructedTruthSignature,preparedValuesSpans,hasLinkedValuesRows,valuesHasLocalWindow,findWindowDefinition,sortTermsForWindow,windowFrame,type WindowDefinitionNode,type OrderTermNode,type ExprNode,type SelectNode,type SourceItem,type WindowFrameNode} from './parse.ts';
 import type {ColumnNode,TableNode,ViewNode} from './schema.ts';
 import {sqliteAsciiFold,sqliteIdentifierEqual} from './sqlite-case.ts';
@@ -864,13 +864,40 @@ function expandStarSources<T extends Pick<ResolvedSource,'alias'|'table'>>(quali
  return selected;
 }
 
+// select.c:selectExpander attaches the stored Select to each view SrcItem.
+// This is an occurrence-local prepare copy, not a change to the catalog or
+// a lexical substitution. Existing derived/CTE attachments take precedence.
+export function attachViewSources(select:SelectNode,schema:ResolutionSchema):SelectNode {
+ if(!schema.views?.size)return select;
+ const lists=new Map<SourceList,SourceList>();
+ const attach=(from:SourceList):SourceList=>{
+  const prior=lists.get(from);if(prior)return prior;
+  const existing=fromSourceProducers(from);
+  const views=from.items.flatMap((item,index)=>{
+   if(existing.some(source=>source.index===index)||findSchemaTable(schema,item.tableName))return [];
+   const view=schema.views!.get(sqliteAsciiFold(item.tableName));
+   if(!view||item.databaseName&&!sqliteIdentifierEqual(item.databaseName,'main'))return [];
+   return [Object.freeze({index,select:view.select,alias:item.alias,view})];
+  });
+  const derivedSources=[...existing.filter(source=>!('use' in source)),...views].sort((a,b)=>a.index-b.index);
+  const result=views.length?Object.freeze(Object.assign([...from],{...from,
+   derived:from.derived??derivedSources[derivedSources.length-1]!,derivedSources:Object.freeze(derivedSources)
+  })):from;
+  lists.set(from,result);return result;
+ };
+ const from=attach(select.from),arms=select.arms.map(arm=>{
+  const attached=attach(arm.from);return attached===arm.from?arm:Object.freeze({...arm,from:attached});
+ });
+ return from===select.from&&arms.every((arm,i)=>arm===select.arms[i])?select:Object.freeze({...select,from,arms:Object.freeze(arms)});
+}
+
 // select.c:selectExpander locates each FROM table and its INDEXED BY index
 // before resolve.c starts resolving SELECT expressions.
 function expandSourceTable(item:SourceItem,schema:ResolutionSchema,transientTable?:TableNode,omitProjectionTree=false):ResolvedSource['table'] {
  if(item.databaseName&&!sqliteIdentifierEqual(item.databaseName,'main'))throw new NameResolutionError(`no such table: ${item.databaseName}.${item.tableName}`);
  const view=schema.views?.get(sqliteAsciiFold(item.tableName));
  const catalogTable=findSchemaTable(schema,item.tableName);
- if(item.arguments!==null&&!transientTable&&(catalogTable&&!schemaSourceProvenance.has(catalogTable)||view))throw new NameResolutionError(`'${item.tableName}' is not a function`);
+ if(item.arguments!==null&&(view&&!catalogTable||!transientTable&&catalogTable&&!schemaSourceProvenance.has(catalogTable)))throw new NameResolutionError(`'${item.tableName}' is not a function`);
  const table=transientTable??catalogTable??(view?resolvedViewTable(view,schema,omitProjectionTree):moduleSourceSchema(item.tableName));
  if(!table)throw new NameResolutionError(`no such table: ${item.databaseName?`${item.databaseName}.`:''}${item.tableName}`);
  if(table.kind!=='table'&&(item.arguments?.length??0)>2)throw new NameResolutionError(`too many arguments on ${item.tableName}() - max 2`);
@@ -1358,6 +1385,8 @@ function resolveJoinColumns(bound:readonly ResolvedSource[]):void {
 
 function resolveSelect(select:SelectNode,schema:ResolutionSchema,outer:NameContext|null,cursorBase:number,transientTables:ReadonlyMap<number,TableNode>,expressionSelect?:SelectNode,preparedSources?:ResolvedSource[],preparedProducer?:ResolvedSelect,deferSubqueryWidth=false,expressionSelectToMem=false,omitProjectionTree=false,deferredWidths?:NameResolutionError[],subtypeResult=false):ResolvedSelect{
  schema.check?.();
+ const semanticSource=select;
+ select=attachViewSources(select,schema);
  // The parser can splice a SrcList before resolveSelectStep. Resolve its
  // original producer in its own frame before any consumer expression, even
  // when the consumer discards all projected values.
@@ -1367,6 +1396,13 @@ function resolveSelect(select:SelectNode,schema:ResolutionSchema,outer:NameConte
  const producers=fromSourceProducers(select.from);
  for(const derived of producers){
   if(transientTables.has(derived.index))continue;
+  if('view' in derived&&derived.view){
+   const item=select.from.items[derived.index]!;
+   const table=expandSourceTable(item,schema,undefined,omitProjectionTree);
+   if(table.kind!=='table')throw new Error('schema view did not resolve to a table descriptor');
+   transientTables=new Map([...transientTables,[derived.index,table]]);
+   continue;
+  }
   const cte='use' in derived;
   const retained=hasRetainedValuesProducer(derived.select)&&!cte&&!derived.select.arms[0]?.result.some(item=>item.alias!==undefined);
   // resolve.c:1940–1964: skip the containing SrcList, not its enclosing frames.
@@ -1612,7 +1648,7 @@ function resolveSelect(select:SelectNode,schema:ResolutionSchema,outer:NameConte
   const table=sources[producer.index]?.table;
   return table?.kind==='table'&&transientProducerPlan(table)?.correlated===true;
  });
- const plan:ResolvedSelect=Object.freeze({...(schema instanceof SchemaGraph?{metadataSchema:schema}:{}),aggregateSelect,subtypeDemand,orderByRequired:context.orderByRequired===true,aggregateUses:context.aggregateUses!,aliasUses:context.aliasUses!,orderResultColumns:Object.freeze(orderResultColumns),source:select,sources,result:Object.freeze(output),correlated,nested:Object.freeze(nested),columnUses:Object.freeze(columnUses),windowDefinitions,windows:resolvedWindowGraph.windows,multipleWindowPartitions:resolvedWindowGraph.multiple});
+ const plan:ResolvedSelect=Object.freeze({...(schema instanceof SchemaGraph?{metadataSchema:schema}:{}),aggregateSelect,subtypeDemand,orderByRequired:context.orderByRequired===true,aggregateUses:context.aggregateUses!,aliasUses:context.aliasUses!,orderResultColumns:Object.freeze(orderResultColumns),source:semanticSource,sources,result:Object.freeze(output),correlated,nested:Object.freeze(nested),columnUses:Object.freeze(columnUses),windowDefinitions,windows:resolvedWindowGraph.windows,multipleWindowPartitions:resolvedWindowGraph.multiple});
  const metadataResults=plan.result.map(item=>{
   const expression=item.expression.reduction;
   if(!expression||!linkedScalarMetadataExpression(expression))return item;

@@ -171,7 +171,7 @@ export function qualifyResolvedSource(plan:ResolvedSelect,source:ResolvedSource,
  });
 }
 
-function qualifiedReference(alias:string,name:string):ExprNode {
+export function qualifiedReference(alias:string,name:string):ExprNode {
   const quote=(text:string)=>`"${text.replaceAll('"','""')}"`;
   const token=(text:string):SqlToken=>Object.freeze({kind:'id',startByte:0,endByte:0,text});
   const terminal=(text:string,id:number):LemonValue<SqlToken>=>Object.freeze({kind:'terminal',tokenId:id,value:token(text)});
