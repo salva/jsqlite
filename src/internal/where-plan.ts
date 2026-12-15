@@ -1162,11 +1162,12 @@ function indexLoopEstimate(index:IndexNode,cap:BtreeCapability,source:ResolvedSo
  return {run:(chargeLookup?logEstAdd(idx,lookup):idx)+inMul,rows:rows+inMul};
  }finally{if(probe){probe.nRecValid=valid!;probe.nField=active!;}}
 }
-/** where.c:whereSortingCost, ordinary ORDER BY (no LIMIT/DISTINCT). */
-function sortCost(rows:bigint,columns:number,orderTerms:number,ordered:number):bigint {
+/** where.c:whereSortingCost (LIMIT costing is a separate, unported branch). */
+function sortCost(rows:bigint,columns:number,orderTerms:number,ordered:number,wantDistinct:boolean):bigint {
  let cost=rows+BigInt(sqliteLogEst(BigInt(Math.floor((columns+59)/30))));
  if(ordered>0)cost+=BigInt(sqliteLogEst(BigInt(Math.floor((orderTerms-ordered)*100/orderTerms)))-66);
- return cost+(rows<=10n?0n:BigInt(sqliteLogEst(rows)-33));
+ const logRows=wantDistinct&&rows>10n?rows-10n:rows;
+ return cost+(logRows<=10n?0n:BigInt(sqliteLogEst(logRows)-33));
 }
 /** Internal source owner, shared by AddBtree and direct recursion controls.
  * Yields insertion templates; callers return insertion status through result. */
@@ -1255,7 +1256,7 @@ export function wherePathChoiceWidth(sourceCount:number):1|5|12{return sourceCou
 /** wherePathSatisfiesOrderBy: ORDER proof for physical rowid
  * loops. Keep the matched mask and order-distinct state across loop boundaries;
  * a unique rowid prefix may be followed by an ordered inner loop. */
-function joinedOrder(loops:readonly WhereLoop[],order:readonly OrderRequirement[],clause?:WhereClause):number|null {
+function joinedOrder(loops:readonly WhereLoop[],order:readonly OrderRequirement[],clause?:WhereClause,distinctBy=false):number|null {
  let matched=0n,distinct=true,ready=0n;
  const done=(1n<<BigInt(order.length))-1n;
  for(const loop of loops){
@@ -1293,18 +1294,19 @@ function joinedOrder(loops:readonly WhereLoop[],order:readonly OrderRequirement[
    const eq=cap.equalitySlots[j];
    if(eq&&eq.operator!=="in"){if(eq.operator==="is"||eq.operator==="is-null")distinct=false;continue;}
    if(field.column&&!field.column.notNull)distinct=false;
-   const i=order.findIndex((_,i)=>(matched&(1n<<BigInt(i)))===0n),term=order[i];
-   const rowid=!isExpression&&(field.role==="rowid-tail"||isIntegerPrimaryKeyAlias(loop.source.table,field.column));
-   const matches=term&&term.sourceOrdinal===loop.sourceOrdinal&&(isExpression
+   const matches=(term:OrderRequirement)=>term.sourceOrdinal===loop.sourceOrdinal&&(isExpression
     ?fieldMatchesOrder(cap.physicalIndex!,expressionField!,term):same(term,field.column));
-   if(!term||!matches||(!rowid&&term.collation!==field.collation)||bigNullOrder(term)&&cap.nullPartition?.field!==j){
+   const rowid=!isExpression&&(field.role==="rowid-tail"||isIntegerPrimaryKeyAlias(loop.source.table,field.column));
+   const i=order.findIndex((term,i)=>(matched&(1n<<BigInt(i)))===0n&&
+    (!distinctBy||matches(term)&&(rowid||term.collation===field.collation))),term=order[i];
+   if(!term||!matches(term)||(!rowid&&term.collation!==field.collation)||bigNullOrder(term)&&cap.nullPartition?.field!==j){
     if(j===0||j<(cap.index?.terms.length??1))distinct=false;
     break;
    }
    const rev=field.descending!==term.descending;
    if(reverse!==null&&reverse!==rev){distinct=false;break;}
    // Lowering already consumes each loop's retained reverse capability.
-   if(rev!==cap.reverse){distinct=false;break;}
+   if(!distinctBy&&rev!==cap.reverse){distinct=false;break;}
    reverse=rev;matched|=1n<<BigInt(i);if(rowid)rowidMatched=true;
   }
   if(rowidMatched)distinct=true;
@@ -1314,7 +1316,7 @@ function joinedOrder(loops:readonly WhereLoop[],order:readonly OrderRequirement[
  if(distinct)return null;
  let prefix=0;while(matched&(1n<<BigInt(prefix)))prefix++;return prefix;
 }
-export function wherePathSolver(candidates:readonly (readonly WhereLoop[])[],sourceCount:number,maxChoices=wherePathChoiceWidth(sourceCount),orderTerms=0,resultColumns=1,sortRows:bigint|null=null,initialReady=0n,order:readonly OrderRequirement[]=[],clause?:WhereClause):WherePath {
+export function wherePathSolver(candidates:readonly (readonly WhereLoop[])[],sourceCount:number,maxChoices=wherePathChoiceWidth(sourceCount),orderTerms=0,resultColumns=1,sortRows:bigint|null=null,initialReady=0n,order:readonly OrderRequirement[]=[],clause?:WhereClause,distinct?:'implicit'|'explicit'):WherePath {
  if(!Number.isSafeInteger(maxChoices)||maxChoices<1)throw new RangeError("invalid WHERE choice width");
  let paths:WherePath[]=[freeze({loops:Object.freeze([]),ready:initialReady,reverse:0n,rows:0n,cost:0n,unsortedCost:0n,orderTermsSatisfied:orderTerms&&sourceCount?null:0})];
  // where.c:5812: indexed production loops always carry their immutable width.
@@ -1335,11 +1337,11 @@ export function wherePathSolver(candidates:readonly (readonly WhereLoop[])[],sou
    // Partial joined proofs remain conservative.
    const singleton=(item:WhereLoop)=>item.kind==="rowid"&&item.capability?.rowidEquality!==null&&item.capability?.rowidEquality!==undefined;
    const ordered=path.orderTermsSatisfied===null
-    ? order.length?joinedOrder([...path.loops,loop],order,clause): (path.loops.every(singleton)
+    ? order.length?joinedOrder([...path.loops,loop],order,clause,distinct==='implicit'): (path.loops.every(singleton)
        ? (loop.capability?.orderTermsSatisfied??0)>0&&(depth===sourceCount-1||(loop.capability?.orderTermsSatisfied??0)===orderTerms)?(loop.capability?.orderTermsSatisfied??0):singleton(loop)&&depth<sourceCount-1?null:0
        : 0)
     : path.orderTermsSatisfied;
-   let cost=unsorted;if(ordered!==null&&ordered<orderTerms)cost=logEstAdd(unsorted,sortCost(sortRows??rows,resultColumns,orderTerms,ordered))+3n;else unsorted-=2n;
+   let cost=unsorted;if(ordered!==null&&ordered<orderTerms)cost=logEstAdd(unsorted,sortCost(sortRows??rows,resultColumns,orderTerms,ordered,distinct!==undefined))+3n;else unsorted-=2n;
    const proposal:WherePath=freeze({loops:Object.freeze([...path.loops,loop]),ready,reverse:path.reverse|(loop.capability?.reverse?bit:0n),rows,cost,unsortedCost:unsorted,orderTermsSatisfied:ordered});
    let slot=next.findIndex(old=>old.ready===ready&&((old.orderTermsSatisfied===null)===(proposal.orderTermsSatisfied===null)||depth===sourceCount-1));
    if(slot<0){
@@ -2173,12 +2175,12 @@ export function rightJoinResidual(resolved:ResolvedSelect,ordinal:number):readon
  return Object.freeze(out);
 }
 
-export interface WherePlanRequest {/** Singleton WHERE_RIGHT_JOIN re-entry: no destination SELECT/ORDER; neededColumns is copied resolved RHS demand, not the shared body's supply contract. */readonly rightJoinDrain?:true;/** Live FROM coroutine scan estimates, keyed by resolved SrcItem. */readonly coroutineScans?:ReadonlyMap<ResolvedSource,bigint>;/** Scan-only transient readers, keyed by their resolved SrcItem. */readonly materializedScans?:ReadonlyMap<ResolvedSource,bigint>;/** Caller can lower paired TEXT/BLOB prefix ranges. */readonly likePrefixes?:boolean;readonly automaticIndex?:AutomaticIndexContext;readonly automaticIndexEphemeralSources?:ReadonlySet<ResolvedSource>;readonly neededColumns:readonly ReadonlySet<NeededColumn>[];readonly orderBy:readonly OrderRequirement[];readonly excludedIndexSources?:ReadonlySet<number>;readonly planBudget?:WherePlanBudget;readonly externalAvailable?:ReadonlySet<ResolvedSource>}
+export interface WherePlanRequest {/** SELECT can consume the singleton implicit DISTINCT ordering proof. */readonly distinct?:true;/** Singleton WHERE_RIGHT_JOIN re-entry: no destination SELECT/ORDER; neededColumns is copied resolved RHS demand, not the shared body's supply contract. */readonly rightJoinDrain?:true;/** Live FROM coroutine scan estimates, keyed by resolved SrcItem. */readonly coroutineScans?:ReadonlyMap<ResolvedSource,bigint>;/** Scan-only transient readers, keyed by their resolved SrcItem. */readonly materializedScans?:ReadonlyMap<ResolvedSource,bigint>;/** Caller can lower paired TEXT/BLOB prefix ranges. */readonly likePrefixes?:boolean;readonly automaticIndex?:AutomaticIndexContext;readonly automaticIndexEphemeralSources?:ReadonlySet<ResolvedSource>;readonly neededColumns:readonly ReadonlySet<NeededColumn>[];readonly orderBy:readonly OrderRequirement[];readonly excludedIndexSources?:ReadonlySet<number>;readonly planBudget?:WherePlanBudget;readonly externalAvailable?:ReadonlySet<ResolvedSource>}
 /** Internal lowering publication: source term flags are mutable while AddAll
  * explores/rebuilds, then copied without retaining the reusable builder sets. */
 export interface WhereTruthPublication {readonly high:readonly WhereTerm[];readonly heuristic:readonly WhereTerm[];readonly secondPass:boolean}
 function publishTruth(truth?:WhereTruthState):WhereTruthPublication {return freeze({high:Object.freeze([...(truth?.high??[])]),heuristic:Object.freeze([...(truth?.heuristic??[])]),secondPass:truth?.secondPass??false});}
-export interface WherePlanSelection {readonly orderSatisfiedByRowidShortcut?:true;readonly truth:WhereTruthPublication;readonly analysis:WhereAnalysis;readonly path:WherePath|null;readonly plannerCandidates:number;readonly plannerPaths:number}
+export interface WherePlanSelection {readonly distinctOrdered?:true;readonly orderSatisfiedByRowidShortcut?:true;readonly truth:WhereTruthPublication;readonly analysis:WhereAnalysis;readonly path:WherePath|null;readonly plannerCandidates:number;readonly plannerPaths:number}
 /** Publish the lowering handoff without asking a caller to reconstruct either
  * term eligibility or INDEXED BY/NOT INDEXED gates. */
 const activeWhereBudgets=new WeakSet<WherePlanBudget>();
@@ -2197,6 +2199,8 @@ export function planWhere(resolved:ResolvedSelect,request:WherePlanRequest):Wher
 }
 function planWhereInvocation(resolved:ResolvedSelect,request:WherePlanRequest):WherePlanSelection {
  // whereBegin initializes sWLB before access-path/fallback branches. Each
+ const distinctBy=request.distinct===true&&!resolved.source.hasOrderBy;
+ const orderBy=distinctBy?resolvedWhereOrder(resolved,false,true):request.orderBy;
  // invocation owns fresh analysis even when it does not enter AddAll.
  const planBudget:WherePlanBudget=request.planBudget??{remaining:20000n};
  const initialLimit=planBudget.constructionLimit??20000n;planBudget.remaining=initialLimit;planBudget.truth={high:new Set(),heuristic:new Set(),secondPass:false};
@@ -2255,7 +2259,7 @@ function planWhereInvocation(resolved:ResolvedSelect,request:WherePlanRequest):W
  }
  const added=whereLoopInsertCandidates(jsonWhereLoops(resolved,source,request.externalAvailable??new Set(),sourcePrereq,unusable),planBudget);
  ordinaryLoops.push(...added);return added;
- }if(source.table.kind!=='table')throw new WherePlanningUnsupportedError('module requires its Filter producer');const forced=source.indexedBy===null?null:source.table.indexes.find(index=>sqliteAsciiFold(index.name)===sqliteAsciiFold(source.indexedBy!))??null;if(source.indexedBy!==null&&!forced)throw new WherePlanningUnsupportedError(`no such index: ${source.indexedBy}`);const added=btreeLoops(source,ordinal,analysis.clause,{...(request.automaticIndex?{automaticIndex:{...request.automaticIndex,ephemeral:request.automaticIndex.ephemeral||request.automaticIndexEphemeralSources?.has(source)===true}}:{}),forcedIndex:forced,...(request.rightJoinDrain?{rightJoinDrain:true as const}:{}),notIndexed:source.notIndexed||request.excludedIndexSources?.has(ordinal)===true,sourcePrereq,neededColumns:request.neededColumns[ordinal]??new Set(),orderBy:request.orderBy,resolved,planBudget,ordinaryLoops});ordinaryLoops.push(...added);return added;});};
+ }if(source.table.kind!=='table')throw new WherePlanningUnsupportedError('module requires its Filter producer');const forced=source.indexedBy===null?null:source.table.indexes.find(index=>sqliteAsciiFold(index.name)===sqliteAsciiFold(source.indexedBy!))??null;if(source.indexedBy!==null&&!forced)throw new WherePlanningUnsupportedError(`no such index: ${source.indexedBy}`);const added=btreeLoops(source,ordinal,analysis.clause,{...(request.automaticIndex?{automaticIndex:{...request.automaticIndex,ephemeral:request.automaticIndex.ephemeral||request.automaticIndexEphemeralSources?.has(source)===true}}:{}),forcedIndex:forced,...(request.rightJoinDrain?{rightJoinDrain:true as const}:{}),notIndexed:source.notIndexed||request.excludedIndexSources?.has(ordinal)===true,sourcePrereq,neededColumns:request.neededColumns[ordinal]??new Set(),orderBy,resolved,planBudget,ordinaryLoops});ordinaryLoops.push(...added);return added;});};
  let groups=buildAll();
  if(planBudget.truth.secondPass){planBudget.remaining=initialLimit;planBudget.progressCheck?.();groups=buildAll();}
  const unsorted=wherePathSolver(groups,resolved.sources.length,wherePathChoiceWidth(resolved.sources.length));
@@ -2263,11 +2267,14 @@ function planWhereInvocation(resolved:ResolvedSelect,request:WherePlanRequest):W
  // loops in the first solution prohibit unconstrained scans in the ordered
  // solver; stop at the first non-equality loop. This is not hot-equality
  // suppression: it acts only after the first solver selected a search.
- if(request.orderBy.length)for(const loop of unsorted.loops){
+ if(orderBy.length)for(const loop of unsorted.loops){
   if(!(loop.capability?.nEq||loop.capability?.rowidEquality))break;
   groups=groups.map((group,ordinal)=>ordinal===loop.sourceOrdinal?group.filter(candidate=>candidate.kind!=="table-scan"&&(candidate.kind!=="index"||candidate.capability!.constrainedFields!==0)):group);
  }
- const path=request.orderBy.length?wherePathSolver(groups,resolved.sources.length,wherePathChoiceWidth(resolved.sources.length),request.orderBy.length,resolved.result.length,unsorted.rows+1n,0n,request.orderBy,analysis.clause):unsorted;
+ const sortRows=unsorted.rows<0n?1n:unsorted.rows+1n;
+ const path=orderBy.length?wherePathSolver(groups,resolved.sources.length,wherePathChoiceWidth(resolved.sources.length),orderBy.length,resolved.result.length,sortRows,0n,orderBy,analysis.clause,request.distinct?(distinctBy?'implicit':'explicit'):undefined):unsorted;
+ const distinctOrdered=distinctBy&&orderBy.length!==0&&path.orderTermsSatisfied===orderBy.length&&path.loops.length===1&&
+   path.loops[0]!.kind!=='multi-or'&&!path.loops[0]!.capability?.nSkip&&!path.loops[0]!.capability?.equalitySlots.some(slot=>slot?.operator==='in');
  // whereShortCut publishes the whole ORDER list as satisfied for a rowid
  // EQ/IS lookup, independent of whether its expressions match physical keys.
  // Publish the bounded proof only for the selected one-source point seek.
@@ -2275,17 +2282,18 @@ function planWhereInvocation(resolved:ResolvedSelect,request:WherePlanRequest):W
  const equality=loop?.kind==='rowid'?loop.capability?.rowidEquality:null;
  const orderSatisfiedByRowidShortcut=resolved.sources.length===1&&source?.indexedBy===null&&!source.notIndexed
    &&(equality?.operator==='eq'||equality?.operator==='is')&&equality.term.prereqRight===0n;
- return freeze({analysis,...(orderSatisfiedByRowidShortcut?{orderSatisfiedByRowidShortcut:true as const}:{}),truth:publishTruth(planBudget.truth),path,plannerCandidates:groups.reduce((sum,group)=>sum+group.length,0),plannerPaths:path.loops.length});
+ return freeze({analysis,...(distinctOrdered?{distinctOrdered:true as const}:{}),...(orderSatisfiedByRowidShortcut?{orderSatisfiedByRowidShortcut:true as const}:{}),truth:publishTruth(planBudget.truth),path,plannerCandidates:groups.reduce((sum,group)=>sum+group.length,0),plannerPaths:path.loops.length});
 }
 
 /** SELECT resolution owns alias/ordinal precedence and effective collation.
  * An expression requirement is local to one resolved source occurrence, and
  * only the selected loop may prove it from its physical key. */
-export function resolvedWhereOrder(resolved:ResolvedSelect,partitionEmission=false):readonly OrderRequirement[] {
+export function resolvedWhereOrder(resolved:ResolvedSelect,partitionEmission=false,distinctBy=false):readonly OrderRequirement[] {
  const requirements:OrderRequirement[]=[];
- for(const [index,term] of resolved.source.orderBy.entries()){
-  const resultIndex=resolved.orderResultColumns[index],result=resultIndex!=null?resolved.result[resultIndex]:null;
-  const expression=resultIndex!=null?result?.expression:term.expr;
+ const terms=distinctBy?resolved.result.map(result=>({expr:result.expression,descending:false,nulls:null})):resolved.source.orderBy;
+ for(const [index,term] of terms.entries()){
+  const resultIndex=resolved.orderResultColumns[index],result=distinctBy?resolved.result[index]:resultIndex!=null?resolved.result[resultIndex]:null;
+  const expression=result?.expression??term.expr;
   if(!expression||expression.reduction&&expression.reduction.kind!=="reduction")return Object.freeze([]);
   const node=expression.reduction as ExprReduction|undefined,use=node?columnUse(resolved,node):undefined;
   // Expanded stars have no syntax tree. Their exact direct slot is already
@@ -2296,14 +2304,15 @@ export function resolvedWhereOrder(resolved:ResolvedSelect,partitionEmission=fal
   const direct=!node&&result?.resolution==="direct"?result:null;
   const source=use?.source??direct?.source,columnIndex=use?.columnIndex??direct?.columnIndex;
   const mask=!source&&node?prereq(resolved,node):0n;
-  const sourceOrdinal=source?resolved.sources.indexOf(source):resolved.sources.findIndex((_,i)=>mask===sourceBit(i));
+  // Source-free result expressions can match a physical expression field.
+  const sourceOrdinal=source?resolved.sources.indexOf(source):distinctBy&&mask===0n&&resolved.sources.length===1?0:resolved.sources.findIndex((_,i)=>mask===sourceBit(i));
   if(sourceOrdinal<0)return Object.freeze([]);
   const owner=resolved.sources[sourceOrdinal]!;
   const column=columnIndex==null||columnIndex===-1?null:owner.table.columns[columnIndex];
   if(column===undefined||columnIndex===-1&&owner.table.kind==='table'&&owner.table.withoutRowid)return Object.freeze([]);
   // Resolve the effective ORDER comparator before narrowing to built-ins.
   // In particular, an unavailable explicit name must not become BINARY.
-  const collation=sqliteAsciiFold(effectiveOrderTerm(resolved,index).collation??column?.collation??"binary");
+  const collation=sqliteAsciiFold((distinctBy?(node?resolvedExpressionCollation(node,resolved):result?.descriptor.collation):effectiveOrderTerm(resolved,index).collation)??column?.collation??"binary");
   if(collation!=="binary"&&collation!=="nocase"&&collation!=="rtrim")return Object.freeze([]);
   const shape: Pick<OrderRequirement,'sourceOrdinal'|'descending'|'collation'|'nulls'|'partitionEmission'>={sourceOrdinal,descending:term.descending,collation,nulls:term.nulls,...(partitionEmission&&resolved.sources.length===1?{partitionEmission:true as const}:{})};
   if(columnIndex!=null)requirements.push(freeze({...shape,column}));
@@ -2311,7 +2320,7 @@ export function resolvedWhereOrder(resolved:ResolvedSelect,partitionEmission=fal
    const requirement=freeze({...shape,column:null,expressionIdentity:indexedExpressionIdentity(resolved,skipCollateAndLikely(node,resolved),owner,true)});
    // This only inventories a supported key shape. The selected path must
    // still match its own fields, collation, prefix and direction.
-   if(!owner.table.indexes.some(index=>index.physical?.fields.some(field=>fieldMatchesOrder(index.physical!,field,requirement))))return Object.freeze([]);
+   if(!distinctBy&&!owner.table.indexes.some(index=>index.physical?.fields.some(field=>fieldMatchesOrder(index.physical!,field,requirement))))return Object.freeze([]);
    requirements.push(requirement);
   }
   else return Object.freeze([]);

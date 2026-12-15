@@ -60,7 +60,8 @@ export class SelectProgramBuilder<Op extends {readonly code:string}> {
   label():number{return ++this.nextLabel;}
   mark(label:number):void {if(this.labels.has(label))throw new Error("duplicate label");this.labels.set(label,this.ops.length);}
   emit(op:Op):number{return this.ops.push(op)-1;}
-  jump(label:number,op:Op,resolve:(op:Op,pc:number)=>Op):void {this.pending.push({at:this.emit(op),label,resolve});}
+  jump(label:number,op:Op,resolve:(op:Op,pc:number)=>Op):void {this.patch(this.emit(op),label,resolve);}
+  patch(at:number,label:number,resolve:(op:Op,pc:number)=>Op):void {this.pending.push({at,label,resolve});}
   // Resolve one closed producer boundary without publishing/freezing the
   // enclosing Vdbe (RIGHT interior validation consumes numeric targets).
   resolveLabel(label:number):void {

@@ -1,15 +1,32 @@
+import type {KeyInfo} from './comparison.ts';
 import type {LimitRegisters} from './select-bounds.ts';
 import type {SelectDest,SelectProgramBuilder} from './select-program.ts';
 import type {Op} from './program.ts';
 
-type DeliveryBuilder=Pick<SelectProgramBuilder<Op>,'ops'|'register'|'label'|'jump'|'mark'|'resolveLabel'>;
+export type OrderedDistinctState={first:number;seen:number;keyInfo:KeyInfo};
+
+// select.c:codeDistinct, WHERE_DISTINCT_ORDERED. Compare projected keys
+// using the result collations and NULL equality before bounds/delivery.
+export function emitOrderedDistinct(builder:Pick<SelectProgramBuilder<Op>,'ops'|'jump'|'label'|'mark'|'patch'>,state:OrderedDistinctState,first:number,count:number,next:number):void {
+  const save=builder.label();
+  builder.jump(save,{code:'IfNot',p1:state.seen,p2:0},(op,pc)=>({...op,p2:pc} as Op));
+  const compare=builder.ops.length;
+  builder.ops.push({code:'CompareJump',left:state.first,right:first,count,keyInfo:state.keyInfo,less:0,equal:0,greater:0});
+  builder.mark(save);
+  builder.patch(compare,save,(op,pc)=>({...op,less:pc,greater:pc} as Op));
+  builder.patch(compare,next,(op,pc)=>({...op,equal:pc} as Op));
+  for(let i=0;i<count;i++)builder.ops.push({code:'Copy',p1:first+i,p2:state.first+i});
+  builder.ops.push({code:'Integer',p1:1n,p2:state.seen});
+}
+
+type DeliveryBuilder=Pick<SelectProgramBuilder<Op>,'ops'|'register'|'label'|'jump'|'mark'|'resolveLabel'|'patch'>;
 
 // select.c selectInnerLoop / generateSortTail: SELECT owns delivery, WHERE
 // owns positioning/continuation. No runtime VDBE policy or source identity here.
 export function createSelectDelivery(builder:DeliveryBuilder,row:{
   first:number;count:number;destination:SelectDest;
   limit?:Pick<LimitRegisters,'count'|'offset'|'capacity'>|undefined;
-  compoundStops?:number[]|undefined;distinctCursor?:number|undefined;
+  compoundStops?:number[]|undefined;distinctCursor?:number|undefined;previousDistinct?:OrderedDistinctState|undefined;
   sort?:{cursor:number;keyCount:number;emitKeys:()=>number;deferPayload?:()=>void}|undefined;
   emitProjection?:(()=>void)|undefined;
   emitPositionedRow?:(()=>void)|undefined;
@@ -39,7 +56,7 @@ export function createSelectDelivery(builder:DeliveryBuilder,row:{
     innerLoop():void {
       const next=builder.label();
       // select.c:selectInnerLoop: skip qualified unsorted ALL input before EList.
-      const earlyOffset=!row.sort&&row.distinctCursor===undefined&&row.emitProjection!==undefined;
+      const earlyOffset=!row.sort&&row.distinctCursor===undefined&&!row.previousDistinct&&row.emitProjection!==undefined;
       if(earlyOffset)offset(next);
       if(row.sort?.deferPayload&&row.limit){
         const keyStart=row.sort.emitKeys(),slot=builder.register();
@@ -50,7 +67,8 @@ export function createSelectDelivery(builder:DeliveryBuilder,row:{
         return;
       }
       row.emitProjection?.();
-      if(row.distinctCursor!==undefined){
+      if(row.previousDistinct)emitOrderedDistinct(builder,row.previousDistinct,row.first,row.count,next);
+      else if(row.distinctCursor!==undefined){
         distinctAt=ops.length;
         ops.push({code:'Found',p1:row.distinctCursor,keyStart:row.first,keyCount:row.count,jump:0},{code:'IdxInsert',p1:row.distinctCursor,keyStart:row.first,keyCount:row.count});
       }

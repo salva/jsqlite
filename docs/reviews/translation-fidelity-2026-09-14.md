@@ -320,17 +320,20 @@ original applicability; none is a fresh execution.
   (`where.c:7243–7318`). The default pinned oracle and TypeScript both bypass
   all producer demand on the empty witness (including after reset). This does
   not repair planning parity. The signed WHERE consumer is wired, but the live
-  FROM installer does not yet publish `nSelectRow` (`select.c:8068`). The child
-  also lacks the implicit DISTINCT-order solver and its ordered DISTINCT
-  lowering (`where.c:7044–7052, 6187–6204`; `select.c:codeDistinct`). The default
-  native child chooses roots 2/7, while TS chooses 2. Compare the STAT4 profiles
-  separately: the optional native STAT4 build also chooses root 2 for these
-  bytes, but evaluates the DISTINCT-order alternative. Diagnostic injection
-  of order requirements alone chooses i40 at 46 in TS against an ordinary
-  sort at 51; applying the DISTINCT sort comparison term (`where.c:5577–5586`)
-  restores the STAT4-profile 46/46 tie and table selection. This is diagnostic
-  only; the live planner still lacks both DISTINCT branches. See S-K's status
-  and the focused `where-if-empty` controls; no M32 access/cost closure implied.
+  FROM installer does not yet publish `nSelectRow` (`select.c:8068`). The
+  implicit DISTINCT-order solver and previous-key delivery now run in both
+  singleton physical compiler routes (`where.c:7044–7052, 6187–6204`;
+  `select.c:codeDistinct`). The witness selects the table at 46 in TS with
+  loaded STAT4, as does the pinned STAT4 build after considering the index.
+  The default native build omits the STAT4 scan discount (`where.c:4167–4171`)
+  and selects roots 2/7 at 46 versus table at 47. Runtime/oracle profile
+  alignment remains a separate obligation; the product does not disable
+  STAT4 for this query. The original parent order remains different until
+  real estimate publication; the injected −11 control is not that repair.
+  The previous-key path does not implement native `where.c:7560–7589`
+  stat1-gated duplicate prefix skip-ahead, nor the general UNIQUE/explicit
+  ORDER BY/multi-loop DISTINCT proofs.
+  See the focused `where-if-empty` and `where-distinct-access` controls.
 
 - An admitted scalar aggregate over a bounded derived SELECT now uses the
   linked expression destination and shared aggregate coroutine input. Public

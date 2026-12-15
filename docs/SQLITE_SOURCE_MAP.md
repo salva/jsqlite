@@ -348,12 +348,16 @@ encoding, collation, direction and NULL order are consumer-owned.
 - `select.c:8068` / `where.c:whereLoopAddBtree` → joined caller's
   `coroutineScans` handoff and `where-plan.ts:planWhereInvocation`: consume
   signed output LogEst by occurrence as a scan-only proposal before solving.
-  The live ordinary FROM publisher and the implicit DISTINCT-order child
-  alternative (`where.c:7044–7052`) remain untranslated in this slice.
-  `where.c:5577–5586` also reduces the logarithmic comparison term for
-  DISTINCT sort costing; the TS `sortCost` currently models ordinary ORDER
-  BY only. The DISTINCT proof and result suppression are separate from that
-  cost adjustment (`where.c:6187–6204`, `select.c:codeDistinct`).
+  The live ordinary FROM publisher remains separate. For admitted singleton
+  physical producers, `where.c:7044–7052, 5394–5425, 5577–5586, 6187–6204`
+  maps to `where-plan.ts`: offer an implicit result-key order when there is
+  no explicit ORDER BY, cost the DISTINCT comparison term separately, and
+  publish adjacency only from the selected path. `select.c:codeDistinct`
+  maps to `select-delivery.ts:emitOrderedDistinct`, shared by the standalone
+  scan and joined coroutine producer, before OFFSET/LIMIT; unproved paths
+  keep their ephemeral key set. `where-distinct-access.test.mjs` exercises
+  index selection, collation, NULL equality and restart. This is not a full
+  translation of DISTINCT proofs (e.g. explicit ORDER and multi-loop paths).
 - `where.c:7243–7318` / `vdbe.c:OP_IfEmpty` /
   `btree.c:sqlite3BtreeIsEmpty` → `vdbe.ts:compileInnerTableSelect`,
   `VdbeStatement`, and `btree.ts:BtreeDatabase.isEmpty`: test eligible opened

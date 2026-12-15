@@ -5035,7 +5035,7 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
     if(output!==undefined)coroutineScans.set(source,output);
   }
   try {
-    multiWhere=planWhere(expanded,{coroutineScans,...(owner?.rightJoinDrain?{rightJoinDrain:true as const}:{}),automaticIndexEphemeralSources:new Set(owner?.sourceProducers?.keys()),...(automaticEligible?{automaticIndex:{enabled:true,orOptimization:false,rightJoinDrain:false,orSubclause:false,correlated:false,recursive:false,ephemeral:false,costMultiplier:0n,sourcePrereq:0n}}:{}),neededColumns,orderBy:multiOrder,externalAvailable:owner?.expressionBinding?.positionedSources??new Set(),planBudget:Object.assign(builder.wherePlanBudget,{reserveProbe:(bytes:number)=>database.reserveSchemaTemporary(bytes)})});
+    multiWhere=planWhere(expanded,{coroutineScans,...(distinct&&expanded.sources.length===1&&!owner?.rightJoinDrain&&!owner?.consumeRow&&!owner?.positionedRows?{distinct:true as const}:{}),...(owner?.rightJoinDrain?{rightJoinDrain:true as const}:{}),automaticIndexEphemeralSources:new Set(owner?.sourceProducers?.keys()),...(automaticEligible?{automaticIndex:{enabled:true,orOptimization:false,rightJoinDrain:false,orSubclause:false,correlated:false,recursive:false,ephemeral:false,costMultiplier:0n,sourcePrereq:0n}}:{}),neededColumns,orderBy:multiOrder,externalAvailable:owner?.expressionBinding?.positionedSources??new Set(),planBudget:Object.assign(builder.wherePlanBudget,{reserveProbe:(bytes:number)=>database.reserveSchemaTemporary(bytes)})});
   } catch(error) {
     // Shared scalar/CTE callers use this producer too. Preserve the same
     // public admission boundary as the singleton planner, without hiding
@@ -5191,7 +5191,10 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
 
   if(orderTerms.length)ops.push({code:'SorterOpen',p1:sorterCursor,orderRecord:true,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:orderTerms.length,keyFieldCount:orderTerms.length,terms:orderTerms.map(term=>({collation:term.collation,desc:term.descending,nullsLarge:term.nullsLarge}))})});
   if(owner?.emitPhysicalScalarLimit)limit=owner.emitPhysicalScalarLimit();
-  if(distinct)ops.push({code:'OpenEphemeral',p1:distinctCursor,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:expanded.result.length,keyFieldCount:expanded.result.length,terms:resolvedResultKeyTerms(expanded)})});
+  const distinctKey=distinct?new KeyInfo({encoding:database.encoding,totalFieldCount:expanded.result.length,keyFieldCount:expanded.result.length,terms:resolvedResultKeyTerms(expanded)}):undefined;
+  const previousDistinct=distinctKey&&multiWhere.distinctOrdered?{first:range(expanded.result.length),seen:allocate(),keyInfo:distinctKey}:undefined;
+  if(previousDistinct)ops.push({code:'Integer',p1:0n,p2:previousDistinct.seen});
+  else if(distinctKey)ops.push({code:'OpenEphemeral',p1:distinctCursor,keyInfo:distinctKey});
   // Parent-program construction labels, not a finished child PC map. The
   // body is inline on the matched pass and called on the unmatched pass.
   // whereInt.h:WhereRightJoin belongs to a WhereLevel, never the SELECT.
@@ -5879,7 +5882,7 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
   const mergeKeySlots=new Set(orderTerms.map(term=>term.resultIndex).filter(index=>index>=0));
   const delivery=createSelectDelivery(builder,{
     first:resultStart,count:expanded.result.length,destination:owner?.destination??{kind:'output'},limit,
-    compoundStops:owner?.compoundLimit?.stops,distinctCursor:distinct?distinctCursor:undefined,
+    compoundStops:owner?.compoundLimit?.stops,distinctCursor:distinct&&!previousDistinct?distinctCursor:undefined,previousDistinct,
     sort:orderTerms.length?{cursor:sorterCursor,keyCount:orderTerms.length,emitKeys:()=>{
       if(deferMergePayload)loadProjection(index=>mergeKeySlots.has(index));
       const keyStart=range(orderTerms.length);
@@ -6049,7 +6052,7 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
     // OP_RowSetTest attaches the budgeted RowSet to this Mem. Clearing the
     // dedicated register releases it here, not on re-entry or statement halt.
     for(const register of scalarResources.rowSets)cleanup.push({code:'Null',p2:register});
-    if(distinct)cleanup.push({code:'PrivateCursorClose',p1:distinctCursor});
+    if(distinct&&!previousDistinct)cleanup.push({code:'PrivateCursorClose',p1:distinctCursor});
     if(orderTerms.length)cleanup.push({code:'PrivateCursorClose',p1:sorterCursor});
   }
   for(const [source,row] of moduleRows)ops.push({code:source.table.kind==='metadata-module'?'MetadataClose':'JsonTableClose',p1:row.cursor});
@@ -8866,6 +8869,7 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
 
   let selectedOr:WhereLoop|null=null,selectedOrClause:import("./where-plan.ts").WhereClause|null=null;
   let selectedNullPartition:IndexNullPartition|undefined;
+  let orderedDistinct=false;
   let selectedPhysical:PhysicalIndex|null=null,selectedNeedsTableLookup=false,selectedEqualities:readonly IndexConstraintAdmission[]=Object.freeze([]),selectedIndexLower:IndexConstraintAdmission|null=null,selectedIndexUpper:IndexConstraintAdmission|null=null,selectedIndexReverse=false,selectedNSkip=0,selectedNEq=0,selectedInSeekScan=false,selectedClauseTerms:readonly WhereTerm[]=Object.freeze([]),whereAccounting:Program["whereAccounting"],rowidEquality:WhereTerm|null=null,rowidLower:WhereTerm|null=null,rowidUpper:WhereTerm|null=null,rowidReverse=false,rowidOrderConsumed=false,indexOrderConsumed=false;
   try {
     // Covering is determined from every value read after positioning: result,
@@ -8878,7 +8882,8 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
     // resolve.c:sqlite3ExprColUsed marks generated references as all columns.
     if(table.withoutRowid&&[...needed].some(column=>'generatedStorage' in column&&column.generatedStorage))for(const column of table.columns)needed.add(column);
     const orderBy=resolvedWhereOrder(expanded,true);
-    const selection=planWhere(expanded,{likePrefixes:true,neededColumns:[needed],orderBy,planBudget:Object.assign(builder.wherePlanBudget,{reserveProbe:(bytes:number)=>database.reserveSchemaTemporary(bytes)})}),loop=selection.path?.loops[0];
+    const selection=planWhere(expanded,{likePrefixes:true,...(select.hasDistinct?{distinct:true as const}:{}),neededColumns:[needed],orderBy,planBudget:Object.assign(builder.wherePlanBudget,{reserveProbe:(bytes:number)=>database.reserveSchemaTemporary(bytes)})}),loop=selection.path?.loops[0];
+    orderedDistinct=selection.distinctOrdered===true;
     if(loop?.kind==="multi-or"){selectedOr=loop;selectedOrClause=selection.analysis.clause;}
     whereAccounting=Object.freeze({plannerCandidates:selection.plannerCandidates,plannerPaths:selection.plannerPaths});selectedClauseTerms=selection.analysis.clause.terms;
     if(loop?.kind==="table-scan"&&loop.capability){rowidReverse=loop.capability.reverse;rowidOrderConsumed=select.orderBy.length>0&&loop.capability.orderTermsSatisfied===select.orderBy.length;}
@@ -9094,11 +9099,12 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
     const cursor=builder.cursor();
     nestedReadCursors.set(source,cursor);
   }
-  // select.c's DISTINCT ephemeral key uses the resolved result ExprList
-  // collation. In particular, an explicit COLLATE on a direct table column
-  // overrides the column's declared collation even though the projection can
-  // still use the direct-column fast path.
-  if(select.hasDistinct)ops.push({code:"OpenEphemeral",p1:distinctCursor,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:projected.length,keyFieldCount:projected.length,terms:resolvedResultKeyTerms(expanded)})});
+  // select.c:codeDistinct/fixDistinctOpen. Ordered mode initializes its
+  // previous-row state at each producer entry instead of opening a key set.
+  const distinctKey=select.hasDistinct?new KeyInfo({encoding:database.encoding,totalFieldCount:projected.length,keyFieldCount:projected.length,terms:resolvedResultKeyTerms(expanded)}):undefined;
+  const previousDistinct=orderedDistinct&&distinctKey?{first:builder.range(projected.length),seen:builder.register(),keyInfo:distinctKey}:undefined;
+  if(previousDistinct)ops.push({code:'Integer',p1:0n,p2:previousDistinct.seen});
+  else if(distinctKey)ops.push({code:'OpenEphemeral',p1:distinctCursor,keyInfo:distinctKey});
   const emitPosition=(positionCursor=accessCursor):FullScanPlan=>{
   let rewindIndex:number,prefixLoop:PrefixLoop|undefined,nullPartition:NullPartitionScan|undefined;const inIterators:number[]=[],startNullGuards:number[]=[],equalityNullGuards:number[]=[];
   const like=selectedIndexLower?.term.likePrefix;
@@ -9437,7 +9443,7 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
   const delivery={sorterCursor,resultStart,count:projected.length,limit,producerExit,
     publish:()=>emitSelectDestination(ops,destination,resultStart,projected.length)};
   withWidthDiagnostics(diagnostics=>emitPhysicalScanRow(builder,delivery,{
-    scanNext,direct:!keyInfo,distinct:select.hasDistinct,distinctCursor,destinationKind:destination.kind,order:orderTerms,
+    scanNext,direct:!keyInfo,distinct:select.hasDistinct,distinctCursor,previousDistinct,destinationKind:destination.kind,order:orderTerms,
     loadResult:i=>loadResult(projected[i]!,i,diagnostics),
     loadOrderExpression:expression=>compileExpressionTree(expression,ops,()=>builder.register(),parameters,compileExpressionSubquery,false,false,diagnostics),
   }));

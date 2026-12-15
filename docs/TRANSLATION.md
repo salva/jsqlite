@@ -1675,8 +1675,13 @@ the entire loop nest. `IfEmpty` reaches the shared WHERE exit without reading
 a record or positioning a row iterator. This is separate from costing a
 coroutine: WHERE can consume a signed output LogEst keyed by the installed
 resolved source occurrence, but the live ordinary FROM producer must publish
-it before planning the parent. See the M32 audit entry for the remaining
-DISTINCT access and publication gaps.
+it before planning the parent. Singleton physical SELECT producers, including
+ordinary coroutine bodies, can offer the DISTINCT result keys to WHERE when
+there is no explicit ordering. A selected adjacency proof changes delivery to
+comparison with the previous projected key (including NULL equality), reset
+on each entry and applied before OFFSET/LIMIT; otherwise delivery retains the
+set of seen keys. See the M32 audit entry for the remaining profile and
+publication gaps.
 
 This covers the sampled
 single-physical-body joins;

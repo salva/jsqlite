@@ -1,9 +1,10 @@
+import {emitOrderedDistinct, type OrderedDistinctState} from './select-delivery.ts';
 import type {LimitRegisters} from './select-bounds.ts';
 import type {SelectDest,SelectProgramBuilder} from './select-program.ts';
 import type {Op} from './vdbe.ts';
 
 type SortTailBuilder=Pick<SelectProgramBuilder<Op>,'ops'|'jump'|'label'|'mark'>;
-type ScanRowBuilder=Pick<SelectProgramBuilder<Op>,'ops'|'jump'|'range'|'register'>;
+type ScanRowBuilder=Pick<SelectProgramBuilder<Op>,'ops'|'jump'|'range'|'register'|'label'|'mark'|'patch'>;
 type PhysicalDelivery={
   sorterCursor:number|undefined;
   resultStart:number;
@@ -20,6 +21,7 @@ export function emitPhysicalScanRow<T>(builder:ScanRowBuilder,delivery:PhysicalD
   direct:boolean;
   distinct:boolean;
   distinctCursor:number;
+  previousDistinct?:OrderedDistinctState|undefined;
   destinationKind:SelectDest['kind'];
   order:readonly {expression:T;resultIndex?:number}[];
   loadResult:(index:number)=>void;
@@ -27,7 +29,7 @@ export function emitPhysicalScanRow<T>(builder:ScanRowBuilder,delivery:PhysicalD
 }):void {
   const {ops}=builder;
   const {sorterCursor,resultStart,count,limit,producerExit,publish}=delivery;
-  const {scanNext,direct,distinct,distinctCursor,destinationKind,order,loadResult,loadOrderExpression}=row;
+  const {scanNext,direct,distinct,distinctCursor,previousDistinct,destinationKind,order,loadResult,loadOrderExpression}=row;
   const boundedLoad=sorterCursor!==undefined&&limit!==undefined&&!distinct&&
     (destinationKind==='output'||destinationKind==='coroutine'||destinationKind==='mem'||destinationKind==='set');
   const keyStart=sorterCursor===undefined?undefined:builder.range(order.length);
@@ -55,7 +57,8 @@ export function emitPhysicalScanRow<T>(builder:ScanRowBuilder,delivery:PhysicalD
     builder.jump(scanNext,{code:'SorterAdmit',p1:sorterCursor!,keyStart:keyStart!,keyCount:order.length,capacity:limit.capacity,slot:admittedSlot,jump:0},(op,pc)=>({...op,jump:pc} as Op));
   }
   for(let i=0;i<count;i++){if(!loadedResults.has(i))loadResult(i);}
-  if(distinct){builder.jump(scanNext,{code:"Found",p1:distinctCursor,keyStart:resultStart,keyCount:count,jump:0},(op,pc)=>({...op,jump:pc} as Op));ops.push({code:"IdxInsert",p1:distinctCursor,keyStart:resultStart,keyCount:count});}
+  if(previousDistinct)emitOrderedDistinct(builder,previousDistinct,resultStart,count,scanNext);
+  else if(distinct){builder.jump(scanNext,{code:"Found",p1:distinctCursor,keyStart:resultStart,keyCount:count,jump:0},(op,pc)=>({...op,jump:pc} as Op));ops.push({code:"IdxInsert",p1:distinctCursor,keyStart:resultStart,keyCount:count});}
   if(sorterCursor!==undefined){
     if(!boundedLoad)loadOrder();
     ops.push({code:'SorterInsert',p1:sorterCursor,keyStart:keyStart!,keyCount:order.length,payload:resultStart,payloadCount:count,
