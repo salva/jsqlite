@@ -1672,7 +1672,13 @@ transient sources remain prepare-time errors. In joined WHERE lowering,
 chosen level onward, before any producer demand. Each selected level opens
 its table and probes it before opening its selected index: a taken branch
 skips that index and later physical readers. A covering WITHOUT ROWID
-secondary has no separate primary reader to probe. A LEFT boundary changes the
+secondary has no separate primary reader to probe. Joined rowid access uses
+resolved occurrence demand (including USING and transferred ORDER BY) to
+classify a selected secondary. When it owns all reads, there is no primary
+open, probe, or deferred seek, and LEFT null extension belongs to the index
+reader. A required primary reader (including a Bloom build or a RIGHT
+join/prefix) still opens and follows the ordinary probe rules. Opaque row
+consumers retain primary supply. A LEFT boundary changes the
 halt domain, as does leaving a RIGHT subroutine; neither is a reason to exit
 the entire loop nest. `IfEmpty` reaches the shared WHERE exit without reading
 a record or positioning a row iterator. This is separate from costing a

@@ -322,7 +322,12 @@ original applicability; none is a fresh execution.
   index opens follow their own level's table open/probe, not a bulk pre-open
   before all table readers. Controls distinguish a skipped later index, a
   covering WITHOUT ROWID secondary (no table probe), and a noncovering one
-  (primary probe before secondary open). This does
+  (primary probe before secondary open). L1 extended this to rowid secondaries:
+  the rowid planner previously received full-table supply instead of resolved
+  demand, causing a primary open and probe even when the index owned every
+  read. Clean and selectively unreadable primary roots distinguish covering
+  and noncovering projections, residual demand, and LEFT null extension in
+  `where-if-empty.test.mjs`. This does
   not repair planning parity. The signed WHERE consumer is wired, but the live
   FROM installer does not yet publish `nSelectRow` (`select.c:8068`). The
   implicit DISTINCT-order solver and previous-key delivery now run in both

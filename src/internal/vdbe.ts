@@ -2382,7 +2382,7 @@ function bindResolvedExpressionCore(value:Expression,carrier:ResolvedExpressionC
       if(value.kind==='if-null-row'){
         const owner=child(1).column;
         if(!owner)throw new JSQLiteError('internal','LEFT substitution lost its source owner');
-        return {...value,cursor:cursorFor(owner.source),value:bindResolvedExpression(value.value,child(0),cursorFor,preserveScalarLeaves,binding,generatedBusy)};
+        return {...value,cursor:binding?.nullRowCursor?.(owner.source)??cursorFor(owner.source),value:bindResolvedExpression(value.value,child(0),cursorFor,preserveScalarLeaves,binding,generatedBusy)};
       }
       if(value.kind==='column'){
         if(preserveScalarLeaves&&value.cursor!==undefined&&!binding)return value;
@@ -4548,7 +4548,7 @@ function compileWideSubquery(expression:SubqueryExpression,plan:ReturnType<typeo
  // Complete ALL emits the linked arms, not the rightmost metadata carrier.
  const local=new Map(completeAll?[]:plan?.sources.map(ref=>[ref,builder.cursor()])??[]);
  const cursorFor=(ref:ResolvedSource)=>local.get(ref)??ref.cursorId;
- const childBinding:ResolvedExpressionBinding|undefined=binding?{policy:binding.policy,...(binding.aggregateOutput?{aggregateOutput:binding.aggregateOutput}:{}),positionedSources:binding.positionedSources??new Set(),location:ref=>local.has(ref.source)?{kind:'cursor',cursor:cursorFor(ref.source)}:binding.location(ref,0)}:undefined;
+ const childBinding:ResolvedExpressionBinding|undefined=binding?{policy:binding.policy,...(binding.aggregateOutput?{aggregateOutput:binding.aggregateOutput}:{}),positionedSources:binding.positionedSources??new Set(),nullRowCursor:source=>local.has(source)?undefined:binding.nullRowCursor?.(source),location:ref=>local.has(ref.source)?{kind:'cursor',cursor:cursorFor(ref.source)}:binding.location(ref,0)}:undefined;
  const owner={builder,ops,parameters,destination:dest,cursorFor,widthDiagnostics,...(environment.schema?{schema:environment.schema}:{}),...(childBinding?{expressionBinding:childBinding}:{})};
  // Scalar SELECTs install LIMIT 1, vector IN retains its own child LIMIT.
  const child=selected;
@@ -4945,12 +4945,14 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
     return columnAccess(source,columnIndex);
   };
   const indexedValuesBySource=new Map<ResolvedSource,ReturnType<typeof enrollIndexedValues>>();
+  const indexOnlyRowids=new Map<ResolvedSource,number>();
+  const nullRowCursor=(source:ResolvedSource)=>expanded.sources.includes(source)?indexOnlyRowids.get(source):owner?.expressionBinding?.nullRowCursor?.(source);
   const positionedSources=new Set(owner?.expressionBinding?.positionedSources??[]);
   const indexedValue=(value:Expression,carrier:ResolvedExpressionCarrier,completeRow=false):Expression=>{
     const entries=[...indexedValuesBySource].reverse().flatMap(([source,entries])=>source!==bloomBuildSource&&(completeRow||positionedSources.has(source))?entries:[]);
     return annotateIndexedValue(value,carrier,expanded,entries);
   };
-  const resolveTree=(tree:Expression,reduction?:Reduction,rowValue?:'positioned'|'complete'):Expression=>{if(reduction)return bindResolvedExpression(tree,resolvedExpressionCarrier(expanded,reduction),cursorFor,true,{...(owner?.expressionBinding??{policy:'scalar' as const}),...(rowValue?{indexedValue:(value,carrier)=>indexedValue(value,carrier,rowValue==='complete')}:{}),location:(ref,depth)=>expanded.sources.includes(ref.source)?sourceLocation(ref.source,ref.columnIndex):owner!.expressionBinding!.location(ref,depth)});const visit=(node:Expression,reduction?:Reduction):Expression=>{
+  const resolveTree=(tree:Expression,reduction?:Reduction,rowValue?:'positioned'|'complete'):Expression=>{if(reduction)return bindResolvedExpression(tree,resolvedExpressionCarrier(expanded,reduction),cursorFor,true,{...(owner?.expressionBinding??{policy:'scalar' as const}),nullRowCursor,...(rowValue?{indexedValue:(value,carrier)=>indexedValue(value,carrier,rowValue==='complete')}:{}),location:(ref,depth)=>expanded.sources.includes(ref.source)?sourceLocation(ref.source,ref.columnIndex):owner!.expressionBinding!.location(ref,depth)});const visit=(node:Expression,reduction?:Reduction):Expression=>{
     if(reduction)reduction=expressionIdentityReduction(reduction);
     const children=reduction?descendantExprs(reduction).filter((child):child is Reduction=>child.kind==='reduction'):[];
     let index=0;const operand=(value:Expression):Expression=>{const child=children[index++];if(reduction&&!child)throw new JSQLiteError('internal','resolved join operand lost identity');return visit(value,child);};
@@ -5016,18 +5018,20 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
     &&(expanded.sources.length===2||materializedAutomatic)&&expanded.sources.every((source,ordinal)=>
       ordinal===1&&materializedJsonPrefix||source.table.kind==='table'&&!source.table.withoutRowid
       &&!source.table.columns.some(column=>column.generatedExpr)&&!effectiveSourceJoin(expanded,source).right);
-  // Ordinary snapshots keep their conservative supply contract. The copied
-  // RIGHT RHS instead carries resolved demand, independently of primary supply.
+  // Use linked demand for ordinary readers; opaque positioned-row consumers
+  // and generated dependencies still require conservative supply.
   const columnDemand=resolvedSourceColumnDemand(expanded);
   const joinDemand=expanded.sources.flatMap(rhs=>(rhs.usingComparisons??[]).flatMap(comparison=>[...comparison.left,comparison.right]));
+  const extraDemand=[...joinDemand,...select.orderBy.map(term=>transferredOrderColumn(term,expanded))];
   const neededColumns=owner?.rightJoinDrain?[owner.rightJoinDrain.neededColumns]:expanded.sources.map(source=>{
-    if(source.table.kind!=='table'||!source.table.withoutRowid)return new Set([...source.table.columns,ROWID_NEEDED]);
-    if(owner?.sourceRow)return new Set(source.table.columns);
-    const needed=new Set(source.table.columns.filter((_,index)=>
-      columnDemand.get(source)?.has(index)||
-      joinDemand.some(ref=>ref.source===source&&ref.columnIndex===index)));
-    if([...needed].some(column=>column.generatedStorage))return new Set(source.table.columns);
-    return needed;
+    const rowid=source.table.kind==='table'&&!source.table.withoutRowid;
+    const full=()=>new Set([...source.table.columns,...(rowid?[ROWID_NEEDED]:[])]);
+    if(source.table.kind!=='table'||owner?.sourceRow||(rowid&&owner?.consumeRow))return full();
+    const demand=extraDemand.filter(ref=>ref?.source===source).map(ref=>ref!.columnIndex);
+    const used=(index:number)=>columnDemand.get(source)?.has(index)||demand.includes(index);
+    const needed=new Set(source.table.columns.filter((_,index)=>used(index)));
+    if([...needed].some(column=>column.generatedStorage))return full();
+    return new Set([...needed,...(rowid&&used(-1)?[ROWID_NEEDED]:[])]);
   });
   const coroutineScans=new Map<ResolvedSource,bigint>();
   for(const [source,producer] of owner?.sourceProducers??[]){
@@ -5129,6 +5133,19 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
     }else{
       indexCursors.set(ordinal,builder.cursor());
       if(source.table.kind==='table'&&source.table.withoutRowid&&primary)primarySelfSources.add(ordinal);
+    }
+  }
+  // where.c:6646 clears IDX_ONLY for a Bloom build; 7272–7282 keeps
+  // the primary reader for RIGHT and its prefix. Opaque positioned consumers
+  // may read that reader directly, even if the selected index supplies all fields.
+  for(const [ordinal,loop] of selectedBySource){
+    const source=expanded.sources[ordinal]!,reader=indexCursors.get(ordinal);
+    if(reader!==undefined&&loop.kind==='index'&&loop.capability?.covering&&
+       source.table.kind==='table'&&!source.table.withoutRowid&&source.table.rootPage>0&&
+       !effectiveSourceJoin(expanded,source).right&&!effectiveLeftOfRightJoin(expanded,source)&&
+       !bloomLevels.has(ordinal)&&!owner?.consumeRow&&!owner?.rightJoinDrain&&
+       !owner?.retainedCursors?.has(cursorFor(source))&&!owner?.sourceProducers?.has(source)){
+      indexOnlyRowids.set(source,reader);
     }
   }
   // Use the advertised physical layout, not the seek or residual proof.
@@ -5238,7 +5255,7 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
   // A source is readable only after its selected seek/rewind/deferred seek.
   // Lexical FROM membership alone must not make a future source usable by a
   // nested virtual BestIndex call in an earlier level's RHS or ON expression.
-  const nestedBinding:ResolvedExpressionBinding={...(owner?.expressionBinding?.aggregateOutput?{aggregateOutput:owner.expressionBinding.aggregateOutput}:{}),policy:owner?.expressionBinding?.policy??'scalar',positionedSources,location:(ref,depth)=>expanded.sources.includes(ref.source)?sourceLocation(ref.source,ref.columnIndex):owner?.expressionBinding?.location(ref,depth)??{kind:'cursor',cursor:ref.source.cursorId}};
+  const nestedBinding:ResolvedExpressionBinding={...(owner?.expressionBinding?.aggregateOutput?{aggregateOutput:owner.expressionBinding.aggregateOutput}:{}),policy:owner?.expressionBinding?.policy??'scalar',positionedSources,nullRowCursor,location:(ref,depth)=>expanded.sources.includes(ref.source)?sourceLocation(ref.source,ref.columnIndex):owner?.expressionBinding?.location(ref,depth)??{kind:'cursor',cursor:ref.source.cursorId}};
   const compileJoinSubquery=resolvedScalarSubqueryEmitter(expanded,builder,parameters,{database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits},nestedBinding,schema);
   const omittedMetadataConstraints=new Set<Reduction>();
   for(const loop of selectedBySource.values())if(loop.kind==='metadata-module')for(const arg of loop.arguments)if(arg.constraint)omittedMetadataConstraints.add(arg.constraint.reduction);
@@ -5421,12 +5438,10 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
       const wrNoSeparateTable=storage.withoutRowid&&selected?.kind==='index'&&
         (indexCursors.get(ordinal)===cursor||(!leftOfRight&&!join.right&&!owner?.rightJoinDrain&&
          (omitTable||selected.capability?.physicalIndex?.index.origin==='primary-key')));
-      if(!wrNoSeparateTable){
+      if(!wrNoSeparateTable&&!indexOnlyRowids.has(source)){
         trackScanCursor(cursor);
         ops.push(storage.withoutRowid?{code:'OpenIndex',p1:storage.rootPage,p2:cursor,physical:primaryFor(source)}:{code:'OpenRead',p1:storage.rootPage,p2:cursor});
-        // Rowid covering readers currently retain their table open here;
-        // native WHERE_IDX_ONLY omits it, so do not give it a probe.
-        if(level>=2&&haltLevel===0&&!join.left&&!leftOfRight&&!producer&&storage.rootPage>0&&!omitTable){
+        if(level>=2&&haltLevel===0&&!join.left&&!leftOfRight&&!producer&&storage.rootPage>0){
           emptyTableGuards.push(ops.length);
           ops.push({code:'IfEmpty',p1:cursor,p2:0});
         }
@@ -5825,7 +5840,7 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
         const miss=emitWrPrimaryPosition(ops,capability.physicalIndex!,primaryFor(source),indexCursor,cursorFor(source),allocate);
         if(miss!==undefined)rightPrimaryMisses.push({at:miss,level});
       }
-    }else ops.push({code:'DeferredSeek',p1:indexCursor,p2:cursorFor(source)});
+    }else if(!indexOnlyRowids.has(source))ops.push({code:'DeferredSeek',p1:indexCursor,p2:cursorFor(source)});
   }
   // wherecode.c Case 3 swaps pStart/pEnd for reverse traversal. The
   // operand is already bound with its owning reduction; do not resolve it again.
@@ -5935,7 +5950,7 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
     ops.push({code:'IfPos',p1:match,p2:0,p3:0},{code:'Integer',p1:1n,p2:match});
     const moduleRow=moduleRows.get(expanded.sources[levels[level]!.iFrom]!);
     if(moduleRow){for(let i=0;i<expanded.sources[levels[level]!.iFrom]!.table.columns.length;i++)ops.push({code:'Null',p2:moduleRow.first+i});ops.push({code:'Null',p2:moduleRow.rowid});}
-    else ops.push({code:'NullRow',p1:cursorFor(expanded.sources[levels[level]!.iFrom!]!)});
+    else if(!indexOnlyRowids.has(expanded.sources[levels[level]!.iFrom!]!))ops.push({code:'NullRow',p1:cursorFor(expanded.sources[levels[level]!.iFrom!]!)});
     // where.c:sqlite3WhereEnd nulls both the table and its selected index
     // before re-entering the LEFT body. Neither may expose a previous hit.
     // where.c7694: MULTI_OR pCoveringIdx is a separate cursor owner.

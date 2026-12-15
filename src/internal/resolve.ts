@@ -2352,6 +2352,8 @@ export type ResolvedExpressionLocation =
  | {readonly kind:'cursor';readonly cursor:number;readonly payloadIndex?:number;readonly physicalColumnIndex?:number;readonly indexedVirtual?:{cursor:number;slot:number};readonly aggregateColumn?:{owner:AggregateColumnOwner;iAgg:number}}
  | {readonly kind:'register';readonly register:number;readonly phase:'producer-row'|'source-row'};
 export interface ResolvedExpressionBinding {
+ /** Positioned reader that owns a flattened LEFT source's NULL row. */
+ readonly nullRowCursor?:(source:ResolvedSource)=>number|undefined;
  readonly indexedValue?:(value:import('./expression-compiler.ts').Expression,carrier:ResolvedExpressionCarrier)=>import('./expression-compiler.ts').Expression;
  /** Sources positioned at this emission site, not merely lexically visible. */
  readonly positionedSources?:ReadonlySet<ResolvedSource>;

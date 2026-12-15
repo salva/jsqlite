@@ -72,6 +72,59 @@ for (const encoding of ['UTF-8','UTF-16le','UTF-16be']) test(`${encoding} IfEmpt
   }
 });
 
+// Rowid secondary: an invalid unused table root must not be read, but the
+// same root must still fail before demand when an uncovered column is needed.
+for (const encoding of ['UTF-8','UTF-16le','UTF-16be']) test(`${encoding} rowid covering open and NULL extension`, async t => {
+  const bytes = readFileSync(new URL(`../fixtures/where-rowid-covering/${encoding}.db`, import.meta.url));
+  const pageSize=bytes.readUInt16BE(16)||65536;
+  assert.equal(bytes[2*pageSize],13);
+  let input=bytes;
+  t.mock.method(globalThis,'fetch',async () => new Response(input));
+  for(const damaged of [false,true]){
+    input=Buffer.from(bytes);
+    if(damaged)input[2*pageSize]=0;
+    const db=await openFixture(new Request('https://fixture.invalid/rowid-covering'));
+    try {
+      const graph=loadSchemaGraph(db), btree=btreeFromConnection(db);
+      for(const [sql,columns,rows,covering] of [
+        ['SELECT v.x,a.x,b.x FROM v CROSS JOIN a CROSS JOIN b INDEXED BY bx WHERE b.x=a.x',[col('a'),col('a'),col('b')],pairs.map(([v,a])=>[v,a,a]),true],
+        ['SELECT v.x,a.x,b.x,b.rowid FROM v CROSS JOIN a LEFT JOIN b INDEXED BY bx ON b.x=a.x AND a.x=1',[col('a'),col('a'),col('b'),{...col('b'),name:'rowid',origin:'rowid',declaredType:'INTEGER'}],pairs.map(([v,a])=>[v,a,a===1n?1n:null,a===1n?1n:null]),true],
+        ['SELECT v.x,a.x,b.y FROM v CROSS JOIN a CROSS JOIN b INDEXED BY bx WHERE b.x=a.x',[col('a'),col('a'),{...col('b'),name:'y',origin:'y'}],pairs.map(([v,a])=>[v,a,a*10n]),false],
+        ['SELECT v.x,a.x,b.x FROM v CROSS JOIN a CROSS JOIN b INDEXED BY bx WHERE b.x=a.x AND b.y>10',[col('a'),col('a'),col('b')],pairs.filter(([,a])=>a===2n).map(([v,a])=>[v,a,a]),false],
+      ]){
+        const {ops}=compileTableSelect(parseSql(sql).statement,graph,btree,100);
+        const parent=ops.slice(ops.findIndex(op=>op.code==='EndCoroutine')+1);
+        const readers=new Map();
+        assert.deepEqual(parent.flatMap(op=>{
+          if(op.code==='OpenRead'||op.code==='OpenIndex'){readers.set(op.p2,op.p1);return [[op.code,op.p1]];}
+          if(op.code==='IfEmpty')return [[op.code,readers.get(op.p1)]];
+          return [];
+        }),covering?[['OpenRead',2],['OpenIndex',4]]:[['OpenRead',2],['OpenRead',3],['IfEmpty',3],['OpenIndex',4]]);
+        assert.equal(parent.some(op=>op.code==='DeferredSeek'),!covering);
+        const {statement}=db.prepare(sql);
+        try {
+          assert.deepEqual(columns.map((_,i)=>statement.columnMetadata(i)),columns);
+          for(let pass=0;pass<2;pass++){
+            if(pass){
+              if(damaged&&!covering)assert.throws(()=>statement.reset(),{code:11});
+              else statement.reset();
+            }
+            if(damaged&&!covering){await assert.rejects(()=>statement.step(),{code:11});continue;}
+            const actual=[];
+            let rc;
+            while((rc=await statement.step())==='row')actual.push(columns.map((_,i)=>statement.column(i)));
+            assert.equal(rc,'done');
+            assert.deepEqual(actual,rows);
+          }
+        } finally {
+          if(damaged&&!covering)assert.throws(()=>statement.finalize(),{code:11});
+          else statement.finalize();
+        }
+      }
+    } finally {db.close();}
+  }
+});
+
 test('WHERE consumes a signed FROM estimate by resolved occurrence before solving', async t => {
   const bytes = readFileSync(new URL('../fixtures/where-if-empty/UTF-8-0.db', import.meta.url));
   t.mock.method(globalThis,'fetch',async () => new Response(bytes));
