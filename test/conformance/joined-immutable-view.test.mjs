@@ -14,6 +14,13 @@ const fixture = name => readFileSync(new URL(`../fixtures/joined-immutable-view/
 const { hashes, cases } = JSON.parse(fixture('expected.json'));
 const star = JSON.parse(fixture('star-expected.json'));
 const body = JSON.parse(fixture('body-expected.json'));
+const orderView = JSON.parse(fixture('body-order-view-expected.json'));
+const bodyRoute = key => key.includes('-destination-') ? key : key.endsWith('-merge') ? 'body-merge' : key.includes('retained') ? 'body-retain' : 'body-flatten';
+for (const [encoding, hash] of Object.entries(orderView.hashes)) {
+  const bytes = fixture(`body-order-view-${encoding}.db`);
+  assert.equal(createHash('sha256').update(bytes).digest('hex'), hash);
+  checkRows(encoding, bytes, orderView.cases, key => orderView.cases[key], bodyRoute);
+}
 const routes = {
   flatten: ['OpenRead', 'SorterOpen'],
   'flatten-star': ['OpenRead'],
@@ -98,7 +105,7 @@ for (const [encoding, hash] of Object.entries(star.hashes)) {
 for (const [encoding, hash] of Object.entries(body.hashes)) {
   const bytes = fixture(`body-${encoding}.db`);
   assert.equal(createHash('sha256').update(bytes).digest('hex'), hash);
-  checkRows(encoding, bytes, body.cases, key => body.cases[key], key => key.includes('-destination-') ? key : key.endsWith('-merge') ? 'body-merge' : key.includes('retained') ? 'body-retain' : 'body-flatten');
+  checkRows(encoding, bytes, body.cases, key => body.cases[key], bodyRoute);
   test(`${encoding} immutable FROM occurrence: body-unsupported join boundaries`, async () => {
     const fetch = globalThis.fetch;
     let calls = 0;
@@ -162,6 +169,10 @@ function checkRows(encoding, bytes, queries, golden, routeOverride) {
           const tables = program.ops.filter(op => op.code === 'OpenEphemeral' && op.tableColumns === 1);
           assert.equal(tables.length, 1);
           assert.ok(program.ops.some(op => op.code === 'Insert' && op.p1 === tables[0].p1));
+          if (route.includes('-order-only-')) {
+            assert.equal(codes.filter(code => code === 'OpenEphemeral').length, 1, 'only the outer table destination opens');
+            assert.ok(codes.indexOf('OpenEphemeral') < codes.indexOf('InitCoroutine'));
+          }
           for (const code of ['InitCoroutine', 'Yield', 'EndCoroutine']) assert.equal(codes.includes(code), route.endsWith('-retained'), code);
         }
         assert.ok(program.ops.filter(op => op.code === 'OpenRead').every(op => op.p1 > 0));
@@ -186,8 +197,12 @@ function checkRows(encoding, bytes, queries, golden, routeOverride) {
           for (const code of ['InitCoroutine', 'Yield', 'EndCoroutine']) assert.equal(codes.includes(code), route === 'body-retain', code);
           if (route === 'body-retain') assert.ok(codes.filter(code => code === 'Yield').length >= 2);
           if (key.includes('-stream-')) {
-            const eof = codes.indexOf('EndCoroutine');
-            const consumer = codes.indexOf('Yield', eof + 1);
+            const eof = program.ops.findIndex(op => op.code === 'EndCoroutine');
+            const register = program.ops[eof].p1;
+            const body = program.ops.slice(0, eof);
+            assert.ok(body.some(op => op.code === 'InitCoroutine' && op.p1 === register));
+            assert.ok(body.some(op => op.code === 'Yield' && op.p1 === register));
+            const consumer = program.ops.findIndex((op, pc) => pc > eof && op.code === 'Yield' && op.p1 === register);
             assert.ok(consumer > eof && codes.indexOf('ResultRow', consumer + 1) > consumer);
             assert.ok(!codes.slice(eof + 1).includes('SorterOpen'), 'consumer must stream');
           }

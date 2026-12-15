@@ -1331,16 +1331,18 @@ the child SrcItems, bound ON/WHERE expressions and exports. Each child
 occurrence gets a fresh alias for re-resolution; it is not identified by the
 physical table name. A transferred ORDER alias or ordinal is resolved in the
 child EList first. If LIMIT must stay ahead of the consumer filter, or child
-ORDER must stay ahead of a complex consumer EList, the bounded single-source
-consumer reaches tag 0482 via `installResolvedTableSources`. Complexity follows
+ORDER must stay ahead of a complex EList, the isolated ordinary consumer
+uses the positioned retained producer. The latter case does not require LIMIT:
+`fromClauseTermCanBeCoroutine` condition (1a) reaches tag 0482 via
+`installResolvedTableSources`. Complexity follows
 `EP_HasFunc|EP_Subquery` on the generated expression edges, not a syntax-tree
 search: LIKE constructs a function, while a COLLATE wrapper does not
 propagate its child's flags. Each physical
 input keeps its own cursor; Yield supplies the retained EList, not an
-ephemeral fill. This also applies to the positioned ordered-ALL arm when
-its parent filter precludes flattening. The joined-body lane does not newly
-admit a LEFT-RHS joined substitution, outer-join or USING/NATURAL body,
-or recursive/window/CTE bodies. See `joined-immutable-view.test.mjs` for
+ephemeral fill. The positioned ordered-ALL adapter retains its separate
+LIMIT-child gate when its parent filter precludes flattening. The joined-body
+lane does not newly admit a LEFT-RHS joined substitution, outer-join or
+USING/NATURAL body, or recursive/window/CTE bodies. See `joined-immutable-view.test.mjs` for
 three-encoding route, metadata and public suspension/reset controls.
 
 For the singular physical LIMIT child with a parent filter, the ordered ALL

@@ -103,8 +103,10 @@ For an isolated ordinary consumer of an explicit derived table or immutable
 view, a body joining physical tables with INNER/CROSS can supply projected
 columns from each joined input. When a child LIMIT must precede the consumer
 filter, the retained child delivers rows before that filter rather than
-moving it below the LIMIT. This does not imply support for arbitrary joined
-view bodies or enclosing join combinations.
+moving it below the LIMIT. A child ORDER that must precede a function or scalar
+SELECT in the consumer projection can also retain the child without LIMIT.
+This does not imply support for arbitrary joined view bodies or enclosing join
+combinations.
 
 For the ordinary table compound FROM prefix, child expansion, the right-to-left
 name walk with adjacent width checks, and child ORDER binding precede lookup of

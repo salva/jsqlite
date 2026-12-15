@@ -7324,19 +7324,25 @@ function compileResolvedTableProducer(select:SelectNode,schema:SchemaGraph,datab
  return Object.freeze({ops:owner?ops:builder.finish(),registers:builder.registers,encoding:database.encoding,columns:Object.freeze(expanded.result.map(result=>Object.freeze({name:result.name,declaredType:result.descriptor.declaredType,database:result.descriptor.database,table:result.descriptor.table,origin:result.descriptor.origin}))),parameters:Object.freeze(parameters.names.map(name=>Object.freeze({name}))),database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,whereAccounting});
 }
 
-// The ordinary positioned LIMIT-child route is also a merge arm. Keep its
-// admission in one place so composition cannot select the scalar-retained gate.
-function positionedRetainedLimitArm(select:SelectNode,physicalSchema?:SchemaGraph,allowDistinct=false):boolean {
+// Shared shape for installing a retained physical child in the positioned
+// consumer. Whether it survives flattening is decided by the caller.
+function positionedRetainedPhysicalArm(select:SelectNode,physicalSchema?:SchemaGraph,allowDistinct=false):boolean {
  const derived=select.from.derived;
  return !!(derived&&derived.index===0&&select.from.items.length===1&&
     !select.hasCompound&&(!select.hasDistinct||allowDistinct)&&!select.hasGroupBy&&!select.hasHaving&&
     !selectHasAggregate(select)&&!selectHasWindow(select)&&
-    derived.select.hasLimit&&(derived.select.from.items.length===1||!!physicalSchema&&ordinaryJoinedFromBody(derived.select,physicalSchema))&&!derived.select.from.derived&&!derived.select.from.cteDerived?.length&&
+    (derived.select.from.items.length===1||!!physicalSchema&&ordinaryJoinedFromBody(derived.select,physicalSchema))&&
+    !derived.select.from.derived&&!derived.select.from.cteDerived?.length&&
     !derived.select.hasCompound&&!derived.select.hasValues&&!derived.select.hasDistinct&&
     !derived.select.hasGroupBy&&!derived.select.hasHaving&&!selectHasAggregate(derived.select)&&!selectHasWindow(derived.select)&&
     // The merge adapter installs the ordinary positioned producer directly;
     // view expansion, modules and other special children retain their dispatch.
     (!physicalSchema||!!findSchemaTable(physicalSchema,sqlName(derived.select.from.items[0]!.tableName))));
+}
+
+// Scalar and merge adapters have a separate, bounded LIMIT-child contract.
+function positionedRetainedLimitArm(select:SelectNode,physicalSchema?:SchemaGraph,allowDistinct=false):boolean {
+ return !!select.from.derived?.select.hasLimit&&positionedRetainedPhysicalArm(select,physicalSchema,allowDistinct);
 }
 
 // Finite retained VALUES rows can feed the ordinary positioned EList. Keep
@@ -8752,8 +8758,14 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
       return compileTableSelectProducer(flattened,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,
         owner,resultTableOpen);
     }
-    if(!select.with&&positionedRetainedLimitArm(select,schema))
+    const child=derived.select;
+    // select.c: a surviving ORDER ahead of a complex EList can reach 0482
+    // without LIMIT. The flatten decision above already removed unused ORDER.
+    if(!select.with&&positionedRetainedPhysicalArm(select,schema)&&
+       (child.hasLimit||(!select.from.cteDerived?.length&&child.hasOrderBy&&!select.hasOrderBy&&hasComplexFromConsumerResult(select)))){
+      if(resultTableOpen)builder.ops.push(resultTableOpen);
       return compileResolvedTableProducer(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,shared);
+    }
   }
   const retainedFilter=compileRetainedFilter(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,shared);if(retainedFilter)return retainedFilter;
   const cteSources=compileCteDerivedSources(select,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,shared);if(cteSources){if("ops" in cteSources)return cteSources;return Object.freeze({ops:shared!.builder.ops,registers:shared!.builder.registers,encoding:database.encoding,columns:cteSources.columns,parameters:Object.freeze(shared!.parameters.names.map(name=>Object.freeze({name}))),database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits});}

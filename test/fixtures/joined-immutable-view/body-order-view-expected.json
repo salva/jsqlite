@@ -1,0 +1,214 @@
+{
+  "sourceId": "2026-07-24 19:02:57 bf7c7f30031888f4e796e429ab3978879485813aaca6f641c7b33e4e09459bcc",
+  "hashes": {
+    "UTF-8": "4fed0763c1e112d647f6c78212e247740ffe55e0629c21a63b2b438e082220e5",
+    "UTF-16le": "0d5fcf38a268b356e2149f35db961bb56005315c0b6865bb77a09e9100f266f4",
+    "UTF-16be": "332212f9e2c92ae070502921a31f534cbf9c339c2d01b4bbdc820f72032c2d2d"
+  },
+  "cases": {
+    "body-order-only-plain-view": {
+      "sql": "SELECT note AS val,k FROM vjo",
+      "rows": [
+        [
+          {
+            "type": "text",
+            "utf8Hex": "74726573"
+          },
+          {
+            "type": "integer",
+            "value": "3"
+          }
+        ],
+        [
+          {
+            "type": "text",
+            "utf8Hex": "646f73"
+          },
+          {
+            "type": "integer",
+            "value": "2"
+          }
+        ],
+        [
+          {
+            "type": "text",
+            "utf8Hex": "756e6f"
+          },
+          {
+            "type": "integer",
+            "value": "1"
+          }
+        ]
+      ],
+      "columns": [
+        {
+          "name": "val",
+          "declaredType": "TEXT",
+          "database": "main",
+          "table": "j",
+          "origin": "note"
+        },
+        {
+          "name": "k",
+          "declaredType": "INTEGER",
+          "database": "main",
+          "table": "a",
+          "origin": "k"
+        }
+      ]
+    },
+    "body-order-only-function-retained-stream-view": {
+      "sql": "SELECT upper(note) AS val,k FROM vjo",
+      "rows": [
+        [
+          {
+            "type": "text",
+            "utf8Hex": "54524553"
+          },
+          {
+            "type": "integer",
+            "value": "3"
+          }
+        ],
+        [
+          {
+            "type": "text",
+            "utf8Hex": "444f53"
+          },
+          {
+            "type": "integer",
+            "value": "2"
+          }
+        ],
+        [
+          {
+            "type": "text",
+            "utf8Hex": "554e4f"
+          },
+          {
+            "type": "integer",
+            "value": "1"
+          }
+        ]
+      ],
+      "columns": [
+        {
+          "name": "val",
+          "declaredType": null,
+          "database": null,
+          "table": null,
+          "origin": null
+        },
+        {
+          "name": "k",
+          "declaredType": "INTEGER",
+          "database": "main",
+          "table": "a",
+          "origin": "k"
+        }
+      ]
+    },
+    "body-order-only-scalar-retained-stream-view": {
+      "sql": "SELECT (SELECT 7) AS val,k FROM vjo",
+      "rows": [
+        [
+          {
+            "type": "integer",
+            "value": "7"
+          },
+          {
+            "type": "integer",
+            "value": "3"
+          }
+        ],
+        [
+          {
+            "type": "integer",
+            "value": "7"
+          },
+          {
+            "type": "integer",
+            "value": "2"
+          }
+        ],
+        [
+          {
+            "type": "integer",
+            "value": "7"
+          },
+          {
+            "type": "integer",
+            "value": "1"
+          }
+        ]
+      ],
+      "columns": [
+        {
+          "name": "val",
+          "declaredType": null,
+          "database": null,
+          "table": null,
+          "origin": null
+        },
+        {
+          "name": "k",
+          "declaredType": "INTEGER",
+          "database": "main",
+          "table": "a",
+          "origin": "k"
+        }
+      ]
+    },
+    "body-table-destination-order-only-retained": {
+      "sql": "WITH c AS MATERIALIZED (SELECT upper(note) AS val FROM vjo) SELECT c.val,count(*) FROM c,json_each('[1,2]') GROUP BY c.val ORDER BY c.val",
+      "rows": [
+        [
+          {
+            "type": "text",
+            "utf8Hex": "444f53"
+          },
+          {
+            "type": "integer",
+            "value": "2"
+          }
+        ],
+        [
+          {
+            "type": "text",
+            "utf8Hex": "54524553"
+          },
+          {
+            "type": "integer",
+            "value": "2"
+          }
+        ],
+        [
+          {
+            "type": "text",
+            "utf8Hex": "554e4f"
+          },
+          {
+            "type": "integer",
+            "value": "2"
+          }
+        ]
+      ],
+      "columns": [
+        {
+          "name": "val",
+          "declaredType": null,
+          "database": null,
+          "table": null,
+          "origin": null
+        },
+        {
+          "name": "count(*)",
+          "declaredType": null,
+          "database": null,
+          "table": null,
+          "origin": null
+        }
+      ]
+    }
+  }
+}

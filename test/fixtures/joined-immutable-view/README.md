@@ -31,3 +31,18 @@ independent G16 capture (`record:///status.md?card=card-m-f-g&v=16`,
 `v` and `vl` additionally spell the `k` export as `s.k AS k`. The selected
 queries compare bare, named, qualified, and nested projections, with and
 without outer ORDER BY. Native EXPLAIN scans `a` without a retained reader.
+
+The `body-order-*` controls replay G19 (`record:///status.md?card=card-m-f-g&v=19`)
+against the same pinned SQLite release. Explicit queries reuse `body-*.db` and
+add goldens to `body-expected.json`. The `body-order-view-*.db` snapshots are
+G19's copies of those databases with this additional persisted definition:
+
+```sql
+CREATE VIEW vjo AS SELECT a.k,j.note FROM a JOIN j ON a.k+0=j.k ORDER BY a.k DESC;
+```
+
+Pinned `EXPLAIN` distinguishes plain flattening from the FROM coroutine ahead
+of function and scalar SELECT projections, both with and without child LIMIT.
+The goldens include the empty producer and a typed outer table destination
+(which is not a FROM-body fill). Tests also reset nonempty retained statements
+while suspended at the first public row.

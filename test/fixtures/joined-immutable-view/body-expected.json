@@ -1064,6 +1064,302 @@
           "origin": "k"
         }
       ]
+    },
+    "body-order-only-plain-derived": {
+      "sql": "SELECT note AS val,k FROM (SELECT a.k,j.note FROM a JOIN j ON a.k+0=j.k ORDER BY a.k DESC) q",
+      "rows": [
+        [
+          {
+            "type": "text",
+            "utf8Hex": "74726573"
+          },
+          {
+            "type": "integer",
+            "value": "3"
+          }
+        ],
+        [
+          {
+            "type": "text",
+            "utf8Hex": "646f73"
+          },
+          {
+            "type": "integer",
+            "value": "2"
+          }
+        ],
+        [
+          {
+            "type": "text",
+            "utf8Hex": "756e6f"
+          },
+          {
+            "type": "integer",
+            "value": "1"
+          }
+        ]
+      ],
+      "columns": [
+        {
+          "name": "val",
+          "declaredType": "TEXT",
+          "database": "main",
+          "table": "j",
+          "origin": "note"
+        },
+        {
+          "name": "k",
+          "declaredType": "INTEGER",
+          "database": "main",
+          "table": "a",
+          "origin": "k"
+        }
+      ]
+    },
+    "body-order-limit-plain-derived": {
+      "sql": "SELECT note AS val,k FROM (SELECT a.k,j.note FROM a JOIN j ON a.k+0=j.k ORDER BY a.k DESC LIMIT 2) q",
+      "rows": [
+        [
+          {
+            "type": "text",
+            "utf8Hex": "74726573"
+          },
+          {
+            "type": "integer",
+            "value": "3"
+          }
+        ],
+        [
+          {
+            "type": "text",
+            "utf8Hex": "646f73"
+          },
+          {
+            "type": "integer",
+            "value": "2"
+          }
+        ]
+      ],
+      "columns": [
+        {
+          "name": "val",
+          "declaredType": "TEXT",
+          "database": "main",
+          "table": "j",
+          "origin": "note"
+        },
+        {
+          "name": "k",
+          "declaredType": "INTEGER",
+          "database": "main",
+          "table": "a",
+          "origin": "k"
+        }
+      ]
+    },
+    "body-order-only-function-retained-stream-derived": {
+      "sql": "SELECT upper(note) AS val,k FROM (SELECT a.k,j.note FROM a JOIN j ON a.k+0=j.k ORDER BY a.k DESC) q",
+      "rows": [
+        [
+          {
+            "type": "text",
+            "utf8Hex": "54524553"
+          },
+          {
+            "type": "integer",
+            "value": "3"
+          }
+        ],
+        [
+          {
+            "type": "text",
+            "utf8Hex": "444f53"
+          },
+          {
+            "type": "integer",
+            "value": "2"
+          }
+        ],
+        [
+          {
+            "type": "text",
+            "utf8Hex": "554e4f"
+          },
+          {
+            "type": "integer",
+            "value": "1"
+          }
+        ]
+      ],
+      "columns": [
+        {
+          "name": "val",
+          "declaredType": null,
+          "database": null,
+          "table": null,
+          "origin": null
+        },
+        {
+          "name": "k",
+          "declaredType": "INTEGER",
+          "database": "main",
+          "table": "a",
+          "origin": "k"
+        }
+      ]
+    },
+    "body-order-limit-function-retained-stream-derived": {
+      "sql": "SELECT upper(note) AS val,k FROM (SELECT a.k,j.note FROM a JOIN j ON a.k+0=j.k ORDER BY a.k DESC LIMIT 2) q",
+      "rows": [
+        [
+          {
+            "type": "text",
+            "utf8Hex": "54524553"
+          },
+          {
+            "type": "integer",
+            "value": "3"
+          }
+        ],
+        [
+          {
+            "type": "text",
+            "utf8Hex": "444f53"
+          },
+          {
+            "type": "integer",
+            "value": "2"
+          }
+        ]
+      ],
+      "columns": [
+        {
+          "name": "val",
+          "declaredType": null,
+          "database": null,
+          "table": null,
+          "origin": null
+        },
+        {
+          "name": "k",
+          "declaredType": "INTEGER",
+          "database": "main",
+          "table": "a",
+          "origin": "k"
+        }
+      ]
+    },
+    "body-order-only-scalar-retained-stream-derived": {
+      "sql": "SELECT (SELECT 7) AS val,k FROM (SELECT a.k,j.note FROM a JOIN j ON a.k+0=j.k ORDER BY a.k DESC) q",
+      "rows": [
+        [
+          {
+            "type": "integer",
+            "value": "7"
+          },
+          {
+            "type": "integer",
+            "value": "3"
+          }
+        ],
+        [
+          {
+            "type": "integer",
+            "value": "7"
+          },
+          {
+            "type": "integer",
+            "value": "2"
+          }
+        ],
+        [
+          {
+            "type": "integer",
+            "value": "7"
+          },
+          {
+            "type": "integer",
+            "value": "1"
+          }
+        ]
+      ],
+      "columns": [
+        {
+          "name": "val",
+          "declaredType": null,
+          "database": null,
+          "table": null,
+          "origin": null
+        },
+        {
+          "name": "k",
+          "declaredType": "INTEGER",
+          "database": "main",
+          "table": "a",
+          "origin": "k"
+        }
+      ]
+    },
+    "body-order-limit-scalar-retained-stream-derived": {
+      "sql": "SELECT (SELECT 7) AS val,k FROM (SELECT a.k,j.note FROM a JOIN j ON a.k+0=j.k ORDER BY a.k DESC LIMIT 2) q",
+      "rows": [
+        [
+          {
+            "type": "integer",
+            "value": "7"
+          },
+          {
+            "type": "integer",
+            "value": "3"
+          }
+        ],
+        [
+          {
+            "type": "integer",
+            "value": "7"
+          },
+          {
+            "type": "integer",
+            "value": "2"
+          }
+        ]
+      ],
+      "columns": [
+        {
+          "name": "val",
+          "declaredType": null,
+          "database": null,
+          "table": null,
+          "origin": null
+        },
+        {
+          "name": "k",
+          "declaredType": "INTEGER",
+          "database": "main",
+          "table": "a",
+          "origin": "k"
+        }
+      ]
+    },
+    "body-order-only-empty-retained-derived": {
+      "sql": "SELECT upper(note) AS val,k FROM (SELECT a.k,j.note FROM a JOIN j ON a.k+0=j.k WHERE a.k<0 ORDER BY a.k DESC) q",
+      "rows": [],
+      "columns": [
+        {
+          "name": "val",
+          "declaredType": null,
+          "database": null,
+          "table": null,
+          "origin": null
+        },
+        {
+          "name": "k",
+          "declaredType": "INTEGER",
+          "database": "main",
+          "table": "a",
+          "origin": "k"
+        }
+      ]
     }
   }
 }
