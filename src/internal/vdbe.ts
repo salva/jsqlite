@@ -5108,16 +5108,13 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
   const constraintClause=analyzeWhere(expanded,true,false).clause;
   const fixedWhereRowids=owner?.fixedInputRowids;
   const schedulePreLoop=ownsScalarScan||fixedWhereRowids!==undefined||owner?.rightJoinDrain!==undefined||!!owner?.sourceProducers?.size;
-  const openSelectedIndexes=()=>{
-    for(const [ordinal,loop] of selectedBySource){
-      const physical=loop.capability?.physicalIndex;
-      if(loop.kind!=='index'||!physical)continue;
-      const cursor=indexCursors.get(ordinal)??builder.cursor();
-      indexCursors.set(ordinal,cursor);
-      if(cursor===borrowedDrainCursor)continue;
-      trackScanCursor(cursor);
-      ops.push({code:'OpenIndex',p1:physical.index.rootPage,p2:cursor,physical});
-    }
+  const openSelectedIndex=(ordinal:number,loop:WhereLoop|undefined)=>{
+    const physical=loop?.capability?.physicalIndex;
+    if(loop?.kind!=='index'||!physical)return;
+    const cursor=indexCursors.get(ordinal)!;
+    if(cursor===borrowedDrainCursor)return;
+    trackScanCursor(cursor);
+    ops.push({code:'OpenIndex',p1:physical.index.rootPage,p2:cursor,physical});
   };
   // Reserve selected readers before ORDER/ON bindings, but open at the
   // original lifecycle boundary. Cursor identity is per source occurrence.
@@ -5143,7 +5140,6 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
       indexedValuesBySource.set(source,enrollIndexedValues(source,physical,reader,join.left));
     }
   }
-  if(!schedulePreLoop)openSelectedIndexes();
   // Resolved result references are authoritative after projection. A null slot
   // means evaluate the linked expression, not reinterpret its ordinal spelling.
   // select.c tag-select-0100 drops irrelevant ORDER BY for SRT_Exists.
@@ -5399,10 +5395,10 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
     const at=compileTermPredicate(term);
     if(at!==undefined){preScanGuards.push(at);(term.origin.kind==='join-on'?codedOn:codedWhere).add(term.id);}
   }
-  if(schedulePreLoop)openSelectedIndexes();
   const emptyTableGuards:number[]=[];
-  // where.c:7243ff. The halt domain follows nesting (not FROM ordinal).
-  // LEFT starts a domain; the level after a RIGHT subroutine inherits its break.
+  // where.c:7243ff. Each selected level opens its table (and probes it)
+  // before opening its selected index. A branch to iBreak skips later opens.
+  // LEFT starts a halt domain; the level after a RIGHT subroutine inherits its break.
   let haltLevel=0;
   for(const [level,state] of levels.entries()){
     const ordinal=state.iFrom, source=expanded.sources[ordinal]!;
@@ -5410,28 +5406,33 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
     if(join.left)haltLevel=level;
     else if(levels[level-1]?.pRJ)haltLevel=level-1;
     const cursor=cursorFor(source);
+    const selected=state.pWLoop;
     // where.c table opens exclude nonphysical sources; wherecode.c positions
     // an installed coroutine with InitCoroutine/Yield, not a cursor read.
     const producer=owner?.sourceProducers?.get(source);
-    if(cursor===borrowedDrainCursor||owner?.positionedRows?.has(source)||moduleRows.has(source)||
-       owner?.retainedCursors?.has(cursor)||producer?.coroutine)continue;
-    const storage=physicalTable(source),selected=state.pWLoop;
-    if(storage.rootPage<=0&&transientProducerPlan(storage))throw new JSQLiteError('unsupported','this retained source scan shape is not implemented',{unsupportedClassification:'temporary'});
-    if(storage.withoutRowid&&selected?.kind==='index'){
-      // where.c table-open elision does not apply across a RIGHT barrier.
-      if(indexCursors.get(ordinal)===cursor)continue; // selected primary owns it
-      if(!effectiveLeftOfRightJoin(expanded,source)&&!join.right&&!owner?.rightJoinDrain&&
-         (selected.capability?.covering||selected.capability?.physicalIndex?.index.origin==='primary-key'))continue;
+    if(cursor!==borrowedDrainCursor&&!owner?.positionedRows?.has(source)&&!moduleRows.has(source)&&
+       !owner?.retainedCursors?.has(cursor)&&!producer?.coroutine){
+      const storage=physicalTable(source);
+      if(storage.rootPage<=0&&transientProducerPlan(storage))throw new JSQLiteError('unsupported','this retained source scan shape is not implemented',{unsupportedClassification:'temporary'});
+      const leftOfRight=effectiveLeftOfRightJoin(expanded,source);
+      const omitTable=selected?.kind==='index'&&selected.capability?.covering&&!leftOfRight&&!join.right;
+      // WR covering scans omit their primary table reader. Shared primary
+      // cursors in RIGHT/drain use the selected open below, never a second open.
+      const wrNoSeparateTable=storage.withoutRowid&&selected?.kind==='index'&&
+        (indexCursors.get(ordinal)===cursor||(!leftOfRight&&!join.right&&!owner?.rightJoinDrain&&
+         (omitTable||selected.capability?.physicalIndex?.index.origin==='primary-key')));
+      if(!wrNoSeparateTable){
+        trackScanCursor(cursor);
+        ops.push(storage.withoutRowid?{code:'OpenIndex',p1:storage.rootPage,p2:cursor,physical:primaryFor(source)}:{code:'OpenRead',p1:storage.rootPage,p2:cursor});
+        // Rowid covering readers currently retain their table open here;
+        // native WHERE_IDX_ONLY omits it, so do not give it a probe.
+        if(level>=2&&haltLevel===0&&!join.left&&!leftOfRight&&!producer&&storage.rootPage>0&&!omitTable){
+          emptyTableGuards.push(ops.length);
+          ops.push({code:'IfEmpty',p1:cursor,p2:0});
+        }
+      }
     }
-    trackScanCursor(cursor);
-    ops.push(storage.withoutRowid?{code:'OpenIndex',p1:storage.rootPage,p2:cursor,physical:primaryFor(source)}:{code:'OpenRead',p1:storage.rootPage,p2:cursor});
-    // Rowid covering readers currently retain a table open in this caller;
-    // native WHERE_IDX_ONLY would omit it, so do not give it an emptiness test.
-    if(level>=2&&haltLevel===0&&!join.left&&!effectiveLeftOfRightJoin(expanded,source)&&
-       !producer&&storage.rootPage>0&&!(selected?.kind==='index'&&selected.capability?.covering&&!join.right)){
-      emptyTableGuards.push(ops.length);
-      ops.push({code:'IfEmpty',p1:cursor,p2:0});
-    }
+    openSelectedIndex(ordinal,selected);
   }
   // wherecode.c opens and advances the selected secondary cursor, then leaves
   // table positioning deferred until an uncovered read.  Keep cursor identity

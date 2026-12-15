@@ -318,7 +318,11 @@ original applicability; none is a fresh execution.
 - M32 ordinary stored-view coroutine: joined WHERE now emits the pre-demand
   `IfEmpty` branch at an eligible physical open in the outer halt domain
   (`where.c:7243–7318`). The default pinned oracle and TypeScript both bypass
-  all producer demand on the empty witness (including after reset). This does
+  all producer demand on the empty witness (including after reset). Selected
+  index opens follow their own level's table open/probe, not a bulk pre-open
+  before all table readers. Controls distinguish a skipped later index, a
+  covering WITHOUT ROWID secondary (no table probe), and a noncovering one
+  (primary probe before secondary open). This does
   not repair planning parity. The signed WHERE consumer is wired, but the live
   FROM installer does not yet publish `nSelectRow` (`select.c:8068`). The
   implicit DISTINCT-order solver and previous-key delivery now run in both

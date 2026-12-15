@@ -362,7 +362,9 @@ encoding, collation, direction and NULL order are consumer-owned.
   `btree.c:sqlite3BtreeIsEmpty` → `vdbe.ts:compileInnerTableSelect`,
   `VdbeStatement`, and `btree.ts:BtreeDatabase.isEmpty`: test eligible opened
   physical tables at chosen level ≥ 2 in the outer halt domain, then branch to
-  the common WHERE exit on an empty root. The immutable reader uses root page
+  the common WHERE exit on an empty root. The per-level table open and probe
+  precede the selected index open (`where.c:7311–7380`); the covering WITHOUT
+  ROWID secondary path has no primary reader to probe. The immutable reader uses root page
   geometry (including the page-1 virtual-root exception), without restoring
   cursor state or decoding a row. `test/conformance/where-if-empty.test.mjs`.
 - `btree.c:sqlite3BtreeCount` → `btree.ts:countEntries`: visit table leaf

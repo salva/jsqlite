@@ -21,6 +21,57 @@ const cases = {
 const col = table => ({name:'x', declaredType:'INT', database:'main', table, origin:'x'});
 const pairs = [[1n,1n],[1n,1n],[1n,2n],[2n,1n],[2n,1n],[2n,2n]];
 
+// Pinned where.c:7300–7380: the selected index open follows the table
+// open/probe for its level; a covering WR secondary has no table probe.
+for (const encoding of ['UTF-8','UTF-16le','UTF-16be']) test(`${encoding} IfEmpty precedes later selected readers`, async t => {
+  const bytes = readFileSync(new URL(`../fixtures/where-if-empty-open-order/${encoding}.db`, import.meta.url));
+  t.mock.method(globalThis,'fetch',async () => new Response(bytes));
+  const db = await openFixture(new Request('https://fixture.invalid/ifempty-order'));
+  t.after(() => db.close());
+  const graph=loadSchemaGraph(db), btree=btreeFromConnection(db);
+  const indexCursor=BtreeDatabase.prototype.indexCursor;
+  let opensWx=0;
+  t.mock.method(BtreeDatabase.prototype,'indexCursor',function(root) {
+    if(root===5)opensWx++;
+    return indexCursor.call(this,root);
+  });
+  const tail='CROSS JOIN w INDEXED BY wx WHERE w.x=a.x';
+  for (const [sql,opens,columns,rows] of [
+    [`SELECT v.x,a.x,b.x,w.x FROM v CROSS JOIN a CROSS JOIN b ${tail}`,
+      [['OpenRead',2],['OpenRead',3],['IfEmpty',3],['OpenIndex',5]], [col('a'),col('a'),col('b'),col('w')], []],
+    [`SELECT v.x,a.x,w.x FROM v CROSS JOIN a ${tail}`,
+      [['OpenRead',2],['OpenIndex',5]], [col('a'),col('a'),col('w')], pairs.map(([v,a])=>[v,a,a])],
+    [`SELECT v.x,a.x,w.y FROM v CROSS JOIN a ${tail}`,
+      [['OpenRead',2],['OpenIndex',4],['IfEmpty',4],['OpenIndex',5]], [col('a'),col('a'),{...col('w'),name:'y',origin:'y',declaredType:'TEXT'}],
+      pairs.map(([v,a])=>[v,a,a===1n?'alpha':'beta'])],
+  ]) {
+    const {ops}=compileTableSelect(parseSql(sql).statement,graph,btree,100);
+    const parent=ops.slice(ops.findIndex(op=>op.code==='EndCoroutine')+1);
+    assert.notEqual(parent.length,ops.length);
+    const readers=new Map();
+    assert.deepEqual(parent.flatMap(op=>{
+      if(op.code==='OpenRead'||op.code==='OpenIndex') { readers.set(op.p2,op.p1); return [[op.code,op.p1]]; }
+      if(op.code==='IfEmpty')return [[op.code,readers.get(op.p1)]];
+      return [];
+    }),opens);
+    const {statement}=db.prepare(sql);
+    try {
+      assert.deepEqual(columns.map((_,i)=>statement.columnMetadata(i)),columns);
+      for(let pass=0;pass<2;pass++) {
+        if(pass) statement.reset();
+        opensWx=0;
+        const actual=[];
+        let rc;
+        while((rc=await statement.step())==='row') actual.push(columns.map((_,i)=>statement.column(i)));
+        assert.equal(rc,'done');
+        assert.deepEqual(actual,rows);
+        if(!rows.length)assert.equal(opensWx,0);
+        else assert.ok(opensWx>0);
+      }
+    } finally { statement.finalize(); }
+  }
+});
+
 test('WHERE consumes a signed FROM estimate by resolved occurrence before solving', async t => {
   const bytes = readFileSync(new URL('../fixtures/where-if-empty/UTF-8-0.db', import.meta.url));
   t.mock.method(globalThis,'fetch',async () => new Response(bytes));
