@@ -13,9 +13,24 @@ import {compileSelect} from '../../src/internal/select-compiler.ts';
 // occurs in u. select.c completes t's scan before u can produce a Mem row.
 const lexical='SELECT p.x AS x,d.v AS v,(SELECT (SELECT max(t.x)+d.v FROM a AS u LIMIT 1) FROM a AS t) AS z FROM a AS p LEFT JOIN (SELECT x,17 AS v FROM b INDEXED BY bx WHERE x=1 ORDER BY 2) AS d ON p.x=d.x ORDER BY p.x LIMIT 3';
 const expected=[[1n,17n,19n],[1n,17n,19n],[2n,null,null]];
+const local=lexical.replace('max(t.x)+d.v FROM a AS u','coalesce(max(u.x),0)+t.x+d.v FROM a AS u');
+const empty=local.replace('AS u LIMIT','AS u WHERE u.x=999 LIMIT');
+const inheritedRows=z=>[[1n,17n,z],[1n,17n,z],[2n,null,null]];
+const saved=empty.replace('LIMIT 1) FROM a AS t','LIMIT 1)+count(*)-3 FROM a AS t');
+const forcedTwo=lexical.replace('(SELECT (SELECT max(t.x)+d.v FROM a AS u LIMIT 1) FROM a AS t)',
+ '(SELECT (SELECT (SELECT max(t.x)+d.v FROM a AS u LIMIT 1) FROM a AS m LIMIT 1)+count(*)-3 FROM a AS t)');
 const cases=[
+ ['empty local input, positioned ancestor',empty,inheritedRows(18n)],
+ ['nonempty local input, positioned ancestor',local,inheritedRows(20n)],
+ ['empty local bare column',empty.replace('+t.x','+coalesce(u.x,0)'),inheritedRows(17n)],
+ ['nonempty local bare column',local.replace('+t.x','+u.x'),inheritedRows(21n)],
+ ['ancestor saved column',saved,inheritedRows(18n)],
+ ['HAVING reads positioned ancestor',empty.replace('u.x=999 LIMIT','u.x=999 HAVING t.x+count(*)>0 LIMIT'),inheritedRows(18n)],
+ ['ORDER expression with local and inherited columns',empty.replace('u.x=999 LIMIT','u.x=999 ORDER BY u.x+t.x LIMIT'),inheritedRows(18n)],
  ['unrestricted',lexical,expected],
  ['forced depth one',lexical.replace('LIMIT 1) FROM a AS t','LIMIT 1)+count(*)-3 FROM a AS t'),expected],
+ ['forced depth two with nullable d',forcedTwo,expected],
+ ['zero inner limit at depth two',forcedTwo.replace('AS u LIMIT 1','AS u LIMIT 0'),[[1n,17n,null],[1n,17n,null],[2n,null,null]]],
  ['forced depth two','SELECT (SELECT (SELECT (SELECT max(t.x) FROM a AS u LIMIT 1) FROM a AS v LIMIT 1)+count(*)-3 FROM a AS t) AS z',[[2n]]],
  ['zero consumer limit','SELECT (SELECT (SELECT max(t.x) FROM a AS u LIMIT 0)+count(*)-3 FROM a AS t) AS z',[[null]]],
  ['physical parent','SELECT p.x AS x,(SELECT (SELECT max(t.x)+p.x FROM a AS u LIMIT 1) FROM a AS t) AS z FROM a AS p ORDER BY x',[[1n,3n],[1n,3n],[2n,4n]]],
@@ -48,7 +63,32 @@ for(const encoding of ['UTF-8','UTF-16le','UTF-16be']) test(`linked SELECT aggre
   }finally{db.close();}
  }finally{globalThis.fetch=fetch;}
  const storage=ImmutableStorage.open(bytes),schema=loadSchemaGraph({[storageOwner]:storage}),database=btreeFromStorage(storage);
- const {ops}=compileSelect(parseSql(lexical).statement,schema,database,database.encoding,100,10_000_000,1_000_000,DEFAULT_PRIVATE_STATE_LIMITS,false);
+ const compile=sql=>compileSelect(parseSql(sql).statement,schema,database,database.encoding,100,10_000_000,1_000_000,DEFAULT_PRIVATE_STATE_LIMITS,false).ops;
+ for(const sql of [empty,local]){
+  const program=compile(sql);
+  const rewinds=program.filter(op=>op.code==='Rewind');
+  const [t,u]=rewinds.slice(-2);
+  const final=program.findIndex(op=>op.code==='AggFinal');
+  const read=program.findIndex((op,i)=>i>final&&op.code==='Column'&&op.p3===t.p1);
+  const guard=program.findIndex((op,i)=>i>final&&op.code==='IfNullRow');
+  assert.ok(program.indexOf(t)<program.indexOf(u)&&program.indexOf(u)<final);
+  assert.ok(final<read&&read<guard,'projection reads positioned t after u finalizes, before the d guard');
+  const value=program[read].p2;
+  assert.ok(program.slice(read+1,guard).some(op=>op.code==='Binary'&&op.op==='+'&&[op.p1,op.p2].includes(value)));
+  assert.ok(!program.slice(program.indexOf(u),final).some(op=>op.code==='Column'&&op.p3===t.p1),'u must not capture t into its own accumulator');
+ }
+ const savedProgram=compile(saved);
+ const [parentFinal,childFinal]=savedProgram.flatMap((op,i)=>op.code==='AggFinal'?[i]:[]);
+ const parentBackedge=savedProgram.slice(0,parentFinal).findLast(op=>op.code==='Next');
+ assert.ok(parentBackedge);
+ const tBody=savedProgram.slice(parentBackedge.p2,parentFinal);
+ const tCapture=tBody.find(op=>op.code==='Column'&&op.p3===parentBackedge.p1);
+ assert.ok(tCapture,'t captures its own bare column before finalization');
+ const savedCopy=tBody.find(op=>op.code==='Copy'&&op.p1===tCapture.p2);
+ assert.ok(savedCopy);
+ assert.ok(savedProgram.slice(childFinal+1).some(op=>op.code==='Binary'&&op.op==='+'&&[op.p1,op.p2].includes(savedCopy.p2)),
+  'u uses the saved register owned by t after u finalizes');
+ const ops=compile(lexical);
  const steps=ops.flatMap((op,i)=>op.code==='AggStep'?[i]:[]);
  const finals=ops.flatMap((op,i)=>op.code==='AggFinal'?[i]:[]);
  assert.equal(steps.length,1);

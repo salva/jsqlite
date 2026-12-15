@@ -10542,7 +10542,7 @@ const outputStart=selectProgramBuilder.range(select.result.length);
   return lowerResult(bindResolvedExpression(expressionFromReduction(term.expr.reduction!),carrier,ref=>ref.cursorId,true,resultLocation),carrier);
  });
  if(ordinaryIdentity&&havingCarrier)walkAggregate(aggregatePlan,havingCarrier,0);
- const having=ordinaryIdentity&&havingTree?lowerResult(havingTree,havingCarrier!):earlyHaving;
+ const havingResult=ordinaryIdentity&&havingTree?lowerResult(havingTree,havingCarrier!):earlyHaving;
  // isSimpleCount consumes resolved AggInfo, not a spelling of count(*).
  const source=aggregatePlan.sources[0],entry=entries[0],result=trees[0],output=outputs[0];
  const countRoot=ordinaryIdentity&&!groupedStream&&!parent?.input&&!parent?.retainedCursors?.size
@@ -10558,17 +10558,19 @@ const outputStart=selectProgramBuilder.range(select.result.length);
  // select.c AggInfo retains bare result columns from the first row that feeds
  // an ordinary (non-GROUP BY) aggregate. Cache those values before Next moves
  // the table cursor; final projection must not reread the last/exhausted cursor.
- const bareColumns:{source:Expression;register:number}[]=[];
+ const bareColumns:{source:Extract<Expression,{kind:'column'}>;register:number;iAgg:number}[]=[];
  // TK_AGG_COLUMN also owns an IN probe outside the nested SELECT. Preserve
  // its accumulator value before final output closes the physical scan.
- const cacheBare=(e:Expression,orderOnly=false):Expression=>{
-  const cache=(part:Expression)=>cacheBare(part,orderOnly);
+ const cacheBare=(e:Expression):Expression=>{
+  const cache=cacheBare;
   if(e.kind==='column'){
-   // analyzeAggregate only enrolls columns from AggInfo's own SrcList.
-   if(orderOnly&&e.aggregateColumn?.owner!==columnOwner)return e;
-   const existing=bareColumns.find(item=>{const column=item.source as Extract<Expression,{kind:'column'}>;return column.cursor===e.cursor&&column.index===e.index;});
+   // expr.c:analyzeAggregate enrolls only the current AggInfo's SrcList.
+   // Leave inherited cursor and saved AggInfo locations in their own phase.
+   const column=e.aggregateColumn;
+   if(column?.owner!==columnOwner)return e;
+   const existing=bareColumns.find(item=>item.source.cursor===e.cursor&&item.source.index===e.index);
    const register=existing?.register??allocate();
-   if(!existing)bareColumns.push({source:e,register});
+   if(!existing)bareColumns.push({source:e,register,iAgg:column.iAgg});
    // TK_AGG_COLUMN still has its source affinity and collation when read from AggInfo.
    return {kind:'register',index:register,...(e.affinity===undefined?{}:{affinity:e.affinity}),...(e.collation===undefined?{}:{collation:e.collation})};
   }
@@ -10582,13 +10584,14 @@ const outputStart=selectProgramBuilder.range(select.result.length);
   else if(e.kind==='case'){if(e.operand)e.operand=cache(e.operand);e.pairs=e.pairs.map(([a,b])=>[cache(a),cache(b)]);if(e.otherwise)e.otherwise=cache(e.otherwise);}
   return e;
  };
- if(!select.hasGroupBy){outputs.forEach((output,index)=>outputs[index]=cacheBare(output));if(having)cacheBare(having);orderExpressions.forEach((order,index)=>{if(order)orderExpressions[index]=cacheBare(order,true)});}
+ const having=!select.hasGroupBy&&havingResult?cacheBare(havingResult):havingResult;
+ if(!select.hasGroupBy){outputs.forEach((output,index)=>outputs[index]=cacheBare(output));orderExpressions.forEach((order,index)=>{if(order)orderExpressions[index]=cacheBare(order)});}
  // analyzeAggregate owns columns reached through nested SELECTs too. Save
  // their first input row for post-finalization scalar WHERE/projection reads.
  if(!select.hasGroupBy){
   const capture=(plan:import('./resolve.ts').ResolvedSelect):void=>{for(const use of plan.columnUses){if(!aggregatePlan.sources.includes(use.source))continue;const carrier=resolvedExpressionCarrier(plan,use.expression);cacheBare(bindResolvedExpression(expressionFromReduction(use.expression),carrier,ref=>ref.cursorId,true,resultLocation));}plan.nested.forEach(capture);};
   aggregatePlan.nested.forEach(capture);
-  for(const item of bareColumns){const column=item.source as Extract<Expression,{kind:'column'}>;if(column.aggregateColumn)columnOwner.columns.set(column.aggregateColumn.iAgg,{iSorterColumn:0,accumulatorRegister:item.register});}
+  for(const {iAgg,register} of bareColumns)columnOwner.columns.set(iAgg,{iSorterColumn:0,accumulatorRegister:register});
  }
  // select.c opens the prospective output ORDER cursor before the LIMIT gate.
  // The implicit group later drops ORDER value demand, not this initialization.

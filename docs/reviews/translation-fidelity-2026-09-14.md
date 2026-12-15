@@ -341,6 +341,12 @@ original applicability; none is a fresh execution.
   the enclosing producer completes its accumulator before the consuming Mem
   SELECT applies its local limit and nullable-row guard. The three-encoding
   `select-linked-aggregate-owner.test.mjs` checks both values and phase order.
+  A separate preexisting mismatch in the local aggregate was masked by nonempty
+  input: projection saved the positioned ancestor in the child's accumulator.
+  Current-owner enrollment now leaves it positioned through child finalization,
+  while retaining local bare capture, ancestor saved values and nullable guards.
+  The same test distinguishes typed results from the source of the projection
+  read, including the nonempty case where the old result alone agreed.
   The ordinary physical FROM installer now publishes the signed final
   SELECT estimate (`select.c:8296,8068`) on the live coroutine occurrence.
   The singleton unique-index shortcut also bypasses the DISTINCT discount

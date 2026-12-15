@@ -814,7 +814,13 @@ Outer AggInfo supplies register values. `resolve.c:1986ff` and
 `compileWideSubquery`: the SELECT owning a deeper use runs its full aggregate
 input, while the consuming SELECT keeps ordinary iteration and Mem LIMIT.
 `test/conformance/select-linked-aggregate-owner.test.mjs` checks the resulting
-accumulator, consumer, and nullable-position order. See [branch map](research/aggregate-scalar-mem-owner.md)
+accumulator, consumer, and nullable-position order. `expr.c:7454–7471`
+(`analyzeAggregate`'s current `SrcList` check) maps to `resultLocation`
+marking local columns and `cacheBare` checking that owner for ungrouped EList,
+HAVING, ORDER and nested discovery. `select.c:8891ff` finalizes the implicit
+group even without a qualifying input row; the test distinguishes its reset
+local representative from the still-positioned ancestor read and from an
+ancestor's own saved representative. See [branch map](research/aggregate-scalar-mem-owner.md)
 and `test/select/aggregate-scalar-mem-owner.test.mjs` plus
 `test/select/aggregate-ordered-scalar-owner.test.mjs`. Ordered Mem uses shared
 `select.c pushOntoSorter/generateSortTail` ownership; `parse.y927–934` direct

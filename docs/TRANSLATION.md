@@ -1580,6 +1580,12 @@ sorting/top-N/first-row selection to the same SELECT owner. Local aggregate-only
 children already delegate through the ordinary emitter to shared SELECT/AggInfo;
 the displaced private binder/Once/scan/AggStep/AggFinal fallback is removed.
 Rejected shapes retain the finite guard rather than another accumulator owner.
+For an ungrouped aggregate, `cacheBare` enrolls only columns marked by the
+current AggInfo's source binding (`expr.c:7454–7471`). Projection, HAVING,
+unmatched ORDER expressions and nested discovery share that test. Saving a local
+representative before advancing input is distinct from reading an inherited
+position or saved/group value. Those inherited bindings and their null-row
+guards survive finalization, even when no local input row qualified for capture.
 Finalized aggregateOutput is preserved through ordinary delegated scalar and
 physical nested bindings, including farther NameContext owners; the recursive
 AggInfo enrollment matches the function's recorded depth. ORDER BY

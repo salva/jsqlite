@@ -1193,12 +1193,15 @@ re-aggregated over child input. The represented lexical branches use the shared
 Mem destination without expanding their existing no-OFFSET/single-source admission;
 ordinary local aggregate-only children use shared SELECT/AggInfo reset, step,
 finalization (including empty count versus sum) and Mem publication. Retiring the
-displaced private scan does not expand admission or change scalar lifetime.
+displaced private scan does not expand admission or change scalar lifetime. For
+an admitted ungrouped local aggregate, no qualifying input leaves its own bare
+representatives NULL; it does not clear an inherited positioned or saved
+column. Inherited null-extension still applies to that column's occurrence.
 Ordered lexical composites still require literal LIMIT1. Ordinary ordered scalar
 LIMIT0/negative/bound/OFFSET support retains its existing owner and contract.
-This handoff requires the outer SELECT to enter AggInfo. The unresolved
-syntax-based admission of an owner whose only aggregate use is inside a
-nested SELECT is not covered by this contract.
+This handoff requires the outer SELECT to enter AggInfo. In the admitted linked
+path, the resolver marks that owner even when its only aggregate use is inside a
+nested SELECT; syntax alone does not classify the child as an aggregate.
 [Finite control evidence](research/aggregate-scalar-mem-owner.md).
 
 Complete pre-reconciliation text, staged/work deltas and exact layer identities are preserved in the [G56 historical archive](research/merge-provenance/g56-doc-layers.md). Historical statements do not override current contracts. Proposal adoption and root dirty-intent disposition remain separate.
