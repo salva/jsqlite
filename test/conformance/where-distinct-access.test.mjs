@@ -8,6 +8,9 @@ import {parseSql} from '../../src/internal/parse.ts';
 import {compileTableSelect} from '../../src/internal/vdbe.ts';
 
 const ordered = 'SELECT DISTINCT y,x COLLATE NOCASE FROM d';
+const descending = 'SELECT DISTINCT x COLLATE NOCASE FROM d';
+const forwardCoroutine = `SELECT q.x,a.k FROM (SELECT DISTINCT x COLLATE NOCASE AS x FROM d) q CROSS JOIN a`;
+const explicitOrder = 'SELECT DISTINCT x COLLATE NOCASE FROM d ORDER BY 1';
 const bounded = `${ordered} LIMIT 2 OFFSET 1`;
 const constants = 'SELECT DISTINCT NULL FROM d WHERE payload IS NOT NULL';
 const fallback = 'SELECT DISTINCT x FROM d';
@@ -24,6 +27,8 @@ for (const encoding of ['UTF-8','UTF-16le','UTF-16be']) {
     const schema=loadSchemaGraph(db), btree=btreeFromConnection(db);
     for (const [sql,index,orderedKeys,rows,width] of [
       [ordered,'ix',true,keys,2],
+      [descending,'ix',true,[['beta'],['Alpha'],[null]],1],
+      [forwardCoroutine,'ix',true,[['beta'],['Alpha'],[null]].flatMap(key=>[[...key,1n],[...key,2n]]),2],
       [bounded,'ix',true,keys.slice(1,3),2],
       [constants,'ie',true,[[null]],1],
       [fallback,'ix',false,[['beta'],['Beta'],['Alpha'],['alpha'],[null]],1],
@@ -32,7 +37,15 @@ for (const encoding of ['UTF-8','UTF-16le','UTF-16be']) {
       const {ops}=compileTableSelect(parseSql(sql).statement,schema,btree,100);
       assert.deepEqual(ops.filter(op=>op.code==='OpenIndex').map(op=>op.physical.index.name),[index],sql);
       assert.equal(ops.some(op=>op.code==='Found'),!orderedKeys,sql);
-      if(sql===coroutine)assert.ok(ops.some(op=>op.code==='EndCoroutine'));
+      if(sql===descending||sql===forwardCoroutine){
+        assert.ok(ops.some(op=>op.code==='IndexRewind'),sql);
+        assert.ok(!ops.some(op=>op.code==='IndexLast'),sql);
+      }
+      if(sql===coroutine||sql===forwardCoroutine)assert.ok(ops.some(op=>op.code==='EndCoroutine'));
+      if(sql===descending){
+        const {ops:orderedOps}=compileTableSelect(parseSql(explicitOrder).statement,schema,btree,100);
+        assert.ok(orderedOps.some(op=>op.code==='IndexLast'),explicitOrder);
+      }
       if(sql===constants)assert.ok(ops.some(op=>op.code==='OpenRead'),'access needs the table payload');
       const {statement}=db.prepare(sql);
       try {

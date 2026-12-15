@@ -2272,7 +2272,13 @@ function planWhereInvocation(resolved:ResolvedSelect,request:WherePlanRequest):W
   groups=groups.map((group,ordinal)=>ordinal===loop.sourceOrdinal?group.filter(candidate=>candidate.kind!=="table-scan"&&(candidate.kind!=="index"||candidate.capability!.constrainedFields!==0)):group);
  }
  const sortRows=unsorted.rows<0n?1n:unsorted.rows+1n;
- const path=orderBy.length?wherePathSolver(groups,resolved.sources.length,wherePathChoiceWidth(resolved.sources.length),orderBy.length,resolved.result.length,sortRows,0n,orderBy,analysis.clause,request.distinct?(distinctBy?'implicit':'explicit'):undefined):unsorted;
+ const chosenPath=orderBy.length?wherePathSolver(groups,resolved.sources.length,wherePathChoiceWidth(resolved.sources.length),orderBy.length,resolved.result.length,sortRows,0n,orderBy,analysis.clause,request.distinct?(distinctBy?'implicit':'explicit'):undefined):unsorted;
+ // where.c:6200–6209 publishes DISTINCTBY adjacency but not revLoop.
+ // Emitters also read per-loop direction for positioning, range ends and steps.
+ const path=distinctBy&&chosenPath.reverse!==0n?freeze({...chosenPath,reverse:0n,loops:Object.freeze(chosenPath.loops.map(loop=>{
+  const cap=loop.capability;
+  return cap?.reverse?freeze({...loop,capability:freeze({...cap,reverse:false})}):loop;
+ }))}):chosenPath;
  const distinctOrdered=distinctBy&&orderBy.length!==0&&path.orderTermsSatisfied===orderBy.length&&path.loops.length===1&&
    path.loops[0]!.kind!=='multi-or'&&!path.loops[0]!.capability?.nSkip&&!path.loops[0]!.capability?.equalitySlots.some(slot=>slot?.operator==='in');
  // whereShortCut publishes the whole ORDER list as satisfied for a rowid

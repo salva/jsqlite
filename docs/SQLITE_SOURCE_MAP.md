@@ -352,7 +352,10 @@ encoding, collation, direction and NULL order are consumer-owned.
   physical producers, `where.c:7044–7052, 5394–5425, 5577–5586, 6187–6204`
   maps to `where-plan.ts`: offer an implicit result-key order when there is
   no explicit ORDER BY, cost the DISTINCT comparison term separately, and
-  publish adjacency only from the selected path. `select.c:codeDistinct`
+  publish adjacency only from the selected path. `where.c:6200–6209` maps
+  to publication without the solver's reverse direction in the implicit
+  DISTINCTBY branch; explicit ORDER can still request reverse traversal.
+  `select.c:codeDistinct`
   maps to `select-delivery.ts:emitOrderedDistinct`, shared by the standalone
   scan and joined coroutine producer, before OFFSET/LIMIT; unproved paths
   keep their ephemeral key set. `where-distinct-access.test.mjs` exercises

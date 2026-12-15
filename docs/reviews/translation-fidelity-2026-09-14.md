@@ -326,8 +326,11 @@ original applicability; none is a fresh execution.
   not repair planning parity. The signed WHERE consumer is wired, but the live
   FROM installer does not yet publish `nSelectRow` (`select.c:8068`). The
   implicit DISTINCT-order solver and previous-key delivery now run in both
-  singleton physical compiler routes (`where.c:7044–7052, 6187–6204`;
-  `select.c:codeDistinct`). The witness selects the table at 46 in TS with
+  singleton physical compiler routes (`where.c:7044–7052, 6187–6209`;
+  `select.c:codeDistinct`). The selected implicit DISTINCTBY path does not
+  publish a reverse traversal; the DESC-key controls distinguish forward
+  implicit scans in both routes from the reverse scan with explicit ORDER.
+  The witness selects the table at 46 in TS with
   loaded STAT4, as does the pinned STAT4 build after considering the index.
   The default native build omits the STAT4 scan discount (`where.c:4167–4171`)
   and selects roots 2/7 at 46 versus table at 47. Runtime/oracle profile

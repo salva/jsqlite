@@ -1681,10 +1681,11 @@ resolved source occurrence, but the live ordinary FROM producer must publish
 it before planning the parent. Singleton physical SELECT producers, including
 ordinary coroutine bodies, can offer the DISTINCT result keys to WHERE when
 there is no explicit ordering. A selected adjacency proof changes delivery to
-comparison with the previous projected key (including NULL equality), reset
-on each entry and applied before OFFSET/LIMIT; otherwise delivery retains the
-set of seen keys. See the M32 audit entry for the remaining profile and
-publication gaps.
+comparison with the previous projected key (including NULL equality), not
+scan direction: the implicit DISTINCTBY path keeps forward traversal. The
+previous key is reset on each entry and tested before OFFSET/LIMIT; otherwise
+delivery retains the set of seen keys. See the M32 audit entry for the
+remaining profile and publication gaps.
 
 This covers the sampled
 single-physical-body joins;
