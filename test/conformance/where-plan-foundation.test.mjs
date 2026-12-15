@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {physicalRowidIndex,columnTypeEstimate,sqliteLogEst} from '../../src/internal/schema.ts';
+import {physicalIndexLayout,physicalRowidIndex,columnTypeEstimate,sqliteLogEst} from '../../src/internal/schema.ts';
 import {whereLoopInsertCandidates,standaloneBloomDescriptors,automaticIndexCandidates,automaticIndexDescriptor,automaticIndexPathEligible,columnIsGoodAutomaticIndexCandidate,termCanDriveAutomaticIndex,automaticIndexCosts,admitIndexConstraint,btreeLoops,sourceBit,whereClause,wherePathSolver,WherePlanningUnsupportedError} from '../../src/internal/where-plan.ts';
 
 const expression={tokens:[],reduction:null};
@@ -224,7 +224,9 @@ test('physical descriptor and composite admission preserve exact identities',()=
 
 test('affinity/collation, null and forced/unforced gates are atomic',()=>{
  const {a,index,source,table}=fixture(),physical=index.physical;const wrong=term(1,source,a,0,'eq',{effectiveCollation:'binary'});assert.equal(admitIndexConstraint(wrong,physical,0),null);const unsafe=term(9,source,a,0,'eq',{origin:{kind:'join-on',rightSource:1,join:'left'},prereqRight:sourceBit(1),outerJoinSafe:Object.freeze({mayDrive:false,mayOmitResidual:false})});assert.equal(admitIndexConstraint(unsafe,physical,0),null);const nil=term(2,source,a,0,'is-null',{rightAffinity:null,effectiveCollation:null});assert.equal(admitIndexConstraint(nil,physical,0).comparison.kind,'is-null');
- const unsupported={...index,name:'bad',physical:null};assert.throws(()=>btreeLoops(source,0,whereClause([]),{forcedIndex:unsupported,neededColumns:new Set(),orderBy:[]}),WherePlanningUnsupportedError);const loops=btreeLoops(source,0,whereClause([]),{forcedIndex:null,neededColumns:new Set(),orderBy:[]});assert.equal(loops.length,1);assert.equal(loops[0].kind,'table-scan'); // equal physical widths: full index is not cheaper (whereLoopFindLesser).
+ const unsupported={...index,name:'bad',physical:null};
+ unsupported.layout=physicalIndexLayout(unsupported);
+ assert.throws(()=>btreeLoops(source,0,whereClause([]),{forcedIndex:unsupported,neededColumns:new Set(),orderBy:[]}),WherePlanningUnsupportedError);const loops=btreeLoops(source,0,whereClause([]),{forcedIndex:null,neededColumns:new Set(),orderBy:[]});assert.equal(loops.length,1);assert.equal(loops[0].kind,'table-scan'); // equal physical widths: full index is not cheaper (whereLoopFindLesser).
  const forced=btreeLoops(source,0,whereClause([]),{forcedIndex:index,neededColumns:new Set(),orderBy:[]});assert.equal(forced.length,1);assert.equal(forced[0].kind,'index');assert.equal(forced[0].capability.physicalIndex,physical);assert.equal(forced[0].capability.covering,true);assert.equal(forced[0].capability.needsTableLookup,false);
 });
 
