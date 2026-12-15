@@ -33,9 +33,14 @@ test('min/max retained text and blob share the private byte budget and release i
   // Complete live statement peaks (input, retained best, result copies), not
   // just the aggregate payload; see docs/research/card-s-i/review27-resource-reconciliation.md.
   ["SELECT min(a) FROM t",'abc',9],
-  ["SELECT max(CASE x WHEN 31 THEN 'a' ELSE 'longer' END) FROM t1 WHERE x>=30",'longer',31],
-  ["SELECT min(CASE x WHEN 31 THEN 'longer' ELSE 'a' END) FROM t1 WHERE x>=30",'a',19],
-  ["SELECT max(CAST(a AS BLOB)) FROM t",new Uint8Array([97,98,99]),12],
+  ["SELECT max(CASE x WHEN 31 THEN 'a' ELSE 'longer' END) FROM t1 WHERE x>=30",'longer',24],
+  ["SELECT min(CASE x WHEN 31 THEN 'longer' ELSE 'a' END) FROM t1 WHERE x>=30",'a',12],
+  ["SELECT max(CAST(a AS BLOB)) FROM t",new Uint8Array([97,98,99]),9],
+  // x scans 31 downwards. Replacement, not final publication, is the peak:
+  // 6-byte argument + 5-byte old best + 6-byte new best, then shrink to 1.
+  ["SELECT max(CASE x WHEN 31 THEN 'aaaaa' WHEN 30 THEN 'bbbbbb' WHEN 29 THEN 'c' WHEN 28 THEN 'b' END) FROM t1 WHERE x>=27",'c',17],
+  // 4-byte argument + 6-byte old best + 4-byte new best; reject 'zzzz' and NULL.
+  ["SELECT min(CAST(CASE x WHEN 31 THEN 'longer' WHEN 30 THEN 'abcd' WHEN 29 THEN 'zzzz' END AS BLOB)) FROM t1 WHERE x>=28",new Uint8Array([97,98,99,100]),14],
  ]){let db,s;try{const fixture=sql.includes('t1')?'expr-relational':'expr-where';
  // One byte below the actual coexistence peak must reject and refund, too.
  db=await connect(b,fixture,{limits:{maxRows:100,maxResultBytes:1000,maxPrivateBytes:bytes-1}});
@@ -59,6 +64,28 @@ test('min/max retained text and blob share the private byte budget and release i
  let db,s;try{db=await connect(b,'expr-where',{limits:{maxRows:100,maxResultBytes:1000,maxPrivateBytes:2}});s=db.prepare('SELECT min(a) FROM t').statement;await assert.rejects(s.step(),e=>e instanceof JSQLiteError&&e.kind==='limit'&&e.message.includes('total byte limit'));assert.throws(()=>s.reset(),e=>e.kind==='limit');s=undefined;const admitted=db.prepare('SELECT 1').statement;assert.equal(await admitted.step(),'row');admitted.finalize()}finally{try{s?.finalize()}catch{}try{db?.closeDeferred()}catch{}}
 }finally{await closeServer(b)}});
 
+// No output row or downstream register copy can account for this peak.
+// func.c publishes min/max before the destructive final releases the best.
+test('min/max final copies its best before HAVING rejects publication',async()=>{const b=await server();try{
+ const sql="SELECT max(CASE x WHEN 31 THEN 'longer' ELSE 'a' END) FROM t1 WHERE x=31 HAVING count(*)<0";
+ // A single input keeps the 6-byte argument live: first admission is 12,
+ // then final owns argument, best and the publication copy together (18).
+ for(const cap of [17,18]){
+  const db=await connect(b,'expr-relational',{limits:{maxPrivateBytes:cap}});
+  try{const s=db.prepare(sql).statement;try{
+   if(cap===17){
+    let primary;
+    await assert.rejects(s.step(),e=>{primary=e;return e instanceof JSQLiteError&&e.kind==='limit'});
+    assert.throws(()=>s.reset(),e=>e===primary);
+   }else{
+    assert.equal(await s.step(),'done');s.reset();assert.equal(await s.step(),'done');
+   }
+   const a=privateAccounting(s);
+   assert.equal(a.highwaterBytes,cap===17?12:18);
+   assert.equal(a.ownedBytes,0);assert.equal(a.chargedBytes,a.refundedBytes);
+  }finally{s.finalize()}}finally{db.close()}
+ }
+}finally{await new Promise(r=>b.server.close(r))}});
 test('aggregate-local DISTINCT and ordered queues release budget after failure',async()=>{const b=await server();try{for(const sql of ['SELECT count(DISTINCT a) FROM t','SELECT group_concat(a ORDER BY a) FROM t']){let db,s;try{db=await connect(b,'expr-where',{limits:{maxRows:100,maxResultBytes:1000,maxPrivateBytes:2}});s=db.prepare(sql).statement;await assert.rejects(s.step(),e=>e instanceof JSQLiteError&&e.kind==='limit');assert.throws(()=>s.reset(),e=>e.kind==='limit');s=undefined;const admitted=db.prepare('SELECT 1').statement;assert.equal(await admitted.step(),'row');admitted.finalize()}finally{try{s?.finalize()}catch{}try{db?.closeDeferred()}catch{}}}}finally{await closeServer(b)}});
 
 test('aggregate predicate scalar ORDER/LIMIT is stable across encodings, reset, and empty NULL',async()=>{const b=await server();let db,statement;try{for(const fixture of ['encoding-utf8','encoding-utf16le','encoding-utf16be']){db=await connect(b,fixture);statement=db.prepare('SELECT count(*) FROM t1 WHERE a=(SELECT a FROM t1 ORDER BY a LIMIT 1)').statement;assert.equal(await statement.step(),'row',fixture);assert.equal(statement.columnInteger(0),1n,fixture);assert.equal(await statement.step(),'done',fixture);statement.reset();assert.equal(await statement.step(),'row',`${fixture} reset`);assert.equal(statement.columnInteger(0),1n,`${fixture} reset`);statement.finalize();statement=undefined;assert.deepEqual(await values(db,'SELECT count(*) FROM t1 WHERE a=(SELECT a FROM t1 WHERE 0 ORDER BY a LIMIT 1)'),[[0n]],`${fixture} empty scalar is NULL`);db.close();db=undefined}}finally{try{statement?.finalize()}catch{}try{db?.closeDeferred()}catch{}await closeServer(b)}});

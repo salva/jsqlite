@@ -1025,6 +1025,15 @@ Retained single-source derived SELECTs with represented column ORDER keys may
 order by a producer column omitted from the parent projection. Child ORDER/LIMIT
 remains independent of parent ORDER/LIMIT. Both sorters charge the same execution
 private-byte limit; prepare success does not guarantee sufficient runtime bytes.
+When a retained child has several identical projected expressions, an ordinary
+ORDER expression uses the last matching child slot; an explicit alias or ordinal
+uses the named or numbered slot instead. The parent does not infer a GROUP ordering
+from a different slot just because its values compare equal.
+
+Execution private bytes include the live TEXT/BLOB payloads of min/max, including
+both best values while replacing one and the best plus result while finalizing.
+An exact peak is admissible; exceeding the limit aborts execution, releases its
+private state and preserves the primary error through reset.
 
 An index whose schema names an unavailable collation retains structural metadata
 but cannot provide executable access. Forced use reports SQLite `no query

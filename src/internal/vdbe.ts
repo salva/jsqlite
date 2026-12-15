@@ -24,7 +24,7 @@ import {StorageLimitError} from './storage.ts';
 import { VdbeHostAdmission } from "./vdbe-host-admission.ts";
 import {beginPrefixLoop,emitPrefixSeek,finishPrefixLoop,type PrefixLoop} from './where-prefix.ts';
 import { RowSet } from "./rowset.ts";
-import {effectiveSourceJoin,effectiveLeftOfRightJoin,resolveSubstitutionConsumer,resolvePostProducerPredicate,transferredColumnName,bindTransferredColumn,transferredColumnForSources,transferOrderTerm,transferredOrderColumn,orderIntegerOrdinal,effectiveOrderTerm,expressionStructurallyEqual,bindRecursiveCurrent,bindSchemaSourceProvenance,resolvedResultColumn,resolvedProducerProjection} from "./resolve.ts";
+import {effectiveSourceJoin,effectiveLeftOfRightJoin,resolveSubstitutionConsumer,resolvePostProducerPredicate,transferredColumnName,bindTransferredColumn,transferredColumnForSources,transferOrderTerm,transferredOrderColumn,orderIntegerOrdinal,effectiveOrderTerm,bindRecursiveCurrent,bindSchemaSourceProvenance,resolvedResultColumn,resolvedProducerProjection} from "./resolve.ts";
 import {findSchemaTable,integerPrimaryKeyColumn,freezeTransientTable,tableColumnToStorage,sqliteLogEst,missingIndexCollation} from "./schema.ts";
 import {resolvedSourceColumnDemand,retainedValuesRowPlan,sameLinkedAggregateExpr,resolvedColumnCarrier,resolvedGeneratedExpressionCarrier,resolvedIndexExpressionCarrier,resolvedExpressionCarrier,type ResolvedExpressionCarrier,type ResolvedSelect,type ResolvedSource,type ResolvedColumnRef,type ResolvedExpressionBinding,type ResolvedExpressionLocation} from './resolve.ts';
 // First compiled no-FROM scalar SELECT slice. The instruction/register split
@@ -2262,11 +2262,14 @@ export const DEFAULT_PRIVATE_STATE_LIMITS:PrivateStateLimits=Object.freeze({maxE
 export class FunctionContext {
   readonly callSite:{name:string;pureContext?:'generated'}|undefined;
   readonly collation:BuiltinCollation;
-  constructor(callSite?:{name:string;pureContext?:'generated'},collation:BuiltinCollation='binary'){this.callSite=callSite;this.collation=collation;}
+  constructor(callSite?:{name:string;pureContext?:'generated'},collation:BuiltinCollation='binary',resultBudget?:()=>PrivateStateByteBudget){
+    this.callSite=callSite;this.collation=collation;this.#resultBudget=resultBudget;this.#result=new Mem(resultBudget);
+  }
   notPure():void {
     if(this.callSite?.pureContext==='generated')throw new JSQLiteError('sqlite',`non-deterministic use of ${this.callSite.name}() in a generated column`,{code:1});
   }
-  readonly #result = new Mem();
+  readonly #result: Mem;
+  readonly #resultBudget: (()=>PrivateStateByteBudget)|undefined;
   #resultCleanup: (() => void) | null = null;
   readonly #auxData = new Map<number,{value:unknown;cleanup:(() => void)|null}>();
   firstError: unknown = null;
@@ -2293,7 +2296,7 @@ export class FunctionContext {
   }
   takeResult(): Mem {
     if (this.firstError !== null) { const error=this.firstError; this.cleanupResult(); this.cleanupAuxData(); throw error; }
-    const result=new Mem(); result.moveFrom(this.#result); this.cleanupResult(); this.cleanupAuxData();
+    const result=new Mem(this.#resultBudget); result.moveFrom(this.#result); this.cleanupResult(); this.cleanupAuxData();
     if (this.firstError !== null) { const error=this.firstError; result.release(); throw error; }
     return result;
   }
@@ -5202,16 +5205,7 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
       const override=effectiveOrderTerm(expanded,index).override;
       return {tree,collation:override?requireCollation(sqliteAsciiFold(override)):collation(tree),resultIndex:-1,descending:term.descending,nullsLarge:term.nulls==='last'?!term.descending:term.nulls==='first'?term.descending:false};
     }
-    let resultIndex=expanded.orderResultColumns[index]??-1;
-    if(resultIndex<0&&owner?.destination.kind==='coroutine'&&owner.destination.orderedResultSlots){
-      const expr=resolvedExpressionCarrier(expanded,term.expr.reduction! as Reduction);
-      for(let i=expanded.result.length-1;i>=0;i--){
-        const reduction=expanded.result[i]!.expression.reduction;
-        if(!reduction)continue;
-        const result=resolvedExpressionCarrier(expanded,reduction as Reduction);
-        if(sameLinkedAggregateExpr(expr,result,parameters.positions)){resultIndex=i;break;}
-      }
-    }
+    const resultIndex=expanded.orderResultColumns[index]??-1;
     const clauseTree=expressionFromReduction(term.expr.reduction!);
     // resolve.c resolveAlias reapplies clause COLLATE to the result expression.
     // Result slots own value reuse only; select.c KeyInfo reads the ORDER Expr.
@@ -7224,10 +7218,6 @@ function disableUnusedRetainedResults(child:SelectNode,plan:ReturnType<typeof ex
  if(plan.correlated||isCte||child.hasDistinct||child.hasGroupBy||child.hasHaving||child.hasCompound||selectHasAggregate(child)||selectHasWindow(child))return plan;
  const demanded=new Set(used);
  for(const index of plan.orderResultColumns)if(index!==null)demanded.add(index);
- for(const term of child.orderBy){
-  const index=plan.result.findIndex(entry=>expressionStructurallyEqual(entry.expression,term.expr,child.from.items));
-  if(index>=0)demanded.add(index);
- }
  // select.c tag-select-0440 uses SrcItem.colUsed's TOPBIT for every result
  // ordinal >= BMS-1. Coalesce after adding the child ORDER BY demand too.
  const topBitOrdinal=63;
@@ -10987,6 +10977,7 @@ interface AggregateFunctionContext<State> {
 interface AggregateDefinition<State=unknown> {
  readonly name:string;
  readonly arities:readonly number[];
+ readonly budgetResult?:boolean;
  create(context:AggregateFunctionContext<State>):State;
  step(context:AggregateFunctionContext<State>,args:readonly Mem[]):boolean|void|Promise<boolean|void>;
  readonly inverse?: (context:AggregateFunctionContext<State>,args:readonly Mem[])=>void|Promise<void>;
@@ -11008,7 +10999,7 @@ interface DistributionCtx {nStep:bigint;nValue:bigint;nTotal:bigint}
 interface NtileCtx {nTotal:bigint;nParam:bigint;iRow:bigint}
 interface NthValueCtx {nStep:bigint;value:Mem|null}
 interface LastValueCtx {nVal:bigint;value:Mem|null}
-interface ExtremaCtx {values:Mem[];bytes:number}
+interface ExtremaCtx {best?:Mem}
 interface ConcatCtx {buffer:Uint8Array;nChar:number;nAccum:number;initialized:boolean;nFirstSepLength:number;sepLengths:number[]|null;bytes:number}
 interface JsonAggregateCtx {buffer:Uint8Array;used:number;bytes:number;error:unknown}
 const emptySum=():SumCtx=>({rSum:0,rErr:0,iSum:0n,cnt:0n,approx:false,ovrfl:false});
@@ -11047,7 +11038,31 @@ const aggregateDefinitions:Readonly<Record<string,AggregateDefinition<any>>>=Obj
  json_group_array:jsonAggregateDefinition("json_group_array"),jsonb_group_array:jsonAggregateDefinition("jsonb_group_array"),
  json_group_object:jsonAggregateDefinition("json_group_object"),jsonb_group_object:jsonAggregateDefinition("jsonb_group_object"),
 });
-function extremaDefinition(name:"min"|"max"):AggregateDefinition<ExtremaCtx>{return{name,arities:[1],create:()=>({values:[],bytes:0}),step:(c,a)=>{const value=a[0];if(!value||value.initialStorageClass==="null")return !c.currentState()?.values.length;const state=c.state(),bytes=valueBytes(value);if(state.values.length){const best=state.values[0]!,better=name==="min"?compareMem(best,value,c.collation)>0:compareMem(best,value,c.collation)<0;if(!better)return false;const oldBytes=state.bytes,next=new Mem();c.budget.replace(oldBytes,bytes,"aggregate state exceeds total byte limit");try{next.copyFrom(value)}catch(error){c.budget.replace(bytes,oldBytes);throw error}best.release();state.values[0]=next;state.bytes=bytes;return true}const next=new Mem();c.budget.reserve(bytes,"aggregate state exceeds total byte limit");try{next.copyFrom(value)}catch(error){c.budget.release(bytes);throw error}state.values.push(next);state.bytes=bytes;return true},inverse:()=>{throw new JSQLiteError('internal','minmax callback has no inverse; bounded windows require application cursor')},value:c=>{const out=new Mem(),best=c.currentState()?.values[0];if(best)out.copyFrom(best);c.setResult(out)},final:c=>{const out=new Mem(),best=c.currentState()?.values[0];if(best)out.copyFrom(best);c.setResult(out)},cleanup:s=>{for(const value of s.values)value.release();s.values.length=0}}}
+// func.c minmaxStep / minMaxValueFinalize: copy before publishing the
+// new best or releasing the old one. Both copies own Mem backing during this
+// transition; same-budget moves carry the result charge into the VM register.
+function extremaDefinition(name:"min"|"max"):AggregateDefinition<ExtremaCtx>{
+ const result=(c:AggregateFunctionContext<ExtremaCtx>)=>{
+  const out=new Mem(()=>c.budget),best=c.currentState()?.best;
+  if(best)out.copyFrom(best);
+  c.setResult(out);
+ };
+ return {name,arities:[1],budgetResult:true,create:()=>({}),step:(c,a)=>{
+  const value=a[0];
+  if(!value||value.initialStorageClass==='null')return !c.currentState()?.best;
+  const state=c.state(),old=state.best;
+  if(old){
+   const cmp=compareMem(old,value,c.collation);
+   if(!(name==='min'?cmp>0:cmp<0))return false;
+  }
+  const next=new Mem(()=>c.budget);
+  next.copyFrom(value);
+  state.best=next;
+  old?.release();
+  return true;
+ },inverse:()=>{throw new JSQLiteError('internal','minmax callback has no inverse; bounded windows require application cursor')},
+ value:result,final:result,cleanup:s=>{s.best?.release();delete s.best}};
+}
 // func.c GroupConcatCtx and printf.c StrAccum. Uint8Array owns UTF-8 bytes;
 // separator lengths are retained only after the first variation, never row text.
 function concatAppend(c:AggregateFunctionContext<ConcatCtx>,s:ConcatCtx,text:Uint8Array):void{
@@ -11228,9 +11243,9 @@ function jsonAggregateDefinition(name:"json_group_array"|"jsonb_group_array"|"js
  };
 }
 class AggregateContext<State> implements AggregateFunctionContext<State>{
- readonly #result=new FunctionContext();
+ readonly #result:FunctionContext;
  readonly cell:Mem;readonly definition:AggregateDefinition<State>;readonly encoding:DatabaseEncoding;readonly collation:BuiltinCollation;readonly maxResultBytes:number;readonly budget:PrivateStateByteBudget;readonly inverseCapable:boolean;readonly control:PrivateStateControl;
- constructor(cell:Mem,definition:AggregateDefinition<State>,encoding:DatabaseEncoding,collation:BuiltinCollation,maxResultBytes:number,budget:PrivateStateByteBudget,inverseCapable=false,control:PrivateStateControl={checkpoint:()=>{},snapshotCheckpoint:()=>{}}){this.control=control;this.cell=cell;this.definition=definition;this.encoding=encoding;this.collation=collation;this.maxResultBytes=maxResultBytes;this.budget=budget;this.inverseCapable=inverseCapable}
+ constructor(cell:Mem,definition:AggregateDefinition<State>,encoding:DatabaseEncoding,collation:BuiltinCollation,maxResultBytes:number,budget:PrivateStateByteBudget,inverseCapable=false,control:PrivateStateControl={checkpoint:()=>{},snapshotCheckpoint:()=>{}}){this.#result=new FunctionContext(undefined,'binary',definition.budgetResult?()=>budget:undefined);this.control=control;this.cell=cell;this.definition=definition;this.encoding=encoding;this.collation=collation;this.maxResultBytes=maxResultBytes;this.budget=budget;this.inverseCapable=inverseCapable}
  currentState():State|undefined{return this.cell.aggregateState()?.context as State|undefined}
  state():State{let state=this.currentState();if(state===undefined){state=this.definition.create(this);this.cell.setAggregate({definition:this.definition,context:state,cleanup:()=>{try{this.definition.cleanup?.(state!)}finally{const bytes=(state as any).bytes;if(typeof bytes==="number")this.budget.release(bytes)}}})}return state}
  setResult(value:Mem):void{this.#result.setResult(value)} setError(error:unknown):void{this.#result.setError(error)}

@@ -82,6 +82,17 @@ test('grouped ORDER values, KeyInfo and actual producer selection',async()=>{
    }finally{s.finalize();}
    const {ops}=compileSelect(parseSql(sql).statement,graph,db,db.encoding,100,10_000_000,1_000_000_000,DEFAULT_PRIVATE_STATE_LIMITS,false);
    const sorts=ops.filter(o=>o.code==='SorterOpen');
+   if(sql===retainedPrefixCases[3][0]||sql===retainedPrefixCases[4][0]){
+    const childInsert=ops.find(o=>o.code==='SorterInsert'&&o.p1===sorts[0].p1);
+    const key=ops.find(o=>o.code==='Copy'&&o.p2===childInsert.keyStart);
+    assert.equal(key?.p1,childInsert.payload+1,'child ORDER uses the last matching original result slot (b)');
+    const insertPc=ops.indexOf(childInsert);
+    assert.ok(ops.slice(0,insertPc).some(o=>o.code==='Column'&&o.p2===childInsert.payload+1),'ORDER demand keeps b populated even for GROUP a');
+    const drainPc=ops.findIndex(o=>o.code==='SorterData'&&o.p1===sorts[0].p1);
+    const yieldPc=ops.findIndex((o,i)=>i>drainPc&&o.code==='Yield');
+    assert.ok(ops.slice(drainPc+1,yieldPc).some(o=>o.code==='Copy'&&o.p1===childInsert.payload+1),'b is emitted before coroutine yield');
+    assert.equal(ops[yieldPc+1].code,'DecrJumpZero','child debits LIMIT after yield');
+   }
    assert.deepEqual(sorts.map(o=>o.keyInfo.terms.map(t=>[t.collation,t.desc??false,t.nullsLarge??false])),keys,sql);
    for(const o of sorts){
     assert.ok(ops.some(x=>x.code==='SorterInsert'&&x.p1===o.p1),sql);

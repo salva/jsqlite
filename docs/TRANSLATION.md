@@ -1318,7 +1318,11 @@ including exposed names supplied by immutable view substitution, rather than
 rebuilding it from the stored arm. The expression's resolved column still
 supplies physical lineage. Unused-slot suppression clears evaluation
 in place (as in `disableUnusedSubqueryResultColumns`), without re-expanding a
-shared star syntax node or renumbering ORDER dependencies. Sort keys use their
+shared star syntax node or renumbering ORDER dependencies. `resolveOrderGroupBy`
+records aliases and positions first, then the last identical linked expression
+in the original EList. Pruning keeps that specific slot alive. Equal-valued
+slots are not interchangeable evidence for a parent's GROUP prefix; only the
+order actually delivered by the producer supplies that proof. Sort keys use their
 own registers; the sort tail delivers the payload by ordinal to the coroutine
 window. A narrow scalar saved-predicate adapter remains separate: when it
 cannot substitute an admitted uncorrelated retained row, the positioned parent
@@ -2005,6 +2009,13 @@ generic SQL conversion. LIKE/GLOB infix reduction permutes RHS pattern, LHS valu
 optional ESCAPE consistently in ordinary/joined/aggregate/window binding; explicit
 function argument order does not change.
 [Pattern source/caller evidence](research/card-p-b-c-pattern-count-diagnosis.md).
+
+For `func.c` min/max, NULL and non-improving inputs do not replace the best.
+The improving value is copied before releasing the old best. `xValue` copies
+without clearing the aggregate; `xFinal` copies before destroying it. Charge
+these live TS `Mem` owners (including argument and any downstream copies), not
+native allocator capacity or the net size change. Same-budget result moves
+transfer the charge; failed copies leave cleanup to the owning context and VM.
 
 Math wrappers use valueNumericTypeCopy/applyNumericAffinity(...,0), not generic
 NUMERIC affinity: decimal/exponent TEXT takes REAL rounding, integer-looking TEXT

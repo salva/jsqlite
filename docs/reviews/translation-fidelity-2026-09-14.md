@@ -127,6 +127,15 @@ from first-row capture when FILTER skips min/max. The shared reset nulls saved
 cells without making the first-row flag nullable; a separate integer-zero
 initialization within the same opcode preserves the existing work checkpoints.
 
+[L-B.] Review18 items 2–3, private candidate on `6b845eb9`: the min/max
+failure combined obsolete cap numbers with omitted concurrent `Mem` owners.
+Replacement and final-copy boundaries now charge those owners directly. The
+ORDER failure was structural despite equal sampled rows: the original linked
+EList ordinal is assigned before demand pruning and used for child delivery.
+GROUP equality, GROUP delivery and final ORDER remain separate. See
+[L-B status](record:///status.md?card=card-l-b) for paired checks and remaining
+obligations; this is not an integration or independent-verification claim.
+
 Finite ordered and unordered physical DISTINCT Mem preparation now shares
 CodeSubselect/SELECT ownership, including finalized grouped callers. Baseline
 grouped admission refusals are distinct from matching sampled rows and structural

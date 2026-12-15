@@ -1640,9 +1640,20 @@ function resolveSelect(select:SelectNode,schema:ResolutionSchema,outer:NameConte
   if(!select.hasCompound&&aliasIndex>=0)continue;
   if(parsed!==null&&parsed>=-2147483647n&&parsed<=2147483647n){const ordinal=Number(parsed);if(ordinal<1||ordinal>output.length){const n=i+1,suffix=n%100>=11&&n%100<=13?'th':n%10===1?'st':n%10===2?'nd':n%10===3?'rd':'th';throw new NameResolutionError(`${n}${suffix} ORDER BY term out of range - should be between 1 and ${output.length}`);}continue;}
   if(select.hasCompound){const collationAt=expression.tokens.map(token=>sqliteAsciiFold(token.text)).lastIndexOf('collate');if(collationAt>=0&&expression.tokens[collationAt+1]){const value=identifier(expression.tokens[collationAt+1]!.text);if(!['binary','nocase','rtrim'].some(item=>sqliteIdentifierEqual(item,value)))throw new NameResolutionError(`no such collation sequence: ${value}`,257);}const name=bareName(expression)??collatedBareName(expression),matchesAlias=name!==null&&select.arms.some(arm=>arm.result.some(item=>item.alias&&sqliteIdentifierEqual(item.alias,name))),matchesExpression=select.arms.some(arm=>arm.result.some(item=>expressionStructurallyEqual(item,expression,arm.from.items)));if(!matchesAlias&&!matchesExpression){const n=i+1,suffix=n%100>=11&&n%100<=13?'th':n%10===1?'st':n%10===2?'nd':n%10===3?'rd':'th';throw new NameResolutionError(`${n}${suffix} ORDER BY term does not match any column in the result set`);}}
-  // resolveSelectStep restores NC_AllowAgg for ORDER. This does not reopen
-  // result/GROUP classification or determine whether a key will be emitted.
-  else resolveAgainstSources(expression,sources,select.result,false,false,false,windowDefinitions,context,resolveNested);
+  // resolveSelectStep restores NC_AllowAgg for ORDER. Resolve the ordinary
+  // expression first, then remember the last identical original EList slot
+  // (resolveOrderGroupBy). A later producer may mask unused EList expressions.
+  else {
+   resolveAgainstSources(expression,sources,select.result,false,false,false,windowDefinitions,context,resolveNested);
+   const links={columnUses,aliasUses:context.aliasUses!,nested};
+   const order=resolvedExpressionCarrier(links,expression.reduction as ExprReduction);
+   for(let j=output.length-1;j>=0;j--){
+    const entry=output[j]!;
+    const value=entry.expression.reduction?.kind==='reduction'?resolvedExpressionCarrier(links,entry.expression.reduction):
+     entry.source&&!entry.mergedSources&&entry.columnIndex!==null?resolvedColumnCarrier(entry.source,entry.columnIndex):null;
+    if(value&&sameLinkedAggregateExpr(order,value,undefined)){orderResultColumns[i]=j;break;}
+   }
+  }
  }
  const resolvedWindowGraph=groupResolvedWindows(select,windowUses.values(),columnUses);
  const correlated=!!flattenedProducer?.correlated||context.nRef>0||producers.some(producer=>{
@@ -2250,7 +2261,9 @@ export function sameLinkedAggregateExpr(a:ResolvedExpressionCarrier,b:ResolvedEx
    if(l.signature!==r.signature)return false;
    const x=token(l)!,y=token(r)!;
    // TK_VARIABLE compares both token and assigned iColumn.
-   return x.text===y.text&&(slots?.get(x.startByte)??x.startByte)===(slots?.get(y.startByte)??y.startByte);
+   // Named/numbered spellings identify their slot without a VDBE builder;
+   // distinct bare '?' tokens do not, even when their spelling agrees.
+   return x.text===y.text&&(slots?(slots.get(x.startByte)??x.startByte)===(slots.get(y.startByte)??y.startByte):x.text!=='?'||x.startByte===y.startByte);
   }
   if(l.signature==='expr ::= PLUS|MINUS expr'||r.signature==='expr ::= PLUS|MINUS expr')return l.signature===r.signature&&token(l)?.text===token(r)?.text&&equal(signOperand(l),signOperand(r));
   const int=(n:ExprReduction)=>{
