@@ -4482,11 +4482,15 @@ function completeScalarUnionAll(expression:SubqueryExpression):boolean {
  return retainedScalarUnionAll(expression)||physicalAggregateScalarUnionAll(expression);
 }
 
-// After lexical resolution, classify only the ordinary physical SELECT lane.
-// DISTINCT is a demand of the destination, not an Exists admission barrier.
-function ordinaryPhysicalScalar(select:SelectNode):boolean {
+// After lexical resolution, SELECT ownership comes from resolve.c's
+// SF_Aggregate equivalent, not from the location of function syntax.
+function selectOwnsAggregate(select:SelectNode,plan?:ResolvedSelect):boolean {
+ return plan?.aggregateSelect??(select.hasGroupBy||selectHasAggregate(select));
+}
+
+function ordinaryPhysicalScalar(select:SelectNode,plan?:ResolvedSelect):boolean {
  return select.from.items.length>0&&!select.from.derived&&!select.hasCompound&&!select.hasValues&&
-   !select.hasGroupBy&&!select.hasHaving&&!selectHasAggregate(select)&&!selectHasWindow(select);
+   !select.hasGroupBy&&!select.hasHaving&&!selectOwnsAggregate(select,plan)&&!selectHasWindow(select);
 }
 
 // Both scalar expression callers consume the same prepared ordinary FROM
@@ -4496,8 +4500,8 @@ function ordinaryDerivedScalar(select:SelectNode,plan:ResolvedSelect|undefined):
  const table=derived&&plan?.sources[derived.index]?.table;
  return !!(derived&&table?.kind==='table'&&!select.from.cteDerived?.length&&
    select.from.items.length===1&&!select.hasCompound&&!select.hasOrderBy&&!select.hasDistinct&&
-   !select.hasGroupBy&&!select.hasHaving&&!selectHasAggregate(select)&&!selectHasWindow(select)&&
-   ordinaryPhysicalScalar(derived.select)&&derived.select.from.items.length===1&&!derived.select.from.cteDerived?.length&&
+   !select.hasGroupBy&&!select.hasHaving&&!selectOwnsAggregate(select,plan)&&!selectHasWindow(select)&&
+   ordinaryPhysicalScalar(derived.select,transientProducerPlan(table))&&derived.select.from.items.length===1&&!derived.select.from.cteDerived?.length&&
    transientProducerPlan(table)?.sources.every(ref=>ref.table.kind==='table'&&ref.table.rootPage>0)&&
    (!derived.select.hasOrderBy||!!derived.select.offset&&!select.where));
 }
@@ -4584,11 +4588,13 @@ function compileWideSubquery(expression:SubqueryExpression,plan:ReturnType<typeo
   if(isIn)preparedLimit=computeLimitRegisters(child,ops,()=>builder.register(),parameters,false,compileClause);
   return preparedLimit;
  };
- const physicalAggregate=!!child.from.items.length&&(child.hasGroupBy||(selectHasAggregate(child)&&!(childBinding?.aggregateOutput&&plan?.aggregateUses?.size&&[...plan.aggregateUses.values()].every(depth=>depth>0))));
+ // select.c reads SF_Aggregate, including owners with only deeper uses.
+ // Forwarding an AggInfo register does not turn its consumer into an owner.
+ const physicalAggregate=!!child.from.items.length&&selectOwnsAggregate(child,plan);
  // Keep Once and destination initialization here; emit the local LIMIT
  // after SELECT initializes its prospective ORDER cursor.
  const selectOwnsLimit=physicalAggregate&&!tableCompound&&!plan?.windows.length&&!child.hasGroupBy&&child.hasOrderBy&&dest.kind!=='exists';
- const ordinaryScalar=!isIn&&ordinaryPhysicalScalar(child)&&plan?.sources.every(source=>source.table.kind==='table');
+ const ordinaryScalar=!isIn&&ordinaryPhysicalScalar(child,plan)&&plan?.sources.every(source=>source.table.kind==='table');
  const preparedLimit=selectOwnsLimit||ordinaryScalar?undefined:emitLimit();
  const preparedOwner={...owner,...(preparedLimit?{scalarPrepared:true,sharedLimit:preparedLimit}:{})};
  if(completeAll){
@@ -4688,17 +4694,17 @@ function resolvedScalarSubqueryEmitter(expanded:ReturnType<typeof expandAndResol
     // isCandidateForInOpt DISTINCT test declines an index optimization, not SQL.
     // CodeSubselect prepares physical DISTINCT Mem through this same owner;
     // SELECT projection storage is separate from its initialized destination.
-    if((expression.kind==='scalar-subquery'||expression.kind==='in-subquery')&&!expression.select.from.derived&&!expression.select.hasOrderBy&&!expression.select.hasCompound&&!expression.select.hasValues&&!selectHasAggregate(expression.select)&&!expression.select.hasGroupBy&&!expression.select.hasHaving&&!selectHasWindow(expression.select))return compileWideSubquery(expression,expression.resolved??nestedPlans.get(expression.select)?.plan,builder,ops,parameters,environment,outerBinding,compileJoinSubquery,undefined,diagnostics);
+    if((expression.kind==='scalar-subquery'||expression.kind==='in-subquery')&&!expression.select.from.derived&&!expression.select.hasOrderBy&&!expression.select.hasCompound&&!expression.select.hasValues&&!selectOwnsAggregate(expression.select,linked)&&!expression.select.hasGroupBy&&!expression.select.hasHaving&&!selectHasWindow(expression.select))return compileWideSubquery(expression,linked,builder,ops,parameters,environment,outerBinding,compileJoinSubquery,undefined,diagnostics);
     if((expression.resolved??nestedPlans.get(expression.select)?.plan)?.result.length!>1||expression.select.result.length>1||expression.kind==='in-subquery'&&expressionVectorWidth(expression.left)>1)return compileWideSubquery(expression,nestedPlans.get(expression.select)?.plan,builder,ops,parameters,environment,outerBinding,compileJoinSubquery,undefined,diagnostics);
-    if(selectHasAggregate(expression.select)||expression.select.hasGroupBy||expression.select.hasHaving)return compileWideSubquery(expression,expression.resolved??nestedPlans.get(expression.select)?.plan,builder,ops,parameters,environment,outerBinding,compileJoinSubquery,undefined,diagnostics);
+    if(selectOwnsAggregate(expression.select,linked)||expression.select.hasGroupBy||expression.select.hasHaving)return compileWideSubquery(expression,linked,builder,ops,parameters,environment,outerBinding,compileJoinSubquery,undefined,diagnostics);
     // Zero-source singletons compose the same CodeSubselect/SELECT owners as
     // unordered siblings; the linked plan retains enclosing NameContexts.
     if(expression.kind==='scalar-subquery'&&!expression.select.from.items.length&&!expression.select.from.derived&&!expression.select.hasCompound&&!expression.select.hasValues&&!selectHasAggregate(expression.select)&&!expression.select.hasGroupBy&&!expression.select.hasHaving&&!selectHasWindow(expression.select))return compileWideSubquery(expression,expression.resolved??nestedPlans.get(expression.select)?.plan,builder,ops,parameters,environment,outerBinding,compileJoinSubquery,undefined,diagnostics);
     // expr.c CodeSubselect -> select.c SRT_Mem: ordinary ordered physical
     // children use the same Once/NULL/normalized-limit owner as unordered ones.
-    if(expression.kind==='scalar-subquery'&&ordinaryPhysicalScalar(expression.select)&&
+    if(expression.kind==='scalar-subquery'&&ordinaryPhysicalScalar(expression.select,linked)&&
        (expression.select.hasOrderBy||(expression.exists&&expression.select.hasDistinct)))
-      return compileWideSubquery(expression,expression.resolved??nestedPlans.get(expression.select)?.plan,builder,ops,parameters,environment,outerBinding,compileJoinSubquery,undefined,diagnostics);
+      return compileWideSubquery(expression,linked,builder,ops,parameters,environment,outerBinding,compileJoinSubquery,undefined,diagnostics);
     if(expression.select.result.length!==1)throw new JSQLiteError('sqlite',`sub-select returns ${expression.select.result.length} columns - expected 1`,{code:1});
     const entry=nestedPlans.get(expression.select),item=expression.select.result[0];
     if(!entry||!item?.reduction||expression.kind==='in-subquery'||expression.select.hasValues)throw new JSQLiteError('unsupported','this scalar subquery shape is not implemented',{unsupportedClassification:'temporary'});
@@ -9360,7 +9366,7 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
     if((expression.kind==='scalar-subquery'&&!expression.exists&&ordinaryDerivedScalar(expression.select,retainedPlan))||
        (expression.select.from.derived?.select.hasLimit&&
        !expression.select.hasCompound&&!expression.select.hasDistinct&&
-       !expression.select.hasGroupBy&&!expression.select.hasHaving&&!selectHasAggregate(expression.select)&&
+       !expression.select.hasGroupBy&&!expression.select.hasHaving&&!selectOwnsAggregate(expression.select,retainedPlan)&&
        !selectHasWindow(expression.select)&&expression.select.from.derived.select.from.items.length===1&&
        !expression.select.from.derived.select.hasCompound))
       return compileWideSubquery(expression,retainedPlan,builder,ops,parameters,{database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,schema},physicalScalarBinding,compileExpressionSubquery,undefined,diagnostics);
@@ -9371,11 +9377,12 @@ function compileTableSelectProducer(select: SelectNode, schema: SchemaGraph, dat
     // expr.c:sqlite3CodeSubselect dispatches SELECT to its ordinary destination;
     // a Window result cannot be compiled by the physical child scalar loop below.
     if(selectHasWindow(expression.select))return compileWideSubquery(expression,expression.resolved??scalarPlans.get(expression.select),builder,ops,parameters,{database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,schema},physicalScalarBinding,compileExpressionSubquery,undefined,diagnostics);
-    if(expression.kind==='in-subquery'&&!expression.select.from.derived&&!expression.select.hasCompound&&!expression.select.hasValues&&!expression.select.hasOrderBy&&!expression.select.hasGroupBy&&!expression.select.hasHaving&&!selectHasAggregate(expression.select)&&!selectHasWindow(expression.select))return compileWideSubquery(expression,scalarPlans.get(expression.select),builder,ops,parameters,{database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,schema},physicalScalarBinding,compileExpressionSubquery,undefined,diagnostics);
+    if(retainedPlan?.aggregateSelect&&!expression.select.from.derived&&!expression.select.hasCompound&&!expression.select.hasValues&&expression.select.from.items.length>0)return sharedPhysicalScalar(expression,diagnostics);
+    if(expression.kind==='in-subquery'&&!expression.select.from.derived&&!expression.select.hasCompound&&!expression.select.hasValues&&!expression.select.hasOrderBy&&!expression.select.hasGroupBy&&!expression.select.hasHaving&&!selectOwnsAggregate(expression.select,retainedPlan)&&!selectHasWindow(expression.select))return compileWideSubquery(expression,retainedPlan,builder,ops,parameters,{database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,schema},physicalScalarBinding,compileExpressionSubquery,undefined,diagnostics);
     if(expression.select.hasValues||expression.kind==='in-subquery'&&!expression.select.from.items.length&&!expression.select.hasCompound&&!selectHasAggregate(expression.select)&&!selectHasWindow(expression.select)&&!expression.select.hasDistinct&&!expression.select.hasGroupBy&&!expression.select.hasHaving&&!expression.select.hasOrderBy)return compileWideSubquery(expression,scalarPlans.get(expression.select),builder,ops,parameters,{database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,schema},physicalScalarBinding,compileExpressionSubquery,undefined,diagnostics);
     if((expression.resolved??scalarPlans.get(expression.select))?.result.length!>1||expression.select.result.length>1||expression.kind==='in-subquery'&&expressionVectorWidth(expression.left)>1)return compileWideSubquery(expression,scalarPlans.get(expression.select),builder,ops,parameters,{database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,schema},physicalScalarBinding,compileExpressionSubquery,undefined,diagnostics);
     if(expression.kind==='in-subquery'&&!expression.select.from.items.length&&expression.select.hasGroupBy&&!expression.select.hasCompound)return compileWideSubquery(expression,scalarPlans.get(expression.select),builder,ops,parameters,{database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,schema},physicalScalarBinding,compileExpressionSubquery,undefined,diagnostics);
-    const nested=scalarPlans.get(expression.select),source=nested?.sources[0],item=expression.select.result[0];
+    const nested=expression.resolved??scalarPlans.get(expression.select),source=nested?.sources[0],item=expression.select.result[0];
     const derived=expression.select.from.derived;
     // expr.c delegates retained aggregate SELECTs to the shared destination
     // owner. In particular, Set output OFFSET is not a legacy scan clause.
@@ -10369,7 +10376,7 @@ const outputStart=selectProgramBuilder.range(select.result.length);
   if(expression.kind==='scalar-subquery'&&expression.exists){
    // Ordinary ordered physical EXISTS shares the ordinary emitter's admission
    // and preserves the saved/finalized outer binding through delegatedScalar.
-   if((nested.hasOrderBy||nested.hasDistinct)&&ordinaryPhysicalScalar(nested))return delegatedScalar(expression);
+   if((nested.hasOrderBy||nested.hasDistinct)&&ordinaryPhysicalScalar(nested,expression.resolved??aggregatePlan.nested.find(plan=>plan.source===nested)))return delegatedScalar(expression);
    // Preserve this caller's remaining finite admission.
    if(nested.from.items.length<1||nested.from.items.some((source,index)=>index>0&&(source.joinFromLeft.left||source.joinFromLeft.right||source.joinFromLeft.cross))||nested.hasDistinct||nested.hasGroupBy||nested.hasHaving||nested.hasOrderBy||nested.hasCompound||nested.hasValues)throw new JSQLiteError('unsupported','this aggregate EXISTS subquery shape is not implemented',{unsupportedClassification:'temporary'});
    // expr.c sqlite3CodeSubselect delegates SRT_Exists production to SELECT.

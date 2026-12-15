@@ -1569,8 +1569,11 @@ with its linked child plan and finalized AggInfo register callback. Shared SELEC
 owns local cursors, predicate/EList binding, NULL initialization, normalized scalar
 LIMIT and first-row Mem exit; only outer aggregate values and saved/group locations
 remain aggregate-owned. The shared binding carries `aggregateOutput`, and the
-producer classifier uses linked aggregate-use depth rather than treating an
-outer-owned function as a child aggregate. Mixed local/outer aggregates still
+producer classifier uses the linked `aggregateSelect` flag (SQLite's
+`SF_Aggregate`), not function syntax or the presence of that callback. A SELECT
+with only deeper uses can own and finalize the aggregate over its entire input
+before the nested ordinary SELECT tests its LIMIT, positions its first row and
+reads the finalized register. Mixed local/outer aggregates still
 reject. Existing no-OFFSET/single-physical-source admission is unchanged; the
 ordered branch retains its composite-expression/literal-LIMIT1 guard and delegates
 sorting/top-N/first-row selection to the same SELECT owner. Local aggregate-only

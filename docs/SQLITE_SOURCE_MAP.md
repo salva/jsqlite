@@ -809,8 +809,12 @@ release timing. Controls: `ordinary-physical-scalar-owner.test.mjs`,
 `resolve.c1355–1385` map to the lexical scalar branch of
 `compileAggregateSelect.compileAggregateSubquery` → `compileWideSubquery` →
 `compileInnerTableSelect`/shared Mem destination in `src/internal/vdbe.ts`.
-Outer AggInfo supplies register values; linked aggregate-use depth selects the
-physical child producer. See [branch map](research/aggregate-scalar-mem-owner.md)
+Outer AggInfo supplies register values. `resolve.c:1986ff` and
+`select.c:7711,8891–8905` map `SF_Aggregate` to linked `aggregateSelect` in
+`compileWideSubquery`: the SELECT owning a deeper use runs its full aggregate
+input, while the consuming SELECT keeps ordinary iteration and Mem LIMIT.
+`test/conformance/select-linked-aggregate-owner.test.mjs` checks the resulting
+accumulator, consumer, and nullable-position order. See [branch map](research/aggregate-scalar-mem-owner.md)
 and `test/select/aggregate-scalar-mem-owner.test.mjs` plus
 `test/select/aggregate-ordered-scalar-owner.test.mjs`. Ordered Mem uses shared
 `select.c pushOntoSorter/generateSortTail` ownership; `parse.y927–934` direct

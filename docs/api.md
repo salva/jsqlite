@@ -156,6 +156,10 @@ INTEGER presence independently of projection values. Producer GROUP/HAVING/order
 and LIMIT/OFFSET retain ownership. GROUP private entry admission precedes output
 LIMIT; reducing LIMIT does not promise less grouping storage. Composed consumers
 share limits, saved errors, reset/rebind, cancellation and reservation refunds.
+For admitted lexical scalar expressions, aggregates belong to the SELECT whose
+input they reference, even if the call is written in a deeper SELECT. The owning
+SELECT finalizes over its input before the consuming scalar SELECT applies its
+own first-row limit; an empty consumer still yields NULL.
 An admitted scalar aggregate over a bounded derived SELECT consumes the
 child's ordered and bounded rows before scalar delivery. A zero scalar LIMIT
 can skip that input altogether; an output OFFSET can suppress delivery even

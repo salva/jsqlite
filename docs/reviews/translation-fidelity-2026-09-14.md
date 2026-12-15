@@ -337,9 +337,10 @@ original applicability; none is a fresh execution.
   rowid has its own sorted slot, fed by the positioned reader before grouping.
   `grouped-positioned-identity.test.mjs` separates that input from the saved
   representative and exercises covering LEFT, table LEFT and fresh RIGHT drain.
-  The unrestricted lexical max witness is a separate open SELECT caller issue:
-  the linked owner is marked aggregate but syntax-based dispatch bypasses its
-  accumulator. Existing finalized-register handoff coverage is not closure.
+  The unrestricted lexical max witness now follows the linked SELECT owner:
+  the enclosing producer completes its accumulator before the consuming Mem
+  SELECT applies its local limit and nullable-row guard. The three-encoding
+  `select-linked-aggregate-owner.test.mjs` checks both values and phase order.
   The ordinary physical FROM installer now publishes the signed final
   SELECT estimate (`select.c:8296,8068`) on the live coroutine occurrence.
   The singleton unique-index shortcut also bypasses the DISTINCT discount

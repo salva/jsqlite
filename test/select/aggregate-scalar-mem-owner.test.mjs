@@ -52,9 +52,10 @@ test('ordinary ordered physical Mem dispatch precedes residual preparation',()=>
  const source=readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');
  const body=source.slice(source.indexOf('function resolvedScalarSubqueryEmitter'),source.indexOf('function jsonColumnDemand'));
  const route=body.slice(0,body.indexOf('const localCursors='));
- // Mem and Exists now use the same ordinary physical gate. Reached
- // demand tests distinguish this route from residual cursor assembly.
- assert.match(route,/if\(expression\.kind==='scalar-subquery'&&ordinaryPhysicalScalar\(expression\.select\)&&\s*\(expression\.select\.hasOrderBy\|\|\(expression\.exists&&expression\.select\.hasDistinct\)\)\)\s*return compileWideSubquery\(expression,expression\.resolved/);
+ // Mem and Exists use the same linked plan for admission and dispatch.
+ // Demand tests distinguish this route from residual cursor assembly.
+ assert.match(route,/const linked=expression\.resolved\?\?nestedPlans\.get\(expression\.select\)\?\.plan;/);
+ assert.match(route,/if\(expression\.kind==='scalar-subquery'&&ordinaryPhysicalScalar\(expression\.select,linked\)&&\s*\(expression\.select\.hasOrderBy\|\|\(expression\.exists&&expression\.select\.hasDistinct\)\)\)\s*return compileWideSubquery\(expression,linked,/);
 });
 test('aggregate scalar production has no private accumulator scan',()=>{
  const source=readFileSync(new URL('../../src/internal/vdbe.ts',import.meta.url),'utf8');
