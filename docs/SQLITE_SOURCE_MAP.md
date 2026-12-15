@@ -345,10 +345,12 @@ encoding, collation, direction and NULL order are consumer-owned.
   forward `TableScanCursor.payloadChunks` rechecks the owner and captured row
   before each deferred read. `btree-row-admission.test.mjs` covers resumption
   across overflow, movement, failure, EOF and close.
-- `select.c:8068` / `where.c:whereLoopAddBtree` → joined caller's
-  `coroutineScans` handoff and `where-plan.ts:planWhereInvocation`: consume
-  signed output LogEst by occurrence as a scan-only proposal before solving.
-  The live ordinary FROM publisher remains separate. For admitted singleton
+- `select.c:2535–2545,8068,8255,8296` / `where.c:7114–7122` →
+  `planWhere` publishes selected signed WHERE output separately from raw path
+  rows; `publishOrdinarySelectRows` applies SELECT's initial and LIMIT ceilings.
+  `installResolvedTableSources` attaches the live result to the resolved
+  coroutine occurrence, and `coroutineScans` supplies the scan-only proposal
+  before the parent solve (`where-if-empty.test.mjs`). For admitted singleton
   physical producers, `where.c:7044–7052, 5394–5425, 5577–5586, 6187–6204`
   maps to `where-plan.ts`: offer an implicit result-key order when there is
   no explicit ORDER BY, cost the DISTINCT comparison term separately, and

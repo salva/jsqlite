@@ -162,6 +162,48 @@ test('IfEmpty propagates a root-probe failure before scanning and reset can retr
   assert.equal(first.mock.callCount(),0);
 });
 
+for (const encoding of ['UTF-8','UTF-16le','UTF-16be']) test(`${encoding} live FROM estimates reach the parent solve`, async t => {
+  const bytes = readFileSync(new URL(`../fixtures/where-if-empty/${encoding}-1.db`, import.meta.url));
+  const distinctBytes = readFileSync(new URL(`../fixtures/where-distinct/${encoding}.db`, import.meta.url));
+  t.mock.method(globalThis,'fetch',async request => new Response(String(request.url).endsWith('/distinct') ? distinctBytes : bytes));
+  const db = await openFixture(new Request('https://fixture.invalid/live-coroutine-cost'));
+  const distinctDb = await openFixture(new Request('https://fixture.invalid/distinct'));
+  t.after(() => { db.close(); distinctDb.close(); });
+  for (const [label,sql,outer,expected] of [
+    ['distinct','SELECT v.y,a.k FROM a,v','child',[[3n,1n],[3n,2n],[2n,1n],[2n,2n],[1n,1n],[1n,2n],[2n,1n],[2n,2n]]],
+    ['limit','SELECT q.x,a.x FROM a,(SELECT x FROM b LIMIT 1) q','child',[[1n,1n],[1n,1n],[1n,2n]]],
+    ['unbounded','SELECT q.x,a.x FROM a,(SELECT x FROM b LIMIT -1) q','physical',[[1n,1n],[1n,1n],[1n,2n]]],
+    ['nested limit','SELECT q.x,a.x FROM a,(SELECT v.x FROM v LIMIT 1) q','child',[[1n,1n],[1n,1n],[1n,2n]]],
+    ['nested unbounded','SELECT q.x,a.x FROM a,(SELECT v.x FROM v LIMIT -1) q','physical',pairs],
+  ]) {
+    const connection = label==='distinct' ? distinctDb : db;
+    const ops = compileTableSelect(parseSql(sql).statement,loadSchemaGraph(connection),btreeFromConnection(connection),100).ops;
+    const finish = ops.findLastIndex(op => op.code === 'EndCoroutine');
+    assert.ok(finish >= 0,label);
+    if(label.startsWith('nested')) {
+      const innerFinish = ops.findIndex(op => op.code === 'EndCoroutine');
+      assert.ok(innerFinish < finish,label);
+      assert.notEqual(ops[innerFinish].p1,ops[finish].p1,label);
+      assert.ok(ops.slice(innerFinish+1,finish).some(op => op.code==='Yield' && op.p1===ops[innerFinish].p1),label);
+    }
+    const demand = ops.findIndex((op,i) => i>finish && op.code==='Yield' && op.p1===ops[finish].p1);
+    const rewind = ops.findIndex((op,i) => i>finish && op.code==='Rewind');
+    assert.ok(demand>finish && rewind>finish,label);
+    assert.equal(demand<rewind,outer==='child',label);
+    const {statement} = connection.prepare(sql);
+    try {
+      for (let pass=0; pass<2; pass++) {
+        if(pass) statement.reset();
+        const rows=[];
+        let rc;
+        while((rc=await statement.step())==='row') rows.push([statement.column(0),statement.column(1)]);
+        assert.equal(rc,'done');
+        assert.deepEqual(rows.sort(),expected.slice().sort(),label);
+      }
+    } finally { statement.finalize(); }
+  }
+});
+
 for (const encoding of ['UTF-8','UTF-16le','UTF-16be']) for (const nonempty of [0,1]) {
   for (const [label,sql] of Object.entries(cases)) test(`${encoding}/${nonempty} ${label} pre-loop probe`, async t => {
     const bytes = readFileSync(new URL(`../fixtures/where-if-empty/${encoding}-${nonempty}.db`, import.meta.url));

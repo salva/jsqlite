@@ -1686,16 +1686,21 @@ consumers retain primary supply. A LEFT boundary changes the
 halt domain, as does leaving a RIGHT subroutine; neither is a reason to exit
 the entire loop nest. `IfEmpty` reaches the shared WHERE exit without reading
 a record or positioning a row iterator. This is separate from costing a
-coroutine: WHERE can consume a signed output LogEst keyed by the installed
-resolved source occurrence, but the live ordinary FROM producer must publish
-it before planning the parent. Singleton physical SELECT producers, including
+coroutine: ordinary physical FROM bodies publish their signed SELECT output
+LogEst after live code generation. The 0482 installer stores it on the resolved
+occurrence's coroutine alongside its entry and registers, before the parent
+WHERE solve. The estimate uses the selected WHERE output (including the
+post-selection DISTINCT reduction) bounded by SELECT's initial estimate and
+any proven positive integer LIMIT. It does not update the table descriptor,
+count runtime rows, or publish from validation. Unrepresented estimates stay
+unpublished. Singleton physical SELECT producers, including
 ordinary coroutine bodies, can offer the DISTINCT result keys to WHERE when
 there is no explicit ordering. A selected adjacency proof changes delivery to
 comparison with the previous projected key (including NULL equality), not
 scan direction: the implicit DISTINCTBY path keeps forward traversal. The
 previous key is reset on each entry and tested before OFFSET/LIMIT; otherwise
 delivery retains the set of seen keys. See the M32 audit entry for the
-remaining profile and publication gaps.
+remaining profile and DISTINCT access gaps.
 
 This covers the sampled
 single-physical-body joins;

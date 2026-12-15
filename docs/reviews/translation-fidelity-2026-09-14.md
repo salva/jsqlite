@@ -333,8 +333,10 @@ original applicability; none is a fresh execution.
   inherit position separately from local and saved values, matching the
   pinned WHERE rewrite (`where.c:7789–7863`), without reopening the primary
   (`covering-left-null-owner.test.mjs`). This does not repair planning parity.
-  The signed WHERE consumer is wired, but the live
-  FROM installer does not yet publish `nSelectRow` (`select.c:8068`). The
+  The ordinary physical FROM installer now publishes the signed final
+  SELECT estimate (`select.c:8296,8068`) on the live coroutine occurrence.
+  On M32, the DISTINCT body publishes 19 − 30 = −11, selecting the producer
+  first in the parent solve at 225/209 (cost/output LogEst). The
   implicit DISTINCT-order solver and previous-key delivery now run in both
   singleton physical compiler routes (`where.c:7044–7052, 6187–6209`;
   `select.c:codeDistinct`). The selected implicit DISTINCTBY path does not
@@ -345,9 +347,9 @@ original applicability; none is a fresh execution.
   The default native build omits the STAT4 scan discount (`where.c:4167–4171`)
   and selects roots 2/7 at 46 versus table at 47. Runtime/oracle profile
   alignment remains a separate obligation; the product does not disable
-  STAT4 for this query. The original parent order remains different until
-  real estimate publication; the injected −11 control is not that repair.
-  The previous-key path does not implement native `where.c:7560–7589`
+  STAT4 for this query. The original parent order now agrees independently
+  of that child access difference; the nonempty control exercises the child
+  on both executions. The previous-key path does not implement native `where.c:7560–7589`
   stat1-gated duplicate prefix skip-ahead, nor the general UNIQUE/explicit
   ORDER BY/multi-loop DISTINCT proofs.
   See the focused `where-if-empty` and `where-distinct-access` controls.

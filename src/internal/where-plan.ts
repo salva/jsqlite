@@ -2175,12 +2175,12 @@ export function rightJoinResidual(resolved:ResolvedSelect,ordinal:number):readon
  return Object.freeze(out);
 }
 
-export interface WherePlanRequest {/** SELECT can consume the singleton implicit DISTINCT ordering proof. */readonly distinct?:true;/** Singleton WHERE_RIGHT_JOIN re-entry: no destination SELECT/ORDER; neededColumns is copied resolved RHS demand, not the shared body's supply contract. */readonly rightJoinDrain?:true;/** Live FROM coroutine scan estimates, keyed by resolved SrcItem. */readonly coroutineScans?:ReadonlyMap<ResolvedSource,bigint>;/** Scan-only transient readers, keyed by their resolved SrcItem. */readonly materializedScans?:ReadonlyMap<ResolvedSource,bigint>;/** Caller can lower paired TEXT/BLOB prefix ranges. */readonly likePrefixes?:boolean;readonly automaticIndex?:AutomaticIndexContext;readonly automaticIndexEphemeralSources?:ReadonlySet<ResolvedSource>;readonly neededColumns:readonly ReadonlySet<NeededColumn>[];readonly orderBy:readonly OrderRequirement[];readonly excludedIndexSources?:ReadonlySet<number>;readonly planBudget?:WherePlanBudget;readonly externalAvailable?:ReadonlySet<ResolvedSource>}
+export interface WherePlanRequest {/** Publish WHERE_WANT_DISTINCT's row estimate, independent of ORDER/DISTINCT lowering support. */readonly wantDistinctOutput?:true;/** SELECT can consume the singleton implicit DISTINCT ordering proof. */readonly distinct?:true;/** Singleton WHERE_RIGHT_JOIN re-entry: no destination SELECT/ORDER; neededColumns is copied resolved RHS demand, not the shared body's supply contract. */readonly rightJoinDrain?:true;/** Live FROM coroutine scan estimates, keyed by resolved SrcItem. */readonly coroutineScans?:ReadonlyMap<ResolvedSource,bigint>;/** Scan-only transient readers, keyed by their resolved SrcItem. */readonly materializedScans?:ReadonlyMap<ResolvedSource,bigint>;/** Caller can lower paired TEXT/BLOB prefix ranges. */readonly likePrefixes?:boolean;readonly automaticIndex?:AutomaticIndexContext;readonly automaticIndexEphemeralSources?:ReadonlySet<ResolvedSource>;readonly neededColumns:readonly ReadonlySet<NeededColumn>[];readonly orderBy:readonly OrderRequirement[];readonly excludedIndexSources?:ReadonlySet<number>;readonly planBudget?:WherePlanBudget;readonly externalAvailable?:ReadonlySet<ResolvedSource>}
 /** Internal lowering publication: source term flags are mutable while AddAll
  * explores/rebuilds, then copied without retaining the reusable builder sets. */
 export interface WhereTruthPublication {readonly high:readonly WhereTerm[];readonly heuristic:readonly WhereTerm[];readonly secondPass:boolean}
 function publishTruth(truth?:WhereTruthState):WhereTruthPublication {return freeze({high:Object.freeze([...(truth?.high??[])]),heuristic:Object.freeze([...(truth?.heuristic??[])]),secondPass:truth?.secondPass??false});}
-export interface WherePlanSelection {readonly distinctOrdered?:true;readonly orderSatisfiedByRowidShortcut?:true;readonly truth:WhereTruthPublication;readonly analysis:WhereAnalysis;readonly path:WherePath|null;readonly plannerCandidates:number;readonly plannerPaths:number}
+export interface WherePlanSelection {/** Signed sqlite3WhereOutputRowCount, absent when no represented path was selected. */readonly whereOutputLogEst?:LogicalEstimate;readonly distinctOrdered?:true;readonly orderSatisfiedByRowidShortcut?:true;readonly truth:WhereTruthPublication;readonly analysis:WhereAnalysis;readonly path:WherePath|null;readonly plannerCandidates:number;readonly plannerPaths:number}
 /** Publish the lowering handoff without asking a caller to reconstruct either
  * term eligibility or INDEXED BY/NOT INDEXED gates. */
 const activeWhereBudgets=new WeakSet<WherePlanBudget>();
@@ -2288,7 +2288,10 @@ function planWhereInvocation(resolved:ResolvedSelect,request:WherePlanRequest):W
  const equality=loop?.kind==='rowid'?loop.capability?.rowidEquality:null;
  const orderSatisfiedByRowidShortcut=resolved.sources.length===1&&source?.indexedBy===null&&!source.notIndexed
    &&(equality?.operator==='eq'||equality?.operator==='is')&&equality.term.prereqRight===0n;
- return freeze({analysis,...(distinctOrdered?{distinctOrdered:true as const}:{}),...(orderSatisfiedByRowidShortcut?{orderSatisfiedByRowidShortcut:true as const}:{}),truth:publishTruth(planBudget.truth),path,plannerCandidates:groups.reduce((sum,group)=>sum+group.length,0),plannerPaths:path.loops.length});
+ // where.c:7080–7122 applies WHERE_WANT_DISTINCT after path selection,
+ // outside the one-row shortcut. Do not change the path or its raw rows.
+ const whereOutputLogEst=orderSatisfiedByRowidShortcut?1n:path.rows-(request.wantDistinctOutput===true?30n:0n);
+ return freeze({analysis,whereOutputLogEst,...(distinctOrdered?{distinctOrdered:true as const}:{}),...(orderSatisfiedByRowidShortcut?{orderSatisfiedByRowidShortcut:true as const}:{}),truth:publishTruth(planBudget.truth),path,plannerCandidates:groups.reduce((sum,group)=>sum+group.length,0),plannerPaths:path.loops.length});
 }
 
 /** SELECT resolution owns alias/ordinal precedence and effective collation.
