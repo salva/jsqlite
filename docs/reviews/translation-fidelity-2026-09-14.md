@@ -325,8 +325,12 @@ original applicability; none is a fresh execution.
   lowering (`where.c:7044–7052, 6187–6204`; `select.c:codeDistinct`). The default
   native child chooses roots 2/7, while TS chooses 2. Compare the STAT4 profiles
   separately: the optional native STAT4 build also chooses root 2 for these
-  bytes, but evaluates the DISTINCT-order alternative. See S-K's status and
-  the focused `where-if-empty` controls; no M32 access/cost closure implied.
+  bytes, but evaluates the DISTINCT-order alternative. Diagnostic injection
+  of order requirements alone chooses i40 at 46 in TS against an ordinary
+  sort at 51; applying the DISTINCT sort comparison term (`where.c:5577–5586`)
+  restores the STAT4-profile 46/46 tie and table selection. This is diagnostic
+  only; the live planner still lacks both DISTINCT branches. See S-K's status
+  and the focused `where-if-empty` controls; no M32 access/cost closure implied.
 
 - An admitted scalar aggregate over a bounded derived SELECT now uses the
   linked expression destination and shared aggregate coroutine input. Public

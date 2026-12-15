@@ -15,6 +15,7 @@ const cases = {
   position2: 'SELECT v.x,a.x FROM v CROSS JOIN a',
   left: 'SELECT v.x,a.x,b.x FROM v CROSS JOIN a LEFT JOIN b ON b.x=a.x',
   leftHalt: 'SELECT v.x,a.x,b.x FROM v LEFT JOIN a ON a.x=v.x CROSS JOIN b',
+  nonlex: 'SELECT v.x,a.x,b.x FROM a, v, b WHERE b.rowid=1',
 };
 const col = table => ({name:'x', declaredType:'INT', database:'main', table, origin:'x'});
 const pairs = [[1n,1n],[1n,1n],[1n,2n],[2n,1n],[2n,1n],[2n,2n]];
@@ -95,7 +96,7 @@ for (const encoding of ['UTF-8','UTF-16le','UTF-16be']) for (const nonempty of [
     ({statement} = db.prepare(sql));
     const tables = label === 'position2' ? ['a','a'] : ['a','a','b'];
     assert.deepEqual(tables.map((_,i)=>statement.columnMetadata(i)), tables.map(col));
-    const expected = label === 'position2' ? pairs : label === 'leftHalt' ? (nonempty ? [[1n,1n,1n],[1n,1n,1n],[2n,2n,1n]] : []) : label === 'inner' && !nonempty ? [] : pairs.map(([v,a])=>[v,a,nonempty && (label==='inner'||a===1n) ? 1n : null]);
+    const expected = label === 'nonlex' && !nonempty ? [] : label === 'position2' ? pairs : label === 'leftHalt' ? (nonempty ? [[1n,1n,1n],[1n,1n,1n],[2n,2n,1n]] : []) : label === 'inner' && !nonempty ? [] : pairs.map(([v,a])=>[v,a,nonempty && (label==='inner'||label==='nonlex'||a===1n) ? 1n : null]);
     for (let pass = 0; pass < 2; pass++) {
       if(pass) statement.reset();
       starts = 0;
@@ -103,8 +104,9 @@ for (const encoding of ['UTF-8','UTF-16le','UTF-16be']) for (const nonempty of [
       let rc;
       while((rc=await statement.step()) === 'row') rows.push(tables.map((_,i)=>statement.column(i)));
       assert.equal(rc,'done');
-      assert.deepEqual(rows,expected);
-      if(label==='inner' && !nonempty) assert.equal(starts,0);
+      if(label==='nonlex') assert.deepEqual(rows.sort(),expected.sort());
+      else assert.deepEqual(rows,expected);
+      if((label==='inner'||label==='nonlex') && !nonempty) assert.equal(starts,0);
       else assert.ok(starts>0);
     }
   });

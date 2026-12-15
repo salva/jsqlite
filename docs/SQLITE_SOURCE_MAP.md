@@ -350,6 +350,10 @@ encoding, collation, direction and NULL order are consumer-owned.
   signed output LogEst by occurrence as a scan-only proposal before solving.
   The live ordinary FROM publisher and the implicit DISTINCT-order child
   alternative (`where.c:7044–7052`) remain untranslated in this slice.
+  `where.c:5577–5586` also reduces the logarithmic comparison term for
+  DISTINCT sort costing; the TS `sortCost` currently models ordinary ORDER
+  BY only. The DISTINCT proof and result suppression are separate from that
+  cost adjustment (`where.c:6187–6204`, `select.c:codeDistinct`).
 - `where.c:7243–7318` / `vdbe.c:OP_IfEmpty` /
   `btree.c:sqlite3BtreeIsEmpty` → `vdbe.ts:compileInnerTableSelect`,
   `VdbeStatement`, and `btree.ts:BtreeDatabase.isEmpty`: test eligible opened
