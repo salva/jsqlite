@@ -2173,7 +2173,7 @@ export function rightJoinResidual(resolved:ResolvedSelect,ordinal:number):readon
  return Object.freeze(out);
 }
 
-export interface WherePlanRequest {/** Singleton WHERE_RIGHT_JOIN re-entry: no destination SELECT/ORDER; neededColumns is copied resolved RHS demand, not the shared body's supply contract. */readonly rightJoinDrain?:true;/** Scan-only transient readers, keyed by their resolved SrcItem. */readonly materializedScans?:ReadonlyMap<ResolvedSource,bigint>;/** Caller can lower paired TEXT/BLOB prefix ranges. */readonly likePrefixes?:boolean;readonly automaticIndex?:AutomaticIndexContext;readonly automaticIndexEphemeralSources?:ReadonlySet<ResolvedSource>;readonly neededColumns:readonly ReadonlySet<NeededColumn>[];readonly orderBy:readonly OrderRequirement[];readonly excludedIndexSources?:ReadonlySet<number>;readonly planBudget?:WherePlanBudget;readonly externalAvailable?:ReadonlySet<ResolvedSource>}
+export interface WherePlanRequest {/** Singleton WHERE_RIGHT_JOIN re-entry: no destination SELECT/ORDER; neededColumns is copied resolved RHS demand, not the shared body's supply contract. */readonly rightJoinDrain?:true;/** Live FROM coroutine scan estimates, keyed by resolved SrcItem. */readonly coroutineScans?:ReadonlyMap<ResolvedSource,bigint>;/** Scan-only transient readers, keyed by their resolved SrcItem. */readonly materializedScans?:ReadonlyMap<ResolvedSource,bigint>;/** Caller can lower paired TEXT/BLOB prefix ranges. */readonly likePrefixes?:boolean;readonly automaticIndex?:AutomaticIndexContext;readonly automaticIndexEphemeralSources?:ReadonlySet<ResolvedSource>;readonly neededColumns:readonly ReadonlySet<NeededColumn>[];readonly orderBy:readonly OrderRequirement[];readonly excludedIndexSources?:ReadonlySet<number>;readonly planBudget?:WherePlanBudget;readonly externalAvailable?:ReadonlySet<ResolvedSource>}
 /** Internal lowering publication: source term flags are mutable while AddAll
  * explores/rebuilds, then copied without retaining the reusable builder sets. */
 export interface WhereTruthPublication {readonly high:readonly WhereTerm[];readonly heuristic:readonly WhereTerm[];readonly secondPass:boolean}
@@ -2232,10 +2232,10 @@ function planWhereInvocation(resolved:ResolvedSelect,request:WherePlanRequest):W
   if(effectiveLeftOfRightJoin(resolved,source)||effectiveSourceJoin(resolved,source).cross)hasRightCross=true;
   joinBarrier|=prefix;firstPastRight=effectiveSourceJoin(resolved,source).right;
  }else if(!hasRightCross)joinBarrier=0n;
- }else{if(effectiveSourceJoin(resolved,source).left)joinBarrier|=prefix|sourceBit(ordinal);if(effectiveSourceJoin(resolved,source).cross)joinBarrier|=prefix;}const sourcePrereq=joinBarrier&~sourceBit(ordinal); const scanPopulation=request.materializedScans?.get(source);
+ }else{if(effectiveSourceJoin(resolved,source).left)joinBarrier|=prefix|sourceBit(ordinal);if(effectiveSourceJoin(resolved,source).cross)joinBarrier|=prefix;}const sourcePrereq=joinBarrier&~sourceBit(ordinal); const scanPopulation=request.coroutineScans?.get(source)??request.materializedScans?.get(source);
  if(scanPopulation!==undefined){
-  // whereLoopAddBtree full scan only: this caller cannot position a rowid,
-  // declared index or automatic index on its retained ephemeral cursor.
+  // whereLoopAddBtree full scan only: neither the coroutine register nor
+  // this retained ephemeral reader exposes a physical positioning cursor.
   const scan:BtreeWhereLoop={source,sourceOrdinal:ordinal,prereq:sourcePrereq,capability:null,kind:'table-scan',setupCost:0n,runCost:scanPopulation+16n,outputRows:scanPopulation,terms:Object.freeze([])};
   const added:WhereLoop[]=[];
   whereLoopInsert(added,freeze({...scan,...outputAdjust(scan,analysis.clause,planBudget,scanPopulation)}),planBudget,ordinaryLoops);

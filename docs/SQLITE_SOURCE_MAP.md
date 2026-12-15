@@ -345,6 +345,18 @@ encoding, collation, direction and NULL order are consumer-owned.
   forward `TableScanCursor.payloadChunks` rechecks the owner and captured row
   before each deferred read. `btree-row-admission.test.mjs` covers resumption
   across overflow, movement, failure, EOF and close.
+- `select.c:8068` / `where.c:whereLoopAddBtree` → joined caller's
+  `coroutineScans` handoff and `where-plan.ts:planWhereInvocation`: consume
+  signed output LogEst by occurrence as a scan-only proposal before solving.
+  The live ordinary FROM publisher and the implicit DISTINCT-order child
+  alternative (`where.c:7044–7052`) remain untranslated in this slice.
+- `where.c:7243–7318` / `vdbe.c:OP_IfEmpty` /
+  `btree.c:sqlite3BtreeIsEmpty` → `vdbe.ts:compileInnerTableSelect`,
+  `VdbeStatement`, and `btree.ts:BtreeDatabase.isEmpty`: test eligible opened
+  physical tables at chosen level ≥ 2 in the outer halt domain, then branch to
+  the common WHERE exit on an empty root. The immutable reader uses root page
+  geometry (including the page-1 virtual-root exception), without restoring
+  cursor state or decoding a row. `test/conformance/where-if-empty.test.mjs`.
 - `btree.c:sqlite3BtreeCount` → `btree.ts:countEntries`: visit table leaf
   and all index cells by page totals, with left and final right edges and no
   payload access. The TS stack is private, so it needs no cursor reset;

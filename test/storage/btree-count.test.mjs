@@ -45,6 +45,25 @@ test("count empty and nonempty single-page native roots, including page 1", asyn
   } finally { db.close(); }
 });
 
+test("root emptiness inspects table and index geometry without reading records", () => {
+  const db = openBtreeDatabase(small);
+  try {
+    assert.equal(db.isEmpty(2, "table"), true);
+    assert.equal(db.isEmpty(3, "index"), true);
+    assert.equal(db.isEmpty(4, "table"), false);
+    assert.equal(db.indexCursor(5).isEmpty(), false);
+    assert.throws(() => db.isEmpty(2, "index"), BtreeFormatError);
+  } finally { db.close(); }
+  assert.throws(() => db.isEmpty(2, "table"), BtreeCursorStateError);
+
+  // An interior root with separators is known nonempty without descending.
+  const limited = openBtreeDatabase(multi, { maxBtreeDepth: 1, maxOverflowPages: 1 });
+  try {
+    assert.equal(limited.isEmpty(2, "table"), false);
+    assert.equal(limited.isEmpty(3, "index"), false);
+  } finally { limited.close(); }
+});
+
 test("count table leaves and index interior entries, visiting each final right subtree", async () => {
   assert.equal(hash(multi), "e39d3d3ce7065d0e0ee15ab1229a2614351375b3a49606c3695119ad323640d8");
   const db = openBtreeDatabase(multi, { maxOverflowPages: 1 });

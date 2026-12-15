@@ -93,6 +93,20 @@ export class BtreeDatabase {
   tableScanCursor(root: number): TableScanCursor { return new TableScanCursor(this, this.iterateTable(root, 0, new Set())); }
   indexCursor(root: number): IndexCursor { this.assertOpen(); return new IndexCursor(this, root); }
 
+  // btree.c:sqlite3BtreeIsEmpty uses moveToRoot, not a cursor's first
+  // record. The immutable VM reader has no saved page position to restore.
+  isEmpty(root: number, kind: "table" | "index"): boolean {
+    const allowed = kind === "table" ? [0x05, 0x0d] : [0x02, 0x0a];
+    const page = admitTreePage(this.page(root, allowed), 0);
+    if (page.cells.length !== 0) return false;
+    if (page.rightChild === null) return true;
+    // Page 1 may be a virtual root with a single child. As in
+    // moveToChild, an empty child is corruption rather than SQLITE_EMPTY.
+    if (this.maxBtreeDepth <= 1) throw new BtreeLimitError("maxBtreeDepth");
+    admitTreePage(this.page(page.rightChild, allowed), 1);
+    return false;
+  }
+
   /** btree.c:sqlite3BtreeCount. A private descent stack preserves any live
    * row cursors. Only table leaves and all index pages contribute cells. */
   async countEntries(root: number, kind: "table" | "index", control: Pick<PrivateStateControl, "checkpoint">): Promise<bigint> {
@@ -584,6 +598,8 @@ export class IndexCursor extends CursorBase<IndexEntry> {
     this.database.assertOpen();
     try { return position(); } catch (error) { this.#set(null); throw error; }
   }
+  // OpenRead for a WITHOUT ROWID table uses an index-shaped cursor.
+  isEmpty(): boolean { return !this.valid && this.database.isEmpty(this.#root, 'index'); }
   override first(): boolean { return this.#run(() => this.#set(this.database.indexBoundary(this.#root, "first"))); }
   override last(): boolean { return this.#run(() => this.#set(this.database.indexBoundary(this.#root, "last"))); }
   override next(): boolean {

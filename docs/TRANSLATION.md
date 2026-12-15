@@ -1667,7 +1667,18 @@ reference still addresses the original view's export ordinal. Retained inputs
 install the ordinary coroutine or materialization reader before WHERE opens
 physical sources. The open loop skips an installed coroutine by resolved
 occurrence identity (also for the recursive CTE consumer), while unowned
-transient sources remain prepare-time errors. This covers the sampled
+transient sources remain prepare-time errors. In joined WHERE lowering,
+`where.c:7243–7318` also probes eligible physical table opens from the third
+chosen level onward, before any producer demand. A LEFT boundary changes the
+halt domain, as does leaving a RIGHT subroutine; neither is a reason to exit
+the entire loop nest. `IfEmpty` reaches the shared WHERE exit without reading
+a record or positioning a row iterator. This is separate from costing a
+coroutine: WHERE can consume a signed output LogEst keyed by the installed
+resolved source occurrence, but the live ordinary FROM producer must publish
+it before planning the parent. See the M32 audit entry for the remaining
+DISTINCT access and publication gaps.
+
+This covers the sampled
 single-physical-body joins;
 a join inside the stored body still shares the derived-body admission gap.
 An admitted compound arm retains the same occurrence ownership through

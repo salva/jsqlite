@@ -315,6 +315,19 @@ original applicability; none is a fresh execution.
   including repeated immutable views, recursive/window storage and private
   merge, are not qualified by this repair.
 
+- M32 ordinary stored-view coroutine: joined WHERE now emits the pre-demand
+  `IfEmpty` branch at an eligible physical open in the outer halt domain
+  (`where.c:7243–7318`). The default pinned oracle and TypeScript both bypass
+  all producer demand on the empty witness (including after reset). This does
+  not repair planning parity. The signed WHERE consumer is wired, but the live
+  FROM installer does not yet publish `nSelectRow` (`select.c:8068`). The child
+  also lacks the implicit DISTINCT-order solver and its ordered DISTINCT
+  lowering (`where.c:7044–7052, 6187–6204`; `select.c:codeDistinct`). The default
+  native child chooses roots 2/7, while TS chooses 2. Compare the STAT4 profiles
+  separately: the optional native STAT4 build also chooses root 2 for these
+  bytes, but evaluates the DISTINCT-order alternative. See S-K's status and
+  the focused `where-if-empty` controls; no M32 access/cost closure implied.
+
 - An admitted scalar aggregate over a bounded derived SELECT now uses the
   linked expression destination and shared aggregate coroutine input. Public
   controls distinguish child limit exhaustion, zero scalar demand, output

@@ -1,0 +1,111 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import { openFixture } from './public-api-adapter.mjs';
+import { BtreeDatabase, BtreeFormatError, TableScanCursor, btreeFromConnection } from '../../src/internal/btree.ts';
+import { planWhere } from '../../src/internal/where-plan.ts';
+import { expandAndResolveSelect } from '../../src/internal/resolve.ts';
+import { loadSchemaGraph } from '../../src/internal/schema.ts';
+import { parseSql } from '../../src/internal/parse.ts';
+import { compileTableSelect } from '../../src/internal/vdbe.ts';
+
+const inner = 'SELECT v.x,a.x,b.x FROM v CROSS JOIN a CROSS JOIN b';
+const cases = {
+  inner,
+  position2: 'SELECT v.x,a.x FROM v CROSS JOIN a',
+  left: 'SELECT v.x,a.x,b.x FROM v CROSS JOIN a LEFT JOIN b ON b.x=a.x',
+  leftHalt: 'SELECT v.x,a.x,b.x FROM v LEFT JOIN a ON a.x=v.x CROSS JOIN b',
+};
+const col = table => ({name:'x', declaredType:'INT', database:'main', table, origin:'x'});
+const pairs = [[1n,1n],[1n,1n],[1n,2n],[2n,1n],[2n,1n],[2n,2n]];
+
+test('WHERE consumes a signed FROM estimate by resolved occurrence before solving', async t => {
+  const bytes = readFileSync(new URL('../fixtures/where-if-empty/UTF-8-0.db', import.meta.url));
+  t.mock.method(globalThis,'fetch',async () => new Response(bytes));
+  const db = await openFixture(new Request('https://fixture.invalid/coroutine-cost'));
+  t.after(() => db.close());
+  const resolved = expandAndResolveSelect(parseSql('SELECT a.x, v.x, b.x FROM a, v, b').statement,loadSchemaGraph(db));
+  const source = resolved.sources[1];
+  const request = {neededColumns:resolved.sources.map(s=>new Set(s.table.columns)),orderBy:[]};
+  const baseline = planWhere(resolved,request).path;
+  const estimated = planWhere(resolved,{...request,coroutineScans:new Map([[source,-11n]])}).path;
+  assert.notEqual(baseline.loops[0].source,source);
+  assert.equal(estimated.loops[0].source,source);
+  assert.deepEqual([estimated.loops[0].kind,estimated.loops[0].runCost,estimated.loops[0].outputRows,estimated.loops[0].capability],['table-scan',5n,-11n,null]);
+  assert.equal(source.table.nRowLogEst,200);
+});
+
+test('IfEmpty propagates a root-probe failure before scanning and reset can retry', async t => {
+  const bytes = readFileSync(new URL('../fixtures/where-if-empty/UTF-8-0.db', import.meta.url));
+  t.mock.method(globalThis,'fetch',async () => new Response(bytes));
+  const db = await openFixture(new Request('https://fixture.invalid/ifempty-error'));
+  const {statement} = db.prepare(inner);
+  t.after(() => { statement.finalize(); db.close(); });
+  const probe = BtreeDatabase.prototype.isEmpty;
+  let probes = 0;
+  t.mock.method(BtreeDatabase.prototype,'isEmpty',function(root,kind) {
+    assert.deepEqual([root,kind],[3,'table']);
+    if (++probes === 1) throw new BtreeFormatError('injected root-probe failure');
+    return probe.call(this,root,kind);
+  });
+  const first=t.mock.method(TableScanCursor.prototype,'first',function() { assert.fail('root probe decoded a row'); });
+  await assert.rejects(statement.step(),{code:11,message:'injected root-probe failure'});
+  assert.throws(() => statement.reset(),{code:11,message:'injected root-probe failure'});
+  assert.equal(await statement.step(),'done');
+  assert.equal(probes,2);
+  assert.equal(first.mock.callCount(),0);
+});
+
+for (const encoding of ['UTF-8','UTF-16le','UTF-16be']) for (const nonempty of [0,1]) {
+  for (const [label,sql] of Object.entries(cases)) test(`${encoding}/${nonempty} ${label} pre-loop probe`, async t => {
+    const bytes = readFileSync(new URL(`../fixtures/where-if-empty/${encoding}-${nonempty}.db`, import.meta.url));
+    const fetch = globalThis.fetch;
+    globalThis.fetch = async () => new Response(bytes);
+    t.after(() => { globalThis.fetch = fetch; });
+    const db = await openFixture(new Request('https://fixture.invalid/ifempty'));
+    let statement;
+    t.after(() => { statement?.finalize(); db.close(); });
+    const btree = btreeFromConnection(db);
+    const program = compileTableSelect(parseSql(sql).statement, loadSchemaGraph(db), btree, 100);
+    const ops = program.ops;
+    const guards = ops.filter(op => op.code === 'IfEmpty');
+    assert.equal(guards.length, label === 'inner' ? 1 : 0);
+    const finish = ops.findIndex(op => op.code === 'EndCoroutine');
+    const demand = ops.findIndex((op,i) => i > finish && op.code === 'Yield' && op.p1 === ops[finish].p1);
+    assert.ok(finish >= 0 && demand > finish);
+    if (guards.length) {
+      const guard = guards[0];
+      const at = ops.indexOf(guard);
+      assert.deepEqual(ops[at-1], {code:'OpenRead',p1:3,p2:guard.p1});
+      assert.ok(at < demand && guard.p2 > demand);
+    }
+    let starts = 0;
+    const rootOne = new WeakSet();
+    const scan = BtreeDatabase.prototype.tableScanCursor;
+    const first = TableScanCursor.prototype.first;
+    t.mock.method(BtreeDatabase.prototype,'tableScanCursor',function(root) {
+      const cursor = scan.call(this,root);
+      if(root === 2) rootOne.add(cursor);
+      return cursor;
+    });
+    t.mock.method(TableScanCursor.prototype,'first',function() {
+      if(rootOne.has(this)) starts++;
+      return first.call(this);
+    });
+    ({statement} = db.prepare(sql));
+    const tables = label === 'position2' ? ['a','a'] : ['a','a','b'];
+    assert.deepEqual(tables.map((_,i)=>statement.columnMetadata(i)), tables.map(col));
+    const expected = label === 'position2' ? pairs : label === 'leftHalt' ? (nonempty ? [[1n,1n,1n],[1n,1n,1n],[2n,2n,1n]] : []) : label === 'inner' && !nonempty ? [] : pairs.map(([v,a])=>[v,a,nonempty && (label==='inner'||a===1n) ? 1n : null]);
+    for (let pass = 0; pass < 2; pass++) {
+      if(pass) statement.reset();
+      starts = 0;
+      const rows = [];
+      let rc;
+      while((rc=await statement.step()) === 'row') rows.push(tables.map((_,i)=>statement.column(i)));
+      assert.equal(rc,'done');
+      assert.deepEqual(rows,expected);
+      if(label==='inner' && !nonempty) assert.equal(starts,0);
+      else assert.ok(starts>0);
+    }
+  });
+}

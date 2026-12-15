@@ -109,6 +109,7 @@ export type Op =
   | { readonly code: "IfNotZero"; readonly p1:number; readonly p2:number }
   | { readonly code: "IfPos"; readonly p1:number; readonly p2:number; readonly p3:number }
   | { readonly code: "DecrJumpZero"; readonly p1:number; readonly p2:number }
+  | { readonly code: "IfEmpty"; readonly p1: number; readonly p2: number }
   | { readonly code: "Rewind"; readonly p1?: number; readonly p2: number }
   | { readonly code: "Last"; readonly p1?: number; readonly p2: number }
   | { readonly code: "SeekRowid"; readonly p1?:number; readonly key:number; readonly p2:number }
