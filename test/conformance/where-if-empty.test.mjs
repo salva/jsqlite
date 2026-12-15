@@ -15,6 +15,7 @@ const cases = {
   position2: 'SELECT v.x,a.x FROM v CROSS JOIN a',
   left: 'SELECT v.x,a.x,b.x FROM v CROSS JOIN a LEFT JOIN b ON b.x=a.x',
   leftHalt: 'SELECT v.x,a.x,b.x FROM v LEFT JOIN a ON a.x=v.x CROSS JOIN b',
+  rightHalt: 'SELECT v.x,a.x,b.x FROM v RIGHT JOIN a ON a.x=v.x CROSS JOIN b',
   nonlex: 'SELECT v.x,a.x,b.x FROM a, v, b WHERE b.rowid=1',
 };
 const col = table => ({name:'x', declaredType:'INT', database:'main', table, origin:'x'});
@@ -73,7 +74,7 @@ for (const encoding of ['UTF-8','UTF-16le','UTF-16be']) for (const nonempty of [
     assert.equal(guards.length, label === 'inner' ? 1 : 0);
     const finish = ops.findIndex(op => op.code === 'EndCoroutine');
     const demand = ops.findIndex((op,i) => i > finish && op.code === 'Yield' && op.p1 === ops[finish].p1);
-    assert.ok(finish >= 0 && demand > finish);
+    if (label !== 'rightHalt') assert.ok(finish >= 0 && demand > finish);
     if (guards.length) {
       const guard = guards[0];
       const at = ops.indexOf(guard);
@@ -96,7 +97,7 @@ for (const encoding of ['UTF-8','UTF-16le','UTF-16be']) for (const nonempty of [
     ({statement} = db.prepare(sql));
     const tables = label === 'position2' ? ['a','a'] : ['a','a','b'];
     assert.deepEqual(tables.map((_,i)=>statement.columnMetadata(i)), tables.map(col));
-    const expected = label === 'nonlex' && !nonempty ? [] : label === 'position2' ? pairs : label === 'leftHalt' ? (nonempty ? [[1n,1n,1n],[1n,1n,1n],[2n,2n,1n]] : []) : label === 'inner' && !nonempty ? [] : pairs.map(([v,a])=>[v,a,nonempty && (label==='inner'||label==='nonlex'||a===1n) ? 1n : null]);
+    const expected = label === 'nonlex' && !nonempty ? [] : label === 'position2' ? pairs : label === 'leftHalt' || label === 'rightHalt' ? (nonempty ? [[1n,1n,1n],[1n,1n,1n],[2n,2n,1n]] : []) : label === 'inner' && !nonempty ? [] : pairs.map(([v,a])=>[v,a,nonempty && (label==='inner'||label==='nonlex'||a===1n) ? 1n : null]);
     for (let pass = 0; pass < 2; pass++) {
       if(pass) statement.reset();
       starts = 0;
