@@ -2,6 +2,14 @@
 
 ## Expression bytecode ownership
 
+- `parse.y:1514–1526` → `parse.ts` shared expression reduction: try singleton
+  constant/nonvector EQ/UPLUS first, otherwise transfer a bare `TK_SELECT`
+  (including transparent parentheses) to the direct IN SELECT RHS. The syntax
+  children retain original labels. `resolve.ts` then links the RHS as membership
+  and checks its width against the linked LHS; `where-plan.ts` and `vdbe.ts`
+  consume that linked SELECT through their existing selected/residual paths.
+  See `singleton-select-membership.test.mjs` and the surviving-SELECT exclusions
+  in `where-plan-analysis.test.mjs`.
 - `parse.y:1235ff` → `sqlite3ExprFunction` (`expr.c:1169ff`) and `resolve.c:1142ff` → decoded scalar-call name in `resolve.ts` and `vdbe.ts` reduction lowering; result labels retain the original token spelling.
 - `expr.c:2395ff,2965ff,5198ff,5234ff,6200ff,6400ff` → `expression-compiler.ts` scalar operand order and NULL guards; predicate consumers retain their own polarity and NULL policy. IS/IS NOT and vector comparisons do not use that scalar shortcut.
 - `expr.c:4592ff,5457ff`, `vdbe.c` `OP_NotNull`/`OP_CollSeq`, and `func.c` `sqlite3GetFuncCollSeq` → shared inline coalesce target and preceding-opcode collation in the scalar function context.

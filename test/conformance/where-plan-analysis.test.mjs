@@ -1333,6 +1333,7 @@ test('necessary operand proof compares resolved and constructed truth opcodes by
    ['u.b IN (FALSE)','u.b=+FALSE',true],['u.b IN (FALSE)','u.b=+false',false],
    ['(SELECT u.a) IN ()','false',true],['(SELECT u.a)','(SELECT u.a)',false],
    ['u.b IN ((SELECT u.a))','u.b=+(SELECT u.a)',false],
+   ['u.b IN ((SELECT u.a))','u.b IN (SELECT u.a)',false],
    ['u.b IN ((1,2) IN ((1,2)))','u.b=+((1,2) IN ((1,2)))',false],
   ]){
    const c=analyzeWhere(resolve(`SELECT t.id FROM t JOIN t AS u WHERE t.a=(${x}) OR t.a<(${y})`,s)).clause;

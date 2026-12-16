@@ -146,6 +146,12 @@ standalone and direct-expression prepare restrictions are unchanged.
 [Bounded source/native evidence](research/linked-values.md); this is not arbitrary
 compound/window composition or whole-product acceptance.
 
+A singleton IN list whose only expression is a SELECT in transparent parentheses
+uses the same membership rules as a direct `IN (SELECT ...)`, including RHS
+width, affinity and collation. `NOT IN` retains its polarity. A list with
+multiple items or a wrapper that changes the SELECT expression, such as
+`COLLATE`, does not undergo that transfer. Result labels retain the SQL spelling.
+
 Represented ordinary table-containing unordered UNION ALL scalar/EXISTS children
 compose aggregate arms through the shared SELECT destination owner, including
 empty groups/HAVING and normalized child LIMIT/OFFSET. Preparation validates

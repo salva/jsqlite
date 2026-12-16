@@ -655,6 +655,15 @@ function canonicalExpressionReduction(input:SqlReduction):SqlReduction {
      ?{...node,signature:'expr ::= NOT expr',children:[{...lp,tokenId:tokenIds.NOT,value:{...lp.value,text:'NOT'}},equal],syntaxChildren:node.children}
      :equal;
    }
+   // parse.y:1514–1526: after the constant/nonvector branch, move a
+   // surviving singleton TK_SELECT into the ordinary SELECT membership RHS.
+   // Plain parentheses do not change the Expr opcode; COLLATE and other
+   // semantic wrappers do. Keep the original syntax for result names.
+   let selectExpr=walked.node;
+   while(selectExpr.kind==='reduction'&&selectExpr.signature==='expr ::= LP expr RP')selectExpr=selectExpr.children[1]!;
+   if(selectExpr.kind==='reduction'&&selectExpr.signature==='expr ::= LP select RP'){
+    return {...node,signature:'expr ::= expr in_op LP select RP',children:[left,op!,lp,selectExpr.children[1]!,node.children[4]!],syntaxChildren:node.syntaxChildren??node.children};
+   }
    if(walked.node!==rhs)return {...node,children:[left,op!,lp,{...list,children:[{...terms,children:[walked.node]}]},node.children[4]!]};
   }
  }

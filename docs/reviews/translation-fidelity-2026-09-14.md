@@ -530,6 +530,12 @@ original applicability; none is a fresh execution.
   reuse exist in G55's shared producer/loop and `compileSelectedInRhs` consumers.
   Former blanket absence claims are superseded, not global planner acceptance;
   see the [current admission](../TRANSLATION.md#selected-select-in-loop).
+  Brief176 corrects the earlier singleton-list producer at `parse.y:1514–1526`:
+  the constant/nonvector branch stays first, then a surviving bare SELECT
+  transfers to ordinary membership before resolution. The parser retains
+  original label tokens; selected and residual consumers share the existing
+  linked width and comparison semantics, without admitting wrapped SELECTs
+  as bare SELECTs or extending planner eligibility.
 - Keep sourceRow snapshot policy caller-owned: physical/module payload and
   identity by default for AggInfo, modules-only for the window caller. The
   global module-only filter broke mixed JSON/metadata physical aggregate consumers.

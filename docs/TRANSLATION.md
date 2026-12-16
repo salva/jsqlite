@@ -1659,9 +1659,15 @@ this is not a claim of full FROM-function, retained or compound walk parity.
 
 Singleton IN and multirow VALUES share the parse-time mode-1 constancy walk.
 Visited truth IDs become semantic TRUEFALSE nodes even if a later child aborts.
-An eligible singleton gets EQ/UPLUS; unsuccessful or vector cases preserve
-visited edits too. Truth tokens retained for display are not inputs to column
-lookup. An explicit `+TRUE` still resolves against the schema first.
+An eligible singleton gets EQ/UPLUS first. Otherwise, a surviving bare SELECT
+(with transparent parentheses removed for opcode inspection) transfers its
+Select into the same RHS carrier as direct IN SELECT. This precedes linked
+resolution: membership width is checked against the linked LHS, and the same
+SELECT affinity/collation and selected/residual producers apply. Preserve IN
+polarity and original syntax children for labels. Other singleton expressions
+retain visited edits; true lists and semantic wrappers such as COLLATE do not
+transfer. Truth tokens retained for display are not inputs to column lookup.
+An explicit `+TRUE` still resolves against the schema first.
 
 Postfix NULL predicates that survive literal construction have one resolved
 operand, as in `parse.y`'s `sqlite3PExprIsNull`. TS reuses scalar IS/IS NOT
