@@ -2028,8 +2028,10 @@ before clearing the shared cache. Implicit versions remain incremental.
 Packed KeyInfo selects the private BLOBKEY arena, not all legacy cursors.
 MakeRecord owns its serialized snapshot and conditionally reserves conversion
 scratch before mutation; no-conversion values incur no conversion allowance.
-Actual numeric scanning/stringification and UTF translation remain admitted
-through insertion. Packed Set temporaries refund after awaited IdxInsert,
+Actual numeric scanning/stringification and UTF translation scratch remains
+admitted through packing. Insert can then overlap the live source register,
+packed snapshot and logical copy, independently of conversion scratch. Packed
+Set temporaries refund after awaited IdxInsert,
 including errors. These are conservative logical-byte bounds, not native heap
 or output-buffer reuse parity. Borrowed overflow copies retain acquire/checkpoint/
 copy/unref order and synchronous revocation checks; no raw buffer is exported

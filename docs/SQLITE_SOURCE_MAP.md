@@ -323,7 +323,7 @@ four-layer captures and run inventories remain in
 | prepare.c sqlite3Prepare, resolve.c resolveSelectStep/lookupName, vdbe.c OP_Init | ConnectionImpl.prepare validates options/control checkpoints and owns unpublished VM cleanup; synchronous parser is not task-preemptible | test/acquisition/a15-prepare-controls.test.mjs; [evidence](research/a15-prepare-controls.md) |
 | vdbeapi.c bindText → vdbeUnbind → vdbemem.c sqlite3VdbeMemSetStr | vdbe.ts bind → mem.ts memFromPublic; owned bytes/encoding but no public MemLimits; replacement-error order differs | test/select/a21-binding-budget.test.mjs, test/a21-contract.py; [adjudication](research/a21-binding-budget.md) |
 | sqlite3_column_blob/value_blob → value_text → sqlite3VdbeMemStringify | vdbe.ts columnBlob uses temporary Mem.stringify for numerics and copies resident bytes, retaining original row type | test/select/a16-column-blob.test.mjs; [native comparison](research/a16-column-blob/README.md) |
-| expr.c TK_STRING/LoadString, vdbeaux.c MultiLoad → vdbe.c OP_String8; tokenize.c CC_QUOTE | expression/PRAGMA String8 dispatch converts to database encoding; tokenize.ts rejects quoted NUL/unterminated token | test/select/utf16-literal.test.mjs; [producer evidence](research/utf16-literal/README.md) |
+| expr.c TK_STRING/LoadString, vdbeaux.c MultiLoad → vdbe.c:1414ff OP_String8 → OP_String; tokenize.c CC_QUOTE | expression/PRAGMA emit UTF-8 bytes via String8; the immutable TS program converts to database encoding per execution instead of rewriting to String. tokenize.ts rejects quoted NUL/unterminated token | test/select/utf16-literal.test.mjs; [producer evidence](research/utf16-literal/README.md); [private record callers](CONFORMANCE.md#makerecord-internal-accounting-observer) |
 
 Public safety limits, integer/REAL distinctions, lifecycle and cancellation are
 specified in API, not inferred from finite tests. Binding allocation is not
@@ -1511,9 +1511,11 @@ paths with implicit schedules; the prefix-owner suite checks continuation
 and cache release.
 
 `vdbe.c` OP_MakeRecord affinity-before-size → `Mem.recordConversionBytes` and
-MakeRecord scratch admission before mutation/encoding. Packed KeyInfo selects
-BLOBKEY storage; consumeRecord IdxInsert refunds after awaited insert, including
-errors. `btree.c` overflow acquire/copy/unref → private page borrowed-copy owner
+MakeRecord scratch admission before mutation/encoding. The serialized snapshot
+can outlive that scratch and overlap the source register and logical Insert copy;
+see the [accounting observers](CONFORMANCE.md#makerecord-internal-accounting-observer).
+Packed KeyInfo selects BLOBKEY storage; consumeRecord IdxInsert refunds after
+awaited insert, including errors. `btree.c` overflow acquire/copy/unref → private page borrowed-copy owner
 with synchronous revocation checks, no exported raw buffer and no new await
 inside a borrow. Logical reservations are not exact heap or native buffer-reuse
 accounting. [Conversion evidence](research/card-m-conditional-conversion-admission.md),

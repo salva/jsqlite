@@ -54,9 +54,13 @@ Revision-bound commands, identities and sensitivity: [[card:card-s-c-d-e]] statu
 
 ## MakeRecord internal accounting observer
 
-`record-insert-overlap-review.test.mjs` preserves original81/82 workload/cap
-controls (now rejection with register backing), adding84 rejection and85/86
-success. It independently observes register3/packed71/logical11, sticky error,
+`make-record-small-budget-cleanup.test.mjs` verifies the separate numeric-affinity
+path at cap 81: register 3 and numeric scan allowance 76 are admitted; the
+packed reservation of 71 fails with 79 live, before Insert. Both fixtures load
+`abc` through the same UTF-8 byte `String8` carrier as compiled literals.
+`record-insert-overlap-review.test.mjs` has no conversion allowance: original
+81/82 caps and 84 reject at Insert, and 85/86 succeed. It observes register 3,
+packed 71 and logical 11. Both observers check the rejection phase, sticky step,
 reset/retry and full refunds. `ephemeral-insert-admission.test.mjs` checks
 reserve-before-MemCopy, partial-copy/checkpoint rollback, all text encodings and
 copied lifetime/close cleanup. Zero-tail controls delegate to real blob production:
