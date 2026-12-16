@@ -859,7 +859,11 @@ compatibility credit.
   primary row. Record fields are decoded on demand, with cache invalidation before
   physical movement (including EOF), null-extension and reuse; demanded terminal
   header/payload disagreement reports corruption before publishing the field.
-  Unvisited payload corruption is not promised eager detection. WR-LHS/multiple-WR selected
+  Unvisited payload corruption is not promised eager detection. A selected
+  persistent rowid index's rowid read checks the complete selected payload and
+  integer tail; it does not demand other index fields. `Column` retains its
+  separate field checks. A deferred rowid target does not itself move the
+  table cursor. WR-LHS/multiple-WR selected
   layouts remain fallback. This does not imply arbitrary
   joined aggregate/window/compound admission.
 - ORDER BY supports multiple terms, alias/ordinal/identical-result/source-expression

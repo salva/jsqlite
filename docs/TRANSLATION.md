@@ -693,8 +693,15 @@ Canonical NOTNULL carries one column-use identity; partial proof does not omit a
 different conjunct. [OR/source decisions](research/card-s-f-or/verification.md).
 The advanced-index controls count each reached surviving conjunct, not each
 visited row: an earlier false or NULL branch may skip later tests. For rowid
-access, `DeferredSeek` saves the rowid without moving; an uncovered `Column`
-materializes it via the rowid cursor's `tablePosition`. Observe that operation,
+access, `DeferredSeek` and persistent-index `Rowid` (SQLite `IdxRowid`) share
+`CursorRecord.indexRowid`: read the complete selected index payload, then check
+header size and the integer tail starting at the last header byte, and decode
+from payload end. This is not a `Column` read and does not validate intervening
+fields. Bounded varints replace C's padded reads. The read-only index cursor
+already owns the selected position; moves and null-extension retire its cache,
+and an absent index row yields NULL for `Rowid`. `DeferredSeek` saves the target
+without moving; an uncovered `Column` materializes it via the rowid cursor's
+`tablePosition`. Observe that operation,
 not the `tableSeek` facade or the deferred opcode itself. Neither observation
 establishes that a positioned index supplies a later expression value.
 For ORDER BY, the selected rowid-table index may prove expression order by

@@ -91,6 +91,7 @@ export interface DecodedRecord {
  * Its owner discards the cache before moving/reusing its cursor. */
 export class CursorRecord {
   #record: Uint8Array | undefined;
+  #bytes(): Uint8Array { return this.#record ??= this.payload(); }
   #headerOffset = 0;
   #headerLength = 0;
   #payloadOffset = 0;
@@ -100,23 +101,23 @@ export class CursorRecord {
   readonly encoding: DatabaseEncoding;
   constructor(payload: () => Uint8Array, encoding: DatabaseEncoding) { this.payload = payload; this.encoding = encoding; }
   field(index: number): RawRecordValue | undefined {
-    if (!this.#record) {
-      const reader = new RawRecordReader(this.payload(), this.encoding);
-      this.#record = reader.record;
+    const record = this.#bytes();
+    if (this.#headerLength === 0) {
+      const reader = new RawRecordReader(record, this.encoding);
       this.#headerLength = reader.headerLength;
-      this.#headerOffset = decodeVarint(this.#record, 0).length;
+      this.#headerOffset = decodeVarint(record, 0).length;
       this.#payloadOffset = this.#headerLength;
     }
     // OP_Column parses preceding serial headers, not preceding values.
     while (this.#fields.length <= index && this.#headerOffset < this.#headerLength) {
-      const serial = decodeVarint(this.#record, this.#headerOffset, this.#headerLength);
+      const serial = decodeVarint(record, this.#headerOffset, this.#headerLength);
       const length = Number(serialLength(serial.value));
-      if (length > this.#record.length - this.#payloadOffset) throw new RecordFormatError("truncated-payload", "record serial value exceeds available payload");
+      if (length > record.length - this.#payloadOffset) throw new RecordFormatError("truncated-payload", "record serial value exceeds available payload");
       // OP_Column requires complete payload consumption at header exhaustion,
       // before publishing the terminal field or its offset transition. Unlike
       // generic unpacking, trailing payload is corruption on this path.
       if (this.#headerOffset + serial.length === this.#headerLength &&
-          this.#payloadOffset + length !== this.#record.length) {
+          this.#payloadOffset + length !== record.length) {
         throw new RecordFormatError("invalid-header", "record header does not consume the complete payload");
       }
       this.#fields.push({serial: serial.value, start: this.#payloadOffset, length});
@@ -127,16 +128,34 @@ export class CursorRecord {
     if (!field) return undefined;
     let value = this.#values.get(index);
     if (!value) {
-      value = decodeSerial(field.serial, this.#record.subarray(field.start, field.start + field.length), this.encoding);
+      value = decodeSerial(field.serial, record.subarray(field.start, field.start + field.length), this.encoding);
       this.#values.set(index, value);
     }
     return value;
   }
-  last(): RawRecordValue | undefined {
-    // Determine the final ordinal without materializing intervening values.
-    this.field(Number.MAX_SAFE_INTEGER);
-    return this.field(this.#fields.length - 1);
+  indexRowid(): bigint {
+    return decodeIndexRowid(this.#bytes());
   }
+}
+
+/** vdbeaux.c sqlite3VdbeIdxRowid, after the complete selected payload read.
+ * The last header byte starts the tail serial read; do not walk other fields.
+ * Unlike the C reader, the bounded varint reader does not rely on padding. */
+export function decodeIndexRowid(record: Uint8Array): bigint {
+  const header = decodeVarint(record, 0).value;
+  if (header < 3n || header > 0xffffffffn || header > BigInt(record.length)) {
+    throw new RecordFormatError("invalid-header", "invalid index rowid header size");
+  }
+  const serial = decodeVarint(record, Number(header) - 1).value;
+  if (serial < 1n || serial > 9n || serial === 7n) {
+    throw new RecordFormatError("invalid-header", "index rowid tail is not integer");
+  }
+  const length = Number(serialLength(serial));
+  if (record.length - Number(header) < length) {
+    throw new RecordFormatError("truncated-payload", "index rowid tail exceeds available payload");
+  }
+  if (serial === 8n || serial === 9n) return serial - 8n;
+  return signedBigEndianAt(record, record.length - length, length);
 }
 
 /** Incremental view of a packed record. Consumers such as index-key comparison

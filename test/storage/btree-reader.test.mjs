@@ -11,7 +11,7 @@ import {
 } from "../../src/internal/btree.ts";
 import { ImmutableStorage, StorageUnsupportedError } from "../../src/internal/storage.ts";
 import { JSQLiteError, open } from "../../src/index.ts";
-import { decodeRecord } from "../../src/internal/record.ts";
+import { CursorRecord, decodeRecord } from "../../src/internal/record.ts";
 
 const fixtureRoot = new URL("../fixtures/", import.meta.url);
 const current = JSON.parse(await readFile(new URL("CURRENT.json", fixtureRoot), "utf8"));
@@ -434,6 +434,30 @@ test("overflow cycle is corruption", async () => {
   const broken = openBtreeDatabase(corrupt).tableCursor(2);
   broken.seek(0n, "ge");
   assert.throws(() => broken.payload(), BtreeFormatError);
+});
+
+test("selected index rowid reads the overflow chain before interpreting the local header", async () => {
+  // Root 19 is ov_k_payload in the retained advanced-index UTF-8 fixture.
+  const image = new Uint8Array(await readFile(new URL("../conformance/fixtures/advanced-index-utf8.db", import.meta.url)));
+  const db = openBtreeDatabase(image);
+  const index = db.indexCursor(19);
+  assert.equal(index.first(), true);
+  assert.equal(new CursorRecord(() => index.payload(), db.encoding).indexRowid(), 1n);
+  const last = index.overflowPages().at(-1);
+  assert.ok(last);
+  const local = index.entry().local;
+  assert.ok(local.length >= 3);
+  const headerOffset = local.byteOffset - image.byteOffset;
+  assert.equal(image[headerOffset], local[0]);
+  const corrupt = image.slice();
+  corrupt[headerOffset] = 2;
+  const broken = openBtreeDatabase(corrupt).indexCursor(19);
+  assert.equal(broken.first(), true);
+  assert.throws(() => new CursorRecord(() => broken.payload(), db.encoding).indexRowid(), {reason: "invalid-header"});
+  new DataView(corrupt.buffer).setUint32((last - 1) * db.pageSize, last);
+  const brokenChain = openBtreeDatabase(corrupt).indexCursor(19);
+  assert.equal(brokenChain.first(), true);
+  assert.throws(() => new CursorRecord(() => brokenChain.payload(), db.encoding).indexRowid(), BtreeFormatError);
 });
 
 test("all storage page sizes and database encodings retain table/index boundaries", async () => {

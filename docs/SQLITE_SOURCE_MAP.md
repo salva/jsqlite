@@ -782,10 +782,16 @@ coroutine; the retained sorted arm still uses the sorter tail. See
 `test/conformance/select-joined-union-all-compiler.test.mjs` for both paths.
 For the advanced-index observers, `whereexpr.c:sqlite3WhereSplit` and
 `wherecode.c:2620–2685` identify the separate surviving rejection tests counted
-as `residualTests`. `OP_DeferredSeek` and `vdbeaux.c:sqlite3VdbeFinishMoveto`
-identify the setup/movement split: the TS rowid cursor calls
+as `residualTests`. `vdbe.c:6708–6762` maps the shared `OP_DeferredSeek` /
+`OP_IdxRowid` read to the positioned index record used by `DeferredSeek` and
+persistent-index `Rowid`. `vdbeaux.c:sqlite3VdbeIdxRowid` maps to
+`record.ts:CursorRecord.indexRowid` / `decodeIndexRowid`: full selected-payload
+acquisition precedes header-size and integer-tail checks. The immutable cursor
+uses its current position; `NullRow` and movement retire the positioned cache.
+`vdbeaux.c:sqlite3VdbeFinishMoveto` maps to the TS rowid cursor calling
 `BtreeDatabase.tablePosition` at the uncovered read, which the advanced runner
-observes. For value supply, `where.c:6669–6717,7350` maps to enrollment from
+observes. See `record-primitives.test.mjs` and `index-rowid-differential.test.mjs`
+for the separate tail, field, selected and off-path checks. For value supply, `where.c:6669–6717,7350` maps to enrollment from
 selected persistent opens in `vdbe.ts` (`enrollIndexedValues`); `insert.c`
 `computeIndexAffStr` maps to stored SELF TABLE expression affinity or the
 VIRTUAL column's declared affinity. `expr.c:4697–4827,4968` maps to the

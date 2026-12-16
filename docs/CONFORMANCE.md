@@ -871,7 +871,17 @@ frozen 30-pair denominator.
 The frozen `partial-implied` access label is `deferred-unused`, not `covering`:
 pinned SQLite emits lazy `OP_DeferredSeek`, but no table record is read and the
 observable `tableSeeks`/`tableNext` contract remains exactly zero.
-Ordinary-index W1/W2 remains 69/69.
+Ordinary-index W1/W2 remains 69/69. The selected rowid-tail compatibility gate
+is separate: run `test/conformance/capture-index-rowid.py --library <pinned-lib>
+--output-dir <dir>`, then set `INDEX_ROWID_NATIVE_ROOT=<dir>` for
+`node --test test/conformance/index-rowid-differential.test.mjs`. It compares
+both rowid callers and `NOT INDEXED`, with unchanged fixture bytes per native/TS
+pair, five metadata fields and typed step/reset/rebind results in all three
+encodings. Short and oversized headers, noninteger and insufficient-width tails,
+and preceding-field damage are distinct controls. Native returns NULL for the
+reached reserved serial in this expression slot; TS still reports corruption
+at `Column`. The test asserts that difference separately and grants no parity
+credit for it. It is not a storage-check or reached-field waiver.
 
 The original tests-first snapshot was native-only and recorded advanced public TS
 attempted/credited as 0/0; that snapshot is superseded by the boundary above.

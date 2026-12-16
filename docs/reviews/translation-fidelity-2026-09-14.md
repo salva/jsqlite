@@ -160,6 +160,16 @@ original applicability; none is a fresh execution.
 
 ## Current dispositions and open obligations
 
+- **Selected rowid-tail correction — private G7 candidate.** The immutable
+  positioned index keeps its existing cache invalidation; `DeferredSeek` and
+  persistent-index `Rowid` now use the same complete-payload integer-tail read
+  (`vdbe.c:6708ff`, `vdbeaux.c:sqlite3VdbeIdxRowid`). This removes the premature
+  `Column` walk, not its checks when actually reached. Both selected callers,
+  off-path scans, tail errors and overflow-before-header order have separate
+  tests. Native NULL versus TS corruption on the reached reserved serial is
+  still open under the reached-`Column` owner; do not address it by weakening
+  this slice's field or storage checks. See [[card:card-s-b-a-a-b-a-a-c]].
+
 - **Observer and ORDER history.** Review239 accepted the linked SELECT enclosing
   scope correction at `cf683f29`. Review240 accepted the advanced-index observer
   and contract correction at its sole child `27b7797f`: reached surviving

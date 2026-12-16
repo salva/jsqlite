@@ -6,6 +6,7 @@ import {
   CursorRecord,
   decodeRecord,
   decodeVarint,
+  decodeIndexRowid,
   RawRecordReader,
   RecordFormatError,
 } from "../../src/internal/record.ts";
@@ -94,7 +95,7 @@ test("cursor record cache acquires once, decodes demanded prefix and leaves unus
   expectReason("reserved-serial-type", () => cache.field(1));
   assert.equal(reads, 1);
   const next = new CursorRecord(() => Uint8Array.of(2, 8), "utf-8");
-  assert.deepEqual(next.last(), {storageClass: "integer", value: 0n});
+  assert.equal(next.field(0).value, 0n);
   assert.equal(next.field(2), undefined);
 });
 
@@ -103,7 +104,6 @@ test("OP_Column cache rejects trailing payload before publishing the terminal fi
     for (const bytes of [Uint8Array.of(2, 9, 0x41), Uint8Array.of(2, 14, 0x41, 0x42)]) {
       const cache = new CursorRecord(() => bytes, encoding);
       for (const demand of [0, 0, 1]) expectReason("invalid-header", () => cache.field(demand));
-      expectReason("invalid-header", () => cache.last());
       // Generic unpacking retains its caller-owned trailing-byte contract.
       assert.equal(decodeRecord(bytes, encoding).values.length, 1);
     }
@@ -113,9 +113,36 @@ test("OP_Column cache rejects trailing payload before publishing the terminal fi
     assert.deepEqual(cache.field(0), {storageClass: "integer", value: 1n});
     const valid = new CursorRecord(() => Uint8Array.of(3, 9, 8), encoding);
     assert.deepEqual(valid.field(0), {storageClass: "integer", value: 1n});
-    assert.deepEqual(valid.last(), {storageClass: "integer", value: 0n});
+    assert.equal(valid.field(1).value, 0n);
     assert.equal(valid.field(2), undefined);
   }
+});
+
+test("sqlite3VdbeIdxRowid reads a signed integer at the payload end independently of Column", () => {
+  for (const [serial, width] of [[1,1],[2,2],[3,3],[4,4],[5,6],[6,8]]) {
+    const bytes = Uint8Array.of(3, 125, serial, 0x41, ...new Uint8Array(width).fill(0xff));
+    assert.equal(decodeIndexRowid(bytes), -1n);
+  }
+  assert.equal(decodeIndexRowid(Uint8Array.of(3, 10, 8)), 0n);
+  assert.equal(decodeIndexRowid(Uint8Array.of(3, 10, 9)), 1n);
+  assert.equal(decodeIndexRowid(Uint8Array.of(3, 0, 0x80, 9)), 1n); // tail varint can consume payload
+  for (const bytes of [[2,9],[4,0,9],[3,0,0],[3,0,7],[3,0,10],[3,0,13]]) {
+    expectReason("invalid-header", () => decodeIndexRowid(Uint8Array.from(bytes)));
+  }
+  expectReason("truncated-payload", () => decodeIndexRowid(Uint8Array.of(3,0,6,0)));
+  expectReason("truncated-varint", () => decodeIndexRowid(Uint8Array.of(3,0,0x80)));
+  for (const [serial, reason] of [[125, "truncated-payload"], [10, "reserved-serial-type"], [0, "invalid-header"]]) {
+    let reads = 0;
+    const cache = new CursorRecord(() => { reads++; return Uint8Array.of(3, serial, 1, 0x41, 2); }, "utf-8");
+    assert.equal(reads, 0);
+    assert.equal(cache.indexRowid(), 2n);
+    expectReason(reason, () => cache.field(serial === 0 ? 1 : 0));
+    assert.equal(cache.indexRowid(), 2n);
+    assert.equal(reads, 1);
+  }
+  const storageError = new Error("selected payload read failed");
+  const unavailable = new CursorRecord(() => { throw storageError; }, "utf-8");
+  assert.throws(() => unavailable.indexRowid(), error => error === storageError);
 });
 
 function integer(serialType, payload) {
