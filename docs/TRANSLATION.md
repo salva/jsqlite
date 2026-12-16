@@ -1788,6 +1788,12 @@ An admitted compound arm retains the same occurrence ownership through
 exports and lineage; its rows come from the retained-source installer, not
 from `OpenRead` on the descriptor's root-page placeholder.
 
+At a persisted view boundary, expand the stored SELECT's ordinary WITH in a
+fresh lexical scope. The attached occurrence carries those CTE source links to
+the retained producer and to view-column resolution; caller declarations do not
+participate. The catalog definition remains unchanged. This is scope preparation,
+not a different flattening, materialization, or recursive producer policy.
+
 For an already-admitted flattened single-source immutable view, a direct
 qualified projection keeps the exposed column's canonical display name (unless
 explicitly aliased). This is the name after transient fallback and collision

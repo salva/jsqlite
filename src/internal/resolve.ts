@@ -1,4 +1,5 @@
 import {isResolvedNullRow} from './select-substitute.ts';
+import {lowerOrdinaryCtes} from './cte.ts';
 import {castTypeAffinity,castTypeToken} from './type-affinity.ts';
 import {builtinFunction,builtinFunctionAccepts,builtinFunctionIsPure,builtinReadsSubtype} from './functions.ts';
 import {JSQLiteError} from './sqlite-error.ts';
@@ -824,12 +825,17 @@ export function transientSelectColumn(name:string,originalType:string|null,affin
 export function columnExpressionAffinity(column:ColumnNode|undefined):ColumnNode['affinity']|undefined{
  return column&&metadataAffinities.has(column)?metadataAffinities.get(column):column?.affinity;
 }
-export function resolvedViewTable(view:ViewNode,schema:ResolutionSchema,omitProjectionTree=false):TableNode{
+function viewSelectWithLocalCtes(view:ViewNode):SelectNode{
+ // select.c:5991–6000,5627: enter the stored SELECT's own WITH,
+ // but stop lookup at the view boundary before the caller's WITH.
+ return view.select.with ? lowerOrdinaryCtes(view.select)??view.select : view.select;
+}
+export function resolvedViewTable(view:ViewNode,schema:ResolutionSchema,omitProjectionTree=false,select?:SelectNode):TableNode{
  if(resolvingViews.has(view))throw new NameResolutionError(`view ${view.name} is circularly defined`);
  schema.check?.();
  resolvingViews.add(view);
  try{
-  const producer=resolveSelect(view.select,schema,null,0,new Map(),undefined,undefined,undefined,omitProjectionTree,false,omitProjectionTree);
+  const producer=resolveSelect(select??viewSelectWithLocalCtes(view),schema,null,0,new Map(),undefined,undefined,undefined,omitProjectionTree,false,omitProjectionTree);
   if(!schema.viewMetadata&&view.columns.length&&view.columns.length!==producer.result.length)throw new NameResolutionError(`expected ${view.columns.length} columns for '${view.name}' but got ${producer.result.length}`);
   const names=transientColumnNames(view.columns.length?view.columns:producer.result.map(item=>item.name));
   // build.c viewGetColumnNames uses SQLITE_AFF_NONE for metadata, not the
@@ -877,7 +883,7 @@ export function attachViewSources(select:SelectNode,schema:ResolutionSchema):Sel
    if(existing.some(source=>source.index===index)||findSchemaTable(schema,item.tableName))return [];
    const view=schema.views!.get(sqliteAsciiFold(item.tableName));
    if(!view||item.databaseName&&!sqliteIdentifierEqual(item.databaseName,'main'))return [];
-   return [Object.freeze({index,select:view.select,alias:item.alias,view})];
+   return [Object.freeze({index,select:viewSelectWithLocalCtes(view),alias:item.alias,view})];
   });
   const derivedSources=[...existing.filter(source=>!('use' in source)),...views].sort((a,b)=>a.index-b.index);
   const result=views.length?Object.freeze(Object.assign([...from],{...from,
@@ -893,11 +899,11 @@ export function attachViewSources(select:SelectNode,schema:ResolutionSchema):Sel
 
 // select.c:selectExpander locates each FROM table and its INDEXED BY index
 // before resolve.c starts resolving SELECT expressions.
-function expandSourceTable(item:SourceItem,schema:ResolutionSchema,transientTable?:TableNode,view?:ViewNode,omitProjectionTree=false):ResolvedSource['table'] {
+function expandSourceTable(item:SourceItem,schema:ResolutionSchema,transientTable?:TableNode,view?:ViewNode,omitProjectionTree=false,viewSelect?:SelectNode):ResolvedSource['table'] {
  if(item.databaseName&&!sqliteIdentifierEqual(item.databaseName,'main'))throw new NameResolutionError(`no such table: ${item.databaseName}.${item.tableName}`);
  const catalogTable=transientTable||view?undefined:findSchemaTable(schema,item.tableName);
  if(item.arguments!==null&&(view||catalogTable&&!schemaSourceProvenance.has(catalogTable)))throw new NameResolutionError(`'${item.tableName}' is not a function`);
- const table=transientTable??catalogTable??(view?resolvedViewTable(view,schema,omitProjectionTree):moduleSourceSchema(item.tableName));
+ const table=transientTable??catalogTable??(view?resolvedViewTable(view,schema,omitProjectionTree,viewSelect):moduleSourceSchema(item.tableName));
  if(!table)throw new NameResolutionError(`no such table: ${item.databaseName?`${item.databaseName}.`:''}${item.tableName}`);
  if(table.kind!=='table'&&(item.arguments?.length??0)>2)throw new NameResolutionError(`too many arguments on ${item.tableName}() - max 2`);
  if(item.indexedBy!==null&&(table.kind!=='table'||!table.indexes.some(index=>sqliteIdentifierEqual(index.name,item.indexedBy!))))throw new NameResolutionError(`no such index: ${item.indexedBy}`);
@@ -934,7 +940,7 @@ export function expandPhysicalCompoundSources(select:SelectNode,schema:Resolutio
     const child=producers.find(source=>source.index===index);
     const view=child&&'view' in child?child.view:undefined;
     if(child&&!view){expand(child.select);return item.alias??item.tableName;}
-    const table=expandSourceTable(item,schema,undefined,view);
+    const table=expandSourceTable(item,schema,undefined,view,false,view?child?.select:undefined);
     if(input===select)tables[i]=table;
     return item.alias??table.name;
    });
@@ -1399,7 +1405,7 @@ function resolveSelect(select:SelectNode,schema:ResolutionSchema,outer:NameConte
   if(transientTables.has(derived.index))continue;
   if('view' in derived&&derived.view){
    const item=select.from.items[derived.index]!;
-   const table=expandSourceTable(item,schema,undefined,derived.view,omitProjectionTree);
+   const table=expandSourceTable(item,schema,undefined,derived.view,omitProjectionTree,derived.select);
    if(table.kind!=='table')throw new Error('schema view did not resolve to a table descriptor');
    transientTables=new Map([...transientTables,[derived.index,table]]);
    continue;

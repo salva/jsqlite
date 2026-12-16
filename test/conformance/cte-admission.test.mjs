@@ -36,7 +36,28 @@ for(const encoding of ['utf8','utf16le','utf16be'])test(`public ${encoding} exec
 for(const encoding of ['utf8','utf16le','utf16be'])test(`public ${encoding} executes persisted WITH view without caller scope capture`,async()=>{
   const directory=fs.mkdtempSync(path.join(os.tmpdir(),'jsqlite-cte-view-'));const database=path.join(directory,'view.db');fs.copyFileSync(path.join(generated,`subquery-${encoding}.db`),database);fs.chmodSync(database,0o600);
   execFileSync('python3',['-c',`import sqlite3,sys\nc=sqlite3.connect(sys.argv[1])\nc.execute("CREATE VIEW v_cte AS WITH c(x) AS (SELECT a FROM t1) SELECT x FROM c")\nc.commit();c.close()`,database]);
-  const {server,db}=await openBytes(fs.readFileSync(database));try{const statement=db.prepare('WITH c(x) AS (VALUES(99)) SELECT x FROM v_cte').statement,actual=[];try{while(await statement.step()==='row')actual.push(statement.columnInteger(0));assert.deepEqual(actual,[1n,3n,5n,7n])}finally{statement.finalize()}db.close();}finally{try{db.closeDeferred()}catch{}await new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve()));fs.rmSync(directory,{recursive:true,force:true});}
+  const {server,db}=await openBytes(fs.readFileSync(database));
+  try{
+    for(const sql of ['WITH c(x) AS (VALUES(99)) SELECT x FROM v_cte','SELECT x FROM v_cte']){
+      const statement=db.prepare(sql).statement;
+      try{
+        assert.deepEqual(statement.columnMetadata(0),{name:'x',declaredType:'INTEGER',database:'main',table:'t1',origin:'a'});
+        for(let run=0;run<2;run++){
+          for(const expected of [1n,3n,5n,7n]){
+            assert.equal(await statement.step(),'row');
+            assert.equal(statement.column(0),expected);
+          }
+          assert.equal(await statement.step(),'done');
+          statement.reset();
+        }
+      }finally{statement.finalize();}
+    }
+    const caller=db.prepare('WITH c(x) AS (VALUES(99)) SELECT x FROM c').statement;
+    try{assert.equal(await caller.step(),'row');assert.equal(caller.column(0),99n);assert.equal(await caller.step(),'done');}
+    finally{caller.finalize();}
+    await reusable(db);
+    db.close();
+  }finally{try{db.closeDeferred()}catch{}await new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve()));fs.rmSync(directory,{recursive:true,force:true});}
 });
 
 

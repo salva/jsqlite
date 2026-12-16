@@ -516,6 +516,14 @@ WITHOUT ROWID, later-ordinal, and other implicit-index shapes remain temporary
 schema gates; this does not expand aggregate scope.
 
 
+The persisted-view control is also a bounded regression check for the G7
+composition: public Fetch now resolves the view-local declaration with and
+without a shadowing caller, while the caller can still read its own declaration.
+The original bind-free SQL matches pinned SQLite 3.53.4 on identical fixture
+bytes in all three encodings: INTEGER 1, 3, 5, 7, all five metadata fields,
+DONE, two resets, finalize and connection reuse/close. This is native/public
+companion evidence, not additional upstream assertion credit or recursive coverage.
+
 ### Historical 2026-09-18 ordinary WITH composition checkpoint (recursive status superseded below)
 
 At the ordinary-WITH checkpoint, public companion evidence in all three database

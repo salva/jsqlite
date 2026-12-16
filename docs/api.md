@@ -942,7 +942,9 @@ compatibility credit.
   compositions preserve empty/NULL and parent-phase semantics; deeper/transient
   relationships remain temporary unsupported.
 - Ordinary WITH has represented flatten/coroutine/materialized and repeated-source
-  routes. Represented ordinary `AS MATERIALIZED` tables preserve typed values
+  routes. In the represented persisted view route, the view's own ordinary
+  WITH resolves independently of identically named caller declarations.
+  Represented ordinary `AS MATERIALIZED` tables preserve typed values
   and duplicates, and repeated aliases have independent reader positions. This
   storage does not guarantee SQL result order without outer `ORDER BY`.
   Recursive WITH has iterative Queue/Current, duplicate and queue-order

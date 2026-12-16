@@ -160,7 +160,7 @@ original applicability; none is a fresh execution.
 
 ## Current dispositions and open obligations
 
-- **Selected rowid-tail correction — private G7 candidate.** The immutable
+- **Selected rowid-tail correction — landed after the private G7 candidate.** The immutable
   positioned index keeps its existing cache invalidation; `DeferredSeek` and
   persistent-index `Rowid` now use the same complete-payload integer-tail read
   (`vdbe.c:6708ff`, `vdbeaux.c:sqlite3VdbeIdxRowid`). This removes the premature
@@ -170,8 +170,10 @@ original applicability; none is a fresh execution.
   10/11 to NULL after bounds and consumption checks. Only the persistent
   Column dispatch opts in; the cache retains the first reserved ordinal so
   later strict reads still reject, and storage and comparison are unchanged.
-  The native differential covers both tags without allowances. Private
-  candidate only, pending independent judgment. See [[card:card-s-b-a-a-b-a-a-c]].
+  The native differential covers both tags without allowances. The private
+  candidate wording was historical: see the [independent landed judgment](record:///status.md?card=card-s-b-a-a-b-a-a-d&v=4)
+  for the indexed correction and the [whole-goal qualification](record:///review.md?card=card-s-b-a-a-b&v=14)
+  for the separate persisted ordinary WITH-view regression already present at G7.
 
 - **Observer and ORDER history.** Review239 accepted the linked SELECT enclosing
   scope correction at `cf683f29`. Review240 accepted the advanced-index observer
