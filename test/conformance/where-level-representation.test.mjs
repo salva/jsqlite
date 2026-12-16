@@ -9,9 +9,9 @@ import {compileTableSelect,programControlTargets} from '../../src/internal/vdbe.
 
 // Full ops preserve every operand, target, shared reference and allocation hole.
 // See docs/research/where-level-g30.md for the signed-integer migration.
-// This expectation also follows String8 at compile time and the borrowed
-// canonical reader in the fresh RIGHT drain (docs/SQLITE_SOURCE_MAP.md).
-// Capture is never acceptance by itself.
+// Canonical RIGHT reader and String8, plus selected-level reader opens,
+// IfEmpty before index acquisition, and resolved ORDER result-slot reuse
+// (docs/SQLITE_SOURCE_MAP.md). Capture is never acceptance by itself.
 const cases=[
  ['reordered-inner','SELECT x.id,y.id FROM m x JOIN m y ON x.a=y.a WHERE y.id=1'],
  ['left-barrier','SELECT x.id,y.id FROM m x LEFT JOIN m y ON y.id=x.id AND y.b>2'],
@@ -103,15 +103,15 @@ function assertFilter({ops},pc,cursor,hashStart,exit,nextCode,nextCursor){
 
 const intNum=['integer','numeric'];
 const twoFilterBounds=[
- [66,34,[23,24],intNum,112,false],[67,34,[23,24],intNum,112],
- [85,35,[37,38],intNum,111,false],[86,35,[37,38],intNum,111],
+ [68,34,[23,24],intNum,111,false],[69,34,[23,24],intNum,111],
+ [87,35,[37,38],intNum,110,false],[88,35,[37,38],intNum,110],
 ];
 
 function assertTwoFilter(witness){
  const keyInfo=assertSelected(witness,true,twoFilterBounds);
- assertFilter(witness,56,34,25,112,'Next',1);
- assertFilter(witness,65,35,27,112,'Next',1);
- assert.deepEqual([witness.ops[111].code,witness.ops[111].p1],['IndexNext',34]);
+ assertFilter(witness,58,34,25,111,'Next',1);
+ assertFilter(witness,67,35,27,111,'Next',1);
+ assert.deepEqual([witness.ops[110].code,witness.ops[110].p1],['IndexNext',34]);
  return keyInfo;
 }
 
@@ -129,20 +129,20 @@ test('WhereLevel representation preserves full emitted ops, targets and allocati
    if(name==='right-barrier')assertRightDrain(witness);
    if(name==='selected-prefix'){
     assertSelected(witness,false,[
-     [45,34,[22],['blob'],75,true],
-     [54,34,[22,23],['blob','integer'],45,false],
-     [55,34,[22,23],['blob','integer'],45],
+     [46,34,[22],['blob'],73,true],
+     [55,34,[22,23],['blob','integer'],46,false],
+     [56,34,[22,23],['blob','integer'],46],
     ]);
-    assertFilter(witness,53,34,24,45,'IndexSeekPrefix',34);
+    assertFilter(witness,54,34,24,46,'IndexSeekPrefix',34);
    }
    if(name==='selected-borrow'){
-    assertSelected(witness,true,[[37,34,[13,14],intNum,54,false],[38,34,[13,14],intNum,54]]);
-    assertFilter(witness,36,34,15,54,'Next',1);
-    assertLiteralResiduals(witness,[[17,2,8,9,10,21],[41,2,17,18,19,45]]);
+    assertSelected(witness,true,[[38,34,[13,14],intNum,53,false],[39,34,[13,14],intNum,53]]);
+    assertFilter(witness,37,34,15,53,'Next',1);
+    assertLiteralResiduals(witness,[[18,2,8,9,10,22],[42,2,17,18,19,46]]);
    }
    if(name==='two-filter-borrow'){
     assertTwoFilter(witness);
-    assertLiteralResiduals(witness,[[19,2,10,11,12,23],[37,3,18,19,20,41],[76,2,34,35,36,80],[95,3,42,43,44,99]]);
+    assertLiteralResiduals(witness,[[21,2,10,11,12,25],[39,3,18,19,20,43],[78,2,34,35,36,82],[97,3,42,43,44,101]]);
    }
    return witness;
    }finally{extra?.close()}
@@ -170,15 +170,17 @@ test('WhereLevel representation preserves full emitted ops, targets and allocati
     const projected=mutateOps(name,new Map(edits));
     assert.throws(()=>assertBaseline(projected),assert.AssertionError);
    };
-   reject('selected-borrow',[17,()=>({p1:Uint8Array.of(99,111,108,101)})]);
-   reject('selected-borrow',[17,op=>({p2:op.p2+1})]);
+   reject('selected-borrow',[18,()=>({p1:Uint8Array.of(99,111,108,101)})]);
+   reject('selected-borrow',[18,op=>({p2:op.p2+1})]);
    reject('right-barrier',[48,op=>({p2:op.p2+1})]);
    reject('right-barrier',[45,op=>({p2:op.p2-1})]);
    assert.throws(()=>assertBaseline(substitute('right-barrier',w=>({registers:w.registers+1}))),assert.AssertionError);
    reject('right-barrier',[11,op=>({p3:op.p3+1})]);
-   reject('two-filter-borrow',[1,op=>({physical:{...op.physical}})]);
-   reject('two-filter-borrow',[66,op=>({keys:op.keys.slice(0,1),affinities:op.affinities.slice(0,1)})]);
-   reject('two-filter-borrow',[56,()=>({p2:111})],[65,()=>({p2:111})]);
+   reject('two-filter-borrow',[8,op=>({physical:{...op.physical}})]);
+   reject('two-filter-borrow',[68,op=>({keys:op.keys.slice(0,1),affinities:op.affinities.slice(0,1)})]);
+   reject('two-filter-borrow',[58,()=>({p2:110})],[67,()=>({p2:110})]);
+   reject('selected-prefix',[4,()=>({p2:73})]);
+   reject('selected-prefix',[67,()=>({p1:2})]);
 
    // A private-slot capacity regression leaves full JSON and requested
    // arities unchanged. Exercise the live check on the actual compiled key.
