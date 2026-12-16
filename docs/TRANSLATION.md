@@ -808,6 +808,9 @@ Losslessly integral REAL/numeric TEXT, including whitespace/decimal/exponent,
 are admitted; REAL signed64 endpoints are excluded by IntegerAffinity. Nonzero P2
 is no-match; zero is datatype mismatch. This is not a standalone text parser,
 scalar LIMIT normalization or WindowCheck. Relocation preserves zero sentinel.
+The direct VM fixture uses the producer's UTF-8 byte `String8` carrier so numeric
+TEXT reaches this conversion in each database encoding. It checks both the
+no-match branch and mismatch/error identity; NULL and BLOB remain separate inputs.
 
 ### Optional STAT4 loading and selectivity consumers
 
@@ -2026,6 +2029,12 @@ FOLLOWING retires the returned row after handoff. Rollover and EOF drain
 before clearing the shared cache. Implicit versions remain incremental.
 
 Packed KeyInfo selects the private BLOBKEY arena, not all legacy cursors.
+The multipage VM collation fixture loads packed group and probe TEXT through
+`String8`. It checks actual group spellings and resident bytes, forward/reverse
+prefix bounds, and reset. The same case/space variants collapse under NOCASE or
+RTRIM but split under BINARY. A missing prefix returns no rows. Packed seek and
+bound comparisons use KeyInfo plus the key-register affinity, not the projected
+integer suffix; the cursor owns its comparison snapshots across awaits.
 MakeRecord owns its serialized snapshot and conditionally reserves conversion
 scratch before mutation; no-conversion values incur no conversion allowance.
 Actual numeric scanning/stringification and UTF translation scratch remains

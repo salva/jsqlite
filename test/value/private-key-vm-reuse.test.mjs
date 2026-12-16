@@ -10,10 +10,10 @@ test('packed OpenEphemeral retains KeyInfo on reuse and replaces it on growth',a
   const original=new KeyInfo({encoding,totalFieldCount:2,keyFieldCount:1,terms:[{collation:'nocase'},{}]});
   const changed=new KeyInfo({encoding,totalFieldCount:width,keyFieldCount:1,terms:[{collation:'binary',desc:true},{},{}]});
   const ops=[{code:'OpenEphemeral',p1:0,keyInfo:original,p4KeyInfo:original},
-   {code:'String',p1:'stale',p2:1},{code:'Integer',p1:77n,p2:2},{code:'MakeRecord',p1:1,p2:2,p3:4},{code:'IdxInsert',p1:0,p2:4,consumeRecord:true},
+   {code:'String8',p1:new TextEncoder().encode('stale'),p2:1},{code:'Integer',p1:77n,p2:2},{code:'MakeRecord',p1:1,p2:2,p3:4},{code:'IdxInsert',p1:0,p2:4,consumeRecord:true},
    {code:'OpenEphemeral',p1:0,keyInfo:changed,p4KeyInfo:changed}];
   for(const [text,id] of [['a',1n],['B',2n],['z',3n]]){
-   ops.push({code:'String',p1:text,p2:1},{code:'Integer',p1:id,p2:2},{code:'Integer',p1:9n,p2:3},
+   ops.push({code:'String8',p1:new TextEncoder().encode(text),p2:1},{code:'Integer',p1:id,p2:2},{code:'Integer',p1:9n,p2:3},
     {code:'MakeRecord',p1:1,p2:width,p3:4},{code:'IdxInsert',p1:0,p2:4,consumeRecord:true});
   }
   const start=ops.length;

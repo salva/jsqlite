@@ -127,17 +127,22 @@ test('arena lease, raw capabilities and init failure share scratch ownership',as
  assert.equal(budget.snapshot().scratchBytes,0);
 });
 
-test('ordinary VM String/Copy bytes share admission and refund on every exit',async()=>{
+test('ordinary VM String8/Copy bytes share admission and refund on every exit',async()=>{
  const program=(n,maxBytes)=>({encoding:'utf-8',registers:3,parameters:[],columns:[{name:'x'}],maxWorkUnits:1000000,maxResultBytes:100000,privateStateLimits:{maxEntries:10,maxKeyBytes:10000,maxBytes},ops:[
-  {code:'String',p1:'x'.repeat(n),p2:1},{code:'Copy',p1:1,p2:2},
+  {code:'String8',p1:new TextEncoder().encode('x'.repeat(n)),p2:1},{code:'Copy',p1:1,p2:2},
   {code:'ResultRow',p1:2,p2:1},{code:'Halt'}]});
  const statement=(n,limit)=>new VdbeStatement(program(n,limit),()=>{},()=>()=>{},()=>{});
  for(const n of [0,4096])for(const cap of [64,2*n-1,2*n,2*n+1].filter((x,i,a)=>x>=0&&a.indexOf(x)===i)){
   const s=statement(n,cap);
+  let primary;
   try{
    if(cap<2*n){await assert.rejects(s.step(),error=>error.kind==='limit');assert.equal(s.privateAccounting().ownedBytes,0);await assert.rejects(s.step(),error=>error.kind==='limit');}
-   else {assert.equal(await s.step(),'row');const live=s.privateAccounting();assert.ok(live.executedOps.includes('Copy'));assert.equal(live.memBytes,2*n);assert.equal(live.ownedBytes,2*n);assert.equal(live.memHighwaterBytes,2*n);assert.equal(await s.step(),'done');assert.equal(s.privateAccounting().memBytes,0);assert.equal(live.memBytes,2*n);}
-  }finally{if(cap<2*n)assert.throws(()=>s.finalize());else s.finalize()}
+   else {assert.equal(await s.step(),'row');assert.equal(s.columnType(0),'text');assert.equal(s.column(0),'x'.repeat(n));const live=s.privateAccounting();assert.ok(live.executedOps.includes('Copy'));assert.equal(live.memBytes,2*n);assert.equal(live.ownedBytes,2*n);assert.equal(live.memHighwaterBytes,2*n);assert.equal(await s.step(),'done');assert.equal(s.privateAccounting().memBytes,0);assert.equal(live.memBytes,2*n);}
+  }catch(error){primary=error;throw error}
+  finally{
+   try{if(cap<2*n)assert.throws(()=>s.finalize());else s.finalize()}
+   catch(error){if(!primary)throw error}
+  }
  }
  const survivor=statement(4096,8192),other=statement(4096,64);
  try{assert.equal(await survivor.step(),'row');const live=survivor.privateAccounting();await assert.rejects(other.step());assert.deepEqual(survivor.privateAccounting(),live);assert.equal(await survivor.step(),'done');assert.equal(survivor.privateAccounting().ownedBytes,0)}finally{assert.throws(()=>other.finalize());survivor.finalize()}

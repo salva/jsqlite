@@ -8,7 +8,7 @@ test('packed VM bidirectional traversal dispatch preserves order and empty edges
  for(const encoding of ['utf-8','utf-16le','utf-16be'])for(const reverse of [false,true])for(const count of [0,1,120]){
   const keyInfo=new KeyInfo({encoding,totalFieldCount:2,keyFieldCount:2,terms:[{collation:'nocase'},{}]});
   const ops=[{code:'OpenEphemeral',p1:0,keyInfo,p4KeyInfo:keyInfo}];
-  for(let i=count;i>0;i--)ops.push({code:'String',p1:'é'+String(i%3),p2:1},{code:'Integer',p1:BigInt(i),p2:2},{code:'MakeRecord',p1:1,p2:2,p3:3},{code:'IdxInsert',p1:0,p2:3,consumeRecord:true});
+  for(let i=count;i>0;i--)ops.push({code:'String8',p1:new TextEncoder().encode('é'+String(i%3)),p2:1},{code:'Integer',p1:BigInt(i),p2:2},{code:'MakeRecord',p1:1,p2:2,p3:3},{code:'IdxInsert',p1:0,p2:3,consumeRecord:true});
   const start=ops.length;
   ops.push({code:reverse?'Last':'Rewind',p1:0,p2:start+5},{code:'Column',p1:0,p2:4,p3:0},{code:'Column',p1:1,p2:5,p3:0},{code:'ResultRow',p1:4,p2:2},{code:reverse?'Prev':'Next',p1:0,p2:start+1},
    {code:'Column',p1:1,p2:5,p3:0},{code:'ResultRow',p1:5,p2:1},{code:'Halt'});

@@ -967,7 +967,9 @@ Source-based controls: `where-in-producer.test.mjs`, `where-in-loop.test.mjs`,
   [executable boundaries](research/where-autoindex-boundary.md).
 - `vdbe.c` OP_MustBeInt → owning Mem NUMERIC affinity then INTEGER test; nonzero P2
   no-match, zero mismatch, with relocation preserving zero. Not a text shortcut.
-  `test/value/must-be-int-continuation.test.mjs` covers conversions/lifecycle.
+  `test/value/must-be-int-continuation.test.mjs` feeds UTF-8 byte `String8` into
+  each database encoding, checks both P2 dispositions and reset/error identity,
+  and retains REAL, integer, NULL and BLOB controls.
 
 ## Bounded STAT4 sample consumers
 
@@ -1514,8 +1516,13 @@ and cache release.
 MakeRecord scratch admission before mutation/encoding. The serialized snapshot
 can outlive that scratch and overlap the source register and logical Insert copy;
 see the [accounting observers](CONFORMANCE.md#makerecord-internal-accounting-observer).
-Packed KeyInfo selects BLOBKEY storage; consumeRecord IdxInsert refunds after
-awaited insert, including errors. `btree.c` overflow acquire/copy/unref → private page borrowed-copy owner
+Packed KeyInfo selects BLOBKEY storage. `vdbe.c` SeekGE/SeekLE and IdxGT/IdxLT
+→ `IndexSeekPrefix` and `IndexPrefixEnd` over `PrivateKeyVmCursor`; `vdbeaux.c`
+`sqlite3VdbeFindCompare` / `sqlite3VdbeRecordCompare` → `compareRecordKey` with
+KeyInfo collation and prefix bias. The VM collation fixture tests `String8` TEXT
+in all three encodings against same-input BINARY controls. `IdxInsert` with
+`consumeRecord` refunds after awaited insert, including errors. `btree.c`
+overflow acquire/copy/unref → private page borrowed-copy owner
 with synchronous revocation checks, no exported raw buffer and no new await
 inside a borrow. Logical reservations are not exact heap or native buffer-reuse
 accounting. [Conversion evidence](research/card-m-conditional-conversion-admission.md),

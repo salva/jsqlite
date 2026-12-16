@@ -52,6 +52,17 @@ upstream-suite credit or proof of broader ORDER shapes. Producer:
 `capture-joined-order-boundary.py`; corpus: `cases/joined-order-boundary-native.json`.
 Revision-bound commands, identities and sensitivity: [[card:card-s-c-d-e]] status.
 
+## Direct VM TEXT consumers
+
+The MustBeInt, String8/Copy demand and packed-key VM fixtures use the same
+UTF-8 byte `String8` payload as compiled literals. The demand fixture checks
+TEXT and the existing admission/refund limits, not native allocation sizes.
+The multipage collation fixture requires the original suffix order **and** the
+matched group and probe as resident TEXT in UTF-8/UTF-16le/UTF-16be. It checks
+missing prefixes and distinguishes NOCASE/RTRIM from BINARY for the same
+spellings before and after reset. The public literal/bound/physical TEXT oracle
+remains a separate control; the private fixtures do not certify every SQL plan.
+
 ## MakeRecord internal accounting observer
 
 `make-record-small-budget-cleanup.test.mjs` verifies the separate numeric-affinity

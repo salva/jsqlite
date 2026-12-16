@@ -17,8 +17,8 @@ for(const encoding of ['utf-8','utf-16le','utf-16be']){
  test(`MustBeInt jump0 conversion and no-match continuation ${encoding}`,async()=>{
   const inputs=[
    [{code:'Integer',p1:42n},42n], [{code:'Real',p1:42},42n],
-   [{code:'String',p1:' 42.0 '},42n], [{code:'String',p1:'9.223372036854775808e18'},-1n],
-   [{code:'Real',p1:1.5},-1n], [{code:'String',p1:'not an integer'},-1n],
+   [{code:'String8',p1:new TextEncoder().encode(' 42.0 ')},42n], [{code:'String8',p1:new TextEncoder().encode('9.223372036854775808e18')},-1n],
+   [{code:'Real',p1:1.5},-1n], [{code:'String8',p1:new TextEncoder().encode('not an integer')},-1n],
    [{code:'Null'},-1n], [{code:'Blob',p1:new Uint8Array([52,50])},-1n]
   ];
   for(const [input,expected] of inputs){
@@ -30,7 +30,7 @@ for(const encoding of ['utf-8','utf-16le','utf-16be']){
   }
   // Explicit and omitted zero retain LIMIT's error and saved-first-error path.
   for(const target of [undefined,0]){
-   const vm=statement({code:'String',p1:'bad'},target,encoding);
+   const vm=statement({code:'String8',p1:new TextEncoder().encode('bad')},target,encoding);
    try{let first;await assert.rejects(vm.step(),error=>{first=error;return error.code===20;});
     assert.throws(()=>vm.reset(),error=>error===first);
    }finally{vm.finalize();}
