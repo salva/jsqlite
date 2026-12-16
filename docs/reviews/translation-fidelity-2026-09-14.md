@@ -291,7 +291,12 @@ original applicability; none is a fresh execution.
   follows the terminal EList, not the first joined arm's physical descriptor.
   The three-encoding retained ordered ALL tests distinguish this from the
   already admitted computed inner arm and from attributed physical columns.
-  The provenance repair did not change the schedule. The subsequent filtered
+  The provenance repair did not change the schedule. In the linked retained
+  arm, the ordinary SELECT producer now emits the independent CTE fill before
+  its ORDER setup, with invocation still at WHERE positioning. The sorter
+  drains into the A coroutine payload; it and the physical reader are released
+  at merge completion. This is a layout/ownership correction, not a claim that
+  the fill executes before sorter acquisition. The subsequent filtered
   singular physical LIMIT-child slice replaces the reached global sorter with
   shared coroutine merge and arm-local ordering; both textual orders now reach
   comparison before publication. Public samples of the original witness had

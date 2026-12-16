@@ -680,6 +680,17 @@ for zero keys and preserves the already positioned all-skip prefix before
 WhereEnd restart/exit patching.
 [Direction/end and no-start controls](research/card-s-g/IMPLEMENTATION.md#notnull-linked-range-repair-continuation).
 
+For linked rowid-table fills, `installResolvedTableSources` supplies an unopened
+result destination to the ordinary SELECT producer. `compileInnerTableSelect`
+and `compileTableSelectProducer` emit it between ORDER setup and local bounds
+(`select.c:8210–8261`). Same-producer rewrites carry the pending open; distinct
+LIMIT-child and compound routes are separate (`multiSelect`, `2964ff`). For the
+retained joined ALL, `emitOrderedAllLeaf` supplies the merge coroutine and
+`compileResolvedTableProducer` installs the arm-local fill before its ORDER
+setup (`3571–3599`, `8103–8129`); the WHERE reader invokes it later. See
+`test/select/physical-bounded-order-owner.test.mjs` and
+`test/conformance/select-derived-joined-fallback-owner.test.mjs`.
+
 ### Ordinary physical ORDER with local LIMIT
 
 `select.c:8215–8323` prospective KeyInfo/open, LIMIT and `WhereBegin` proof

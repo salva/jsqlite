@@ -34,7 +34,7 @@ for(const c of cases){
      const before=(a,b)=>assert.ok(ops.includes(a)&&ops.indexOf(a)<ops.indexOf(b),`${c.name}: ${a} < ${b}; ${ops.join(",")}`);
      const tableFill=()=>{
       assert.equal(ops.includes('EphemeralSort'),false,c.name);
-      before('NewRowid','Insert');before('Insert','AggReset');before('AggReset','AggStep');
+      before('NewRowid','Insert');before('AggReset','Insert');before('Insert','AggStep');
      };
      if(c.name==='retained-limit-child'){
       // A genuine child producer keeps its caller's already-open destination.
@@ -62,7 +62,7 @@ for(const c of cases){
        if(values[0]==='0')before('AggReset','Rewind'); // only the retained table is scanned
       }else if(c.name==='retained-scalar'){
        assert.equal(ops.includes('OpenRead'),false,c.name);
-       before('MustBeInt','IfPos');before('IfPos','AggReset');before('AggReset','Rewind');
+       before('AggReset','MustBeInt');before('MustBeInt','IfPos');before('IfPos','Rewind');
        assert.equal(ops.includes('Insert'),false,c.name); // OFFSET consumes the singleton
       }else{
        before('MustBeInt','OpenRead');before('OpenRead',position);

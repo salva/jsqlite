@@ -266,10 +266,15 @@ test('retained joined ordered ALL fills and positions inside A, alongside direct
  const sort=sorts[0],insert=inserts[0];
  assert.equal(insert.p1,sort.p1);
  assert.ok(ops.indexOf(seek)<ops.indexOf(insert)&&ops.indexOf(insert)<scan.p2);
- const [position,data,yieldA,next,eofA]=ops.slice(a.p2-5,a.p2);
- assert.deepEqual([position.code,position.p1,position.emptyJump],['SorterSort',sort.p1,a.p2-1]);
+ const sortPc=ops.indexOf(sort);
+ assert.ok(ret<sortPc&&sortPc<callPc,'A emits its local fill before ORDER setup, then calls it from WHERE');
+ const positionPc=ops.findIndex((op,pc)=>pc>ops.indexOf(insert)&&op.code==='SorterSort'&&op.p1===sort.p1);
+ const position=ops[positionPc],data=ops[positionPc+1],eofA=ops[a.p2-1];
+ const yieldPc=ops.findIndex((op,pc)=>pc>positionPc&&pc<a.p2&&op.code==='Yield'&&op.p1===a.p1);
+ const next=ops[yieldPc+1];
+ assert.ok(position.emptyJump>yieldPc&&position.emptyJump<a.p2);
  assert.deepEqual([data.code,data.p1],['SorterData',sort.p1]);
- assert.deepEqual([yieldA.code,yieldA.p1,next.code,next.p2,eofA.code,eofA.p1],['Yield',a.p1,'SorterNext',a.p2-4,'EndCoroutine',a.p1]);
+ assert.deepEqual([next.code,next.p1,next.p2,eofA.code,eofA.p1],['SorterNext',sort.p1,positionPc+1,'EndCoroutine',a.p1]);
  const tail=ops.slice(b.p3,b.p2),variable=tail.find(op=>op.code==='Variable');
  assert.equal(variable.p1,2);
  const comparison=ops.find(op=>op.code==='CompareJump');
@@ -277,7 +282,8 @@ test('retained joined ordered ALL fills and positions inside A, alongside direct
   assert.equal(key.encoding.replaceAll('-',''),encoding);
   assert.equal(key.terms[0].desc,desc);
  }
- assert.equal(comparison.left,data.p2);
+ const payload=ops.slice(positionPc+2,yieldPc).reduce((reg,op)=>op.code==='Copy'&&op.p1===reg?op.p2:reg,data.p2);
+ assert.equal(comparison.left,payload);
  let slot=variable.p2;
  for(const op of tail.slice(tail.indexOf(variable)+1))if((op.code==='Copy'||op.code==='SCopy')&&op.p1===slot)slot=op.p2;
  assert.equal(slot,comparison.right,JSON.stringify(tail,(_,v)=>typeof v==='bigint'?String(v):v));
@@ -288,8 +294,10 @@ test('retained joined ordered ALL fills and positions inside A, alongside direct
  }
  publish(comparison.less,comparison.left);publish(comparison.equal,comparison.left);publish(comparison.greater,comparison.right);
  const first=ops[b.p2],emptyLeft=ops[first.p2];
- assert.deepEqual([first.code,first.p1,emptyLeft.code,emptyLeft.p1,emptyLeft.p2],['Yield',a.p1,'Yield',b.p1,end-1]);
- assert.equal(ops[end-1].code,'PrivateCursorClose');assert.equal(ops[end-1].p1,sort.p1);
+ assert.deepEqual([first.code,first.p1,emptyLeft.code,emptyLeft.p1],['Yield',a.p1,'Yield',b.p1]);
+ const cleanup=ops.slice(emptyLeft.p2,end);
+ assert.ok(cleanup.length>0&&cleanup.every(op=>['ScanCursorClose','PrivateCursorClose'].includes(op.code)));
+ assert.equal(cleanup.filter(op=>op.code==='PrivateCursorClose'&&op.p1===sort.p1).length,1);
  }
 });
 

@@ -522,6 +522,11 @@ that arm's origin: declaration and origin follow the linked terminal expression
 by position. A direct physical column or a retained physical passthrough can
 still report physical origin. An explicit compound CTE column list names the
 columns visible to consumers, not aliases used in the body predicates.
+For retained rowid-table SELECT fills, required ORDER state precedes the
+result-table open and local LIMIT/OFFSET validation. A proven order requires
+no sorter. An independent retained input in a joined merge arm keeps its own
+fill cursor and is invoked by that arm's scan, not by merge publication.
+
 For retained joined UNION ALL with a MATERIALIZED input in the first arm and
 an expression-only tail, the exposed name still comes from the first arm;
 a tail parameter supplies no declared type or physical origin. The enclosing

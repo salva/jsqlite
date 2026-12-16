@@ -4831,14 +4831,15 @@ interface ScalarScanResources {
 }
 
 function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof expandAndResolveSelect>,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner?:undefined,schema?:SchemaGraph):Program;
-function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof expandAndResolveSelect>,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner:{schema?:SchemaGraph;builder:SelectProgramBuilder<Op>;ops:Op[];parameters:ParameterBuilder;destination:SelectDest;sharedLimit?:LimitRegisters;emitPhysicalScalarLimit?:()=>LimitRegisters;widthDiagnostics?:WidthDiagnostics|undefined;scalarPrepared?:boolean;expressionBinding?:ResolvedExpressionBinding;cursorFor?:(source:ResolvedSource)=>number;retainedCursors?:ReadonlySet<number>;retainedSorters?:readonly number[];sourceProducers?:RetainedSourceProducers;publishInputRows?:(rows:bigint|undefined)=>void;publishSelectRows?:(rows:bigint)=>void;sourceRowPolicy?:'all'|'modules';positionedRows?:ReadonlyMap<ResolvedSource,{first:number}>;sourceRow?:(source:ResolvedSource,first:number,rowIdentity:number)=>void;positionedColumnDemand?:true;consumeRow?:(columnAccess:(source:ResolvedSource,column:number)=>{cursor:number;physicalColumnIndex?:number},sourceLocation:(source:ResolvedSource,column:number)=>ResolvedExpressionLocation)=>void;rightJoinDrain?:{borrowedCursor:number;scalarResources:ScalarScanResources|undefined;neededColumns:ReadonlySet<NeededColumn>;moduleRow?:{first:number;rowid:number;cursor:number;columns:ReadonlySet<number>}};fixedInputRowids?:ReadonlyMap<Reduction,bigint>;closeScan?:boolean;mergeLeafCleanup?:Op[];projectedRow?:(first:number,count:number)=>void;compoundLimit?:CompoundSelectLimit}):NonNullable<Program["whereAccounting"]>;
-function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof expandAndResolveSelect>,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner?:{schema?:SchemaGraph;builder:SelectProgramBuilder<Op>;ops:Op[];parameters:ParameterBuilder;destination:SelectDest;sharedLimit?:LimitRegisters;emitPhysicalScalarLimit?:()=>LimitRegisters;widthDiagnostics?:WidthDiagnostics|undefined;scalarPrepared?:boolean;expressionBinding?:ResolvedExpressionBinding;cursorFor?:(source:ResolvedSource)=>number;retainedCursors?:ReadonlySet<number>;retainedSorters?:readonly number[];sourceProducers?:RetainedSourceProducers;publishInputRows?:(rows:bigint|undefined)=>void;publishSelectRows?:(rows:bigint)=>void;sourceRowPolicy?:'all'|'modules';positionedRows?:ReadonlyMap<ResolvedSource,{first:number}>;sourceRow?:(source:ResolvedSource,first:number,rowIdentity:number)=>void;positionedColumnDemand?:true;consumeRow?:(columnAccess:(source:ResolvedSource,column:number)=>{cursor:number;physicalColumnIndex?:number},sourceLocation:(source:ResolvedSource,column:number)=>ResolvedExpressionLocation)=>void;rightJoinDrain?:{borrowedCursor:number;scalarResources:ScalarScanResources|undefined;neededColumns:ReadonlySet<NeededColumn>;moduleRow?:{first:number;rowid:number;cursor:number;columns:ReadonlySet<number>}};fixedInputRowids?:ReadonlyMap<Reduction,bigint>;closeScan?:boolean;mergeLeafCleanup?:Op[];projectedRow?:(first:number,count:number)=>void;compoundLimit?:CompoundSelectLimit},schema=owner?.schema):Program|NonNullable<Program["whereAccounting"]> {
+function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof expandAndResolveSelect>,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner:{schema?:SchemaGraph;builder:SelectProgramBuilder<Op>;ops:Op[];parameters:ParameterBuilder;destination:SelectDest;resultTableOpen?:ResultTableOpen;sharedLimit?:LimitRegisters;emitPhysicalScalarLimit?:()=>LimitRegisters;widthDiagnostics?:WidthDiagnostics|undefined;scalarPrepared?:boolean;expressionBinding?:ResolvedExpressionBinding;cursorFor?:(source:ResolvedSource)=>number;retainedCursors?:ReadonlySet<number>;retainedSorters?:readonly number[];sourceProducers?:RetainedSourceProducers;publishInputRows?:(rows:bigint|undefined)=>void;publishSelectRows?:(rows:bigint)=>void;sourceRowPolicy?:'all'|'modules';positionedRows?:ReadonlyMap<ResolvedSource,{first:number}>;sourceRow?:(source:ResolvedSource,first:number,rowIdentity:number)=>void;positionedColumnDemand?:true;consumeRow?:(columnAccess:(source:ResolvedSource,column:number)=>{cursor:number;physicalColumnIndex?:number},sourceLocation:(source:ResolvedSource,column:number)=>ResolvedExpressionLocation)=>void;rightJoinDrain?:{borrowedCursor:number;scalarResources:ScalarScanResources|undefined;neededColumns:ReadonlySet<NeededColumn>;moduleRow?:{first:number;rowid:number;cursor:number;columns:ReadonlySet<number>}};fixedInputRowids?:ReadonlyMap<Reduction,bigint>;closeScan?:boolean;mergeLeafCleanup?:Op[];projectedRow?:(first:number,count:number)=>void;compoundLimit?:CompoundSelectLimit}):NonNullable<Program["whereAccounting"]>;
+function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof expandAndResolveSelect>,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner?:{schema?:SchemaGraph;builder:SelectProgramBuilder<Op>;ops:Op[];parameters:ParameterBuilder;destination:SelectDest;resultTableOpen?:ResultTableOpen;sharedLimit?:LimitRegisters;emitPhysicalScalarLimit?:()=>LimitRegisters;widthDiagnostics?:WidthDiagnostics|undefined;scalarPrepared?:boolean;expressionBinding?:ResolvedExpressionBinding;cursorFor?:(source:ResolvedSource)=>number;retainedCursors?:ReadonlySet<number>;retainedSorters?:readonly number[];sourceProducers?:RetainedSourceProducers;publishInputRows?:(rows:bigint|undefined)=>void;publishSelectRows?:(rows:bigint)=>void;sourceRowPolicy?:'all'|'modules';positionedRows?:ReadonlyMap<ResolvedSource,{first:number}>;sourceRow?:(source:ResolvedSource,first:number,rowIdentity:number)=>void;positionedColumnDemand?:true;consumeRow?:(columnAccess:(source:ResolvedSource,column:number)=>{cursor:number;physicalColumnIndex?:number},sourceLocation:(source:ResolvedSource,column:number)=>ResolvedExpressionLocation)=>void;rightJoinDrain?:{borrowedCursor:number;scalarResources:ScalarScanResources|undefined;neededColumns:ReadonlySet<NeededColumn>;moduleRow?:{first:number;rowid:number;cursor:number;columns:ReadonlySet<number>}};fixedInputRowids?:ReadonlyMap<Reduction,bigint>;closeScan?:boolean;mergeLeafCleanup?:Op[];projectedRow?:(first:number,count:number)=>void;compoundLimit?:CompoundSelectLimit},schema=owner?.schema):Program|NonNullable<Program["whereAccounting"]> {
   // select.c selectInnerLoop: a positioned module row feeds the same
   // destination and LIMIT registers as an ordinary table row. The selected
   // virtual loop owns argv; EList is evaluated only outside SRT_Exists.
   // This integration remains experimental until all storage consumers narrow.
   if(owner&&expanded.sources.length===1&&expanded.sources[0]!.table.kind==='json-module'&&!select.hasDistinct&&!select.hasGroupBy&&!select.hasHaving&&!select.hasOrderBy){
     const source=expanded.sources[0]!,builder=owner.builder,ops=owner.ops,parameters=owner.parameters;
+    if(owner.resultTableOpen)ops.push(owner.resultTableOpen);
     const columns=owner.rightJoinDrain?.moduleRow?.columns??new Set(jsonColumnDemand(expanded,source)),rowStart=owner.rightJoinDrain?.moduleRow?.first??builder.range(10),rowIdentity=owner.rightJoinDrain?.moduleRow?.rowid??builder.register(),cursor=owner.rightJoinDrain?.moduleRow?.cursor??builder.cursor();
     const binding:ResolvedExpressionBinding={policy:'scalar',nullRowCursor:inheritedNullRowCursor(owner.expressionBinding,ref=>ref===source),positionedSources:new Set([...(owner.expressionBinding?.positionedSources??[]),source]),location:(ref,depth)=>ref.source===source?{kind:'register',register:ref.columnIndex<0?rowIdentity:rowStart+ref.columnIndex,phase:'source-row'}:owner.expressionBinding!.location(ref,depth)};
     const bind=(expr:ExprNode)=>{const reduction=expr.reduction;if(reduction?.kind!=='reduction')throw new JSQLiteError('unsupported','JSON expression structure is not implemented',{unsupportedClassification:'temporary'});return bindResolvedExpression(expressionFromReduction(reduction),resolvedExpressionCarrier(expanded,reduction),ref=>owner.cursorFor?.(ref)??ref.cursorId,true,binding);};
@@ -5030,7 +5031,8 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
   const trackScanCursor=(cursor:number)=>{
     if(cursor!==owner?.rightJoinDrain?.borrowedCursor)scalarResources?.cursors.add(cursor);
   };
-  let limit=owner?.compoundLimit?owner.compoundLimit.registers:owner?.sharedLimit??((owner?.scalarPrepared||ownsScalarScan)?undefined:computeLimitRegisters(select,ops,allocate,parameters));
+  const emitLocalLimit=()=>computeLimitRegisters(select,ops,allocate,parameters);
+  let limit=owner?.compoundLimit?owner.compoundLimit.registers:owner?.sharedLimit??((owner?.scalarPrepared||ownsScalarScan||owner?.resultTableOpen)?undefined:emitLocalLimit());
   // The Window input SELECT has its own generated sort downstream, not the
   // enclosing SELECT's resolved ORDER BY. Only plan order for its owner.
   const partitionEmission=rightLevels.length===0&&!owner?.positionedRows?.size&&!owner?.sourceProducers?.size;
@@ -5232,6 +5234,12 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
   if(owner)owner.builder.reserveCursorsThrough(Math.max(-1,...expanded.sources.map(source=>cursorFor(source))));
 
   if(orderTerms.length)ops.push({code:'SorterOpen',p1:sorterCursor,orderRecord:true,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:orderTerms.length,keyFieldCount:orderTerms.length,terms:orderTerms.map(term=>({collation:term.collation,desc:term.descending,nullsLarge:term.nullsLarge}))})});
+  // select.c:8210–8261: the ordinary fill owns its destination after the
+  // prospective ORDER cursor (possibly proven unnecessary), before bounds.
+  if(owner?.resultTableOpen){
+    ops.push(owner.resultTableOpen);
+    if(!owner.compoundLimit&&!owner.sharedLimit&&!owner.scalarPrepared&&!ownsScalarScan)limit=emitLocalLimit();
+  }
   if(owner?.emitPhysicalScalarLimit)limit=owner.emitPhysicalScalarLimit();
   const distinctKey=distinct?new KeyInfo({encoding:database.encoding,totalFieldCount:expanded.result.length,keyFieldCount:expanded.result.length,terms:resolvedResultKeyTerms(expanded)}):undefined;
   const previousDistinct=distinctKey&&multiWhere.distinctOrdered?{first:range(expanded.result.length),seen:allocate(),keyInfo:distinctKey}:undefined;
@@ -7182,9 +7190,13 @@ function emitScalarCompoundMerge(child:SelectNode,schema:SchemaGraph|undefined,d
     });
     const keyInfo=new KeyInfo({encoding,totalFieldCount:width,keyFieldCount:width,terms});
   const order=prepared?.order??resolveCompoundMergeOrder(child,terms.map(term=>term.collation!),keyPlans,(orderedAllPositioned||finiteValuesProducer(child))&&child.arms.some(arm=>arm.origin==='values'),prepared?.matchedColumns);
-    const emitOrderedAllLeaf:OrderedAllLeafEmitter|undefined=schema&&database&&order.length&&!retainedSorters&&child.arms.slice(1).every(arm=>arm.operatorFromPrior==='union-all')&&child.arms.some((arm,index)=>ordinaryPhysicalScalar({...child,...arm,hasCompound:false})&&keyPlans[index]?.sources.every(source=>source.table.kind==='table'))?(arm,destination,index,order,capacity,cleanup)=>{
+    const retainedJoinedOrder=supportsRetainedJoinedOrder(child,{expressionFromReduction,selectHasAggregate,selectHasWindow});
+    const ownsOrderedLeaf=(arm:SelectNode,index:number)=>ordinaryPhysicalScalar(arm)||(retainedJoinedOrder&&index===0);
+    const emitOrderedAllLeaf:OrderedAllLeafEmitter|undefined=schema&&database&&order.length&&!retainedSorters&&child.arms.slice(1).every(arm=>arm.operatorFromPrior==='union-all')&&child.arms.some((arm,index)=>ownsOrderedLeaf({...child,...arm,hasCompound:false},index)&&keyPlans[index]?.sources.every(source=>source.table.kind==='table'))?(arm,destination,index,order,capacity,cleanup)=>{
       const plan=keyPlans[index];
-      if(!plan||!ordinaryPhysicalScalar(arm)||!plan.sources.every(source=>source.table.kind==='table'))return false;
+      if(!plan||!ownsOrderedLeaf(arm,index)||!plan.sources.every(source=>source.table.kind==='table'))return false;
+      // For retained A, install its independent fill before lowering the arm's
+      // ORDER cursor. The reader invokes that fill from WHERE, not here.
       // multiSelectByMerge binds the leaf's resolved result slots and
       // comparator before the physical SELECT requests a WHERE order proof.
       const orderedArm={...arm,hasOrderBy:true,orderBy:child.orderBy};
@@ -7263,6 +7275,8 @@ function emitRetainedTableFill(builder:SelectProgramBuilder<Op>,fill:()=>void,co
  return {register,entry};
 }
 
+type ResultTableOpen = Readonly<{code:'OpenEphemeral';p1:number;tableColumns:number}>;
+
 type RetainedSourceProducers=ReadonlyMap<ResolvedSource,{coroutine?:{register:number;first:number;entry:number;outputLogEst?:bigint};materialize?:{register:number;entry:number;outputLogEst?:bigint}}>;
 
 /** select.c tags0482/0488: install retained sources in the caller's VDBE.
@@ -7304,7 +7318,7 @@ function installResolvedTableSources(select:SelectNode,schema:SchemaGraph,databa
  const retainedSorters:number[]=[];
  // The same positioned source owns admission in both the unpublished
  // validation pass and the coroutine/fill. Do not pass it on to merge arms.
- const compileChild=(child:SelectNode,shared?:{builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest;publishSelectRows?:(rows:bigint)=>void},prepared?:ResolvedSelect,compound?:LinkedTablePreparation)=>{
+ const compileChild=(child:SelectNode,shared?:{builder:SelectProgramBuilder<Op>;parameters:ParameterBuilder;destination:SelectDest;publishSelectRows?:(rows:bigint)=>void},prepared?:ResolvedSelect,compound?:LinkedTablePreparation,resultTableOpen?:ResultTableOpen)=>{
   if(child===positionedValues&&positionedRows){
    const target=shared?.builder??new SelectProgramBuilder<Op>();
    const slots=shared?.parameters??{maximum:0,names:[],named:new Map()};
@@ -7324,8 +7338,10 @@ function installResolvedTableSources(select:SelectNode,schema:SchemaGraph,databa
    ?compileAggregateSelect(child,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,shared?{...shared,ops:shared.builder.ops}:undefined)
    :child.from.items.length
     ?shared&&!child.hasCompound&&!child.from.derived&&!child.from.cteDerived?.length&&!selectHasWindow(child)
-      ?compileInnerTableSelect(child,prepared??expandAndResolveSelect(child,schema,null,shared.builder.cursors),database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{...shared,schema,ops:shared.builder.ops,closeScan:!!owner?.closeScan||!!prepared?.correlated,...(prepared?{cursorFor:allocatedSourceCursors(prepared,shared.builder)}:{}),...(prepared?.correlated&&owner?.expressionBinding?{expressionBinding:owner.expressionBinding}:{})})
-      :compileTableSelect(child,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,shared,delivery?.plans,delivery?.orderColumns)
+      ?compileInnerTableSelect(child,prepared??expandAndResolveSelect(child,schema,null,shared.builder.cursors),database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{...shared,schema,ops:shared.builder.ops,...(resultTableOpen?{resultTableOpen}:{}),closeScan:!!owner?.closeScan||!!prepared?.correlated,...(prepared?{cursorFor:allocatedSourceCursors(prepared,shared.builder)}:{}),...(prepared?.correlated&&owner?.expressionBinding?{expressionBinding:owner.expressionBinding}:{})})
+      :resultTableOpen&&shared
+        ?compileTableSelectProducer(child,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,shared,resultTableOpen)
+        :compileTableSelect(child,schema,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,shared,delivery?.plans,delivery?.orderColumns)
     :compileScalarSelect(child,database.encoding,maxWorkUnits,maxResultBytes,privateStateLimits,schema,database,maxRows,shared?{...shared,...(finiteValuesProducer(child)?{retainedSorters}:{}),emitRow:(first,count)=>emitSelectDestination(ops,shared.destination,first,count)}:undefined,positionedValues);
  };
  const materializations=new Map<object,{cursor:number;register:number;entry:number}>();
@@ -7375,11 +7391,17 @@ function installResolvedTableSources(select:SelectNode,schema:SchemaGraph,databa
   }else{
    let outputLogEst:bigint|undefined;
    const {register,entry}=emitRetainedTableFill(builder,()=>{
-    const destination=cte?.materialization==='materialized'
-      ?openSelectTable(builder,cursor,width)
+    const tableFill=cte?.materialization==='materialized';
+    // A simple fill passes SRT_EphemTab acquisition to the SELECT prologue.
+    // Compound delivery keeps its separate destination open (select.c:2964ff).
+    const deferOpen=tableFill&&child.from.items.length>0&&!child.hasCompound&&!child.hasValues&&
+      !child.hasGroupBy&&!child.hasHaving&&!selectHasAggregate(child)&&!selectHasWindow(child);
+    const destination=tableFill
+      ?deferOpen?selectTableDestination(builder,cursor,width):openSelectTable(builder,cursor,width)
       :{kind:'ephemeral' as const,cursor};
     if(destination.kind==='ephemeral')ops.push({code:'OpenEphemeral',p1:cursor,insertionOrder:true,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:width,keyFieldCount:width,terms:Array.from({length:width},()=>({collation:'binary' as const}))})});
-    compileChild(child,{builder,parameters,destination,...(!cte?{publishSelectRows:(rows:bigint)=>{outputLogEst=rows;}}:{})},prepared,compound);
+    compileChild(child,{builder,parameters,destination,...(!cte?{publishSelectRows:(rows:bigint)=>{outputLogEst=rows;}}:{})},prepared,compound,
+      deferOpen?{code:'OpenEphemeral',p1:cursor,tableColumns:width}:undefined);
    },prepared?.correlated);
    // select.c:8127 publishes the live materialized child's estimate before WHERE.
    sourceProducers.set(resolved,{materialize:{register,entry,...(outputLogEst===undefined?{}:{outputLogEst})}});

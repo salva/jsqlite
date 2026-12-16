@@ -1436,6 +1436,17 @@ Mixed specialized arms (such as GROUP companions),
 retained view/CTE carriers and ineligible retained shapes still have their
 existing dispatch and do not establish general ordered-ALL merge coverage.
 
+For retained rowid-table fills, the ordinary SELECT producer acquires its
+required ORDER cursor, opens the result table, then emits its local LIMIT/OFFSET
+gates. A complete order proof omits the sorter, not the result-table open.
+The pending open survives same-producer flattening and view substitution; a
+real retained LIMIT child starts only after its caller's destination is open.
+Compound result-table acquisition is a separate `multiSelect` decision.
+In retained joined ordered ALL, the arm emits its independent CTE fill
+subroutine before arm ORDER setup, and WHERE calls that subroutine when it
+positions the retained reader. The merge's coroutine is not the fill's
+rowid-table destination.
+
 For the bounded retained joined-first, scalar-tail ordered ALL, the same
 positioned producer reads the child with the ordinary parent EList and
 SelectDest. This avoids a column-index-only projection: resolved expressions
