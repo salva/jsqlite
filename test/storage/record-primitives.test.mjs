@@ -64,6 +64,32 @@ test("number serial classification retains multibyte bounds and reserved rejecti
   assert.throws(() => new RawRecordReader(Uint8Array.of(3,0x81,0x0d), "utf-8").advance(), e => e.reason === "truncated-payload");
 });
 
+test("persistent OP_Column treats tags 10 and 11 as zero-width NULL without admitting them to strict readers", () => {
+  for (const tag of [10, 11]) {
+    const bytes = Uint8Array.of(4, 1, tag, 1, 42, 43);
+    let loads = 0;
+    const cache = new CursorRecord(() => { loads++; return bytes; }, "utf-8");
+    const reserved = {reason: "reserved-serial-type"};
+    assert.throws(() => cache.field(2), reserved);
+    assert.deepEqual(cache.column(2), {storageClass: "integer", value: 43n});
+    assert.deepEqual(cache.column(1), {storageClass: "null"});
+    assert.deepEqual(cache.field(0), {storageClass: "integer", value: 42n});
+    assert.throws(() => cache.field(1), reserved);
+    assert.throws(() => cache.field(2), reserved);
+    assert.throws(() => cache.field(3), reserved);
+    assert.throws(() => decodeRecord(bytes, "utf-8"), reserved);
+    assert.equal(loads, 1);
+    for (const [bad, reason] of [
+      [[2, tag, 42], "invalid-header"],
+      [[3, tag, 1], "truncated-payload"],
+      [[3, tag, 0x80, 1], "truncated-varint"],
+    ]) {
+      const damaged = new CursorRecord(() => Uint8Array.from(bad), "utf-8");
+      for (let i = 0; i < 2; i++) assert.throws(() => damaged.column(1), {reason});
+    }
+  }
+});
+
 test("serial advance retains offsets and signed integer values without materialization", () => {
   for (const [serial, length] of [[1,1],[2,2],[3,3],[4,4],[5,6],[6,8],[8,0],[9,0]]) {
     for (const fill of [0, 0x7f, 0x80, 0xff]) {

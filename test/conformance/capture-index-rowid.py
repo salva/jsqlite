@@ -34,11 +34,12 @@ queries = {
     'deferred': 'SELECT json(a) AS expr,a FROM j INDEXED BY j_json WHERE id+0=?1 LIMIT 1',
     'idxrowid': 'SELECT id FROM j INDEXED BY j_json WHERE id+0=?1 LIMIT 1',
     'off-path': 'SELECT json(a) AS expr,a FROM j NOT INDEXED WHERE id+0=?1 LIMIT 1',
+    'expression-only': 'SELECT json(a) FROM j INDEXED BY j_json LIMIT 1',
 }
 results = []
 for enc, first_serial in [('UTF-8', 19), ('UTF-16le', 25), ('UTF-16be', 25)]:
     fixture = ROOT / f'test/conformance/fixtures/expression-index-order-{enc}.db'
-    for variant, offset, byte in [('clean', 0, None), ('overlong', 2, 125), ('reserved', 2, 10),
+    for variant, offset, byte in [('clean', 0, None), ('overlong', 2, 125), ('reserved-10', 2, 10), ('reserved-11', 2, 11),
                                   ('short-header', 1, 2), ('large-header', 1, 127),
                                   ('noninteger-tail', 3, 7), ('short-tail', 3, 6)]:
         b = bytearray(fixture.read_bytes())
@@ -53,18 +54,24 @@ for enc, first_serial in [('UTF-8', 19), ('UTF-16le', 25), ('UTF-16be', 25)]:
         db = C.c_void_p()
         assert d.sqlite3_open_v2(str(path).encode(), C.byref(db), 1, None) == 0
         for label, sql in queries.items():
+            if label == 'expression-only' and variant not in ('reserved-10', 'reserved-11', 'overlong'):
+                continue
             st = C.c_void_p()
             assert d.sqlite3_prepare_v2(db, sql.encode(), -1, C.byref(st), None) == 0
             cols = [{k: ((x := f(st, i)) and x.decode()) for k, f in meta.items()}
                     for i in range(d.sqlite3_column_count(st))]
-            ops, _ = o.query(d, db, 'EXPLAIN ' + sql, [2])
+            binds = [None] if label == 'expression-only' else [2, 1]
+            ops, _ = o.query(d, db, 'EXPLAIN ' + sql, [] if binds == [None] else [2])
             opnames = [o.text(row[1]) for row in ops]
-            assert ('DeferredSeek' in opnames) == (label == 'deferred')
-            assert ('IdxRowid' in opnames) == (label != 'off-path')
+            assert ('DeferredSeek' in opnames) == (label in ('deferred', 'expression-only')), opnames
+            assert ('IdxRowid' in opnames) == (label in ('deferred', 'idxrowid')), opnames
+            if label == 'expression-only':
+                assert 'Column' in opnames
             case = dict(file=name, encoding=enc, variant=variant, sha256=hashlib.sha256(b).hexdigest(),
                         label=label, sql=sql, metadata=cols, runs=[])
-            for bind in [2, 1]:
-                assert d.sqlite3_bind_int64(st, 1, bind) == 0
+            for bind in binds:
+                if bind is not None:
+                    assert d.sqlite3_bind_int64(st, 1, bind) == 0
                 for _ in range(2):
                     rows = []
                     while (rc := d.sqlite3_step(st)) == 100:

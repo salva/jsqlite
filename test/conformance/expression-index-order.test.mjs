@@ -84,7 +84,7 @@ for(const encoding of ['UTF-8','UTF-16le','UTF-16be']){
   const root=1024,cell=root+bytes.readUInt16BE(root+8);
   assert.equal(bytes[root],10);assert.equal(bytes[cell+1],3);
   assert.equal(bytes[cell+2],encoding==='UTF-8'?19:25);
-  bytes[cell+2]=10; // reserved serial type, in expression field zero
+  bytes[cell+2]=125; // bounded serial varint, but declared width overruns the payload
   await withIndexFixture(bytes,async db=>{
    const statement=db.prepare(`SELECT json(a) ${forced} LIMIT 1`).statement;
    const corrupt=error=>error?.kind==='sqlite'&&error.code===11;

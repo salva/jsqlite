@@ -861,8 +861,10 @@ compatibility credit.
   header/payload disagreement reports corruption before publishing the field.
   Unvisited payload corruption is not promised eager detection. A selected
   persistent rowid index's rowid read checks the complete selected payload and
-  integer tail; it does not demand other index fields. `Column` retains its
-  separate field checks. A deferred rowid target does not itself move the
+  integer tail; it does not demand other index fields. Persistent read-only
+  `Column` treats zero-width serial tags 10 and 11 as NULL, without skipping
+  header, payload or consumption checks. Storage decoders and comparison do
+  not inherit that behavior. A deferred rowid target does not itself move the
   table cursor. WR-LHS/multiple-WR selected
   layouts remain fallback. This does not imply arbitrary
   joined aggregate/window/compound admission.

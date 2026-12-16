@@ -697,7 +697,12 @@ access, `DeferredSeek` and persistent-index `Rowid` (SQLite `IdxRowid`) share
 `CursorRecord.indexRowid`: read the complete selected index payload, then check
 header size and the integer tail starting at the last header byte, and decode
 from payload end. This is not a `Column` read and does not validate intervening
-fields. Bounded varints replace C's padded reads. The read-only index cursor
+fields. Persistent read-only `OP_Column` instead uses `CursorRecord.column`:
+serials 10 and 11 advance the header without consuming payload bytes and
+produce NULL. Header and payload bounds and exact consumption at header end
+still apply. Strict field consumers reject even a preceding reserved tag
+already traversed by `Column`; storage decoders and comparison are unchanged.
+Bounded varints replace C's padded reads. The read-only index cursor
 already owns the selected position; moves and null-extension retire its cache,
 and an absent index row yields NULL for `Rowid`. `DeferredSeek` saves the target
 without moving; an uncovered `Column` materializes it via the rowid cursor's

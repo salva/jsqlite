@@ -97,10 +97,22 @@ export class CursorRecord {
   #payloadOffset = 0;
   #fields: {serial: bigint; start: number; length: number}[] = [];
   #values = new Map<number, RawRecordValue>();
+  #firstColumnOnlyField = Infinity;
   readonly payload: () => Uint8Array;
   readonly encoding: DatabaseEncoding;
   constructor(payload: () => Uint8Array, encoding: DatabaseEncoding) { this.payload = payload; this.encoding = encoding; }
   field(index: number): RawRecordValue | undefined {
+    // A prior OP_Column may have traversed a serial that strict consumers
+    // must reject even when requesting a later field (or beyond the header).
+    if (index >= this.#firstColumnOnlyField) serialLength(this.#fields[this.#firstColumnOnlyField]!.serial);
+    return this.#readField(index, false);
+  }
+  /** Persistent read-only OP_Column (vdbe.c:3125ff, vdbeaux.c:4123ff).
+   * Tag 10's virtual UPDATE no-change flag has no read-only representation. */
+  column(index: number): RawRecordValue | undefined {
+    return this.#readField(index, true);
+  }
+  #readField(index: number, column: boolean): RawRecordValue | undefined {
     const record = this.#bytes();
     if (this.#headerLength === 0) {
       const reader = new RawRecordReader(record, this.encoding);
@@ -111,7 +123,8 @@ export class CursorRecord {
     // OP_Column parses preceding serial headers, not preceding values.
     while (this.#fields.length <= index && this.#headerOffset < this.#headerLength) {
       const serial = decodeVarint(record, this.#headerOffset, this.#headerLength);
-      const length = Number(serialLength(serial.value));
+      const columnOnly = column && (serial.value === 10n || serial.value === 11n);
+      const length = columnOnly ? 0 : Number(serialLength(serial.value));
       if (length > record.length - this.#payloadOffset) throw new RecordFormatError("truncated-payload", "record serial value exceeds available payload");
       // OP_Column requires complete payload consumption at header exhaustion,
       // before publishing the terminal field or its offset transition. Unlike
@@ -120,6 +133,7 @@ export class CursorRecord {
           this.#payloadOffset + length !== record.length) {
         throw new RecordFormatError("invalid-header", "record header does not consume the complete payload");
       }
+      if (columnOnly && this.#firstColumnOnlyField === Infinity) this.#firstColumnOnlyField = this.#fields.length;
       this.#fields.push({serial: serial.value, start: this.#payloadOffset, length});
       this.#headerOffset += serial.length;
       this.#payloadOffset += length;
@@ -128,7 +142,9 @@ export class CursorRecord {
     if (!field) return undefined;
     let value = this.#values.get(index);
     if (!value) {
-      value = decodeSerial(field.serial, record.subarray(field.start, field.start + field.length), this.encoding);
+      value = field.serial === 10n || field.serial === 11n
+        ? {storageClass: "null"}
+        : decodeSerial(field.serial, record.subarray(field.start, field.start + field.length), this.encoding);
       this.#values.set(index, value);
     }
     return value;

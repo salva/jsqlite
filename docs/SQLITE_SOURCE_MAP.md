@@ -788,6 +788,11 @@ persistent-index `Rowid`. `vdbeaux.c:sqlite3VdbeIdxRowid` maps to
 `record.ts:CursorRecord.indexRowid` / `decodeIndexRowid`: full selected-payload
 acquisition precedes header-size and integer-tail checks. The immutable cursor
 uses its current position; `NullRow` and movement retire the positioned cache.
+`vdbe.c:3125–3156,3192–3197,3228–3243` and `vdbeaux.c:3968ff,4129–4140`
+map to persistent `OP_Column` via `CursorRecord.column`: zero-width tags
+10/11 produce read-only NULL (no virtual-UPDATE no-change state). The shared
+incremental cache tracks the first such tag so strict readers cannot reuse a
+prefix they would have rejected. Bounds and terminal consumption still apply.
 `vdbeaux.c:sqlite3VdbeFinishMoveto` maps to the TS rowid cursor calling
 `BtreeDatabase.tablePosition` at the uncovered read, which the advanced runner
 observes. See `record-primitives.test.mjs` and `index-rowid-differential.test.mjs`

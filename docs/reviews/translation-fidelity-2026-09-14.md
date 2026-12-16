@@ -166,9 +166,12 @@ original applicability; none is a fresh execution.
   (`vdbe.c:6708ff`, `vdbeaux.c:sqlite3VdbeIdxRowid`). This removes the premature
   `Column` walk, not its checks when actually reached. Both selected callers,
   off-path scans, tail errors and overflow-before-header order have separate
-  tests. Native NULL versus TS corruption on the reached reserved serial is
-  still open under the reached-`Column` owner; do not address it by weakening
-  this slice's field or storage checks. See [[card:card-s-b-a-a-b-a-a-c]].
+  tests. Its separate read-only `OP_Column` successor maps zero-width serial
+  10/11 to NULL after bounds and consumption checks. Only the persistent
+  Column dispatch opts in; the cache retains the first reserved ordinal so
+  later strict reads still reject, and storage and comparison are unchanged.
+  The native differential covers both tags without allowances. Private
+  candidate only, pending independent judgment. See [[card:card-s-b-a-a-b-a-a-c]].
 
 - **Observer and ORDER history.** Review239 accepted the linked SELECT enclosing
   scope correction at `cf683f29`. Review240 accepted the advanced-index observer

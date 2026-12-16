@@ -878,10 +878,11 @@ is separate: run `test/conformance/capture-index-rowid.py --library <pinned-lib>
 both rowid callers and `NOT INDEXED`, with unchanged fixture bytes per native/TS
 pair, five metadata fields and typed step/reset/rebind results in all three
 encodings. Short and oversized headers, noninteger and insufficient-width tails,
-and preceding-field damage are distinct controls. Native returns NULL for the
-reached reserved serial in this expression slot; TS still reports corruption
-at `Column`. The test asserts that difference separately and grants no parity
-credit for it. It is not a storage-check or reached-field waiver.
+and preceding-field damage are distinct controls. Separate serial 10 and 11
+fixtures match the native read-only NULL when the expression `Column` is
+reached. Every execution is compared directly, without divergence allowances.
+`record-primitives.test.mjs` also checks mixed strict/Column cache access,
+header and payload bounds, exact consumption and strict storage rejection.
 
 The original tests-first snapshot was native-only and recorded advanced public TS
 attempted/credited as 0/0; that snapshot is superseded by the boundary above.
