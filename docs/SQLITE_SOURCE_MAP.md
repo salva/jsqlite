@@ -1501,6 +1501,11 @@ separate. [Admission](research/card-r-b-scalar-admission.md),
 Pretty scanning uses consumed-position checkpoints and bounded chunked output,
 not interruptible host allocation. Aggregate label conversion uses UTF8 first-zero
 byte prefix, and NULL label/value admission and inverse accounting remain shared.
+`json.c:4850–4884,5062` (`jsonArrayCompute`, `jsonObjectCompute`) →
+`vdbe.ts:jsonAggregateDefinition` xValue/xFinal result subtype. The binary
+array branch keys on context presence, not bytes after inverse.
+`test/conformance/json-aggregate-subtype.test.mjs` covers live subtype reads,
+context versus no context, exact payload controls and scalar consumers.
 Historical missing root-parent evidence in this export is a limitation, not new
 fidelity credit. JSON COLLATE UNMATCHED remains unresolved.
 

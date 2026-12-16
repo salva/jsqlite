@@ -2038,6 +2038,14 @@ that rule. `->` returns JSON-subtyped TEXT; `->>` ordinary SQL values.
 [Scalar admission](research/card-r-b-scalar-admission.md),
 [arrows](research/card-r-b-arrow.md).
 
+The shared JSON aggregate producer mirrors `jsonArrayCompute` and
+`jsonObjectCompute` for both xValue and xFinal. Completed TEXT and binary
+object results receive subtype 74. Binary array results with allocated context
+bypass that tag, even after inverse removes the last element; the no-context
+empty array receives subtype 74. The tag is applied to the completed `Mem`
+without changing conversion, snapshot or retained-buffer ownership. Consumers
+admit JSONB by its bytes; for TEXT, subtype controls structural embedding.
+
 Runtime JsonTableColumn laziness is authoritative under WHERE, CASE, COALESCE,
 EXISTS and grouped rebinding: static demand cannot evaluate skipped expressions.
 JSON each/tree cursors preserve hidden json/root, visible fields and independent

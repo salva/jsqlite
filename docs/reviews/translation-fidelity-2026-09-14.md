@@ -187,9 +187,12 @@ original applicability; none is a fresh execution.
 - **L31 ungrouped aggregate input.** The positioned-arrow `NOT INDEXED`
   witness binds both aggregate calls before lowering its scalar readers. The
   `INDEXED BY` counterpart now uses shared WHERE positioning rather than the
-  single-table rewind fallback. JSONB result subtype parity remains a separate
-  runtime obligation (nonempty object and empty array/object); neither access
-  selection nor aggregate binding tags those results.
+  single-table rewind fallback. Neither access selection nor aggregate binding
+  tags JSONB results. The separate runtime correction in the shared aggregate
+  producer matches `json.c:4850–4884,5062`: binary objects and no-context binary
+  arrays are tagged, while binary arrays with context are not. Exact paired
+  replay covers the positioned inputs and unchanged direct BLOB bytes; public
+  window controls distinguish no context from an array emptied by inverse.
 
 - **Open boundaries.** The positioned controls do not establish general
   constant/init factoring, alias/VALUES or reused-plan coverage, or the

@@ -997,11 +997,19 @@ classification; byte bounds are checked before output encoding. Reservations rel
 on success or failure, before reset/finalize.
 See [bounded evidence and limitations](research/card-r-f/README.md).
 
-json_group_array/object and jsonb_group_array/object are aggregate/window callbacks.
-Empty input returns the appropriate empty container, subtype-producing values
-embed structurally, ordinary TEXT is quoted, ordinary BLOB fails, and duplicate
-object labels/order follow SQLite. Grouped JSON extraction retains numeric
-INTEGER versus REAL classes.
+`json_group_array`, `json_group_object`, `jsonb_group_array` and
+`jsonb_group_object` are aggregate/window callbacks. The TEXT results and
+`jsonb_group_object` results have private subtype 74. `jsonb_group_array`
+returns subtype 74 only when no aggregate context was allocated (for example,
+when no row passes `FILTER`). It returns subtype 0 after a step, even if a
+window inverse subsequently leaves the same empty array bytes. These rules
+apply to live callback results, not persisted values.
+
+With no aggregate input the callbacks return the appropriate empty container.
+JSON-subtyped TEXT embeds structurally; ordinary TEXT is quoted. Valid SQLite
+JSONB embeds based on its binary representation, irrespective of subtype;
+BLOB inputs not recognized as JSONB fail. Duplicate object labels and order
+follow SQLite. Grouped JSON extraction retains INTEGER versus REAL classes.
 
 Bounded json_each/json_tree/jsonb_each/jsonb_tree accept one or two scalar arguments.
 Visible expression projection, WHERE, ORDER/LIMIT, grouped/HAVING, physical-left

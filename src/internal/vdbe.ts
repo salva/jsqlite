@@ -11174,7 +11174,11 @@ function jsonAggregateDefinition(name:"json_group_array"|"jsonb_group_array"|"js
   const out=new Mem();
   try{
    if(binary){const blob=await jsonAggregateBlob(output,{reserve:n=>c.budget.reserve(n,"aggregate JSONB source exceeds total byte limit"),release:n=>c.budget.release(n),checkpoint:async n=>{await c.control.checkpoint(n)},charge:n=>c.control.snapshotCheckpoint?.(n),check:()=>c.control.snapshotCheckpoint?.(0)});try{out.moveFrom(blob)}finally{blob.release()}}
-   else{out.adoptText(output,"utf-8");out.setSubtype(74)}
+   else out.adoptText(output,"utf-8");
+   // jsonArrayCompute returns early only for JSON_BLOB with an allocated
+   // context. Inverse can leave empty array bytes without dropping that context.
+   // jsonObjectCompute and both TEXT callbacks reach sqlite3_result_subtype.
+   if(!binary||object||!s)out.setSubtype(74);
    c.setResult(out);
   }catch(error){out.release();throw error}
   finally{if(temporary)c.budget.release(temporary)}
