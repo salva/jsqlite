@@ -184,6 +184,13 @@ original applicability; none is a fresh execution.
   scalar sort verifies subtype loss from a live value on serialization. Both
   routes still verify real sorter insertion and reload.
 
+- **L31 ungrouped aggregate input.** The positioned-arrow `NOT INDEXED`
+  witness binds both aggregate calls before lowering its scalar readers. The
+  `INDEXED BY` counterpart now uses shared WHERE positioning rather than the
+  single-table rewind fallback. JSONB result subtype parity remains a separate
+  runtime obligation (nonempty object and empty array/object); neither access
+  selection nor aggregate binding tags those results.
+
 - **Open boundaries.** The positioned controls do not establish general
   constant/init factoring, alias/VALUES or reused-plan coverage, or the
   excluded RIGHT/drain and OR paths. Separately, SELECT delivery still owes

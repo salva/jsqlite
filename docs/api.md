@@ -794,6 +794,9 @@ compatibility credit.
   rowid tables; it does not force the primary reader on WITHOUT ROWID tables.
   `INDEXED BY` requires the named index. The selected path can cover the
   required reads or use the complete primary key to fetch from primary storage.
+  The ordinary ungrouped aggregate loop uses the named index to position its
+  input before evaluating aggregate arguments; the separately optimized simple
+  `count(*)` retains its dedicated B-tree count selection.
   Matched and fresh RIGHT/FULL phases need not choose the same reader. Neither
   a zero lookup cost estimate nor planner index-only coverage removes canonical
   positioning for the shared continuation; no plan or diagnostic API is exposed.

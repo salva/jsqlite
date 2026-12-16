@@ -473,7 +473,11 @@ lowering binds enrolled calls to finalized registers, whereas a WHERE call
 or copied result alias reaches scalar codegen without that binding. Report
 `TK_AGG_FUNCTION` misuse only if codegen demands the unbound call. Local
 aggregate input producers consume the same top-level WHERE split as physical
-scans; an unsplit OR can fold away a call, but an AND's later term is still
+scans. An ordinary ungrouped aggregate with `INDEXED BY` uses the shared WHERE
+positioning loop, even for one source: it reads the selected index and positions
+the primary cursor before calling the accumulator. Finalization stays after the
+loop. This does not change the separate simple `count(*)`, grouped, or retained
+input paths. An unsplit OR can fold away a call, but an AND's later term is still
 compiled even if a prior term rejects every row at runtime.
 
 Empty membership is not an index IN term and cannot prove its

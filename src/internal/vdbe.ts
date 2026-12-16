@@ -10808,10 +10808,10 @@ const outputStart=selectProgramBuilder.range(select.result.length);
    for(const at of rejects)(ops[at] as {p2:number}).p2=ops.length;
   });
  }
- else if(aggregateSources.length>1||fixedAggregateInput){
-  // select.c:sqlite3WhereBegin/updateAccumulator/WhereEnd. The shared WHERE
-  // producer owns candidate admission, ON/WHERE timing and outer continuation;
-  // the callback consumes physical cursors before aggregate finalization.
+ else if(aggregateSources.length>1||fixedAggregateInput||source?.indexedBy!=null){
+  // select.c:sqlite3WhereBegin/updateAccumulator/WhereEnd. A forced index
+  // must be selected by WHERE even with a single input. The accumulator
+  // consumes its positioned table cursor, not the index record layout.
   const inputSelect:SelectNode={...select,hasDistinct:false,hasOrderBy:false,
    orderBy:Object.freeze([]),limit:null,offset:null,hasLimit:false};
   whereAccounting=compileInnerTableSelect(inputSelect,aggregatePlan,database,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits,{

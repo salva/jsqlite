@@ -1141,6 +1141,12 @@ See `test/conformance/review77-truth/probe.mjs` for failed walks and shadowing.
 
 AggInfo/updateAccumulator → aggregate analysis/register phase and shared step,
 FILTER, DISTINCT/ORDER/private storage. Physical column ordinal is not payload/iAgg.
+For ordinary ungrouped `INDEXED BY` input, `select.c:8873–8905` maps to
+`compileAggregateSelect` using `compileInnerTableSelect` for WHERE positioning
+and a row callback for accumulator updates. The index loop positions the table
+cursor before argument reads; aggregate finalization follows loop completion.
+See `select-aggregate-forced-input.test.mjs` for selected-root and reached-loop
+checks, including scalar Mem and `NOT INDEXED` controls.
 For positioned GROUP input, `where.c`'s Rowid-to-IdxRowid substitution and
 `vdbe.c` null-row read map to the producer's location and index-tail column
 read before `SorterInsert`. `expr.c` TK_AGG_COLUMN direct-mode reads and
