@@ -392,7 +392,13 @@ encoding, collation, direction and NULL order are consumer-owned.
   child order from the linked producer before transfer (outer ORDER BY or join,
   no child LIMIT or required-order/materialization fence). The ordinary
   `vdbe.ts:flattenOrdinaryDerived` caller uses the resolved physical splice
-  before retained demand at the eligible FROM position. The splice fences sources
+  before retained demand at the eligible FROM position. `sqlite3Select` passes
+  the scan ordinal to `flattenSubquery` (`select.c:7879`); transfer starts
+  at `iFrom` (`4583–4626`) and substitution uses the displaced cursor
+  (`4659–4681`). The TS caller passes that same FROM ordinal to
+  `spliceResolvedSource`; the helper substitutes resolved identities and
+  qualifies aliases for re-resolution. See `select-splice-ordinal.test.mjs`
+  for the later LEFT reader and child-LIMIT retention control. The splice fences sources
   at or before NATURAL or explicit USING: `sqlite3ProcessJoin` binds comparisons
   against the original exports, and TS re-resolution cannot transfer that domain.
   `parse.ts:sourceList` preserves original derived exports through expansion;

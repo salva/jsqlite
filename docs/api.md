@@ -899,8 +899,11 @@ compatibility credit.
   origin and independent materialized reader positions are retained. Child and
   outer LIMIT are distinct. In represented ordinary singleton and join shapes,
   an outer ORDER or join can make an unbounded child's ORDER unnecessary. The
-  original ORDER still participates in prepare-time validation and binding. A
-  source participating in NATURAL or USING key binding keeps its derived exports
+  original ORDER still participates in prepare-time validation and binding. For
+  an eligible later LEFT operand with an explicit ON, the physical child can
+  replace just that FROM position; it still has an independent reader and is
+  null-extended on a miss. Adding a child LIMIT retains the child producer.
+  A source participating in NATURAL or USING key binding keeps its derived exports
   on the retained route. In represented joins the first eligible left export
   supplies the comparison, with prior-USING coalescing or prepare-time ambiguity
   when the FROM list contains RIGHT/FULL. Represented table/JSON USING comparisons

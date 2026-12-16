@@ -194,6 +194,15 @@ original applicability; none is a fresh execution.
   replay covers the positioned inputs and unchanged direct BLOB bytes; public
   window controls distinguish no context from an array emptied by inverse.
 
+- **Ordinary FROM splice coverage.** The observer now invokes the ordinal-taking
+  helper without a compatibility export. A later explicit-ON LEFT witness
+  distinguishes a physical child reader from a retained child with LIMIT,
+  checks the null-extension cursor, and replays typed rows and origin metadata
+  in all three encodings. This exercises an existing route, not broader
+  flattening admission or retained-destination sequencing. Reaching the full
+  observer also exposes expression/WHERE proof failures and a stale scalar
+  width phase assertion; they are not splice regressions.
+
 - **Open boundaries.** The positioned controls do not establish general
   constant/init factoring, alias/VALUES or reused-plan coverage, or the
   excluded RIGHT/drain and OR paths. Separately, SELECT delivery still owes

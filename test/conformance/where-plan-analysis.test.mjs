@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {substituteResolvedColumns,qualifyResolvedSource,spliceResolvedFirstSource} from '../../src/internal/select-substitute.ts';
+import {substituteResolvedColumns,qualifyResolvedSource,spliceResolvedSource} from '../../src/internal/select-substitute.ts';
 import * as wherePlanning from '../../src/internal/where-plan.ts';
 import {parseSql} from '../../src/internal/parse.ts';import {expandAndResolveSelect} from '../../src/internal/resolve.ts';
 import {analyzeWhere,rightJoinResidual,btreeLoops,sourceBit,wherePathSolver,wherePathChoiceWidth,logEstAdd,planWhere,ROWID_NEEDED,WherePlanningUnsupportedError} from '../../src/internal/where-plan.ts';
@@ -557,7 +557,7 @@ test('nested compound substitution visits every resolved arm without capturing l
   const source=parseSql(`SELECT o.k,u.id FROM (SELECT id AS k FROM t) AS o CROSS JOIN t AS u
    WHERE u.id IN (SELECT o.k WHERE o.k>0 UNION ALL SELECT o.k WHERE o.k<10 UNION ALL SELECT o.id FROM t AS o WHERE o.id>0)` ).statement;
   const plan=expandAndResolveSelect(source,s,null,0,new Map([[0,transient]]));
-  const mapped=spliceResolvedFirstSource(plan,resolve('SELECT id AS k FROM t',s));
+  const mapped=spliceResolvedSource(plan,resolve('SELECT id AS k FROM t',s),0);
   const rebound=expandAndResolveSelect(mapped,s),child=rebound.nested[0];
   assert.equal(child.compoundArms.length,3);
   for(const arm of child.compoundArms.slice(0,2)){
@@ -586,20 +586,20 @@ test('derived substitution preflight retains resolved identity across caller ON 
   assert.ok(source.from.derived,'retain generated producer owner');
   const plan=expandAndResolveSelect(source,s,null,0,new Map([[0,transient]]));
   const owner=plan.sources[0];
-  const spliced=spliceResolvedFirstSource(plan,resolve('SELECT id AS k FROM t WHERE a IS NOT NULL',s));
+  const spliced=spliceResolvedSource(plan,resolve('SELECT id AS k FROM t WHERE a IS NOT NULL',s),0);
   assert.equal(spliced.from.derived,undefined);
   assert.equal(spliced.from.items.length,2);
   assert.equal(spliced.from.items[1].joinFromLeft.left,true);
   assert.equal(spliced.result[0].alias,'k');
-  assert.throws(()=>spliceResolvedFirstSource(plan,resolve('SELECT DISTINCT id AS k FROM t',s)),/eligibility/);
-  assert.throws(()=>spliceResolvedFirstSource(plan,resolve('SELECT * FROM t',s)),/explicit/);
+  assert.throws(()=>spliceResolvedSource(plan,resolve('SELECT DISTINCT id AS k FROM t',s),0),/eligibility/);
+  assert.throws(()=>spliceResolvedSource(plan,resolve('SELECT * FROM t',s),0),/explicit/);
   assert.ok(spliced.where.tokens.some(token=>token.text==='AND'));
   const splicePlan=expandAndResolveSelect(spliced,s);
   assert.equal(splicePlan.result[0].source,splicePlan.sources[0]);
   for(const child of splicePlan.nested)assert.ok(child.columnUses.some(use=>use.source===splicePlan.sources[0]&&use.selectDepth===1));
   const collisionSource=parseSql(sql.replace('t AS x','t AS __flatten_0').replaceAll('x.a','__flatten_0.a').replaceAll('x.b','__flatten_0.b').replace('x.id=o.k','__flatten_0.id=o.k')).statement;
   const collisionPlan=expandAndResolveSelect(collisionSource,s,null,0,new Map([[0,transient]]));
-  const collisionSplice=spliceResolvedFirstSource(collisionPlan,resolve('SELECT id AS k FROM t',s));
+  const collisionSplice=spliceResolvedSource(collisionPlan,resolve('SELECT id AS k FROM t',s),0);
   assert.equal(collisionSplice.from.items[0].alias,'__flatten_1');
   const collisionResolved=expandAndResolveSelect(collisionSplice,s);
   assert.ok(collisionResolved.nested[0].columnUses.some(use=>use.source===collisionResolved.sources[0]));

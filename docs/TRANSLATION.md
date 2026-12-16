@@ -901,7 +901,11 @@ demanded cursor opens before LIMIT and access positioning. When the ordinary
 producer fills a retained result table for a mixed-module aggregate, it opens
 that insertion-order table after the demanded sorter (or proof elision), but
 before LIMIT. Ordinary derived flattening and immutable-view substitution carry
-the same pending open through to that phase. A separate retained child producer
+the same pending open through to that phase. Ordinary flattening selects a
+resolved FROM ordinal before transfer. For the represented later LEFT operand,
+unused child ORDER may be removed after binding; the splice replaces only that
+operand and preserves its incoming ON and null-extension. The child LIMIT
+control retains its producer. A separate retained child producer
 still receives an already-open destination. Retained payload remains eager.
 A false pre-scan guard reaches the empty sort tail; zero LIMIT exits without
 the scan or tail. In mixed JSON RIGHT/FULL, lexical CTE expansion preserves
