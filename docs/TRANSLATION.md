@@ -1453,6 +1453,12 @@ fallback reached after the ordered and ALL composers decline.
 
 The physical and bounded MATERIALIZED joined witnesses in
 `select-derived-joined-fallback-owner.test.mjs` use the ordered ALL A/B merge.
+For the physical shape, the linked WHERE plan can prove complete order on
+A's rowid/IPK scan. A then yields positioned rows directly, without opening a
+sorter. An explicit non-default NULL placement does not require a separate
+partition on a persistent rowid scan of a non-null-extended occurrence; the
+selected direction still applies. This is not a proof for nullable indexed
+keys or transient readers.
 For the bounded retained shape, an ordinal DESC is a compound result key, not
 an instruction to reverse a physical scan. Classify it before the physical
 scan guard. CTE expansion updates both views of each derived source occurrence

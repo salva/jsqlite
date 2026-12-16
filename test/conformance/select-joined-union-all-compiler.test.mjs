@@ -33,7 +33,6 @@ const storage=ImmutableStorage.open(image),database=btreeFromStorage(storage);
 const schema=loadSchemaGraph({[storageOwner]:storage});
 const limits=[100,10_000_000,1_000_000_000,{maxEntries:100,maxBytes:1_000_000,maxKeyBytes:1_000_000}];
 const node=query=>lowerOrdinaryCtes(parseSql(query).statement);
-const digest=value=>createHash('sha256').update(JSON.stringify(value,(_key,v)=>typeof v==='bigint'?`${v}n`:v)).digest('hex');
 const metadata={name:'a',declaredType:'INTEGER',database:'main',table:'t1',origin:'a'};
 const nonempty=sql.replace('SELECT 2','VALUES(1),(3),(7)');
 const bounded=nonempty.split(' UNION ALL ')[0]+' ORDER BY 1 LIMIT ?2 OFFSET ?3';
@@ -46,6 +45,8 @@ for(const encoding of ['utf8','utf16le','utf16be'])test(`public joined materiali
  try{
   db=await openFixture(request());
   for(const [query,cases] of [
+   [adjacent,[[[10n,2n],[1n,2n,3n,5n,7n]],[[0n,9n],[9n]],[[10n,3n],[1n,3n,3n,5n,7n]],[[10n,2n],[1n,2n,3n,5n,7n]]]],
+   [adjacent+' DESC NULLS FIRST',[[[3n,null],[null,1n]],[[0n,9n],[9n]],[[10n,2n],[7n,5n,3n,2n,1n]],[[10n,3n],[7n,5n,3n,3n,1n]]]],
    [sql,[[[10n,9n],[9n]],[[0n,null],[null]],[[10n,9n],[9n]]]],
    [nonempty,[[[10n,2n],[1n,2n,3n,7n]],[[4n,3n],[1n,3n,3n]],[[1n,null],[null]]]],
    [bounded,[[[10n,1n,1n],[3n]],[[10n,0n,0n],[]],[[4n,-1n,0n],[1n,3n]]]],
@@ -166,17 +167,88 @@ function compile(query,entry){
  }
 }
 
-// Physical-only arms preserve the full pre-repair operand/target tapes.
-test('joined ALL sorter preserves enclosing and standalone programs',()=>{
- const cases=[
-  [adjacent,['336beed2ca42e627d792e4295ca8113248c26ca2a4582f3108eb8951646acfbe','1111ade59ee34bf8e4a7e20a182bde22c972de369f31744ac97d9e5f010b488d','9952e140240ed4dc3c6ec78e340dde56dd922cfba7974b23cb9f78010a538bce']],
- ];
- for(const [query,[table,shared,select=table]] of cases){
-  for(const entry of ['table','shared','select']){
-   const {program:p,builder}=compile(query,entry);
-   const {ops,registers,encoding,columns,parameters,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits}=p;
-   const signature=digest({ops,registers,encoding,columns,parameters,maxRows,maxWorkUnits,maxResultBytes,privateStateLimits});
-   assert.equal(signature,{table,shared,select}[entry],`${entry}: ${query}`);
+// The old full-tape hashes required a sorter in the physical arm. Check
+// the linked merge's actual producers and the paths that consume their rows.
+test('joined ALL streams positioned physical rows in enclosing and standalone programs',()=>{
+ for(const descending of [false,true])for(const entry of ['table','shared','select']){
+  const query=adjacent+(descending?' DESC NULLS FIRST':'');
+  const {program:p,builder}=compile(query,entry),{ops}=p;
+  assert.deepEqual(p.columns,[metadata]);
+  assert.deepEqual(p.parameters,entry==='shared'?[{name:':prior'},{name:'?2'}]:[{name:'?1'},{name:'?2'}]);
+  assert.equal(p.encoding,database.encoding);
+  assert.deepEqual([p.maxRows,p.maxWorkUnits,p.maxResultBytes,p.privateStateLimits],limits);
+  assert.ok(!ops.some(op=>op.code.startsWith('Sorter')||op.code==='OpenEphemeral'));
+  const inits=ops.filter(op=>op.code==='InitCoroutine');
+  assert.equal(inits.length,2);
+  const [a,b]=inits;
+  assert.equal(ops[a.p2],b);
+  for(const arm of inits){
+   assert.equal(ops[arm.p3-1],arm);
+   assert.equal(ops[arm.p2-1].code,'EndCoroutine');
+   assert.equal(ops[arm.p2-1].p1,arm.p1);
+  }
+  const aOps=ops.slice(a.p3,a.p2),bOps=ops.slice(b.p3,b.p2);
+  const [x,y]=aOps.filter(op=>op.code==='OpenRead');
+  assert.equal(aOps.filter(op=>op.code==='OpenRead').length,2);
+  assert.deepEqual([x.p1,y.p1],[2,2]);assert.notEqual(x.p2,y.p2);
+  const start=aOps.find(op=>op.code===(descending?'Last':'Rewind'));
+  const next=aOps.find(op=>op.code===(descending?'Prev':'Next'));
+  const seek=aOps.find(op=>op.code==='SeekRowid');
+  assert.equal(start.p1,x.p2);assert.equal(start.p2,a.p2-1);
+  assert.equal(next.p1,x.p2);assert.equal(next.p2,ops.indexOf(start)+1);
+  assert.equal(seek.p1,y.p2);assert.equal(seek.p2,ops.indexOf(next));
+  assert.deepEqual(ops[ops.indexOf(seek)-1],{code:'Rowid',p1:x.p2,p2:seek.key});
+  const cmp=ops.find(op=>op.code==='CompareJump');
+  assert.equal(cmp.count,1);assert.deepEqual(cmp.permutation,[0]);
+  const [term]=cmp.keyInfo.terms;
+  assert.deepEqual([term.desc,term.nullsLarge],[descending,descending]);
+  const aYield=aOps.findIndex(op=>op.code==='Yield');
+  assert.ok(aYield>aOps.indexOf(seek)&&aYield<aOps.indexOf(next));
+  assert.deepEqual(aOps[aYield],{code:'Yield',p1:a.p1,p2:0});
+  const copy=aOps[aYield-1];
+  assert.deepEqual(copy,{code:'Copy',p1:copy.p1,p2:cmp.left});
+  assert.deepEqual(aOps[aYield-2],{code:'Rowid',p1:x.p2,p2:copy.p1});
+  assert.deepEqual(bOps.at(-2),{code:'Yield',p1:b.p1,p2:0});
+  assert.equal(bOps.at(-3).p2,cmp.right);
+  const scalar=bOps.filter(op=>op.code==='Variable');
+  assert.equal(scalar.length,1);assert.equal(scalar[0].p1,2);
+  assert.deepEqual(bOps.slice(-4,-2),[{code:'Copy',p1:scalar[0].p2,p2:bOps.at(-3).p1},{code:'Copy',p1:bOps.at(-3).p1,p2:cmp.right}]);
+  assert.ok(!bOps.some(op=>op.code==='OpenRead'));
+  const output=(at,row)=>{
+   if(entry==='shared'){
+    assert.deepEqual(ops[at],{code:'Copy',p1:row,p2:3});
+    assert.deepEqual(ops[at+1],{code:'Yield',p1:2,p2:0});
+    return at+2;
+   }
+   assert.deepEqual(ops[at],{code:'ResultRow',p1:row,p2:1});
+   return at+1;
+  };
+  const cmpAt=ops.indexOf(cmp),firstA=ops[b.p2],firstB=ops[b.p2+1];
+  assert.equal(cmpAt,b.p2+2);
+  assert.equal(firstA.code,'Yield');assert.equal(firstA.p1,a.p1);
+  assert.equal(firstB.code,'Yield');assert.equal(firstB.p1,b.p1);
+  const equal=output(cmp.equal,cmp.left),less=output(cmp.less,cmp.left),greater=output(cmp.greater,cmp.right);
+  const eofA=ops[less].p2,eofB=ops[greater].p2;
+  for(const [at,arm,eof] of [[less,a,eofA],[equal,a,eofA],[greater,b,eofB]]){
+   assert.deepEqual(ops[at],{code:'Yield',p1:arm.p1,p2:eof});
+   assert.deepEqual(ops[at+1],{code:'Goto',p2:cmpAt});
+  }
+  assert.equal(firstB.p2,eofB);
+  const end=ops[firstA.p2].p2;
+  assert.deepEqual(ops[firstA.p2],{code:'Yield',p1:b.p1,p2:end});
+  assert.deepEqual(ops[firstA.p2+1],{code:'Goto',p2:eofA});
+  for(const [eof,row,arm] of [[eofA,cmp.right,b],[eofB,cmp.left,a]]){
+   const at=output(eof,row);
+   assert.deepEqual(ops[at],{code:'Yield',p1:arm.p1,p2:end});
+   assert.deepEqual(ops[at+1],{code:'Goto',p2:eof});
+  }
+  assert.deepEqual(ops.slice(end,end+2),[{code:'ScanCursorClose',p1:x.p2},{code:'ScanCursorClose',p1:y.p2}]);
+  if(entry==='shared'){
+   assert.equal(ops,builder.ops);assert.equal(ops.length,end+2);
+   assert.deepEqual(ops[0],{code:'Integer',p1:99n,p2:1});
+   assert.ok(!ops.some(op=>op.code==='ResultRow'||op.code==='Halt'));
+  }else{
+   assert.ok(Object.isFrozen(ops));assert.deepEqual(ops.slice(end+2),[{code:'Halt'}]);
   }
  }
 });

@@ -527,7 +527,9 @@ an expression-only tail, the exposed name still comes from the first arm;
 a tail parameter supplies no declared type or physical origin. The enclosing
 LIMIT/OFFSET applies to the merged rows, not independently to each arm. The
 bounded single-key ordinal shape supports ascending and descending compound
-order, including explicit collation and NULL placement.
+order, including explicit collation and NULL placement. In the represented
+physical joined-first shape, a fully ordered rowid scan can stream the first
+arm; the merge still honors explicit NULL placement for the scalar tail.
 For the represented retained ordered UNION ALL, the exposed execution affinity
 follows the prepared arm ELists. An unaffined seed remains NONE; a generated
 column still contributes its column datatype mask. When a later affine arm

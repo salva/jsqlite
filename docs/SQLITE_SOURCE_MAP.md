@@ -748,6 +748,13 @@ descriptor and build-predicate checks in `where-plan.ts` use the effective
 join flags rather than the unreduced SrcItem flags. `wherePathSatisfiesOrderBy`
 maps to the joined ORDER proof in `where-plan.ts`: ready scalar WHERE terms
 can satisfy a direct ORDER column independently of the selected access keys.
+For a real `WHERE_IPK` scan, `where.c:5277–5292,5356–5364,5416–5439`
+matches `XN_ROWID` and retains scan direction; the index NULL-partition
+traversal in `wherecode.c:1933ff` is not needed. `where-plan.ts` carries this
+through candidate direction and joined order proof. `multiSelectByMerge`
+and `selectInnerLoop` deliver the fully ordered physical arm directly to A's
+coroutine; the retained sorted arm still uses the sorter tail. See
+`test/conformance/select-joined-union-all-compiler.test.mjs` for both paths.
 For the advanced-index observers, `whereexpr.c:sqlite3WhereSplit` and
 `wherecode.c:2620–2685` identify the separate surviving rejection tests counted
 as `residualTests`. `OP_DeferredSeek` and `vdbeaux.c:sqlite3VdbeFinishMoveto`

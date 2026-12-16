@@ -389,6 +389,12 @@ function fieldMatchesOrder(physical:PhysicalIndex,field:PhysicalIndexField,wante
  return wanted.expressionIdentity!==undefined&&node?.kind==='reduction'&&expressionStructuralIdentity(asExpr(unwrap(node as ExprReduction)))===wanted.expressionIdentity;
 }
 function bigNullOrder(term:OrderRequirement):boolean{return term.nulls!=null&&term.nulls!==(term.descending?'last':'first');}
+// wherePathSatisfiesOrderBy's WHERE_IPK field is XN_ROWID. A real rowid
+// scan needs only its direction, not the index NULL-partition traversal.
+// A transient reader or a null-extended join occurrence is not that proof.
+function physicalRowidHasNoNullPartition(source:ResolvedSource):boolean {
+ return source.table.kind==='table'&&source.table.rootPage>0&&!source.table.withoutRowid&&!source.joinFromLeft.outer&&!source.joinFromLeft.left&&!source.joinFromLeft.right&&!source.leftOfRightJoin;
+}
 function orderContribution(physical:PhysicalIndex,equality:readonly (IndexConstraintAdmission|null)[],order:readonly OrderRequirement[],ordinal:number,unbounded:boolean):{count:number;reverse:boolean;nullPartition?:IndexNullPartition}{
  // where.c:5289: bUnordered indexes provide no physical order proof,
  // even when stat1 still permits equality and skip-scan admission.
@@ -885,7 +891,7 @@ export function btreeLoops(source:ResolvedSource,sourceOrdinal:number,clause:Whe
  const primary=source.table.withoutRowid?source.table.indexes.find(index=>index.origin==="primary-key"):undefined;
  const completion=options.completion??{done:false};completion.done=false;
  const sourcePrereq=options.sourcePrereq??0n;
- const scanOrder=options.orderBy.find(term=>term.sourceOrdinal===sourceOrdinal&&term.expressionIdentity===undefined&&isIntegerPrimaryKeyAlias(table,term.column)&&!(term.nulls!=null&&term.nulls!==(term.descending?"last":"first")))??null;
+ const scanOrder=options.orderBy.find(term=>term.sourceOrdinal===sourceOrdinal&&term.expressionIdentity===undefined&&isIntegerPrimaryKeyAlias(table,term.column)&&(!bigNullOrder(term)||physicalRowidHasNoNullPartition(source)))??null;
  const scanCapability:BtreeCapability=freeze({index:null,physicalIndex:null,nEq:0,nSkip:0,equalitySlots:Object.freeze([]),lower:null,upper:null,constrainedFields:0,orderTermsSatisfied:scanOrder?1:0,reverse:scanOrder?.descending??false,covering:true,needsTableLookup:false,rowidEquality:null,rowidLower:null,rowidUpper:null});
  // whereScanNext walks pWC then pOuter for constraint lookup. Keep the
  // clause-local residual inventory separate: outer constraints are not owned
@@ -1300,7 +1306,8 @@ function joinedOrder(loops:readonly WhereLoop[],order:readonly OrderRequirement[
    const rowid=!isExpression&&(field.role==="rowid-tail"||isIntegerPrimaryKeyAlias(loop.source.table,field.column));
    const i=order.findIndex((term,i)=>(matched&(1n<<BigInt(i)))===0n&&
     (!distinctBy||matches(term)&&(rowid||term.collation===field.collation))),term=order[i];
-   if(!term||!matches(term)||(!rowid&&term.collation!==field.collation)||bigNullOrder(term)&&cap.nullPartition?.field!==j){
+   const needsNullPartition=term&&bigNullOrder(term)&&!(rowid&&!cap.physicalIndex&&physicalRowidHasNoNullPartition(loop.source));
+   if(!term||!matches(term)||(!rowid&&term.collation!==field.collation)||needsNullPartition&&cap.nullPartition?.field!==j){
     if(j===0||j<(cap.index?.terms.length??1))distinct=false;
     break;
    }

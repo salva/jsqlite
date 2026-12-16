@@ -277,6 +277,15 @@ original applicability; none is a fresh execution.
   caller repair ([source/behavior evidence](../research/physical-distinct-in-owner.md)). See
   [bounded author evidence](../research/scalar-ordered-distinct-merge.md).
 
+- In the physical joined-first ordered ALL route, a complete rowid/IPK
+  order proof gives A's coroutine the positioned payload directly. Explicit
+  non-default NULL placement on a persistent, non-null-extended rowid scan
+  still permits the requested scan direction (`wherePathSatisfiesOrderBy`);
+  the merge's comparison retains that placement for the scalar B arm. The
+  genuine sorted physical control unloads through a local row and copies to
+  A's destination before yielding. This does not resolve retained sorter
+  acquisition order.
+
 - The bounded retained joined-first ordered ALL caller now uses positioned
   SELECT for both direct and computed outer projections. Public provenance
   follows the terminal EList, not the first joined arm's physical descriptor.

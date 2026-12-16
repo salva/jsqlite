@@ -178,26 +178,41 @@ test('physical joined ordered ALL merges arm rows into the enclosing coroutine',
   const arms=ops.slice(outer.p3,end).filter(op=>op.code==='InitCoroutine');
   assert.equal(arms.length,2);
   assert.equal(new Set([outer.p1,result,...arms.map(op=>op.p1)]).size,4);
-  const rows=arms.map(arm=>{
-   const drain=ops.slice(arm.p3,arm.p2).find(op=>op.code==='SorterData');
+  const rows=arms.map((arm,index)=>{
+   const body=ops.slice(arm.p3,arm.p2);
+   if(index===1){
+    assert.ok(body.every(op=>!op.code.startsWith('Sorter')&&op.code!=='OpenRead'));
+    const value=body.find(op=>op.code===(query===boundSql?'Variable':'Integer'));
+    assert.equal(value.p1,query===boundSql?1:9n);
+    const [stage,copy,yieldRow,eof]=body.slice(-4);
+    assert.deepEqual(stage,{code:'Copy',p1:value.p2,p2:stage.p2});
+    assert.deepEqual(copy,{code:'Copy',p1:stage.p2,p2:copy.p2});
+    assert.deepEqual(yieldRow,{code:'Yield',p1:arm.p1,p2:0});
+    assert.deepEqual(eof,{code:'EndCoroutine',p1:arm.p1,p2:0});
+    return {row:copy.p2};
+   }
+   const drain=body.find(op=>op.code==='SorterData');
    assert.ok(drain);
    const drainPc=ops.indexOf(drain);
-   assert.equal(ops[drainPc+1].code,'Yield');
-   assert.equal(ops[drainPc+1].p1,arm.p1);
-   assert.equal(ops[drainPc+2].p2,drainPc);
+   // generateSortTail unloads into the arm's local row; SelectDest then
+   // copies it to the merge's coroutine payload before yielding.
+   const copy=ops[drainPc+1];
+   assert.deepEqual(copy,{code:'Copy',p1:drain.p2,p2:copy.p2});
+   assert.deepEqual(ops[drainPc+2],{code:'Yield',p1:arm.p1,p2:0});
+   assert.equal(ops[drainPc+3].p2,drainPc);
    const sort=ops[drainPc-1];
    assert.equal(sort.code,'SorterSort');
    assert.equal(sort.p1,drain.p1);
    assert.equal(sort.emptyJump,arm.p2-1);
    assert.equal(ops[sort.emptyJump].code,'EndCoroutine');
    assert.equal(ops[sort.emptyJump].p1,arm.p1);
-   return drain;
+   return {cursor:drain.p1,row:copy.p2};
   });
-  assert.equal(new Set([...rows.map(op=>op.p1),...ops.filter(op=>op.code==='OpenRead').map(op=>op.p2)]).size,4);
+  assert.equal(new Set([rows[0].cursor,...ops.filter(op=>op.code==='OpenRead').map(op=>op.p2)]).size,3);
   assert.deepEqual(ops.filter(op=>op.code==='OpenRead').map(op=>op.p1).sort(),[2,3]);
   const compare=ops.find(op=>op.code==='CompareJump');
-  assert.deepEqual([compare.left,compare.right],rows.map(op=>op.p2));
-  const [left,right]=rows.map(op=>op.p2);
+  assert.deepEqual([compare.left,compare.right],rows.map(op=>op.row));
+  const [left,right]=rows.map(op=>op.row);
   assert.equal(new Set([left,right,result,outer.p1,...arms.map(op=>op.p1)]).size,6);
   assert.ok([left,right,result,...arms.map(op=>op.p1)].every(r=>r>0&&r<=registers));
   function publishes(pc,source){
@@ -210,10 +225,13 @@ test('physical joined ordered ALL merges arm rows into the enclosing coroutine',
   // depleted peer transfers to the survivor's output, then the outer EOF.
   const first=ops[arms[1].p2], emptyLeft=ops[first.p2];
   assert.equal(first.code,'Yield');assert.equal(first.p1,arms[0].p1);
-  assert.equal(emptyLeft.code,'Yield');assert.equal(emptyLeft.p1,arms[1].p1);assert.equal(emptyLeft.p2,end);
+  const close=emptyLeft.p2;
+  assert.equal(emptyLeft.code,'Yield');assert.equal(emptyLeft.p1,arms[1].p1);
+  assert.deepEqual(ops.slice(close,end).map(op=>op.code).sort(),['PrivateCursorClose','ScanCursorClose','ScanCursorClose']);
+  assert.deepEqual(new Set(ops.slice(close,end).map(op=>op.p1)),new Set([rows[0].cursor,...ops.filter(op=>op.code==='OpenRead').map(op=>op.p2)]));
   const rightDrain=ops[first.p2+1].p2;
   publishes(rightDrain,right);
-  assert.equal(ops[rightDrain+2].p2,end);
+  assert.equal(ops[rightDrain+2].p2,close);
   if(query===boundSql){
    assert.deepEqual(parameters.map(p=>p.name),['?1','?2','?3']);
    assert.deepEqual(ops.filter(op=>op.code==='Variable').map(op=>[op.p1,ops.indexOf(op)<end]),[[1,true],[2,false],[3,false]]);
