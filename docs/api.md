@@ -758,6 +758,11 @@ can mix ordinary and aggregate arms in either order. Named aggregate ordering
 and the retained expression destination in this path still report temporary
 unsupported; a valid name does not imply expression delivery is admitted.
 
+An ordinary derived child retained for its own LIMIT can supply its compiled
+row estimate to the parent planner. This can change the choice of scan versus
+automatic index without changing the child's LIMIT, row types, origin metadata,
+or reset/replay behavior.
+
 Explicitly MATERIALIZED noncompound source-free SELECT/VALUES and single
 physical/aggregate CTE producers support linked WHERE/expression consumers,
 including LEFT completion and final ORDER/OFFSET/LIMIT. An ordinary aggregate

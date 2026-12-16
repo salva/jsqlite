@@ -201,7 +201,11 @@ original applicability; none is a fresh execution.
   in all three encodings. This exercises an existing route, not broader
   flattening admission or retained-destination sequencing. Reaching the full
   observer also exposes expression/WHERE proof failures and a stale scalar
-  width phase assertion; they are not splice regressions.
+  width phase assertion; they are not splice regressions. The retained LIMIT
+  control exposed a separate plan difference: ordinary materialized children
+  now pass their compiled row estimate to WHERE before parent loop selection,
+  without changing acquisition order. The LIMIT 1/16 regression distinguishes
+  scan from automatic index while checking identical typed public behavior.
 
 - **Open boundaries.** The positioned controls do not establish general
   constant/init factoring, alias/VALUES or reused-plan coverage, or the

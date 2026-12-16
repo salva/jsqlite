@@ -398,7 +398,11 @@ encoding, collation, direction and NULL order are consumer-owned.
   (`4659–4681`). The TS caller passes that same FROM ordinal to
   `spliceResolvedSource`; the helper substitutes resolved identities and
   qualifies aliases for re-resolution. See `select-splice-ordinal.test.mjs`
-  for the later LEFT reader and child-LIMIT retention control. The splice fences sources
+  for the later LEFT reader and child-LIMIT retention control. `select.c:8127`
+  publishes the materialized child's estimate before parent WHERE;
+  `installResolvedTableSources` passes the live estimate by resolved occurrence to
+  scan and automatic-index costing (`where.c:4062,4096–4112`). See
+  `select-materialized-estimate.test.mjs` for LIMIT 1/16. The splice fences sources
   at or before NATURAL or explicit USING: `sqlite3ProcessJoin` binds comparisons
   against the original exports, and TS re-resolution cannot transfer that domain.
   `parse.ts:sourceList` preserves original derived exports through expansion;

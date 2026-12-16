@@ -905,8 +905,11 @@ the same pending open through to that phase. Ordinary flattening selects a
 resolved FROM ordinal before transfer. For the represented later LEFT operand,
 unused child ORDER may be removed after binding; the splice replaces only that
 operand and preserves its incoming ON and null-extension. The child LIMIT
-control retains its producer. A separate retained child producer
-still receives an already-open destination. Retained payload remains eager.
+control retains its producer. When a non-CTE materialized child publishes a
+live row estimate, the enclosing WHERE uses it for both scan and automatic-index
+costs on that resolved occurrence. This neither changes retention nor supplies
+an estimate for producer paths that do not publish one. A separate retained
+child producer still receives an already-open destination. Retained payload remains eager.
 A false pre-scan guard reaches the empty sort tail; zero LIMIT exits without
 the scan or tail. In mixed JSON RIGHT/FULL, lexical CTE expansion preserves
 ordinary derived producers by FROM ordinal. Binding and installation walk the

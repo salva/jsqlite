@@ -4831,8 +4831,8 @@ interface ScalarScanResources {
 }
 
 function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof expandAndResolveSelect>,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner?:undefined,schema?:SchemaGraph):Program;
-function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof expandAndResolveSelect>,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner:{schema?:SchemaGraph;builder:SelectProgramBuilder<Op>;ops:Op[];parameters:ParameterBuilder;destination:SelectDest;sharedLimit?:LimitRegisters;emitPhysicalScalarLimit?:()=>LimitRegisters;widthDiagnostics?:WidthDiagnostics|undefined;scalarPrepared?:boolean;expressionBinding?:ResolvedExpressionBinding;cursorFor?:(source:ResolvedSource)=>number;retainedCursors?:ReadonlySet<number>;retainedSorters?:readonly number[];sourceProducers?:ReadonlyMap<ResolvedSource,{coroutine?:{register:number;first:number;entry:number;outputLogEst?:bigint};materialize?:{register:number;entry:number}}>;publishInputRows?:(rows:bigint|undefined)=>void;publishSelectRows?:(rows:bigint)=>void;sourceRowPolicy?:'all'|'modules';positionedRows?:ReadonlyMap<ResolvedSource,{first:number}>;sourceRow?:(source:ResolvedSource,first:number,rowIdentity:number)=>void;positionedColumnDemand?:true;consumeRow?:(columnAccess:(source:ResolvedSource,column:number)=>{cursor:number;physicalColumnIndex?:number},sourceLocation:(source:ResolvedSource,column:number)=>ResolvedExpressionLocation)=>void;rightJoinDrain?:{borrowedCursor:number;scalarResources:ScalarScanResources|undefined;neededColumns:ReadonlySet<NeededColumn>;moduleRow?:{first:number;rowid:number;cursor:number;columns:ReadonlySet<number>}};fixedInputRowids?:ReadonlyMap<Reduction,bigint>;closeScan?:boolean;mergeLeafCleanup?:Op[];projectedRow?:(first:number,count:number)=>void;compoundLimit?:CompoundSelectLimit}):NonNullable<Program["whereAccounting"]>;
-function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof expandAndResolveSelect>,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner?:{schema?:SchemaGraph;builder:SelectProgramBuilder<Op>;ops:Op[];parameters:ParameterBuilder;destination:SelectDest;sharedLimit?:LimitRegisters;emitPhysicalScalarLimit?:()=>LimitRegisters;widthDiagnostics?:WidthDiagnostics|undefined;scalarPrepared?:boolean;expressionBinding?:ResolvedExpressionBinding;cursorFor?:(source:ResolvedSource)=>number;retainedCursors?:ReadonlySet<number>;retainedSorters?:readonly number[];sourceProducers?:ReadonlyMap<ResolvedSource,{coroutine?:{register:number;first:number;entry:number;outputLogEst?:bigint};materialize?:{register:number;entry:number}}>;publishInputRows?:(rows:bigint|undefined)=>void;publishSelectRows?:(rows:bigint)=>void;sourceRowPolicy?:'all'|'modules';positionedRows?:ReadonlyMap<ResolvedSource,{first:number}>;sourceRow?:(source:ResolvedSource,first:number,rowIdentity:number)=>void;positionedColumnDemand?:true;consumeRow?:(columnAccess:(source:ResolvedSource,column:number)=>{cursor:number;physicalColumnIndex?:number},sourceLocation:(source:ResolvedSource,column:number)=>ResolvedExpressionLocation)=>void;rightJoinDrain?:{borrowedCursor:number;scalarResources:ScalarScanResources|undefined;neededColumns:ReadonlySet<NeededColumn>;moduleRow?:{first:number;rowid:number;cursor:number;columns:ReadonlySet<number>}};fixedInputRowids?:ReadonlyMap<Reduction,bigint>;closeScan?:boolean;mergeLeafCleanup?:Op[];projectedRow?:(first:number,count:number)=>void;compoundLimit?:CompoundSelectLimit},schema=owner?.schema):Program|NonNullable<Program["whereAccounting"]> {
+function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof expandAndResolveSelect>,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner:{schema?:SchemaGraph;builder:SelectProgramBuilder<Op>;ops:Op[];parameters:ParameterBuilder;destination:SelectDest;sharedLimit?:LimitRegisters;emitPhysicalScalarLimit?:()=>LimitRegisters;widthDiagnostics?:WidthDiagnostics|undefined;scalarPrepared?:boolean;expressionBinding?:ResolvedExpressionBinding;cursorFor?:(source:ResolvedSource)=>number;retainedCursors?:ReadonlySet<number>;retainedSorters?:readonly number[];sourceProducers?:RetainedSourceProducers;publishInputRows?:(rows:bigint|undefined)=>void;publishSelectRows?:(rows:bigint)=>void;sourceRowPolicy?:'all'|'modules';positionedRows?:ReadonlyMap<ResolvedSource,{first:number}>;sourceRow?:(source:ResolvedSource,first:number,rowIdentity:number)=>void;positionedColumnDemand?:true;consumeRow?:(columnAccess:(source:ResolvedSource,column:number)=>{cursor:number;physicalColumnIndex?:number},sourceLocation:(source:ResolvedSource,column:number)=>ResolvedExpressionLocation)=>void;rightJoinDrain?:{borrowedCursor:number;scalarResources:ScalarScanResources|undefined;neededColumns:ReadonlySet<NeededColumn>;moduleRow?:{first:number;rowid:number;cursor:number;columns:ReadonlySet<number>}};fixedInputRowids?:ReadonlyMap<Reduction,bigint>;closeScan?:boolean;mergeLeafCleanup?:Op[];projectedRow?:(first:number,count:number)=>void;compoundLimit?:CompoundSelectLimit}):NonNullable<Program["whereAccounting"]>;
+function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof expandAndResolveSelect>,database:BtreeDatabase,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,owner?:{schema?:SchemaGraph;builder:SelectProgramBuilder<Op>;ops:Op[];parameters:ParameterBuilder;destination:SelectDest;sharedLimit?:LimitRegisters;emitPhysicalScalarLimit?:()=>LimitRegisters;widthDiagnostics?:WidthDiagnostics|undefined;scalarPrepared?:boolean;expressionBinding?:ResolvedExpressionBinding;cursorFor?:(source:ResolvedSource)=>number;retainedCursors?:ReadonlySet<number>;retainedSorters?:readonly number[];sourceProducers?:RetainedSourceProducers;publishInputRows?:(rows:bigint|undefined)=>void;publishSelectRows?:(rows:bigint)=>void;sourceRowPolicy?:'all'|'modules';positionedRows?:ReadonlyMap<ResolvedSource,{first:number}>;sourceRow?:(source:ResolvedSource,first:number,rowIdentity:number)=>void;positionedColumnDemand?:true;consumeRow?:(columnAccess:(source:ResolvedSource,column:number)=>{cursor:number;physicalColumnIndex?:number},sourceLocation:(source:ResolvedSource,column:number)=>ResolvedExpressionLocation)=>void;rightJoinDrain?:{borrowedCursor:number;scalarResources:ScalarScanResources|undefined;neededColumns:ReadonlySet<NeededColumn>;moduleRow?:{first:number;rowid:number;cursor:number;columns:ReadonlySet<number>}};fixedInputRowids?:ReadonlyMap<Reduction,bigint>;closeScan?:boolean;mergeLeafCleanup?:Op[];projectedRow?:(first:number,count:number)=>void;compoundLimit?:CompoundSelectLimit},schema=owner?.schema):Program|NonNullable<Program["whereAccounting"]> {
   // select.c selectInnerLoop: a positioned module row feeds the same
   // destination and LIMIT registers as an ordinary table row. The selected
   // virtual loop owns argv; EList is evaluated only outside SRT_Exists.
@@ -5069,12 +5069,15 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
     return new Set([...needed,...(rowid&&used(-1)?[ROWID_NEEDED]:[])]);
   });
   const coroutineScans=new Map<ResolvedSource,bigint>();
+  const materializedRowEstimates=new Map<ResolvedSource,bigint>();
   for(const [source,producer] of owner?.sourceProducers??[]){
     const output=producer.coroutine?.outputLogEst;
     if(output!==undefined)coroutineScans.set(source,output);
+    const materializedOutput=producer.materialize?.outputLogEst;
+    if(materializedOutput!==undefined)materializedRowEstimates.set(source,materializedOutput);
   }
   try {
-    multiWhere=planWhere(expanded,{coroutineScans,...(distinct&&owner?.publishSelectRows?{wantDistinctOutput:true as const}:{}),...(distinct&&expanded.sources.length===1&&!owner?.rightJoinDrain&&!owner?.consumeRow&&!owner?.positionedRows?{distinct:true as const}:{}),...(owner?.rightJoinDrain?{rightJoinDrain:true as const}:{}),automaticIndexEphemeralSources:new Set(owner?.sourceProducers?.keys()),...(automaticEligible?{automaticIndex:{enabled:true,orOptimization:false,rightJoinDrain:false,orSubclause:false,correlated:false,recursive:false,ephemeral:false,costMultiplier:0n,sourcePrereq:0n}}:{}),neededColumns,orderBy:multiOrder,externalAvailable:owner?.expressionBinding?.positionedSources??new Set(),planBudget:Object.assign(builder.wherePlanBudget,{reserveProbe:(bytes:number)=>database.reserveSchemaTemporary(bytes)})});
+    multiWhere=planWhere(expanded,{coroutineScans,materializedRowEstimates,...(distinct&&owner?.publishSelectRows?{wantDistinctOutput:true as const}:{}),...(distinct&&expanded.sources.length===1&&!owner?.rightJoinDrain&&!owner?.consumeRow&&!owner?.positionedRows?{distinct:true as const}:{}),...(owner?.rightJoinDrain?{rightJoinDrain:true as const}:{}),automaticIndexEphemeralSources:new Set(owner?.sourceProducers?.keys()),...(automaticEligible?{automaticIndex:{enabled:true,orOptimization:false,rightJoinDrain:false,orSubclause:false,correlated:false,recursive:false,ephemeral:false,costMultiplier:0n,sourcePrereq:0n}}:{}),neededColumns,orderBy:multiOrder,externalAvailable:owner?.expressionBinding?.positionedSources??new Set(),planBudget:Object.assign(builder.wherePlanBudget,{reserveProbe:(bytes:number)=>database.reserveSchemaTemporary(bytes)})});
   } catch(error) {
     // Shared scalar/CTE callers use this producer too. Preserve the same
     // public admission boundary as the singleton planner, without hiding
@@ -7260,7 +7263,7 @@ function emitRetainedTableFill(builder:SelectProgramBuilder<Op>,fill:()=>void,co
  return {register,entry};
 }
 
-type RetainedSourceProducers=ReadonlyMap<ResolvedSource,{coroutine?:{register:number;first:number;entry:number;outputLogEst?:bigint};materialize?:{register:number;entry:number}}>;
+type RetainedSourceProducers=ReadonlyMap<ResolvedSource,{coroutine?:{register:number;first:number;entry:number;outputLogEst?:bigint};materialize?:{register:number;entry:number;outputLogEst?:bigint}}>;
 
 /** select.c tags0482/0488: install retained sources in the caller's VDBE.
  * Physical sources keep their resolved cursor identities; retained readers and
@@ -7294,7 +7297,7 @@ function installResolvedTableSources(select:SelectNode,schema:SchemaGraph,databa
  }
  builder.reserveCursorsThrough(Math.max(...expanded.sources.map(source=>source.cursorId)));
  const readers=new Map<ResolvedSource,number>(expanded.sources.map(source=>[source,builder.cursor()]));
- const sourceProducers=new Map<ResolvedSource,{coroutine?:{register:number;first:number;entry:number;outputLogEst?:bigint};materialize?:{register:number;entry:number}}>(owner?.sourceProducers);
+ const sourceProducers=new Map<ResolvedSource,{coroutine?:{register:number;first:number;entry:number;outputLogEst?:bigint};materialize?:{register:number;entry:number;outputLogEst?:bigint}}>(owner?.sourceProducers);
  retainSelectParameters(select,parameters,sources.map(source=>source.select));
  // sqlite3Select dispatches SF_Aggregate, including GROUP without an EList
  // aggregate, inside the retained destination before the caller's WHERE.
@@ -7370,14 +7373,16 @@ function installResolvedTableSources(select:SelectNode,schema:SchemaGraph,databa
    // select.c:8068 publishes from live codegen, before the enclosing WHERE.
    sourceProducers.set(resolved,{coroutine:{register,first,entry,...(outputLogEst===undefined?{}:{outputLogEst})}});
   }else{
+   let outputLogEst:bigint|undefined;
    const {register,entry}=emitRetainedTableFill(builder,()=>{
     const destination=cte?.materialization==='materialized'
       ?openSelectTable(builder,cursor,width)
       :{kind:'ephemeral' as const,cursor};
     if(destination.kind==='ephemeral')ops.push({code:'OpenEphemeral',p1:cursor,insertionOrder:true,keyInfo:new KeyInfo({encoding:database.encoding,totalFieldCount:width,keyFieldCount:width,terms:Array.from({length:width},()=>({collation:'binary' as const}))})});
-    compileChild(child,{builder,parameters,destination},prepared,compound);
+    compileChild(child,{builder,parameters,destination,...(!cte?{publishSelectRows:(rows:bigint)=>{outputLogEst=rows;}}:{})},prepared,compound);
    },prepared?.correlated);
-   sourceProducers.set(resolved,{materialize:{register,entry}});
+   // select.c:8127 publishes the live materialized child's estimate before WHERE.
+   sourceProducers.set(resolved,{materialize:{register,entry,...(outputLogEst===undefined?{}:{outputLogEst})}});
    if(cte)materializations.set(cte.use,{cursor,register,entry});
   }
  }
