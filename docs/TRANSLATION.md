@@ -666,7 +666,10 @@ loop candidates/path solver and WhereLevel emission. Candidate generation,
 ordered insertion and bounded path slots retain separate setup/run/output and
 sorted/unsorted costs; lazy exploration closes suspended iterators on stop/error.
 Planner accounting and represented cost selection do not imply complete C cost
-parity. Budget, truth state and coded term identities are invocation-owned. OR exploration
+parity. Necessary OR bounds compare the resolved operands produced by the parser;
+WHERE does not repeat singleton-IN constancy or width decisions. Constructed and
+resolved truth opcodes compare by exact retained spelling, after column binding
+identity, not by truth value. Budget, truth state and coded term identities are invocation-owned. OR exploration
 retains OK/DONE separately: ignored child DONE may leave OK with empty costs;
 zero-arm failure may continue later parents, actual arm DONE stops discovery,
 and publication DONE clears the caller set. Nested evidence must count outer

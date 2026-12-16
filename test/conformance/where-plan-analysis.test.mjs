@@ -1,4 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {open} from '../../src/index.ts';
 import {substituteResolvedColumns,qualifyResolvedSource,spliceResolvedSource} from '../../src/internal/select-substitute.ts';
 import * as wherePlanning from '../../src/internal/where-plan.ts';
 import {parseSql} from '../../src/internal/parse.ts';import {expandAndResolveSelect} from '../../src/internal/resolve.ts';
@@ -1321,6 +1323,23 @@ test('singleton IN proof retains unary-plus affinity boundary and nonconstant ex
  assert.ok(!c.terms.some(t=>t.virtual&&t.operator==='le'),`${x}/${y}`);
  }
 });
+test('necessary operand proof compares resolved and constructed truth opcodes by retained token',()=>{
+ for(const encoding of ['utf-8','utf-16le','utf-16be']){
+  const s=schema(encoding);
+  for(const [x,y,expected] of [
+   ['u.b IN ()','false',true],['u.b NOT IN ()','true',true],
+   ['u.b IN ()','FALSE',false],['u.b IN ()','0',false],
+   ['abs(u.b) IN ()','false AND abs(u.b)',true],['abs(u.b) IN ()','false',false],
+   ['u.b IN (FALSE)','u.b=+FALSE',true],['u.b IN (FALSE)','u.b=+false',false],
+   ['(SELECT u.a) IN ()','false',true],['(SELECT u.a)','(SELECT u.a)',false],
+   ['u.b IN ((SELECT u.a))','u.b=+(SELECT u.a)',false],
+   ['u.b IN ((1,2) IN ((1,2)))','u.b=+((1,2) IN ((1,2)))',false],
+  ]){
+   const c=analyzeWhere(resolve(`SELECT t.id FROM t JOIN t AS u WHERE t.a=(${x}) OR t.a<(${y})`,s)).clause;
+   assert.equal(c.terms.some(t=>t.virtual&&t.operator==='le'),expected,`${encoding}: ${x}/${y}`);
+  }
+ }
+});
 test('necessary operand proof follows empty IN boolean production without functions',()=>{
  for(const [x,y] of [['u.b IN ()','false'],['u.b NOT IN ()','true']]){
  const c=analyzeWhere(resolve(`SELECT t.id FROM t JOIN t AS u WHERE t.a=(${x}) OR t.a<(${y})`,schema())).clause;
@@ -1351,8 +1370,8 @@ test('singleton IN constant proof walks signed and arithmetic RHS',()=>{
  assert.ok(c.terms.some(t=>t.virtual&&t.operator==='le'),rhs);
  }
 });
-test('singleton arithmetic IN proof does not evaluate or admit column/function children',()=>{
- for(const [rhs,other] of [['1+2','3'],['1+2','2+1'],['u.a+1','u.a+1'],['abs(1)+2','abs(1)+2']]){
+test('singleton arithmetic IN proof does not evaluate or admit column or volatile children',()=>{
+ for(const [rhs,other] of [['1+2','3'],['1+2','2+1'],['u.a+1','u.a+1'],['random()+2','random()+2']]){
  const c=analyzeWhere(resolve(`SELECT t.id FROM t JOIN t AS u WHERE t.a=(u.b IN (${rhs})) OR t.a<(u.b=+(${other}))`,schema())).clause;
  assert.ok(!c.terms.some(t=>t.virtual&&t.operator==='le'),`${rhs}/${other}`);
  }
@@ -1375,7 +1394,7 @@ test('singleton IN constant proof walks CAST child without evaluating it',()=>{
  assert.ok(c.terms.some(t=>t.virtual&&t.operator==='le'));
 });
 test('singleton IN CAST walk retains type token, child and nonconstant exclusions',()=>{
- for(const [rhs,other] of [['CAST(1 AS INTEGER)','CAST(1 AS integer)'],['CAST(1 AS INTEGER)','CAST(2 AS INTEGER)'],['CAST(u.a AS INTEGER)','CAST(u.a AS INTEGER)'],['CAST(abs(1) AS INTEGER)','CAST(abs(1) AS INTEGER)']]){
+ for(const [rhs,other] of [['CAST(1 AS INTEGER)','CAST(1 AS integer)'],['CAST(1 AS INTEGER)','CAST(2 AS INTEGER)'],['CAST(u.a AS INTEGER)','CAST(u.a AS INTEGER)'],['CAST(random() AS INTEGER)','CAST(random() AS INTEGER)']]){
  const c=analyzeWhere(resolve(`SELECT t.id FROM t JOIN t AS u WHERE t.a=(u.b IN (${rhs})) OR t.a<(u.b=+(${other}))`,schema())).clause;
  assert.ok(!c.terms.some(t=>t.virtual&&t.operator==='le'),`${rhs}/${other}`);
  }
@@ -1399,7 +1418,7 @@ test('singleton IN mode-one walk continues through boolean and comparison nodes'
  }
 });
 test('singleton boolean/comparison constant walk retains child rejection and structural identity',()=>{
- for(const [rhs,other] of [['NOT u.a','NOT u.a'],['1=u.a','1=u.a'],['abs(1) AND 2','abs(1) AND 2'],['1<2','2>1'],['1 COLLATE NOCASE','1 COLLATE BINARY']]){
+ for(const [rhs,other] of [['NOT u.a','NOT u.a'],['1=u.a','1=u.a'],['random() AND 2','random() AND 2'],['1<2','2>1'],['1 COLLATE NOCASE','1 COLLATE BINARY']]){
  const c=analyzeWhere(resolve(`SELECT t.id FROM t JOIN t AS u WHERE t.a=(u.b IN (${rhs})) OR t.a<(u.b=+(${other}))`,schema())).clause;
  assert.ok(!c.terms.some(t=>t.virtual&&t.operator==='le'),`${rhs}/${other}`);
  }
@@ -1411,7 +1430,7 @@ test('singleton IN constant walker visits BETWEEN left and both ordered bounds',
  }
 });
 test('singleton BETWEEN constant walk rejects nonconstant left and either bound',()=>{
- for(const rhs of ['u.a BETWEEN 0 AND 2','1 BETWEEN u.a AND 2','1 NOT BETWEEN 0 AND u.a','1 BETWEEN abs(0) AND 2']){
+ for(const rhs of ['u.a BETWEEN 0 AND 2','1 BETWEEN u.a AND 2','1 NOT BETWEEN 0 AND u.a','1 BETWEEN random() AND 2']){
  const c=analyzeWhere(resolve(`SELECT t.id FROM t JOIN t AS u WHERE t.a=(u.b IN (${rhs})) OR t.a<(u.b=+(${rhs}))`,schema())).clause;
  assert.ok(!c.terms.some(t=>t.virtual&&t.operator==='le'),rhs);
  }
@@ -1435,7 +1454,7 @@ test('singleton IN constant walk includes nested singleton scalar children',()=>
  }
 });
 test('nested singleton IN constant proof rejects scalar and RHS columns',()=>{
- for(const rhs of ['u.a IN (2)','1 IN (u.a)','1 NOT IN (abs(2))']){
+ for(const rhs of ['u.a IN (2)','1 IN (u.a)','1 NOT IN (random())']){
  const c=analyzeWhere(resolve(`SELECT t.id FROM t JOIN t AS u WHERE t.a=(u.b IN (${rhs})) OR t.a<(u.b=+(${rhs}))`,schema())).clause;
  assert.ok(!c.terms.some(t=>t.virtual&&t.operator==='le'),rhs);
  }
@@ -1447,9 +1466,9 @@ test('singleton constant proof sees nested empty IN production drop function-fre
  }
 });
 test('nested empty IN constant proof preserves function-bearing and SELECT exclusions',()=>{
- for(const rhs of ['abs(u.a) IN ()','abs(1) NOT IN ()','(SELECT u.a) IN ()']){
+ for(const [rhs,expected] of [['abs(u.a) IN ()',false],['random() NOT IN ()',false],['abs(1) NOT IN ()',true],['(SELECT u.a) IN ()',true],['(SELECT u.a)',false]]){
  const c=analyzeWhere(resolve(`SELECT t.id FROM t JOIN t AS u WHERE t.a=(u.b IN (${rhs})) OR t.a<(u.b=+(${rhs}))`,schema())).clause;
- assert.ok(!c.terms.some(t=>t.virtual&&t.operator==='le'),rhs);
+ assert.equal(c.terms.some(t=>t.virtual&&t.operator==='le'),expected,rhs);
  }
 });
 test('singleton IN mode-one CASE walk includes optional operand and ordered WHEN THEN ELSE list',()=>{
@@ -1471,7 +1490,7 @@ test('singleton IN constant walk continues through postfix null-test opcodes',()
  }
 });
 test('singleton postfix null-test proof preserves nonconstant child and opcode identity',()=>{
- for(const [rhs,other] of [['u.a ISNULL','u.a ISNULL'],['abs(1) NOTNULL','abs(1) NOTNULL'],[':bound ISNULL',':bound NOTNULL'],[':bound ISNULL',':other ISNULL']]){
+ for(const [rhs,other] of [['u.a ISNULL','u.a ISNULL'],['random() NOTNULL','random() NOTNULL'],[':bound ISNULL',':bound NOTNULL'],[':bound ISNULL',':other ISNULL']]){
  const c=analyzeWhere(resolve(`SELECT t.id FROM t JOIN t AS u WHERE t.a=(u.b IN (${rhs})) OR t.a<(u.b=+(${other}))`,schema())).clause;
  assert.ok(!c.terms.some(t=>t.virtual&&t.operator==='le'),rhs);
  }
@@ -1495,9 +1514,11 @@ test('parser AND folds produced false empty-IN child before singleton constant w
  }
 });
 test('produced false AND proof preserves HasFunc and immediate-flag boundaries',()=>{
- for(const rhs of ['(1 IN ()) AND abs(u.a)','0 AND u.a','((1 IN ()) OR 1) AND u.a']){
- const c=analyzeWhere(resolve(`SELECT t.id FROM t JOIN t AS u WHERE t.a=(u.b IN (${rhs})) OR t.a<(u.b=+(0))`,schema())).clause;
- assert.ok(!c.terms.some(t=>t.virtual&&t.operator==='le'),rhs);
+ for(const [rhs,expected] of [['(1 IN ()) AND abs(u.a)',false],['0 AND u.a',true],['((1 IN ()) OR 1) AND u.a',false]]){
+ const c=analyzeWhere(resolve(`SELECT t.id FROM t JOIN t AS u WHERE t.a=(u.b IN (${rhs})) OR t.a<0`,schema())).clause;
+ assert.equal(c.terms.some(t=>t.virtual&&t.operator==='le'),false,rhs);
+ const d=analyzeWhere(resolve(`SELECT t.id FROM t JOIN t AS u WHERE t.a=(u.b IN (${rhs})) OR t.a<(u.b=+(0))`,schema())).clause;
+ assert.equal(d.terms.some(t=>t.virtual&&t.operator==='le'),expected,rhs);
  }
 });
 test('returned ExprInt32 zero retains IsFalse for enclosing parser AND',()=>{
@@ -1548,7 +1569,7 @@ test('singleton IN constant walker traverses VECTOR list independently of lhs sc
  }
 });
 test('VECTOR constant walk visits every element and retains ordered operand identity',()=>{
- for(const [rhs,other] of [['(u.a,2)','(u.a,2)'],['(1,u.a)','(1,u.a)'],['(1,abs(2))','(1,abs(2))'],['(1,2)','(2,1)']]){
+ for(const [rhs,other] of [['(u.a,2)','(u.a,2)'],['(1,u.a)','(1,u.a)'],['(1,random())','(1,random())'],['(1,2)','(2,1)']]){
  const c=analyzeWhere(resolve(`SELECT t.id FROM t JOIN t AS u WHERE t.a=(u.b IN (${rhs})) OR t.a<(u.b=+(${other}))`,schema())).clause;
  assert.ok(!c.terms.some(t=>t.virtual&&t.operator==='le'),rhs);
  }
@@ -2292,7 +2313,7 @@ test('singleton production retains UPLUS and NOT while column/function RHS remai
  assert.equal(c.terms[0].expression.reduction.signature,'expr ::= expr EQ|NE expr');
  assert.equal(c.terms[0].expression.reduction.children.filter(v=>v.kind==='reduction'&&v.signature.startsWith('expr ::='))[1].signature,'expr ::= PLUS|MINUS expr');
  assert.equal(analyzeWhere(resolve('SELECT id FROM t WHERE b NOT IN (1)',schema(encoding))).clause.terms[0].operator,null);
- for(const rhs of ['a','abs(1)','?,?'])assert.equal(analyzeWhere(resolve(`SELECT id FROM t WHERE b IN (${rhs})`,schema(encoding))).clause.terms[0].operator,'in',rhs);
+ for(const [rhs,expected] of [['a','in'],['random()','in'],['abs(1)','eq'],['?,?','in']])assert.equal(analyzeWhere(resolve(`SELECT id FROM t WHERE b IN (${rhs})`,schema(encoding))).clause.terms[0].operator,expected,rhs);
  }
 });
 test('singleton constant walker owns DISTINCT FROM grammar aliases in term production',()=>{
@@ -2302,7 +2323,7 @@ test('singleton constant walker owns DISTINCT FROM grammar aliases in term produ
 });
 test('DISTINCT FROM shared opcode production retains nonconstant RHS and ISNOT residual',()=>{
  for(const encoding of ['utf-8','utf-16le','utf-16be']){
- for(const rhs of ['a IS DISTINCT FROM 1','abs(1) IS NOT DISTINCT FROM 2'])assert.equal(analyzeWhere(resolve(`SELECT id FROM t WHERE b IN (${rhs})`,schema(encoding))).clause.terms[0].operator,'in');
+ for(const [rhs,expected] of [['a IS DISTINCT FROM 1','in'],['random() IS NOT DISTINCT FROM 2','in'],['abs(1) IS NOT DISTINCT FROM 2','eq']])assert.equal(analyzeWhere(resolve(`SELECT id FROM t WHERE b IN (${rhs})`,schema(encoding))).clause.terms[0].operator,expected,rhs);
  const c=analyzeWhere(resolve('SELECT id FROM t WHERE b IS NOT DISTINCT FROM ?',schema(encoding))).clause;
  assert.equal(c.terms[0].expression.reduction.signature,'expr ::= expr IS expr');
  assert.equal(c.terms[0].operator,'is');
@@ -2369,7 +2390,9 @@ test('shared AND production preserves raw zero and HasFunc and propagates produc
  assert.equal(c.terms.length,1,predicate);assert.equal(c.terms[0].expression.tokens[0].text,'0');
  }
  const raw=analyzeWhere(resolve('SELECT id FROM t WHERE 0 AND b=?',schema(encoding))).clause;
- assert.ok(raw.terms.some(t=>t.operator==='eq'));
+ assert.equal(raw.terms.length,1);
+ assert.equal(raw.terms[0].operator,null);
+ assert.equal(raw.terms[0].expression.tokens[0].text,'0');
  const func=analyzeWhere(resolve('SELECT id FROM t WHERE (1 ISNULL) AND abs(b)=?',schema(encoding))).clause;
  assert.ok(func.terms.some(t=>t.operator==='eq'));
  }
@@ -2443,11 +2466,11 @@ test('comparison semantic production drops parser-discarded arithmetic descendan
  assert.equal(visit(t.expression.reduction),false);
  }
 });
-test('recursive comparison production preserves HasFunc and raw-zero arithmetic',()=>{
- for(const encoding of ['utf-8','utf-16le','utf-16be'])for(const predicate of ['b = (((1 ISNULL) AND abs(a)=?) + 2)','b = ((0 AND a=?) + 2)']){
+test('recursive comparison preserves HasFunc but receives folded zero under arithmetic',()=>{
+ for(const encoding of ['utf-8','utf-16le','utf-16be'])for(const [predicate,keepsAnd] of [['b = (((1 ISNULL) AND abs(a)=?) + 2)',true],['b = ((0 AND a=?) + 2)',false]]){
  const t=analyzeWhere(resolve(`SELECT id FROM t WHERE ${predicate}`,schema(encoding))).clause.terms[0];
  const visit=v=>v.kind==='reduction'&&(v.signature==='expr ::= expr AND expr'||v.children.some(visit));
- assert.equal(visit(t.expression.reduction),true);
+ assert.equal(visit(t.expression.reduction),keepsAnd);
  }
 });
 test('singleton IN does not scalarize parenthesized vector lhs',()=>{
@@ -2504,9 +2527,16 @@ test('parent AND flags reflect produced null-test child deleting function-free s
  assert.equal(c.terms.length,1);
  }
 });
-test('multicolumn scalar-subquery is rejected by resolver before singleton production',()=>{
- for(const encoding of ['utf-8','utf-16le','utf-16be']){
- assert.throws(()=>resolve('SELECT id FROM t WHERE (SELECT a,b FROM t) IN (1)',schema(encoding)),/sub-select returns 2 columns - expected 1/);
+test('wide SELECT IN diagnostics are observed at public preparation, not inferred from WHERE',async t=>{
+ let bytes;
+ t.mock.method(globalThis,'fetch',async()=>new Response(bytes));
+ for(const encoding of ['utf8','utf16le','utf16be']){
+  bytes=readFileSync(new URL(`./fixtures/index-planner-${encoding}.db`,import.meta.url));
+  const db=await open('https://fixture.invalid/width.db');
+  try{
+   assert.throws(()=>db.prepare('SELECT id FROM t WHERE (SELECT a,b FROM t) IN (1)'),/row value misused/);
+   assert.throws(()=>db.prepare('SELECT id FROM t WHERE b IN ((SELECT a,b FROM t))'),/sub-select returns 2 columns - expected 1/);
+  }finally{db.close();}
  }
 });
 test('scanner eleven-slot capacity expands before rejected acceptance and stops at boundary',()=>{

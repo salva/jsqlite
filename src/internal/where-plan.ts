@@ -7,7 +7,7 @@ import type {ReprepareContext} from './reprepare.ts';
 // whereLoopInsert/whereLoopAddBtree[Index]/wherePathSolver. It deliberately
 // publishes no opcodes: lowering consumes the retained admissions unchanged.
 import {whereOrCollect,whereOrInsert,whereOrAccumulate,type WhereOrSet} from "./where-or-cost.ts";
-import {SqlParseError,constructedTruthSignature,type ExprNode,type SelectNode} from "./parse.ts";
+import {SqlParseError,constructedTruthSignature,parsedTruthSignature,type ExprNode,type SelectNode} from "./parse.ts";
 import {effectiveSourceJoin,effectiveLeftOfRightJoin,effectiveOrderTerm,retainedValuesRowPlan,resolvedCollationFlag,resolvedExpressionAffinity,resolvedExpressionCollation,type ResolvedSelect,type ResolvedSource} from "./resolve.ts";
 import type {LemonValue} from "./lemon-runtime.ts";
 import type {SqlToken} from "./tokenize.ts";
@@ -1409,7 +1409,7 @@ function skipCollateAndLikely(node:ExprReduction,resolved?:ResolvedSelect):ExprR
   if(args.length!==(name==="likelihood"?2:1))break;
   at=copied(args[0]!);
  }
- return producedExpressionTree(at,v=>singletonInProduction(v)) as ExprReduction;
+ return at;
 }
 function dequotedName(text:string,fold=true):string {
  const quote=text[0],end=quote==="["?"]":quote;
@@ -1642,68 +1642,6 @@ function splitAnd(node:ExprReduction,out:ExprReduction[],resolved?:ResolvedSelec
  const inspected=skipCollateAndLikely(at,resolved);
  if(inspected.signature==="expr ::= expr AND expr"){for(const child of exprChildren(inspected))splitAnd(child,out,resolved);}else out.push(at);
 }
-/** Normalize planner-local transformations without crossing SELECT scopes. */
-function producedExpressionTree(v:LemonValue<SqlToken>,produce:(v:ExprReduction)=>ExprReduction):LemonValue<SqlToken> {
- if(v.kind!=="reduction"||v.signature.startsWith("select ::="))return v;
- const next=v.signature.startsWith("expr ::=")?produce(v):v;
- const children=next.children.map(c=>producedExpressionTree(c,produce));
- return children.some((c,i)=>c!==next.children[i])?{...next,children}:next;
-}
-function singletonInProduction(n:ExprReduction,produce:(v:ExprReduction)=>ExprReduction=v=>v):ExprReduction {
- const parens=(n:ExprReduction):ExprReduction=>n.signature==="expr ::= LP expr RP"?parens(exprChildren(n)[0]!):n;
-       if(n.signature!=="expr ::= expr in_op LP exprlist RP")return n;
-       const list=n.children.find(c=>c.kind==="reduction"&&c.signature.startsWith("exprlist ::="));
-       const op=n.children.find(c=>c.kind==="reduction"&&c.signature.startsWith("in_op ::="));
-       if(list?.kind!=="reduction"||op?.kind!=="reduction")return n;
-       const values=directExprReductions(list),lhs=exprChildren(n)[0];
-       if(values.length!==1||!lhs)return n;
-       // C parser has produced every descendant before exprIsConst and UPLUS.
-       // Traverse expression containers, but never SELECT scopes.
-       const rhs=producedExpressionTree(values[0]!,produce) as ExprReduction,leaf=parens(rhs),tokens=asExpr(leaf).tokens;
-       // exprNodeIsConstant(mode=1) continues through ordinary operators
-       // and walks their children; it does not evaluate arithmetic. Keep
-       // mode=1 TK_VARIABLE continues (DDL modes 4/5 differ). Retained
-       // token and assigned-slot identity is checked later by same().
-       // Keep ID/column/function/SELECT admission unproved here.
-       const constant=(v:ExprReduction):boolean=>{
-        // Constant walking observes parser-produced empty-IN replacement,
-        // not the discarded raw lhs. Reuse that semantic producer.
-        v=produce(parens(v));
-        const ts=asExpr(v).tokens;
-        // TK_ID converts to TK_TRUEFALSE before name resolution in this
-        // parser-time mode1 walk; EP_Quoted must prevent that conversion.
-        if(v.signature==="expr ::= ID|INDEXED|JOIN_KW"&&ts.length===1&&/^(true|false)$/i.test(ts[0]!.text))return true;
-        if(ts.length===1)return ["integer","float","string","blob","variable"].includes(ts[0]!.kind)||ts[0]!.text.toUpperCase()==="NULL";
-        const es=exprChildren(v);
-        const ordinary=v.signature.startsWith("expr ::= CAST LP expr AS ")||v.signature==="expr ::= PLUS|MINUS expr"||v.signature==="expr ::= BITNOT expr"||/^expr ::= expr (PLUS|MINUS|STAR|SLASH|REM|CONCAT|BITAND|BITOR|LSHIFT|RSHIFT)(\|[^ ]+)* expr$/.test(v.signature);
-        // TK_CASE pLeft is optional; x.pList appends ordered WHEN/THEN
-        // expressions and optional ELSE. Walk every expression, not results.
-        if(v.signature==="expr ::= LP nexprlist COMMA expr RP")return directExprReductions(v).every(constant);
-        if(v.signature==="expr ::= CASE case_operand case_exprlist case_else END"){
-         const values=directExprReductions(v);
-         return values.length>=2&&values.every(constant);
-        }
-        // Nonempty TK_IN owns pLeft plus x.pList; singleton constant
-        // production becomes EQ/UPLUS with the same child obligations. SELECT-backed IN
-        // is deliberately excluded: exprIsConst installs SelectWalkFail.
-        if(v.signature==="expr ::= expr in_op LP exprlist RP"){
-         const list=v.children.find(c=>c.kind==="reduction"&&c.signature.startsWith("exprlist ::="));
-         const values=list?.kind==="reduction"?directExprReductions(list):[];
-         return es.length===1&&values.length>=1&&constant(es[0]!)&&values.every(constant);
-        }
-        // TK_BETWEEN owns pLeft plus a two-element x.pList. Its optional
-        // NOT parent does not change the constant walk's child obligations.
-        if(v.signature==="expr ::= expr between_op expr AND expr")return es.length===3&&es.every(constant);
-        const booleanOrComparison=["expr ::= expr ISNULL|NOTNULL","expr ::= expr NOT NULL","expr ::= NOT expr","expr ::= expr EQ|NE expr","expr ::= expr LT|GT|GE|LE expr","expr ::= expr AND expr","expr ::= expr OR expr","expr ::= expr IS expr","expr ::= expr IS NOT expr","expr ::= expr COLLATE ID|STRING"].includes(v.signature);
-        return (ordinary||booleanOrComparison)&&es.length>0&&es.every(constant);
-       };
-       if(!constant(rhs))return n;
-       if(parens(lhs).signature==="expr ::= LP nexprlist COMMA expr RP")return n;
-       const token=(text:string,kind:SqlToken["kind"])=>({kind:"terminal" as const,tokenId:0,value:{...tokens[0]!,kind,text}});
-       const plus:ExprReduction={kind:"reduction",rule:0,signature:"expr ::= PLUS|MINUS expr",children:[token("+","punct"),rhs]};
-       const eq:ExprReduction={kind:"reduction",rule:0,signature:"expr ::= expr EQ|NE expr",children:[lhs,token("=","punct"),plus]};
-       return op.signature.includes("NOT")?{kind:"reduction",rule:0,signature:"expr ::= NOT expr",children:[token("NOT","keyword"),eq]}:eq;
-}
 export const rowValueIsSliceSignature='expr ::= expr semantic IS slice expr';
 function comparisonOperator(node:ExprReduction,resolved:ResolvedSelect):WhereOperator|null {const text=node.children.filter(x=>x.kind==="terminal").map(x=>x.kind==="terminal"?sqliteAsciiFold(x.value.text):"").join(" ");if(node.signature.startsWith("expr ::= expr EQ|NE expr"))return text.includes("!=")||text.includes("<>")?null:"eq";if(node.signature.startsWith("expr ::= expr LT|GT|GE|LE expr"))return text.includes(">=")?"ge":text.includes("<=")?"le":text.includes(">")?"gt":"lt";if(node.signature==="expr ::= expr in_op LP select RP"){const rhs=selectInLoopRhs(resolved,node,rhsPrereq(resolved,node,'left','in'));return rhs?.scalar?'in':null;}if(node.signature==="expr ::= expr in_op LP exprlist RP")return node.children.some(x=>x.kind==="reduction"&&x.signature==="in_op ::= NOT IN")?null:"in";if(node.signature===rowValueIsSliceSignature)return 'is';if(node.signature==="expr ::= expr IS expr"){const rhs=exprChildren(node)[1];
  // resolve.c TK_IS resolves a skipped ID/TRUEFALSE RHS to TK_TRUTH.
@@ -1893,11 +1831,8 @@ function analyzeClause(resolved:ResolvedSelect,includeRightTerms:boolean,input?:
        if(es.length===1&&(n.signature==="expr ::= expr ISNULL|NOTNULL"||n.signature==="expr ::= expr NOT NULL"))return {op:asExpr(n).tokens.at(-1)?.text.toUpperCase()==="ISNULL"?"ISNULL":"NOTNULL",child:es[0]!};
        return null;
       };
-      // parse.y singleton IN with a constant RHS and scalar LHS produces
-      // EQ(lhs, UPLUS(rhs)), optionally wrapped in NOT. Prove literal
-      // constants here; function/compound constant admission needs its walker.
-
-      x=singletonInProduction(x);y=singletonInProduction(y);
+      // Compare the parser's singleton IN production as received; do not
+      // re-run parse-time constancy on resolved operands.
       // parse.y BETWEEN produces a TK_BETWEEN with ordered two-item list,
       // then an optional TK_NOT parent. Normalize the semantic wrapper,
       // not Boolean value equivalence or reassociation of its children.
@@ -1943,12 +1878,12 @@ function analyzeClause(resolved:ResolvedSelect,includeRightTerms:boolean,input?:
        const xb=binding(resolved,x),yb=binding(resolved,y);
        if(xb||yb)return !!xb&&!!yb&&xb.source===yb.source&&xb.columnIndex===yb.columnIndex;
       }
-      // resolve.c lookupName converts unbound, unquoted true/false IDs to
-      // TK_TRUEFALSE without rewriting zToken. ExprCompare uses strcmp for
-      // that opcode (not the function/collation case-insensitive branch).
-      // Resolved columns above retain their own owner/column identity.
+      // parse.y can construct TK_TRUEFALSE for empty IN or during the
+      // singleton constancy walk; lookupName also converts unbound truth IDs.
+      // All retain zToken. ExprCompare uses strcmp here (unlike function and
+      // collation names). Resolved columns above retain their binding identity.
       const booleanToken=(n:ExprReduction):string|null=>{
-       if(n.signature!=="expr ::= ID|INDEXED|JOIN_KW")return null;
+       if(n.signature!==constructedTruthSignature&&n.signature!==parsedTruthSignature&&n.signature!=="expr ::= ID|INDEXED|JOIN_KW")return null;
        const token=asExpr(n).tokens[0];
        return token&&/^(true|false)$/i.test(token.text)?token.text:null;
       };

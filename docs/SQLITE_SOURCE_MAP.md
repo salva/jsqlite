@@ -623,6 +623,12 @@ emission. Costs, budgets and ordered bounded slots are not generic Pareto prunin
 Lazy recursive/index/rowid iterators close on stop/error. Canonical unary NOTNULL
 and exact partial residual omission retain their semantic identities.
 [OR lifecycle and source comparison](research/card-s-f-or/verification.md).
+`parse.y` empty/singleton IN and `expr.c` mode-one constancy → `parse.ts`
+expression construction; `whereexpr.c:whereCombineDisjuncts` and
+`expr.c:sqlite3ExprCompare` → `where-plan.ts` necessary operand proof on the
+resolved reductions (including exact TRUEFALSE token identity). The
+`where-plan-analysis` controls distinguish surviving SELECTs from discarded
+operands and check IN width diagnostics at public preparation.
 
 ### Declared-column, seek and selected-loop primitives
 
