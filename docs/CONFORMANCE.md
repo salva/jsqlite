@@ -62,6 +62,10 @@ matched group and probe as resident TEXT in UTF-8/UTF-16le/UTF-16be. It checks
 missing prefixes and distinguishes NOCASE/RTRIM from BINARY for the same
 spellings before and after reset. The public literal/bound/physical TEXT oracle
 remains a separate control; the private fixtures do not certify every SQL plan.
+The [indexed SeekScan VM fixture](../test/storage/skipscan-seekscan-vdbe.test.mjs)
+uses that same carrier and checks the positioned comparison receives `Alpha`
+TEXT in database encoding, not an untouched NULL register. It retains the
+seek/Next, invalidation, exhaustion, reset and work-limit recovery controls.
 
 ## MakeRecord internal accounting observer
 

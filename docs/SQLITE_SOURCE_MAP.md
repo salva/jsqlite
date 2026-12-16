@@ -1516,6 +1516,13 @@ and cache release.
 MakeRecord scratch admission before mutation/encoding. The serialized snapshot
 can outlive that scratch and overlap the source register and logical Insert copy;
 see the [accounting observers](CONFORMANCE.md#makerecord-internal-accounting-observer).
+
+`vdbe.c:5093ff` OP_SeekScan + OP_SeekGE maps to `IndexSeekPrefix` with
+`seekScan` and the physical `IndexCursor.seekScan`. The
+[indexed VM fixture](../test/storage/skipscan-seekscan-vdbe.test.mjs) observes
+`Alpha` TEXT from `vdbe.c:1414ff` String8 at the positioned comparison in all
+three database encodings, in addition to checking rows and seek counts.
+
 Packed KeyInfo selects BLOBKEY storage. `vdbe.c` SeekGE/SeekLE and IdxGT/IdxLT
 → `IndexSeekPrefix` and `IndexPrefixEnd` over `PrivateKeyVmCursor`; `vdbeaux.c`
 `sqlite3VdbeFindCompare` / `sqlite3VdbeRecordCompare` → `compareRecordKey` with

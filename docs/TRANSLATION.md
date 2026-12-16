@@ -122,6 +122,9 @@ SQL literal String8 conversion follows connection encoding per dispatch, rather
 than self-modifying the immutable program. Quoted tokens stop at NUL; bound TEXT
 may contain NUL. [Accessor evidence](research/a16-column-blob/README.md),
 [literal producer evidence](research/utf16-literal/README.md).
+The indexed SeekScan VM fixture supplies UTF-8 bytes through `String8` and
+checks that the real positioned comparison consumes `Alpha` TEXT in the
+connection encoding, including after reset and work-limit recovery.
 
 ## VM host delivery
 
