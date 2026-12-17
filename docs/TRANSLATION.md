@@ -986,8 +986,11 @@ and projection demand, applying OFFSET to eligible scan rows. Inline scalar
 completion releases its own scan and sort slots and clears rowid OR RowSet
 registers before the caller continues. The unmatched RIGHT drain contributes
 its distinct acquisitions to that same exit: the shared continuation can stop
-without returning to the drain loop. Its RHS table slot is borrowed, not a
-second acquisition. Statement halt/reset/error cleanup still handles
+without returning to the drain loop. In the ordinary rowid witness, the
+matched-side traversal and the fresh drain seek use separate reader slots even
+when they select the same secondary root. Both slots close at scalar completion,
+including at exhaustion; the RHS table slot is borrowed by the drain and
+closed once by its scalar owner. Statement halt/reset/error cleanup still handles
 interrupted execution. Local completion does not close enclosing, positioned,
 retained or Once-cached access state.
 

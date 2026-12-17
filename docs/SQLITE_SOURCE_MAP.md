@@ -859,6 +859,10 @@ register; `vdbe.c:OP_RowSetTest` attaches its RowSet to that `Mem`.
 fresh RHS scan and calls the shared continuation. The TS scalar completion
 clears its OR identity registers and closes its scan slots, including distinct
 RIGHT drain acquisitions but not a second close of the borrowed RHS alias.
+For the ordinary rowid witness, the matched scan and the fresh drain seek
+both use `ta` (root 4) in distinct slots; the test observes movement and local
+slot removal separately from root acquisition. Native EXPLAIN also shows
+two slots, but no explicit scalar-local `Close` for these readers.
 `vdbeaux.c:closeAllCursors` maps to statement fallback, not the TS local
 release timing. Controls: `ordinary-physical-scalar-owner.test.mjs`,
 `ordinary-physical-scalar-lifetime.test.mjs`, `sqlf0004`, and

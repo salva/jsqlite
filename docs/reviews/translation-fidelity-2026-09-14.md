@@ -98,7 +98,11 @@ payload on OFFSET, and uses the common scalar completion. Exact-input review
 found two omissions despite typed parity and balanced Halt: rowid OR RowSets
 were refunded on re-entry or Halt, and the unmatched RIGHT drain's distinct
 secondary slot survived to Halt. Both now join producer completion before
-caller continuation, without re-owning the RHS alias. Error fallback remains
+caller continuation, without re-owning the RHS alias. In the ordinary rowid
+witness, two acquisitions of root 4 are expected: the matched-side scan and the
+fresh seek move distinct readers, each removed from its slot before the caller
+publishes a row. The regression checks this on correlated re-entry and reset
+instead of equating one root with one reader. Error fallback remains
 statement-scoped. See the
 [scalar source map](../SQLITE_SOURCE_MAP.md#ordinary-ordered-physical-scalar-mem).
 For ordinary physical ORDER, a demanded sorter snapshots decoded record
