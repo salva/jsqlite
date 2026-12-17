@@ -561,6 +561,14 @@ original applicability; none is a fresh execution.
   original label tokens; selected and residual consumers share the existing
   linked width and comparison semantics, without admitting wrapped SELECTs
   as bare SELECTs or extending planner eligibility.
+- On the integration baseline `7b6ae679`, represented ordinary literal-list
+  `m_abc` joins already support the selected `a` equality plus `b IN (1,3)`
+  path. The earlier atomic-rejection allowance is stale for that shape.
+  The [joined-IN companion](../CONFORMANCE.md#joined-ordinary-index-in-companion)
+  distinguishes its two-field native EQP from same-field residual IN and
+  checks typed rows, metadata, and exact private TS access across reset. This
+  is bounded differential evidence, not new frozen credit or broad planner
+  fidelity; the independent partial/expression gates are unchanged.
 - Keep sourceRow snapshot policy caller-owned: physical/module payload and
   identity by default for AggInfo, modules-only for the window caller. The
   global module-only filter broke mixed JSON/metadata physical aggregate consumers.

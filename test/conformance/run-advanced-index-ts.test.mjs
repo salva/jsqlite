@@ -1329,37 +1329,42 @@ test('joined IN-list residual rebinds typed RHS after partial step across encodi
  if(failures.length)throw new AggregateError(failures,`${failures.length} joined IN-list rebind failures`);
 });
 
-// A forced joined IN path must either lower both key probes or reject the
-// unsupported selected access at prepare; scanning the forced root and applying
-// IN only as a residual is not equivalent to selected IN-prefix execution.
-test('joined forced IN-prefix either seeks each key or rejects preparation atomically',async()=>{
- const failures=[];
+// This represented two-field prefix must prepare and drive both selected keys.
+// EQP is checked separately by the pinned native companion; these are TS counters.
+test('joined forced IN-prefix requires exact access and scan parity on fresh and reset runs',async()=>{
+ const contract=specification.joinedInCompanion;
  for(const variant of capture.variants)await withBytes(fs.readFileSync(path.resolve(variant.fixture.path)),async db=>{
-  const forced='SELECT x.id,y.id FROM m x JOIN m y INDEXED BY m_abc ON y.a=x.a WHERE x.id=2 AND y.b IN (1,3) ORDER BY y.id DESC';
-  const control='SELECT x.id,y.id FROM m x JOIN m y NOT INDEXED ON y.a=x.a WHERE x.id=2 AND y.b IN (1,3) ORDER BY y.id DESC';
-  try{
-   let statement,rejected=false;
-   try{statement=db.prepare(forced).statement}catch(error){
-    assert.match(String(error),/forced index is unusable|not implemented/i,`${variant.id}: atomic forced rejection`);
-    assert.deepEqual(await execute(db,control),[[2n,3n],[2n,1n]],`${variant.id}: connection after reject`);
-    rejected=true;
-   }
-   if(!rejected){
-    try{
-     assert.deepEqual(await rows(statement),[[2n,3n],[2n,1n]],`${variant.id}: forced rows`);
-     assert.ok(privateAccounting(statement).indexSeeks>=2,`${variant.id}: two selected IN key seeks or atomic prepare rejection`);
-    }finally{statement.finalize()}
-   }
-  }catch(error){failures.push(error)}
+  const results=new Map();
+  for(const c of contract.cases){
+   const sql=contract.sql.replace('{hint}',c.hint).replace('{column}',c.column);
+   const st=db.prepare(sql).statement;
+   try{
+    const runs=[];
+    for(const phase of ['fresh','reset']){
+     if(phase==='reset')st.reset();
+     const label=`${variant.id}/${c.id}/${phase}`;
+     assert.equal(st.columnCount,2,`${label}: width`);
+     const metadata=[st.columnMetadata(0),st.columnMetadata(1)];
+     assert.deepEqual(metadata,contract.columnMetadata,`${label}: positional metadata`);
+     const actual=[];
+     let rc;
+     while((rc=await st.step())==='row')actual.push([st.column(0),st.column(1)]);
+     assert.equal(rc,'done',`${label}: completion`);
+     assert.deepEqual(actual,c.integerRows.map(row=>row.map(BigInt)),`${label}: ordered INTEGER rows`);
+     const {indexSeeks,inProbes}=privateAccounting(st);
+     assert.deepEqual({indexSeeks,inProbes},c.tsPrivate,`${label}: exact per-run private access`);
+     runs.push({metadata,rows:actual});
+    }
+    results.set(c.id,runs);
+   }finally{st.finalize()}
+  }
+  assert.deepEqual(results.get('selected'),results.get('scan'),`${variant.id}: selected versus NOT INDEXED`);
  });
- if(failures.length)throw new AggregateError(failures,`${failures.length} joined IN-prefix admission failures`);
 });
 
-// Demanding selected-path gate: the permissive admission neighbor accepts
-// rejection, whereas this one requires actual codeINTerm restart per RHS.
-// Pinned 3.53.4 where.c selects the join equality on m_abc (a=?),
-// leaving the IN list as a residual filter: EXPLAIN has one SeekGE/IdxGT
-// pair and no per-IN seek, for both INNER and LEFT join.
+// Unlike b IN on the next key field, same-field a IN remains residual.
+// In these pinned INNER/LEFT shapes the selected prefix is a=? only: one
+// SeekGE/IdxGT pair for the join equality, not a restart per IN value.
 test('joined forced single-field IN filters within the selected equality probe after rebind',async()=>{
  for(const variant of capture.variants)await withBytes(fs.readFileSync(path.resolve(variant.fixture.path)),async db=>{
   const statement=db.prepare('SELECT x.id,y.id FROM m x JOIN m y INDEXED BY m_abc ON y.a IN (?1,?2) WHERE x.id=2 AND y.a=x.a ORDER BY y.id').statement;

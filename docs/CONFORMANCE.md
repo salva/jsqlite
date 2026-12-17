@@ -996,6 +996,30 @@ single-table rebind / joined LEFT selected-seek cases are also covered in each
 encoding. Do not infer arbitrary RHS/vector IN admission or a pinned native
 three-slot differential capture from these tests.
 
+### Joined ordinary-index IN companion
+
+On the existing UTF-8/UTF-16LE/UTF-16BE fixtures, forced `m_abc` with join
+key `y.a=x.a` and `y.b IN (1,3)` must prepare. With `x.id=2` and
+`ORDER BY y.id DESC`, it and `NOT INDEXED` return INTEGER `(2,3),(2,1)`
+then DONE, with two positional `main.m.id` INTEGER metadata records (both
+named `id`). Check fresh and after reset. Pinned native EQP distinguishes
+`m_abc (a=? AND b=?)` from `SCAN y` and the same-field `y.a IN (1,3)`
+residual (`m_abc (a=?)`). The residual also returns `(2,2)` between the
+other rows. Separately, public TS private seeks/probes are exactly 2/2, 0/0,
+and 1/0 respectively on each run. These are not SQLite statement counters.
+
+Replay with a pinned SQLite 3.53.4 library built with
+`SQLITE_ENABLE_COLUMN_METADATA`:
+
+```sh
+python3 -B test/conformance/replay-joined-in-native.py --library /path/to/pinned/libsqlite3.so
+node --experimental-strip-types --test --test-name-pattern='joined forced IN-prefix' test/conformance/run-advanced-index-ts.test.mjs
+```
+
+This companion adds no frozen credit: the advanced corpus remains 24/30
+credited. The independent forced partial-index prepare-rejection control
+remains required.
+
 2026-09-29 bounded composite-IN safety evidence: six frozen encoding/state
 public selected-vs-`NOT INDEXED` controls with malformed t_ab root return SQLite
 code 11 on selected seek without poisoning off-path rows. Six duplicate-RHS

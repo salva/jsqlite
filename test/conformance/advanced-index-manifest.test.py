@@ -5,12 +5,22 @@ def text(c):return bytes.fromhex(c['utf8Hex']).decode()
 class AdvancedIndexContract(unittest.TestCase):
  @classmethod
  def setUpClass(cls):cls.s=json.loads(SPEC.read_text());cls.c=json.loads(CAP.read_text())
+ def test_joined_in_companion_is_separate_from_frozen_cases(self):
+  companion=self.s['joinedInCompanion']
+  self.assertEqual(companion['sql'], 'SELECT x.id,y.id FROM m x JOIN m y {hint} ON y.a=x.a WHERE x.id=2 AND y.{column} IN (1,3) ORDER BY y.id DESC')
+  cases=companion['cases']
+  self.assertEqual([(c['id'],c['hint'],c['column'],c['tsPrivate']) for c in cases],[
+   ('selected','INDEXED BY m_abc','b',{'indexSeeks':2,'inProbes':2}),
+   ('scan','NOT INDEXED','b',{'indexSeeks':0,'inProbes':0}),
+   ('residual','INDEXED BY m_abc','a',{'indexSeeks':1,'inProbes':0})])
+  self.assertEqual(cases[0]['integerRows'],cases[1]['integerRows'])
+  self.assertEqual(len(companion['columnMetadata']),2)
  def test_identity_accounting_and_provenance(self):
   m=json.loads(MAN.read_text());self.assertEqual((self.s['source']['version'],self.s['source']['sourceId']),(m['version'],m['sqliteSourceId']))
   self.assertEqual(self.c['accounting'],{'encodingVariants':3,'nativeCasesPerEncoding':10,'pinnedNativeCaptures':30,'attemptedPublicTsAssertions':30,'tsCreditedCases':24})
   self.assertTrue(self.s['execution']['publicTsAttempted']);self.assertTrue(self.s['execution']['publicTsCredited'])
   self.assertEqual(self.s['execution']['temporaryTsRejection'],
-   'joined selected equality-prefix IN remains atomic temporary unsupported; unrepresented partial/expression shapes remain gated')
+   'unrepresented partial/expression shapes remain gated')
   self.assertEqual({c['id']:(c['futurePrivateExpected']['status'],c['futurePrivateExpected']['credit']) for c in self.s['cases'] if c['id'] in {'partial-implied','partial-not-implied','expression-identical','expression-mismatch'}},
    {'partial-implied':('passing',3),'partial-not-implied':('unattempted',0),'expression-identical':('passing',3),'expression-mismatch':('unattempted',0)})
   for a in self.s['upstreamAnchors']:

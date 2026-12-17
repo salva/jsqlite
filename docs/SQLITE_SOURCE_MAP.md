@@ -955,6 +955,18 @@ precedes OFFSET/LIMIT and final Set affinity; Set is not IgnorableDistinct.
 Controls: `test/select/distinct-in-owner.test.mjs` using independent duplicate
 fixture; [branch/retirement/residual map](research/physical-distinct-in-owner.md).
 
+### Joined ordinary-index literal IN
+
+`where.c:whereLoopAddBtreeIndex` admits equality-prefix slots;
+`wherecode.c:codeAllEqualityTerms` calls `codeEqualityTerm`, which sends
+selected TK_IN to `codeINTerm` for iteration and owning-level seek restart.
+In `src/internal/vdbe.ts`, the joined lowerer consumes ready selected equality
+slots and restarts the composite seek for each selected RHS value. For `m_abc`,
+`a=? AND b=?` drives the two-field seek; same-field IN on `a` stays an
+expression-membership filter on the `a=?` join seek (`expr.c:sqlite3ExprCodeIN`),
+not another slot. See the [joined-IN companion](CONFORMANCE.md#joined-ordinary-index-in-companion)
+for native plan evidence and separate TS private access assertions.
+
 ### Selected SELECT-IN LOOP
 
 `wherecode.c:removeUnindexableInClauseTerms`/`codeEqualityTerm` and

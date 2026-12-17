@@ -796,6 +796,15 @@ and safe LEFT consumers. Readiness/ON factoring restrictions do not exclude all
 LEFT joins. Do not conflate local capacity/resource controls with exhaustive
 optimizer/liveness acceptance. [WR finite matrix](research/card-s-i/acceptance-matrix.md).
 
+### Joined literal IN on a selected ordinary index
+
+For the represented `m_abc` join, `y.a=x.a` supplies the first equality
+key and `y.b IN (1,3)` drives the second, with one composite seek per value.
+A same-field `y.a IN (1,3)` remains residual on the `a=?` seek; it does not
+supply another key. The [joined-IN companion](CONFORMANCE.md#joined-ordinary-index-in-companion)
+checks the distinction against pinned native SQLite and a `NOT INDEXED` control.
+This does not extend partial/expression-index admission or frozen case credit.
+
 ### Selected SELECT-IN LOOP
 
 Selected scalar/vector SELECT-IN uses `where-in-producer.ts` and

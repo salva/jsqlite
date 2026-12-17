@@ -9,8 +9,41 @@
     "nativeSupported": true,
     "publicTsAttempted": true,
     "publicTsCredited": true,
-    "temporaryTsRejection": "joined selected equality-prefix IN remains atomic temporary unsupported; unrepresented partial/expression shapes remain gated",
+    "temporaryTsRejection": "unrepresented partial/expression shapes remain gated",
     "readOnlyCapture": true
+  },
+  "joinedInCompanion": {
+    "sql": "SELECT x.id,y.id FROM m x JOIN m y {hint} ON y.a=x.a WHERE x.id=2 AND y.{column} IN (1,3) ORDER BY y.id DESC",
+    "columnMetadata": [
+      {"name":"id","declaredType":"INTEGER","database":"main","table":"m","origin":"id"},
+      {"name":"id","declaredType":"INTEGER","database":"main","table":"m","origin":"id"}
+    ],
+    "cases": [
+      {
+        "id": "selected",
+        "hint": "INDEXED BY m_abc",
+        "column": "b",
+        "integerRows": [["2","3"],["2","1"]],
+        "nativeEqp": ["SEARCH x USING INTEGER PRIMARY KEY (rowid=?)", "SEARCH y USING COVERING INDEX m_abc (a=? AND b=?)", "USE TEMP B-TREE FOR ORDER BY"],
+        "tsPrivate": {"indexSeeks":2,"inProbes":2}
+      },
+      {
+        "id": "scan",
+        "hint": "NOT INDEXED",
+        "column": "b",
+        "integerRows": [["2","3"],["2","1"]],
+        "nativeEqp": ["SEARCH x USING INTEGER PRIMARY KEY (rowid=?)", "SCAN y"],
+        "tsPrivate": {"indexSeeks":0,"inProbes":0}
+      },
+      {
+        "id": "residual",
+        "hint": "INDEXED BY m_abc",
+        "column": "a",
+        "integerRows": [["2","3"],["2","2"],["2","1"]],
+        "nativeEqp": ["SEARCH x USING INTEGER PRIMARY KEY (rowid=?)", "SEARCH y USING COVERING INDEX m_abc (a=?)", "USE TEMP B-TREE FOR ORDER BY"],
+        "tsPrivate": {"indexSeeks":1,"inProbes":0}
+      }
+    ]
   },
   "upstreamAnchors": [
     {
