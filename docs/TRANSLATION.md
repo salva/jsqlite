@@ -102,6 +102,12 @@ state transitions before reporting the primary error, or first cleanup diagnosti
 when there is no primary error. Cancellation,
 deadline, work, row, result and private limits apply across physical, coroutine
 and materialized producers; they do not establish native allocation/work parity.
+The [joined WITHOUT ROWID controls](../test/conformance/without-rowid-joined.test.mjs)
+assert catalog rejection at connection cap one separately from a prepared
+statement's cap-one step, including latched error identity and reset/reuse.
+Their no-abort HEX control uses native database-encoding bytes before testing
+live cancellation and deadlines after selected joined access in all three
+encodings. Native post-runtime progress controls are not TS quota equivalents.
 The [finite materializer matrix](research/h-b-r4-materializer-matrix.md) separates
 actual frame-buffer insertion cancellation from preabort/zero-cap admission
 controls and records remaining family closure. Its finite family witnesses test the

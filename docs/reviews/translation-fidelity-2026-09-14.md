@@ -251,7 +251,12 @@ original applicability; none is a fresh execution.
   Case 5 share physical-slot translation and common WR guard rebinding.
   Per-arm residuals and PK reads still use the positioned secondary where
   available; mixed-arm common entry keeps primary SELF and payload.
-  Wider joined verification remains separate. See [WR caller mapping](../SQLITE_SOURCE_MAP.md)
+  Wider joined verification remains separate. The joined lifecycle witness on
+  the C53 item 4 reserve separates cap-one catalog rejection from cap-one
+  execution and uses pinned native HEX bytes per encoding. Those corrections
+  reach reset, finalize, cancellation, deadline and reuse checks without a VM
+  change; they do not extend SQL shape support or imply native quota parity.
+  See [WR caller mapping](../SQLITE_SOURCE_MAP.md)
   and the [selected-reader](../../test/conformance/wr-selected-readers.test.mjs)
   and [Case 5 controls](../../test/conformance/or-wr-boundary.test.mjs).
   On the Review195 private row-value draft, a represented tuple `IS` makes the

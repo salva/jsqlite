@@ -1672,3 +1672,11 @@ control checks throughout resumed execution. Periodic timer/MessageChannel/task
 cleanup is retained; finite tests do not prove fairness, hard wall-clock latency
 or preemptible JS allocation. See [guide](TRANSLATION.md#vm-host-delivery) and the
 complete revision-bound archived mapping for original controls.
+
+The [joined WR controls](../test/conformance/without-rowid-joined.test.mjs)
+separate `src/index.ts` prepare and `schema.ts` catalog parsing under connection
+limits from `vdbe.ts` step work charging. Pinned `func.c:1343–1360` reads BLOB
+bytes for HEX, so the no-abort TEXT control checks the database encoding before
+exercising cancellation. `vdbe.c:1091,9377` and `vdbeapi.c:134` map to the
+interrupt/error and reset lifecycle, not to an equivalence between native
+progress callbacks and JS host deadlines or quotas.

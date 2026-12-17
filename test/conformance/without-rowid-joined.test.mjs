@@ -18,12 +18,21 @@ async function withBytes(bytes,run,options){
  try{db=await openFixture(new Request(`http://127.0.0.1:${server.address().port}/`),options);await run(db)}finally{try{db?.closeDeferred()}finally{await new Promise(r=>server.close(r))}}
 }
 function typed(st){return Array.from({length:st.columnCount},(_,i)=>{const type=st.columnType(i),v=st.column(i);return type==='integer'?{type,value:String(v)}:type==='text'?{type,utf8Hex:Buffer.from(v).toString('hex')}:type==='null'?{type}:{type,hex:Buffer.from(v).toString('hex')}})}
-async function rows(st){const out=[];while(await st.step()==='row')out.push(typed(st));return out}
+async function rows(st){
+ const out=[];let result;
+ while((result=await st.step())==='row')out.push(typed(st));
+ assert.equal(result,'done');
+ return out;
+}
+function checkMetadata(st,expected){
+ assert.equal(st.columnCount,expected.length);
+ expected.forEach((m,i)=>assert.deepEqual(st.columnMetadata(i),{name:m.name,declaredType:m.decltype,database:m.database_name,table:m.table_name,origin:m.origin_name}));
+}
 for(let vi=0;vi<original.variants.length;vi++){
  const fixture=original.variants[vi],bytes=fs.readFileSync(fixture.fixture);
  test(`joined WR typed metadata/reset/rebind native ${fixture.encoding}`,async()=>withBytes(bytes,async db=>{
   for(const c of native.variants[vi].cases){const st=db.prepare(c.sql).statement;
-   try{for(let i=0;i<3;i++){const m=c.metadata[i];assert.deepEqual(st.columnMetadata(i),{name:m.name,declaredType:m.decltype,database:m.database_name,table:m.table_name,origin:m.origin_name})}
+   try{checkMetadata(st,c.metadata);
     for(let ri=0;ri<c.runs.length;ri++){if(ri)st.reset();const run=c.runs[ri];run.bindings.forEach((v,i)=>st.bind(i+1,Uint8Array.from(Buffer.from(v.hex,'hex'))));assert.deepEqual(await rows(st),run.rows);if(run.bindings.length)assert.ok(privateAccounting(st).indexSeeks>0)}
    }finally{st.finalize()}
   }
@@ -45,9 +54,41 @@ for(let vi=0;vi<original.variants.length;vi++){
  test(`joined WR LEFT miss clears primary/secondary and limits latch ${fixture.encoding}`,async()=>{
   await withBytes(bytes,async db=>{
    const st=db.prepare("SELECT x.a,y.b FROM w x LEFT JOIN w y INDEXED BY wc ON y.c=x'ff' AND y.a=x.a ORDER BY x.a").statement;
-   try{for(let i=0;i<2;i++){if(i)st.reset();const out=[];while(await st.step()==='row')out.push([st.column(0),st.column(1)]);assert.deepEqual(out,[['A',null],['é',1n]])}}finally{st.finalize()}
+   try{checkMetadata(st,[
+    {name:'a',decltype:'CHAR(100)',database_name:'main',table_name:'w',origin_name:'a'},
+    {name:'b',decltype:'INTEGER',database_name:'main',table_name:'w',origin_name:'b'},
+   ]);
+    for(let i=0;i<2;i++){if(i)st.reset();assert.deepEqual(await rows(st),[
+     [{type:'text',utf8Hex:'41'},{type:'null'}],
+     [{type:'text',utf8Hex:'c3a9'},{type:'integer',value:'1'}],
+    ])}
+   }finally{st.finalize()}
   });
-  await withBytes(bytes,async db=>{const st=db.prepare(original.sql).statement;let error;await assert.rejects(st.step(),e=>{error=e;return e.kind==='limit'});await assert.rejects(st.step(),e=>e===error);assert.throws(()=>st.finalize(),e=>e===error)}, {limits:{maxWorkUnits:1}});
+  await withBytes(bytes,async db=>{
+   db.prepare('SELECT 1').statement.finalize();
+   assert.throws(()=>db.prepare(original.sql),e=>e.kind==='limit'&&e.message==='SQL parser exceeds maxWorkUnits');
+   db.prepare('SELECT 1').statement.finalize();
+  },{limits:{maxWorkUnits:1}});
+  await withBytes(bytes,async db=>{
+   const expected=native.variants[vi].cases.find(c=>c.sql===original.sql);
+   const st=db.prepare(original.sql).statement;
+   const rejectAtStep=async()=>{
+    let error;
+    await assert.rejects(st.step({maxWorkUnits:1}),e=>{error=e;return e.kind==='limit'&&e.message==='statement exceeds maxWorkUnits'});
+    await assert.rejects(st.step(),e=>e===error);
+    return error;
+   };
+   checkMetadata(st,expected.metadata);
+   const first=await rejectAtStep();
+   assert.throws(()=>st.reset(),e=>e===first);
+   assert.deepEqual(await rows(st),expected.runs[0].rows);
+   st.reset();
+   const last=await rejectAtStep();
+   assert.notEqual(last,first);
+   assert.throws(()=>st.finalize(),e=>e===last);
+   const fresh=db.prepare(original.sql).statement;
+   try{assert.deepEqual(await rows(fresh),expected.runs[0].rows)}finally{fresh.finalize()}
+  });
  });
 }
 
@@ -90,11 +131,23 @@ for(const fixture of original.variants){
   }
   // Negative control: the identical witness without abort must publish the
   // typed row. Holding a genuine task alone must not manufacture a rejection.
+  const hexUnit={'UTF-8':'7A','UTF-16le':'7A00','UTF-16be':'007A'}[fixture.encoding];
+  // Pinned hexFunc reads the value's BLOB bytes in the database encoding.
+  const expectedHex=hexUnit.repeat(256*1024);
+  const checkLiveRow=(st,a,b)=>{
+   assert.deepEqual([st.columnType(0),st.column(0),st.columnType(1),st.column(1)],['text',a,'integer',b]);
+   assert.equal(st.columnType(2),'text');
+   assert.ok(st.column(2)===expectedHex,`exact HEX text in ${fixture.encoding}`);
+  };
+  const liveMetadata=[
+   {name:'a',decltype:'CHAR(100)',database_name:'main',table_name:'w',origin_name:'a'},
+   {name:'b',decltype:'INTEGER',database_name:'main',table_name:'w',origin_name:'b'},
+   {name:`hex('${'z'.repeat(256*1024)}')`,decltype:null,database_name:null,table_name:null,origin_name:null},
+  ];
   const control=db.prepare(sql).statement;bind(control);
-  try{assert.equal(await witnessedStep(control,new AbortController(),null,false),'row');
-   assert.equal(control.columnType(0),'text');assert.equal(control.column(0),'é');
-   assert.equal(control.columnType(1),'integer');assert.equal(control.column(1),1n);
-   assert.equal(control.columnType(2),'text');assert.equal(control.column(2),'7A'.repeat(256*1024));
+  try{checkMetadata(control,liveMetadata);assert.equal(await witnessedStep(control,new AbortController(),null,false),'row');
+   checkLiveRow(control,'é',1n);
+   assert.equal(await control.step(),'done');
   }finally{control.finalize()}
   const cancelled=db.prepare(sql).statement;bind(cancelled);
   const controller=new AbortController(),reason=new Error('joined WR live abort');let error;
@@ -104,7 +157,9 @@ for(const fixture of original.variants){
   assert.throws(()=>cancelled.reset(),e=>e===error);
   // Reset restored binding/state despite reporting the old error; explicit
   // rebind verifies that a subsequent execution has no stale physical row.
-  cancelled.bind(1,Uint8Array.of(0));assert.equal(await cancelled.step(),'row');cancelled.finalize();
+  cancelled.bind(1,Uint8Array.of(0));assert.equal(await cancelled.step(),'row');
+  checkLiveRow(cancelled,'A',2n);
+  assert.equal(await cancelled.step(),'done');cancelled.finalize();
   const timed=db.prepare(sql).statement;bind(timed);
   const now=Date.now;Date.now=()=>privateAccounting(timed).indexSeeks>0?1002:1000;
   let timeout;try{await assert.rejects(timed.step({timeoutMs:2}),e=>{timeout=e;return e.kind==='timeout'&&e.message==='statement execution timed out'});}finally{Date.now=now}
@@ -117,17 +172,17 @@ for(const fixture of original.variants){
   const bytes=fs.readFileSync(fixture.fixture);
   const sql="SELECT x.a,y.b FROM w x CROSS JOIN w y INDEXED BY wc WHERE y.c=x'ff' AND y.a=x.a ORDER BY y.b+0,x.a";
   const control=native.variants.find(v=>v.encoding===fixture.encoding).boundary.find(c=>c.sql===sql);
-  const checkMetadata=st=>{assert.equal(st.columnCount,control.metadata.length);control.metadata.forEach((m,i)=>assert.deepEqual(st.columnMetadata(i),{name:m.name,declaredType:m.decltype,database:m.database_name,table:m.table_name,origin:m.origin_name}))};
+  const checkBoundaryMetadata=st=>checkMetadata(st,control.metadata);
   let peak;
   await withBytes(bytes,async db=>{
    const st=db.prepare(sql).statement;
-   checkMetadata(st);assert.deepEqual(await rows(st),control.runs[0].rows);peak=privateAccounting(st).highwaterBytes;
+   checkBoundaryMetadata(st);assert.deepEqual(await rows(st),control.runs[0].rows);peak=privateAccounting(st).highwaterBytes;
    assert.ok(peak>0);assert.ok(privateAccounting(st).indexSeeks>0);
    st.finalize();
   });
   for(const cap of [0,peak-1,peak])await withBytes(bytes,async db=>{
   const st=db.prepare(sql).statement;
-  if(cap===peak){for(let run=0;run<2;run++){if(run)st.reset();checkMetadata(st);assert.deepEqual(await rows(st),control.runs[run].rows)}st.finalize();return;}
+  if(cap===peak){for(let run=0;run<2;run++){if(run)st.reset();checkBoundaryMetadata(st);assert.deepEqual(await rows(st),control.runs[run].rows)}st.finalize();return;}
   // First public step must reject: draining rows would permit publication
   // before the later limit and would not prove this boundary.
   let error;await assert.rejects(st.step(),e=>{error=e;return e.kind==='limit'&&/byte limit/.test(e.message)});
