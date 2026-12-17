@@ -14,6 +14,129 @@ change, a new audit, or a claim the existing implementation passes. Root freezes
 and completes the actual candidate ledger through existing owners. No publication
 is authorized. Current policy is in [SPEC](SPEC.md#adopted-jsqlite-10-release-boundary).
 
+## Current issue crosswalk at `7b6ae679`
+
+**JSQLite 1.0 is NOT READY.** This index applies to exact integration base
+`7b6ae6795a2cc315ef8ccf3c3de59e54ba93f1d9` (tree
+`5c4d04a8d686e82a72ed52e5199608b616b553a8`), using
+[Root510](record:///status.md?card=project&v=510),
+[Root509](record:///status.md?card=project&v=509) and their cited reviews. The
+historical entries below retain their original scope, inputs and outcomes;
+use this crosswalk for the current disposition where they describe an older hold.
+
+**Provisional count: 16 remaining groups** (3 evidenced discrepancies, 9
+source/ownership work groups, 4 verification or custody groups). A group is an
+owner-facing handoff by shared seam, not an independent root cause, failed test,
+card, submission, SQLF ID or release gate. Count each group once by its primary
+remaining action; companion witnesses and cross-owner dependencies are not extra
+counts. This is a count of the named obligations, not a census of runtime bugs.
+
+| # | Class | Remaining group and evidence needed |
+|---|---|---|
+| 1 | Discrepancy | **Ordinary joined IN-prefix contract/test.** Newly confirmed on this base in [v44 §1](record:///status.md?card=card-s-c-b-b&v=44): the forced `m_abc` query emits `(2,3),(2,1)` with two seeks and two probes per encoding; the unindexed control returns the same rows with zero of both. The manifest and validator still say unsupported and the runtime assertion permits rejection. S-C/original IN owners must require the reached path on the authenticated input and retain separate genuine rejection controls. Not wrong rows, joined WR evidence or selected-access credit. The initial DONE-wrapper error was harness-only. |
+| 2 | Discrepancy | **Unmatched RIGHT reader lifetime.** Carry the reached root-lifetime difference `[4,4]` vs `[4]` from [T320](record:///status.md?card=card-t&v=320) and [Root509](record:///status.md?card=project&v=509); T/S must settle applicability, acquisition, release and enclosing lifecycle. Distinct from the valid-image WR hit in #13; no wrong rows inferred. |
+| 3 | Discrepancy | **Secondary cleanup diagnostic.** Retain the [source/API discrepancy](#open-secondary-cleanup-diagnostic-discrepancy-r1r4r7); proposed `cleanupErrors` is not shipped. Not a reproduced simultaneous fault or lost refund. H/H-B through the legitimate H→G prerequisite, H-D independently, B API and T callers still need exact admission and supported caller checks preserving primary identity and later independent releases. |
+| 4 | Ownership | **SELECT compiler/VM boundary and publication.** T and original callers: substantial mapped emission extraction with VM dispatch/state retained; retire superseded dispatch/walkers/relocation, prove preselection decline vs terminal error and publication order. A3 classifier work has no bad-output witness; A5/TF2/C2 share a seam, not a proven polluted successful tape. ALG/OWN and Q6 require per-concern dispositions, not a size quota. |
+| 5 | Ownership | **Post-expansion widths.** A9 and Q6/C1: N’s named-CTE site is distinct from J/T’s unordered ALL site (also ALL-02 unordered); retain the related ordered ALL companion and actual mismatch/error and left-arm metadata controls. Do not claim one fix settles both sites. |
+| 6 | Ownership | **Compound ORDER, destinations and demand.** J/T/resolver: A10 qualified name vs position and empty-list ORDER identity/REF; CF03/CM retained/legacy Mem/Exists/table/derived/set/VALUES and mixed compound callers, route-specific eager vs merge rationale, ALL-01 preprojection OFFSET with exact Output/Yield witnesses. Keep ordered-ALL suspension timeout and masked tail as verification, not proven nontermination. |
+| 7 | Ownership | **Expression operand ownership.** I/T: EXPR-01/02 list collation/materialization and error order, EXPR-03 nullable operand vs IS, EXPR-04 affinity/collation/vector CASE, wider factoring, clause diagnostics, MATCH and JSON pointer/aliases. [Root486](record:///status.md?card=project&v=486) narrows representative nullable operand and CASE paths; match original witnesses before closure. November ALL/EXPR execution outcomes are historical author reports with source corroboration, not a fresh run or new defect count. Singleton SELECT IN is not general list/NOT IN parity. |
+| 8 | Ownership | **CTE setup/STEP and retained WHERE.** N/T: A1/A6 share implementation, not witnesses; CF01 broader retained WHERE, A4/CF04 setup does not settle recursive STEP/Queue/Current or enclosing consumers; CF02 bounded qualifier fix needs applicability. Preserve recursive-arm cases, including three supplemental scans (N-C); do not conflate with the named WITH fix or #5. |
+| 9 | Ownership | **Linked scope, stored views, and retained reuse.** M/F, T/N/J: CF05 lexical consumers, scalar stored-star, local shadow, FROM classifier, repeated views, refill, derived star/default and remaining ordinary hidden-input admission. Keep six supplemental retained-view failures with M/T, not six established causes. W requires M; stored-view refusal and partial work remain untouched. |
+| 10 | Ownership | **Window scheduling and consumers.** O/T: A2/A7/A11 bounded evidence, not mixed/nested frame/materialization, diagnostic and cleanup coverage. Keep the mixed Window prepare finding and b47 prerequisites. TF4 publication-facts design is withdrawn, not a new implementation task; source/scheduling disposition survives. |
+| 11 | Ownership | **AggInfo input, GROUP and finalization.** T/L/R/M: CF06 source enrollment, broader linked lexical and retained-derived GROUP inside scalar/Exists, other positioned/metadata/module consumers and resource controls. Do not reopen the reviewed count, lexical or JSONB witnesses or infer broad aggregate parity. |
+| 12 | Ownership | **WHERE source fidelity and access profiles.** S/H/T: TF1 WhereLevel ownership (not another observer suite), layout/KeyInfo, implication, collation/REAL, OR/IN/range and outer safety outside accepted cases. Keep native default no-STAT4 child costs `47/46` and roots `2/7` separate from loaded samples/native STAT4 `46/46` and root `2`; no profile transfer. #1 owns the specific ordinary joined-IN claim. |
+| 13 | Verification | **WR selected-path and storage contract.** [B17](record:///status.md?card=card-s-c-b&v=17) supersedes positioning-only uncertainty in v44 §2 on valid images: mapped two-column exact PK fetch and uncovered slot 3 reached, both projections agree typed, NULL skips the hit (not a miss; payload NULL control public-only), native reach inferred from ops/results rather than measured I/O. Project→T→T-C: permanent numeric-hit, both projections, NULL isolation, separate membership, no prepare positioning and typed lifecycle/refund on the authenticated combined base. S/E via S-C to B/B-B: applicable short-record fallback, required-primary/off-path precedence and error cleanup, plus TF3 implicit-index declaration/layout applicability. No dangling-miss inference, new fault construction or demonstrated runtime repair need. |
+| 14 | Verification | **Parser, acquisition, bindings and resource controls.** Original E/T/B/H/storage owners: preserve A8’s bounded production fix and original `40 vs 33`/fixture-union `18 != 11` accounting, not native metadata/finalize closure. Preserve parser/schema 494/8, not eight bugs. A12–A16 bounded Fetch/open/prepare/encoded-TEXT controls, A21 clarified binding contract (not a bypass): native length/replacement-error, wider lifecycle, parser/materializer bounds and final applicability still needed, not double-counted as #3. |
+| 15 | Verification | **Affected panels, fixtures and app applicability.** T/I/J/N/S/O and W/V: preserve CTE 28/6 history separately from 28/31→31/31; historical 627/633, 978/984, E47 261/263 and focused 0/1, other masked/non-runs, selected IN, COMMON_CHECKPOINT_OUTPUT ×2, MULTI_OUTPUT ×2 (stopped before SQL), WIDE_COMPOUND and qualified seed42 (670 unrun). Match exact fixture/oracle/profile and fresh affected or unchanged-input evidence; no blanket pass. Earlier local packages, extracted ESM and browser-global VM do not qualify installed Chromium or final catalog/report/inspection. |
+| 16 | Custody | **Refused and unknown effects.** Preserve M/AN and C1304 refusals and partial unaccepted work, Root176/Brief146/G88/P-1/T-AX unknown effects and original resource holds. Transport/descendant state is not a technical verdict. Resume only through authorized original owners on explicit disposition or evidence of applicable supersession; no probing, replay, rerouting or adoption. T319 is separately resolved by T320, not counted here. |
+
+**A1–A21 coverage check.** Residuals are indexed above: A1/A6→8; A2/A7/A11→10;
+A3/A5→4; A4→8; A8→14; A9→5; A10→6; A12/A13/A14/A15/A16/A21→14. A17 retains the exact
+G43 generated-drift closure and original false success (fresh final drift is R7);
+A18 retains the exact X qualification only, with candidate applicability, not
+blanket GLOB closure; A19 calendar and A20 `pow`/`power` retain bounded accepted
+witnesses, with no broader function or SQLF credit. A17–A20 are not additional
+current defect groups. CF01/02/04→8, CF03→6, CF05→9, CF06→11; ALG/OWN and Q6 are
+indexed by seam in #4–#12, TF1→12, TF2→4, TF3→13, TF4→10, CM→6. The submitted
+inventory and November register remain the source of individual witness identities.
+
+**What narrowed since U72 (new findings and bounded settlements).**
+
+- Preserve the C1245 hidden-input red and C1261’s already settled explicit
+  hidden `USING(json)` route. [Root488](record:///status.md?card=project&v=488)
+  and [Root490](record:///status.md?card=project&v=490)
+  cover represented compound LIMIT (TEXT `Z`, not `a`) and nested derived
+  `p.id` binding (`1,1,NULL,1`), not wider ORDER/width/scope. [Root500](record:///status.md?card=project&v=500)
+  covers bounded joined-body/view attachment and the G37 demand/estimate seam:
+  equal empty output had hidden four producer entries; neither estimate nor guard
+  alone sufficed. Combined correction is occurrence-specific, not campaign,
+  neighbor or default-profile closure.
+- [Root494](record:///status.md?card=project&v=494) and [Root496](record:///status.md?card=project&v=496):
+  advanced-index observer corrections, selected expression ORDER/NULL partition
+  and positioned expression supply have separate reviews. The represented
+  terminal ALL subtype/demand case now produces TEXT `["[0]"]`, not `[[0]]`;
+  earlier arms and true-sort controls distinguish recomputation and reload.
+  This is not whole WHERE, deferred fault-order proof or increased 24/30 credit.
+- [Root507](record:///status.md?card=project&v=507): T319’s interrupted delivery
+  was verified by T320 (351/351), no replay. Unmatched LEFT `count(b.rowid)` now
+  0 not 1; lexical `max(t.x)+d.v` now 19 not 18, with empty aggregate capture,
+  original-slot ORDER, positioned GROUP, extrema/final-copy and refunds bounded
+  by the reviews. NOT INDEXED misuse was absent on that baseline; newly isolated
+  ignored forced INDEXED BY access was repaired separately. JSONB callback subtype
+  repaired all 21 observed divergences (landed 45/45, extended 18/18); populated
+  `(0,74)`, no-step `(74,74)`, inverse-emptied array still 0. None establishes
+  general aggregate parity. WhereLevel observer change was not a SQL repair or
+  execution of the then-unloadable analysis.
+- [Root509](record:///status.md?card=project&v=509): actual ordinal splice,
+  live retained estimates, DESC NULLS FIRST reverse/order and retained
+  sorter→destination→bounds (no physical reads at invalid/zero LIMIT) addressed
+  with separate joined ALL fill-before-invocation controls. Stale ASC observer
+  was not the DESC defect. Analysis first executed 266/285, same failures as
+  import-only baseline. OR terms: 11 of 36 discrepancies were operand-truth
+  misses; 15 stale exclusions, seven zero collapses and three width sides were
+  adjudicated, not parser fixes. Landed 286/286 did not settle D76’s 6/15; the
+  separate surviving singleton SELECT transfer then restored both NOCASE and row
+  value witnesses to INTEGER 1 (15/15 across encodings). The 432/432 overlaps
+  286/286 and 99/99, not additional coverage.
+- [T325](record:///status.md?card=card-t&v=325), [T326](record:///status.md?card=card-t&v=326)
+  and [S89](record:///status.md?card=card-s&v=89): MakeRecord/Insert, six VM TEXT
+  consumers and the SeekScan discriminator repaired stale String/NULL fixtures,
+  not runtime or cap policy. Current controls reach actual TEXT, distinct
+  conversion/overlap caps (81/82/84 reject, 85/86 admit for Insert overlap),
+  real Copy ownership, positioned SeekScan and recovery. Separate runtime reader
+  chain fixes integer-tail validation before DeferredSeek/Rowid publication and
+  reached persistent Column reserved 10/11 handling (36/36 comparator, 217/217
+  focused); not WR suffix or public dual-fault proof. Initial combined 776/779
+  with CTE 28/31 remains historical red, not attributed to the reader fix.
+- [N19](record:///status.md?card=card-n&v=19)/[S90](record:///status.md?card=card-s&v=90):
+  persisted ordinary WITH regression fixed by shared fresh lexical occurrence for
+  retained producer and raw descriptor before the view boundary. Same images,
+  pinned SQLite 3.53.4 and Fetch in three encodings give INTEGER 1,3,5,7 not 99,
+  with metadata and lifecycle. 779/779 including CTE 31/31 on the sole parent;
+  supplemental 1/10 unchanged **outside** that batch, not nine proved bugs.
+- [Root510](record:///status.md?card=project&v=510) and [v44](record:///status.md?card=card-s-c-b-b&v=44):
+  joined WR’s historical 17/22 and private hold are superseded in scope by the
+  verified 22/22 on this base; separate catalog rejection, SQL prepare floor and
+  step-cap-one sticky/reset/replay, encoding HEX `7A/7A00/007A`, timer after yield,
+  rebind and refund. Tests/docs only, not native budget parity. Landed 142/142
+  plus ordinary 69/69 and v44’s distinct terminal batches preserve CTE 31/31
+  (retire B16’s CTE blocker) without rerunning 779 or improving frozen selected
+  access **24/30**. The new ordinary joined IN contract issue (#1) and WR’s
+  still-missing permanent/combined controls (#13) are separate.
+
+**Separate accounts.** Frozen SQLF: **361 IDs / 351 OPEN** (350 for current
+adjudication and one partial), not additional known defects. Retain SQLF-0005’s
+unmeasured oracle-stop invocation, SQLF-0011’s 24/81 and 57 unrun, 0007 open,
+0156/0305 unmeasured and the ledger’s exact ID dispositions. No inference from
+related repairs or matching error text. **R1–R7 all OPEN:** submitted/secondary
+and structural scope (including substantial compiler separation); pinned typed,
+metadata and error evidence; eight storage sizes, encodings and real HTTP;
+lifecycle, parser and materializer controls; installed two-scale catalog,
+ordinary CTE report and inspection; final channel/tar/static/demo and real
+sandboxed web-security-enabled Chromium/Fetch with two owned origins; drift,
+complete outcome accounting and independent readiness. These gates are not
+added to the 16. No support promotion, waivers, freeze or publication. Known reachable wrong results must be repaired or contained before output even on experimental paths; containment does not close an applicable submitted repair.
+
 ## Authority, precedence and evidence
 
 The accepted root [brief v15](record:///brief.md?card=project&v=15) adopts the
