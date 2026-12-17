@@ -524,6 +524,13 @@ encoding, collation, direction and NULL order are consumer-owned.
   `sqlite3WhereBegin`; the TS drain borrows the parent's already acquired
   canonical reader. The secondary arm still acquires its separate reader.
   See `wr-fresh-guard.test.mjs` for fault, skip, LIMIT and mixed-reader controls.
+  [Fresh Case 5 hit](../test/conformance/wr-fresh-right-or.test.mjs) separates
+  acquisition from successful movement. `wherecode.c:2170–2186` excludes
+  OR-subclauses and RIGHT drains from the covering shortcut: `emitJoinedOr`
+  calls `emitWrPrimaryPosition` to map the secondary PK into a full `NotFound`
+  on the borrowed reader, before arm identity and the independent RIGHT match
+  probe. Persistent `NotFound` installs the lazy record consumed by shared
+  `Column`; a demanded uncovered slot is read before sorter insertion.
   `wherecode.c:2912–2920` → singleton `planWhere` fresh request (copied RHS
   `colUsed`, no SELECT/ORDER, only eligible SQL residuals). `where.c:4189–4277`
   → `btreeLoops`/`indexCandidate`: WR scan admission is structural and

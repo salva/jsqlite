@@ -309,6 +309,13 @@ before looking them up in the agreed common secondary. Uncovered generated
 inputs retain the primary slot. The common reader may guard VIRTUAL evaluation
 before its dependencies are read: compatible arms position both readers, and
 LEFT reentry nulls both. Mixed arms retain the primary guard and body payload.
+The [fresh RIGHT Case 5 regression](../test/conformance/wr-fresh-right-or.test.mjs)
+uses valid advanced-index images in all three encodings. REAL `2.5` and `3`
+reach the secondary arm and the borrowed canonical reader even for covered
+output. A NULL bind isolates the unchanged matched pass and the separate
+primary arm. Adding `payload` changes the matched scan, not the fresh OR
+ownership; only that projection reads the uncovered slot before sorting.
+The earlier guard control still tests acquisition, not a successful hit.
 STRICT validates PK before declared type; STRICT
 ANY has BLOB affinity, unlike ordinary ANY. VIRTUAL reads use TypeCheck, not write
 enforcement. Retained triggers do not authorize writes. Full walker/lazy-schema

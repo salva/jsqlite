@@ -270,6 +270,11 @@ original applicability; none is a fresh execution.
   primary arm positions that reader. Secondary arms still acquire a separate
   reader. Mixed SELECT field representation remains a separate producer gap;
   see the [fresh WHERE mapping](../SQLITE_SOURCE_MAP.md).
+  The [numeric fresh hit regression](../../test/conformance/wr-fresh-right-or.test.mjs)
+  now distinguishes a successful secondary range and mapped canonical lookup
+  from acquisition alone. It verifies separate OR and RIGHT membership and
+  uncovered supply before sorter insertion. NULL isolates the matched prefix
+  and primary arm; it does not exercise a failed exact lookup or fault ordering.
 
 - The private aggregate-window owner repair for `window4-4.1` consumes the
   ordinary GROUP sorter's certified output directly via the grouped coroutine.

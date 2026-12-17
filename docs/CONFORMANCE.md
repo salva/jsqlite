@@ -844,6 +844,14 @@ pages are read: this is source-backed planner evidence, not native execution on
 partial-index images. `wr-fresh-select.test.mjs` independently exercises reached
 matched and fresh reads on the unchanged images, including exact canonical
 positioning, the unforced primary alternative and saved reset errors.
+[`wr-fresh-right-or.test.mjs`](../test/conformance/wr-fresh-right-or.test.mjs)
+adds a successful fresh secondary hit to that bank without replacing the
+acquisition control. Both numeric binds and the NULL control check typed
+results and lifecycle, the matched prefix, and separate fresh-arm movement.
+The numeric cycles require an exact canonical lookup, separate OR and RIGHT
+membership, and projection-dependent field reads before sorting and row
+publication. Native results and metadata are the semantic oracle; movement
+and field events are observed in TypeScript, not native I/O measurements.
 
 ## Advanced-index execution and credit boundary
 
