@@ -12,8 +12,8 @@ async function withDb(enc,fn,options){
  assert.equal(crypto.createHash('sha256').update(bytes).digest('hex'),fixture.sha256);
  const server=http.createServer((_q,r)=>{r.writeHead(200,{'Content-Length':bytes.length});r.end(bytes)});
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));let db;
- try{db=await openFixture(new Request(`http://127.0.0.1:${server.address().port}/db`),options);await fn(db)}
- finally{db?.closeDeferred();await closeTestServer(server)}
+ try{db=await openFixture(new Request(`http://127.0.0.1:${server.address().port}/db`),options);await fn(db,()=>{db.close();db=undefined})}
+ finally{try{db?.closeDeferred()}finally{await closeTestServer(server)}}
 }
 function cell(s,i){const type=s.columnType(i),v=s.column(i);
  if(type==='null')return {type};if(type==='integer')return {type,value:String(v)};
@@ -22,7 +22,7 @@ function cell(s,i){const type=s.columnType(i),v=s.column(i);
  return {type,hex:Buffer.from(v).toString('hex')};
 }
 function metadata(s){return Array.from({length:s.columnCount},(_,i)=>{const m=s.columnMetadata(i);return {name:m.name,declType:m.declaredType,database:m.database,table:m.table,origin:m.origin}})}
-async function rows(s){const out=[];while(await s.step()==='row')out.push(Array.from({length:s.columnCount},(_,i)=>cell(s,i)));return out}
+async function rows(s){const out=[];let rc;while((rc=await s.step())==='row')out.push(Array.from({length:s.columnCount},(_,i)=>cell(s,i)));assert.equal(rc,'done');return out}
 const residual=JSON.parse(fs.readFileSync(new URL('./cases/right-nested.json',import.meta.url),'utf8'));
 for(const c of residual.cases)test(`R5 residual ${c.encoding}/${c.id}`,()=>withDb(c.encoding,async db=>{
  // Correlated scalar IN now uses the shared packed SRT_Set producer and
@@ -58,17 +58,32 @@ for(const enc of Object.keys(corpus.fixtures))for(const scan of [false,true])tes
 // Independent pinned capture uses the exact residual fixtures, not a TS oracle.
 const inNative=JSON.parse(fs.readFileSync(new URL('../../docs/research/right-nested-in/native.json',import.meta.url)));
 assert.equal(inNative.sourceId,JSON.parse(fs.readFileSync(new URL('../../reference/sqlite/manifest.json',import.meta.url))).sqliteSourceId);
-for(const c of inNative.cases)test(`R5 packed IN native ${c.encoding}/${c.id}`,()=>withDb(c.encoding,async db=>{
- assert.deepEqual(c.fixture,corpus.fixtures[c.encoding]);
+async function checkPackedIn(db,c){
  const s=db.prepare(c.sql).statement;
  try{assert.deepEqual(metadata(s),c.columns);for(const run of c.runs){assert.equal(run.done,101);assert.deepEqual(await rows(s),run.rows);s.reset()}}
  finally{s.finalize()}
+}
+for(const c of inNative.cases.filter(c=>!c.id.startsWith('ordered-')))test(`R5 packed IN native ${c.encoding}/${c.id}`,()=>withDb(c.encoding,async db=>{
+ assert.deepEqual(c.fixture,corpus.fixtures[c.encoding]);
+ await checkPackedIn(db,c);
 }));
-// Keep the original atomic capability-gate intent at a real adjacent boundary:
-// ordered table compound RHS cannot be lowered by a terminal-arm table loop.
-for(const enc of Object.keys(corpus.fixtures))test(`R5 packed IN adjacent unsafe compound ${enc}`,()=>withDb(enc,async db=>{
+// Preserve the original ordered physical RHS and the formerly masked reuse.
+for(const enc of Object.keys(corpus.fixtures))test(`R5 packed IN ordered physical compound ${enc}`,()=>withDb(enc,async(db,close)=>{
  const sql='SELECT a.k,b.k,z.k FROM a RIGHT JOIN b ON a.k=-1 LEFT JOIN c z ON z.k=b.k WHERE 3 IN(SELECT z.k FROM c UNION ALL SELECT k FROM c ORDER BY 1)';
- assert.throws(()=>db.prepare(sql),e=>e.kind==='unsupported'&&e.unsupportedClassification==='temporary');
- const s=db.prepare(residual.cases.find(c=>c.encoding===enc&&c.id==='in-left').sql).statement;
- try{assert.deepEqual(await rows(s),residual.cases.find(c=>c.encoding===enc&&c.id==='in-left').native.first.rows)}finally{s.finalize()}
+ const c=inNative.cases.find(c=>c.encoding===enc&&c.id==='ordered-physical');
+ assert.equal(c.sql,sql);
+ assert.deepEqual(c.fixture,corpus.fixtures[enc]);
+ const grouped=sql.replace('SELECT k FROM c ORDER','SELECT k FROM c GROUP BY k ORDER');
+ assert.throws(()=>db.prepare(grouped),e=>e.kind==='unsupported'&&e.unsupportedClassification==='temporary');
+ await checkPackedIn(db,c);
+ const reuse=residual.cases.find(c=>c.encoding===enc&&c.id==='in-left');
+ const s=db.prepare(reuse.sql).statement;
+ try{assert.deepEqual(metadata(s),reuse.native.columns);assert.deepEqual(await rows(s),reuse.native.first.rows);s.reset();assert.deepEqual(await rows(s),reuse.native.first.rows)}finally{s.finalize()}
+ close();
+}));
+// Exact rows alone cannot distinguish B-only lowering. Make each physical
+// arm contribute a different outer row, and separately make ORDER observable.
+for(const c of inNative.cases.filter(c=>c.id.startsWith('ordered-')&&c.id!=='ordered-physical'))test(`R5 packed IN native ${c.encoding}/${c.id}`,()=>withDb(c.encoding,async db=>{
+ assert.deepEqual(c.fixture,corpus.fixtures[c.encoding]);
+ await checkPackedIn(db,c);
 }));
