@@ -565,8 +565,13 @@ encoding, collation, direction and NULL order are consumer-owned.
 and `generateOutputSubroutine`: recursive arm setup, key permutation, ordered
 competition, initial-empty vs positioned EOF, publication and continuation. The
 live `vdbe.ts:emitScalarCompoundMerge` adapter binds resolver/collation state,
-leaf producers and `select-bounds.ts` to one builder. Ordered ALL's retained
-adapter and admitted non-ALL Output/Set/Mem/Exists/Coroutine routes use this
+leaf producers and `select-bounds.ts` to one builder. Source-free coroutine
+leaves can yield directly (`where.c:6945–6946`). Physical leaves bind all
+merge ORDER terms against the expanded leaf EList (`select.c:3549–3602`)
+before ordinary SELECT lowering; selected rowid equality
+(`where.c:6383,6425`) and full path order allow sorter elision
+(`select.c:8307–8322`), not merely the presence of a physical source.
+Ordered ALL's retained adapter and admitted non-ALL Output/Set/Mem/Exists/Coroutine routes use this
 entry; unordered sequential ALL and legacy one-sorter routes remain separate.
 For physical single-table GROUP arms, `vdbe.ts:compileSimpleTableCompound`
 installs the isolated SELECT's `compileAggregateSelect` on the same builder

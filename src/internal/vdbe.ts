@@ -1,7 +1,7 @@
 import {createMaterializedCteCompiler} from './select-materialized-cte.ts';
 import {fromClauseTermCanBeCoroutine, precedingFromCoroutineBarrier} from './select-from-route.ts';
 export {fromClauseTermCanBeCoroutine, precedingFromCoroutineBarrier, type FromSubqueryRouteFacts} from './select-from-route.ts';
-import {emitCompoundMerge, type CompoundArmEmitter, type CompoundTailEmitter, type OrderedAllLeafEmitter} from './select-compound-merge.ts';
+import {emitCompoundMerge, type CompoundArmEmitter, type CompoundTailEmitter, type OrderedLeafEmitter} from './select-compound-merge.ts';
 import {createJoinedUnionAllCompiler} from './select-joined-union-all.ts';
 import {legacyLiteralOrderOrdinal, legacyOrderPosition as legacyOrderPositionForReduction} from './select-order.ts';
 import {createOrderedUnionAllCompiler, supportsRetainedJoinedOrder} from './select-ordered-union-all.ts';
@@ -3540,7 +3540,7 @@ export function compileScalarSelect(select: SelectNode, encoding: DatabaseEncodi
             const first=compileExpressionTree(bound,resultOps,allocate,parameters,compileSubquery);
             if(armDestination.kind==='coroutine')emitSelectDestination(resultOps,armDestination,first,1);
             else emitRow(first,1);
-          },{plans,limit,encoding});
+          },{plans,limit,encoding,directSingletonArms:true});
           if(limit)(resultOps[limit.ifZero] as {p2:number}).p2=resultOps.length;
           if(onceAt>=0)(resultOps[onceAt] as {p2:number}).p2=resultOps.length;
           if(isIn){const left=compileExpressionTree(expression.left,resultOps,allocate,parameters,compileSubquery);resultOps.push({code:'InSet',p1:setCursor,key:left,output:destination,affinity:affinity!,negated:expression.negated});}
@@ -5096,7 +5096,8 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
     &&!scalarLoop.capability.lower&&!scalarLoop.capability.upper
     &&multiOrder.some(term=>term.expressionIdentity!==undefined);
   const multiOrderConsumed=rightLevels.length===0&&(!owner?.scalarPrepared||scalarIndexOrder)
-    &&multiOrder.length===select.orderBy.length&&multiWhere.path?.orderTermsSatisfied===select.orderBy.length;
+    &&((!!owner?.mergeLeafCleanup&&multiWhere.orderSatisfiedByRowidShortcut===true)
+      ||(multiOrder.length===select.orderBy.length&&multiWhere.path?.orderTermsSatisfied===select.orderBy.length));
   const sorterCursor=builder.cursor(),distinctCursor=builder.cursor(),rightMatchCursor=builder.cursor();
   const selectedBySource=new Map(multiWhere.path?.loops.map(loop=>[loop.sourceOrdinal,loop])??[]),indexCursors=new Map<number,number>();
   // wherecode.c Case 6 ignores access-path positioning for recursive Current.
@@ -5211,7 +5212,6 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
       return {tree,collation:override?requireCollation(sqliteAsciiFold(override)):collation(tree),resultIndex:-1,descending:term.descending,nullsLarge:term.nulls==='last'?!term.descending:term.nulls==='first'?term.descending:false};
     }
     const resultIndex=expanded.orderResultColumns[index]??-1;
-    const clauseTree=expressionFromReduction(term.expr.reduction!);
     // resolve.c resolveAlias reapplies clause COLLATE to the result expression.
     // Result slots own value reuse only; select.c KeyInfo reads the ORDER Expr.
     const slot=resultIndex<0?undefined:expanded.result[resultIndex]!;
@@ -5225,6 +5225,7 @@ function compileInnerTableSelect(select:SelectNode,expanded:ReturnType<typeof ex
       const {collation:named}=effectiveOrderTerm(expanded,index,resultIndex);
       return {tree:null,collation:requireCollation(sqliteAsciiFold(named??slot.descriptor.collation)),resultIndex,descending:term.descending,nullsLarge:term.nulls==='last'?!term.descending:term.nulls==='first'?term.descending:false};
     }
+    const clauseTree=expressionFromReduction(term.expr.reduction!);
     const resultExpression=slot?.expression;
     const resultTree=resultExpression?resolveTree(expressionFromReduction(resultExpression.reduction!),resultExpression.reduction as Reduction,'complete'):null;
     const substitute=(tree:Expression):Expression=>tree.kind==='collate'?{...tree,value:substitute(tree.value)}:resultTree!;
@@ -6359,7 +6360,7 @@ function retainSelectParameters(select:SelectNode,parameters:ParameterBuilder,ad
   for(const node of [select,...additional]){
   for(const token of node.tokens)if(token.kind==='variable')variables.set(token.startByte,token);
   for(const arm of node.arms){for(const expression of arm.result)if(expression.reduction)retainVariables(expression.reduction);if(arm.where?.reduction)retainVariables(arm.where.reduction);}
-  for(const term of node.orderBy)retainVariables(term.expr.reduction!);
+  for(const term of node.orderBy)if(term.expr.reduction)retainVariables(term.expr.reduction);
   if(node.limit)retainVariables(node.limit.reduction!);if(node.offset)retainVariables(node.offset.reduction!);
   }
   parameters.positions??=new Map();
@@ -7176,7 +7177,7 @@ function compoundOrderRequiresSubquery(child:SelectNode):boolean{
 }
 
 // Bind the shared SELECT merge emitter to this caller’s resolver and leaf producers.
-function emitScalarCompoundMerge(child:SelectNode,schema:SchemaGraph|undefined,database:BtreeDatabase|undefined,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,builder:SelectProgramBuilder<Op>,parameters:ParameterBuilder,destination:SelectDest,emitArm?:CompoundArmEmitter,prepared?:{plans:readonly ReturnType<typeof expandAndResolveSelect>[];matchedColumns?:readonly number[];order?:ReturnType<typeof resolveCompoundMergeOrder>;limit:LimitRegisters|undefined;encoding?:DatabaseEncoding;directArmDestination?:boolean;emitTailArm?:CompoundTailEmitter;expressionBinding?:ResolvedExpressionBinding|undefined},orderedAllPositioned=false,retainedSorters?:number[]):void{
+function emitScalarCompoundMerge(child:SelectNode,schema:SchemaGraph|undefined,database:BtreeDatabase|undefined,maxRows:number,maxWorkUnits:number,maxResultBytes:number,privateStateLimits:PrivateStateLimits,builder:SelectProgramBuilder<Op>,parameters:ParameterBuilder,destination:SelectDest,emitArm?:CompoundArmEmitter,prepared?:{plans:readonly ReturnType<typeof expandAndResolveSelect>[];matchedColumns?:readonly number[];order?:ReturnType<typeof resolveCompoundMergeOrder>;limit:LimitRegisters|undefined;encoding?:DatabaseEncoding;directArmDestination?:boolean;directSingletonArms?:boolean;emitTailArm?:CompoundTailEmitter;expressionBinding?:ResolvedExpressionBinding|undefined},orderedAllPositioned=false,retainedSorters?:number[]):void{
     const encoding=database?.encoding??prepared?.encoding??'utf-8';
     const ops=builder.ops;
     // select.c2987-3003 invents ascending ORDER BY 1 for non-ALL; full
@@ -7192,14 +7193,15 @@ function emitScalarCompoundMerge(child:SelectNode,schema:SchemaGraph|undefined,d
   const order=prepared?.order??resolveCompoundMergeOrder(child,terms.map(term=>term.collation!),keyPlans,(orderedAllPositioned||finiteValuesProducer(child))&&child.arms.some(arm=>arm.origin==='values'),prepared?.matchedColumns);
     const retainedJoinedOrder=supportsRetainedJoinedOrder(child,{expressionFromReduction,selectHasAggregate,selectHasWindow});
     const ownsOrderedLeaf=(arm:SelectNode,index:number)=>ordinaryPhysicalScalar(arm)||(retainedJoinedOrder&&index===0);
-    const emitOrderedAllLeaf:OrderedAllLeafEmitter|undefined=schema&&database&&order.length&&!retainedSorters&&child.arms.slice(1).every(arm=>arm.operatorFromPrior==='union-all')&&child.arms.some((arm,index)=>ownsOrderedLeaf({...child,...arm,hasCompound:false},index)&&keyPlans[index]?.sources.every(source=>source.table.kind==='table'))?(arm,destination,index,order,capacity,cleanup)=>{
+    const emitOrderedLeaf:OrderedLeafEmitter|undefined=schema&&database&&order.length&&!retainedSorters&&child.arms.some((arm,index)=>ownsOrderedLeaf({...child,...arm,hasCompound:false},index)&&keyPlans[index]?.sources.every(source=>source.table.kind==='table'))?(arm,destination,index,order,capacity,cleanup)=>{
       const plan=keyPlans[index];
       if(!plan||!ownsOrderedLeaf(arm,index)||!plan.sources.every(source=>source.table.kind==='table'))return false;
       // For retained A, install its independent fill before lowering the arm's
       // ORDER cursor. The reader invokes that fill from WHERE, not here.
-      // multiSelectByMerge binds the leaf's resolved result slots and
-      // comparator before the physical SELECT requests a WHERE order proof.
-      const orderedArm={...arm,hasOrderBy:true,orderBy:child.orderBy};
+      // Pass the complete merge ORDER to WHERE. Appended terms refer to the
+      // resolved EList (including expanded stars), not syntactic result slots.
+      // Explicit terms retain their resolver identity and NULL treatment.
+      const orderedArm:SelectNode={...arm,hasOrderBy:true,orderBy:order.map((term,i)=>child.orderBy[i]??{expr:plan.result[term.resultIndex]!.expression,descending:term.desc,nulls:null})};
       const orderedPlan={...plan,source:orderedArm,orderResultColumns:order.map(term=>term.resultIndex),orderCollations:order.map(term=>term.collation)};
       let sharedLimit:LimitRegisters|undefined;
       if(capacity!==undefined){
@@ -7211,11 +7213,11 @@ function emitScalarCompoundMerge(child:SelectNode,schema:SchemaGraph|undefined,d
       return true;
     }:undefined;
     emitCompoundMerge(child,builder,destination,{
-      encoding,terms,keyInfo,order,hasPreparedArms:prepared!==undefined,orderedAllPositioned,...(prepared?.directArmDestination?{directArmDestination:true}:{}),...(retainedSorters?{retainedSorters}:{}),
+      encoding,terms,keyInfo,order,hasPreparedArms:prepared!==undefined,orderedAllPositioned,...(prepared?.directArmDestination?{directArmDestination:true}:{}),...(prepared?.directSingletonArms?{directSingletonArms:true}:{}),...(retainedSorters?{retainedSorters}:{}),
       emitBounds:()=>prepared?.limit??computeLimitRegisters(child,ops,()=>builder.register(),parameters),
       isSingletonProducer:arm=>!selectHasAggregate(arm)&&!selectHasWindow(arm),
       ...(emitArm?{emitArm}:{}),
-      ...(emitOrderedAllLeaf?{emitOrderedAllLeaf}:{}),
+      ...(emitOrderedLeaf?{emitOrderedLeaf}:{}),
       ...(prepared?.emitTailArm?{emitTailArm:prepared.emitTailArm}:{}),
       emitScalarArm:(arm,emitRow)=>{
         try{expandAndResolveSelect(arm,schema!)}catch(error){if(error instanceof NameResolutionError)throw new JSQLiteError('sqlite',error.message,{code:1,extendedCode:error.extendedCode});throw error;}

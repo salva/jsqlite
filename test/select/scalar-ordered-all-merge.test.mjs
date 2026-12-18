@@ -16,7 +16,7 @@ test('unordered mixed ALL recursively produces prior groups into sequential tail
  ])for(const query of [`SELECT (${rhs})`,`SELECT EXISTS(${rhs})`]){
   const p=compileScalarSelect(parseSql(query).statement,encoding);
   assert.equal(p.ops.filter(op=>op.code==='CompareJump').length,1,query);
-  assert.equal(p.ops.filter(op=>op.code==='SorterOpen').length,2,query);
+  assert.equal(p.ops.filter(op=>op.code==='SorterOpen').length,0,query);
   assert.ok(p.ops.filter(op=>op.code==='InitCoroutine').length>=3,query);
   for(const code of ['OpenEphemeral','EphemeralSort','EphemeralRewind','SetDelete','SetRetainIntersection'])assert.equal(p.ops.filter(op=>op.code===code).length,0,query);
  }
@@ -147,7 +147,7 @@ test('ordered ALL IN transfers production, retaining only the final RHS set',()=
   for(const limit of ['',' LIMIT 0',' LIMIT 1',' LIMIT 1 OFFSET 1',' LIMIT -1 OFFSET 1',' LIMIT 1 OFFSET 2']){
    const query=`SELECT 1 IN (SELECT 2 UNION ALL SELECT 1 ORDER BY 1${limit})`;
    const p=compileScalarSelect(parseSql(query).statement,database.encoding,undefined,undefined,undefined,undefined,database);
-   for(const [code,count] of [['InitCoroutine',2],['EndCoroutine',2],['CompareJump',1],['SorterOpen',2],['OpenEphemeral',1],['InSet',1]])assert.equal(p.ops.filter(op=>op.code===code).length,count,query);
+   for(const [code,count] of [['InitCoroutine',2],['EndCoroutine',2],['CompareJump',1],['SorterOpen',0],['OpenEphemeral',1],['InSet',1]])assert.equal(p.ops.filter(op=>op.code===code).length,count,query);
    assert.ok(p.ops.findIndex(op=>op.code==='Once')<p.ops.findIndex(op=>op.code==='OpenEphemeral'));
   }
   const control=compileScalarSelect(parseSql('SELECT 1 IN (SELECT 2 UNION ALL SELECT 1)').statement,database.encoding,undefined,undefined,undefined,undefined,database);
@@ -160,7 +160,7 @@ test('source-free non-ALL IN composes merge into the final Set destination',()=>
  for(const op of ['UNION','EXCEPT','INTERSECT'])for(const order of ['',' ORDER BY 1'])for(const limit of ['',' LIMIT 1 OFFSET 1']){
  const query=`SELECT 1 IN (SELECT 2 ${op} SELECT 1${order}${limit})`;
  const p=compileScalarSelect(parseSql(query).statement,database.encoding,undefined,undefined,undefined,undefined,database);
- for(const [code,count] of [['InitCoroutine',2],['EndCoroutine',2],['CompareJump',1],['SorterOpen',2],['OpenEphemeral',1],['InSet',1]])assert.equal(p.ops.filter(op=>op.code===code).length,count,query);
+ for(const [code,count] of [['InitCoroutine',2],['EndCoroutine',2],['CompareJump',1],['SorterOpen',0],['OpenEphemeral',1],['InSet',1]])assert.equal(p.ops.filter(op=>op.code===code).length,count,query);
  assert.ok(p.ops.findIndex(op=>op.code==='Once')<p.ops.findIndex(op=>op.code==='OpenEphemeral'));
  }
  }
@@ -169,14 +169,14 @@ test('source-free ordered scalar ALL uses the shared A/B coroutine merge',()=>{
  for(const encoding of ['utf-8','utf-16le','utf-16be']){
  for(const existsQuery of ['UNION','EXCEPT','INTERSECT'].flatMap(op=>['',' ORDER BY 1'].flatMap(order=>['',' LIMIT 1 OFFSET 1'].map(limit=>`SELECT EXISTS(SELECT 2 ${op} SELECT 1${order}${limit})`)))){
   const p=compileScalarSelect(parseSql(existsQuery).statement,encoding);
-  for(const [code,count] of [['InitCoroutine',2],['EndCoroutine',2],['CompareJump',1],['SorterOpen',2],['OpenEphemeral',0]])assert.equal(p.ops.filter(op=>op.code===code).length,count,existsQuery);
+  for(const [code,count] of [['InitCoroutine',2],['EndCoroutine',2],['CompareJump',1],['SorterOpen',0],['OpenEphemeral',0]])assert.equal(p.ops.filter(op=>op.code===code).length,count,existsQuery);
  }
  for(const query of [sql,...['UNION','EXCEPT','INTERSECT'].flatMap(op=>['',' ORDER BY 1'].flatMap(order=>['',' LIMIT 1 OFFSET 1'].map(limit=>`SELECT (SELECT 2 ${op} SELECT 1${order}${limit})`)))]){
   const p=compileScalarSelect(parseSql(query).statement,encoding);
   const count=code=>p.ops.filter(op=>op.code===code).length;
   assert.equal(count('InitCoroutine'),2);assert.equal(count('EndCoroutine'),2);
   assert.ok(count('Yield')>=4);assert.equal(count('CompareJump'),1);
-  assert.equal(count('SorterOpen'),2); // per-arm sorting, not a global eager sorter
+  assert.equal(count('SorterOpen'),0); // these source-free callbacks yield directly
   assert.equal(count('OpenEphemeral'),0);
  }
  }
@@ -204,12 +204,19 @@ test('ordered mixed trailing ALL reaches recursive producers',()=>{
   assert.equal(p.ops.filter(op=>op.code==='OpenEphemeral').length,0,query);
  }
 });
-test('ordered physical ALL distinguishes direct WHERE supply from suspended insertion',async()=>{
+test('ordered merge distinguishes direct leaf supply, zero demand and suspended insertion',async()=>{
  const fixtures=new URL('../fixtures/sqlf0004/',import.meta.url);
  const manifest=JSON.parse(readFileSync(new URL('manifest.json',fixtures)));
  const direct='SELECT rowid,(SELECT i.rowid FROM t0 AS i WHERE i.rowid=t0.rowid UNION ALL SELECT j.rowid FROM t0 AS j WHERE j.rowid=2 ORDER BY 1 DESC) FROM t0 LIMIT 4';
+ const points="SELECT 'a' COLLATE NOCASE AS x, i.rowid AS y FROM t0 i WHERE i.rowid=2 UNION SELECT 'A', j.rowid FROM t0 j WHERE j.rowid=2 ORDER BY 1 DESC";
  const cases=manifest.flatMap(m=>[
   [direct,false],
+  [points,false],
+  [points+' LIMIT 1 OFFSET 1',false],
+  [`WITH d AS MATERIALIZED (${points.replace(' UNION ',' UNION ALL ')}) SELECT x,y FROM d`,false],
+  [direct.replace('UNION ALL','UNION'),false],
+  [sql,false],
+  ['SELECT 1 IN (SELECT 2 UNION ALL SELECT 1 ORDER BY 1 LIMIT 1 OFFSET 1)',false],
   [direct.replace('ORDER BY 1 DESC','ORDER BY 1 DESC LIMIT 0'),false],
   [direct.replace('i.rowid FROM t0 AS i WHERE i.rowid=t0.rowid','-i.rowid FROM t0 AS i WHERE i.rowid<=t0.rowid'),true],
  ].map(([sql,expectInsert])=>({file:fileURLToPath(new URL(m.path,fixtures)),sql,expectInsert})));
@@ -225,12 +232,55 @@ test('ordered physical ALL distinguishes direct WHERE supply from suspended inse
      assert.deepEqual(Array.from({length:active.columnCount},(_,j)=>active.columnMetadata(j)),expected[i].metadata,sql);
      const ops=active.privateAccounting().emittedOps;
      assert.ok(ops.includes('CompareJump'),sql);
-     assert.ok(ops.includes('SeekRowid'),sql);
+     if(sql.startsWith('SELECT rowid,'))assert.ok(ops.includes('SeekRowid'),sql);
+     assert.equal(ops.includes('SorterOpen'),expectInsert,sql);
      assert.equal(ops.includes('SorterInsert'),expectInsert,sql);
      await checkFirstInsertion(active,sql,expected[i].rows,{expectInsert,heldBytes:expectInsert?16:undefined});
      active.reset();
      assert.deepEqual(await drain(active),expected[i].reset,sql);
     }finally{active.finalize();}
+   }finally{await db.closeDeferred();}
+  }
+ }finally{globalThis.fetch=previous;}
+});
+
+test('ordered set leaves bind appended keys after star expansion',async()=>{
+ const fixtures=new URL('../fixtures/sqlf0004/',import.meta.url);
+ const manifest=JSON.parse(readFileSync(new URL('manifest.json',fixtures)));
+ const point='SELECT * FROM t0 WHERE rowid=1 UNION SELECT * FROM t0 WHERE rowid=2 ORDER BY 1';
+ const range=point.replace('rowid=1','rowid<=3');
+ const mixed='SELECT :tag AS marker,i.*,i.rowid AS rid FROM t0 i WHERE i.rowid<=?2 UNION SELECT :tag,j.*,j.rowid FROM t0 j WHERE j.rowid=?3 ORDER BY marker DESC NULLS LAST,rid DESC LIMIT ?4 OFFSET ?5';
+ const queries=[{sql:point,sorts:0},{sql:range,sorts:1},{sql:point+' LIMIT 0',sorts:0},
+  {sql:point.replaceAll('SELECT *','SELECT t0.*'),sorts:0},
+  {sql:range.replace(' UNION ',' INTERSECT ')+' LIMIT 1',sorts:1},
+  {sql:range.replace(' UNION ',' EXCEPT ')+' LIMIT 1 OFFSET 1',sorts:1},
+  {sql:mixed,sorts:1,bindings:[[7,3,2,2,1],[9,4,3,0,1],[5,4,3,1,2]]},
+ ];
+ const cases=manifest.flatMap(m=>queries.map(q=>({...q,file:fileURLToPath(new URL(m.path,fixtures))})));
+ const expected=readNativeCases(cases);
+ const previous=globalThis.fetch;
+ try{
+  for(const [index,{file,sql,sorts,bindings}] of cases.entries()){
+   globalThis.fetch=async()=>new Response(readFileSync(file));
+   const db=await open('https://ordered-set.invalid/db');
+   try{
+    const statement=db.prepare(sql).statement;
+    try{
+     assert.equal(statement.privateAccounting().emittedOps.filter(op=>op==='SorterOpen').length,sorts,sql);
+     if(bindings){
+      assert.deepEqual(Array.from({length:statement.parameterCount},(_,i)=>statement.parameterName(i+1)),[':tag','?2','?3','?4','?5']);
+      assert.equal(statement.parameterIndex(':tag'),1);
+     }
+     for(const [i,values] of (bindings??[[]]).entries()){
+      values.forEach((value,j)=>statement.bind(j===0?':tag':j+1,BigInt(value)));
+      const oracle=bindings?expected[index][i]:expected[index];
+      assert.deepEqual(Array.from({length:statement.columnCount},(_,j)=>statement.columnMetadata(j)),oracle.metadata,sql);
+      assert.deepEqual(await drain(statement),oracle.rows,sql);
+      statement.reset();
+      assert.deepEqual(await drain(statement),oracle.reset,sql);
+      statement.reset();
+     }
+    }finally{statement.finalize();}
    }finally{await db.closeDeferred();}
   }
  }finally{globalThis.fetch=previous;}

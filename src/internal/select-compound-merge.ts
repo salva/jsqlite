@@ -7,7 +7,7 @@ import {emitSelectDestination, publishCoroutineOrder, type SelectDest, type Sele
 
 type EmitRow = (first:number,count:number)=>void;
 export type CompoundMergeOrder = readonly {resultIndex:number;collation:BuiltinCollation;desc:boolean;nullsLarge:boolean}[];
-export type OrderedAllLeafEmitter = (arm:SelectNode,destination:SelectDest,armIndex:number,order:CompoundMergeOrder,capacity:number|undefined,cleanup:Op[])=>boolean;
+export type OrderedLeafEmitter = (arm:SelectNode,destination:SelectDest,armIndex:number,order:CompoundMergeOrder,capacity:number|undefined,cleanup:Op[])=>boolean;
 export type CompoundArmEmitter = (arm:SelectNode,emitRow:EmitRow,destination:SelectDest,armIndex:number)=>void;
 
 export type CompoundTailEmitter = (arm:SelectNode,destination:SelectDest,limit:LimitRegisters|undefined,stops:number[])=>boolean;
@@ -20,11 +20,12 @@ interface CompoundMergeBindings {
   readonly hasPreparedArms: boolean;
   readonly orderedAllPositioned: boolean;
   readonly directArmDestination?: boolean;
+  readonly directSingletonArms?: boolean;
   readonly retainedSorters?: number[];
   emitBounds(): LimitRegisters | undefined;
   isSingletonProducer(arm:SelectNode): boolean;
   emitArm?: CompoundArmEmitter;
-  emitOrderedAllLeaf?: OrderedAllLeafEmitter;
+  emitOrderedLeaf?: OrderedLeafEmitter;
   emitTailArm?: CompoundTailEmitter;
   emitScalarArm(arm:SelectNode,emitRow:EmitRow): void;
   emitUnordered?(destination:SelectDest): void;
@@ -33,13 +34,13 @@ interface CompoundMergeBindings {
 // select.c multiSelectByMerge / generateOutputSubroutine. Branches share the
 // caller's builder; binding and leaf SELECT compilation stay with the caller.
 export function emitCompoundMerge(child:SelectNode,builder:SelectProgramBuilder<Op>,destination:SelectDest,{
-  encoding,terms,keyInfo,order,hasPreparedArms,orderedAllPositioned,directArmDestination,retainedSorters,emitBounds,isSingletonProducer,emitArm,emitOrderedAllLeaf,emitTailArm,emitScalarArm,emitUnordered,
+  encoding,terms,keyInfo,order,hasPreparedArms,orderedAllPositioned,directArmDestination,directSingletonArms,retainedSorters,emitBounds,isSingletonProducer,emitArm,emitOrderedLeaf,emitTailArm,emitScalarArm,emitUnordered,
 }:CompoundMergeBindings):void {
     const ops=builder.ops,width=keyInfo.keyFieldCount;
     // select.c convertCompoundSelectToSubquery5502ff: set equality cannot
     // use an alternative ORDER collation. Produce the un-ordered compound
     // with its own merge/duplicate KeyInfo, then sort its surviving payload.
-    const ownsArmDelivery=orderedAllPositioned||directArmDestination||retainedSorters!==undefined||emitOrderedAllLeaf!==undefined;
+    const ownsArmDelivery=orderedAllPositioned||directArmDestination||retainedSorters!==undefined||emitOrderedLeaf!==undefined;
     if(emitUnordered){
       const cursor=builder.cursor(),row=builder.range(width),keys=builder.range(order.length),coroutine=builder.register();
       retainedSorters?.push(cursor);
@@ -106,7 +107,7 @@ export function emitCompoundMerge(child:SelectNode,builder:SelectProgramBuilder<
       const rowSelect={...child,result:expressions,from:arm.from,where:arm.where,hasDistinct:arm.hasDistinct,hasGroupBy:arm.hasGroupBy,hasHaving:arm.hasHaving,groupBy:arm.groupBy??Object.freeze([]),having:arm.having??null,hasCompound:false,hasValues:!!arm.valuesRows,hasOrderBy:false,orderBy:Object.freeze([]),limit:null,...(ownsArmDelivery?{offset:null,hasLimit:false}:{}),arms:Object.freeze([arm])};
       // A single source-free candidate is already ordered. Demand it via
       // the same coroutine destination, not a private one-row sorter.
-      if(ownsArmDelivery&&!rowSelect.from.items.length&&!arm.valuesRows&&!rowSelect.hasGroupBy&&isSingletonProducer(rowSelect)){
+      if((ownsArmDelivery||directSingletonArms)&&!rowSelect.from.items.length&&!arm.valuesRows&&!rowSelect.hasGroupBy&&isSingletonProducer(rowSelect)){
         const dest={kind:'coroutine',register:returnReg,first:row} as const;
         if(emitArm)emitArm(rowSelect,()=>{},dest,branchFirst);
         else emitScalarArm(rowSelect,(first,count)=>emitSelectDestination(ops,dest,first,count));
@@ -114,7 +115,7 @@ export function emitCompoundMerge(child:SelectNode,builder:SelectProgramBuilder<
         (ops[initArm] as {p2:number}).p2=ops.length;
         return {returnReg,row};
       }
-      if(child.hasOrderBy&&operator==='union-all'&&emitOrderedAllLeaf?.(rowSelect,
+      if(child.hasOrderBy&&emitOrderedLeaf?.(rowSelect,
         {kind:'coroutine',register:returnReg,first:row},branchFirst,mergeOrder,caps?.[side],leafCleanup)){
         ops.push({code:'EndCoroutine',p1:returnReg,p2:0});
         (ops[initArm] as {p2:number}).p2=ops.length;

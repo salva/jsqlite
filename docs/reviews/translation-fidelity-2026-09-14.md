@@ -1,5 +1,17 @@
 # Translation fidelity audit — current reading index
 
+Brief189 covers two extra-sort divergences at the shared merge owner. The
+specialized source-free expression callback can yield directly without taking
+ownership of other arm delivery. Physical ORDER leaves use the selected WHERE
+proof, not their source count or compound operator as a proxy. The paired
+public controls in `test/select/scalar-ordered-all-merge.test.mjs` distinguish
+this from zero demand and from an expression/range leaf that still suspends
+in sorter insertion. Expanded result slots, not parser EList positions, own
+appended physical leaf keys; the public star regression includes a range
+fallback and mixed projections with named and numbered bindings across reset.
+Native plan agreement does not imply async or allocator
+parity, or extend admission of retained SELECT shapes.
+
 Review78's implicit aggregate output ORDER slice distinguishes prospective
 collation/cursor setup from actual key demand. The author controls in
 `test/conformance/review78-implicit-order` cover direct final delivery, setup

@@ -1427,9 +1427,19 @@ producers and their diagnostics, and bounds to the enclosing parameter namespace
 The SELECT generator owns arm coroutines and sorter handoff, comparison/key
 permutation, duplicate suppression, advance/EOF targets, sorter-close emission,
 and the wrapper and sequential-tail continuations. Runtime opcode dispatch and
-cursor/Mem cleanup remain in `vdbe.ts`. A retained arm orders locally, and a singleton source-free SELECT needs no
-sorter. As in `select.c:multiSelectByMerge` and `pushOntoSorter`, a bounded
-merge gives each sorted arm its own copy of LIMIT (or LIMIT+OFFSET). Retained
+cursor/Mem cleanup remain in `vdbe.ts`. Source-free singleton arms with a
+coroutine-capable delivery callback yield without leaf storage. Admitted physical
+leaves, including non-ALL set operators, receive the complete resolved merge
+ORDER before WHERE planning. Appended set-operator keys index each leaf’s
+expanded result list, including mixed star and explicit expressions; they
+need no new parser tokens or parameter bindings. Explicit ORDER terms keep
+their resolver identity. A selected rowid equality seek or a fully ordered
+scan can supply the required order directly; absent proof the leaf retains
+its sorter.
+Retained fill ownership is separate. As in `select.c:multiSelectByMerge` and
+`pushOntoSorter`, only ALL copies a bound into its sorted arms. Non-ALL
+publication compares the previous result for duplicate suppression before
+OFFSET, independently of merge competition. Retained
 and ordinary peers (including direct VALUES and SELECT over VALUES) deliver
 EList rows to their own sorter destinations. Each destination
 carries merge keys and arm-local capacity into the existing bounded insert.
