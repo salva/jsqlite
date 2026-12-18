@@ -22,6 +22,95 @@ test('unordered mixed ALL recursively produces prior groups into sequential tail
  }
 });
 const sql='SELECT (SELECT 2 UNION ALL SELECT 1 ORDER BY 1)';
+
+function typedRow(statement){
+ return Array.from({length:statement.columnCount},(_,j)=>{
+  const type=statement.columnType(j),value=statement.column(j);
+  return [type,typeof value==='bigint'?value.toString():value instanceof Uint8Array?Buffer.from(value).toString('hex'):value];
+ });
+}
+
+async function drain(statement,first){
+ const rows=[];
+ let state=first??await statement.step();
+ while(state==='row'){
+  rows.push(typedRow(statement));
+  state=await statement.step();
+ }
+ assert.equal(state,'done');
+ return rows;
+}
+
+// Stop the real append at its first checkpoint, after reserve and before
+// growth. In particular, bounded/admitted sorts still delegate their first
+// append to insert(). Never wait solely for an insertion that may not run.
+async function checkFirstInsertion(active,query,expectedRows,{expectInsert,heldBytes}={}){
+ const insert=SorterCursor.prototype.insert,abort=new AbortController();
+ let enter,release,held=false,pending;
+ const entered=new Promise(resolve=>{enter=resolve;});
+ const gate=new Promise(resolve=>{release=resolve;});
+ SorterCursor.prototype.insert=function(key,payload,control){
+  return insert.call(this,key,payload,{...control,async checkpoint(cost){
+   if(!held){held=true;enter();await gate;}
+   return control.checkpoint(cost);
+  }});
+ };
+ try{
+  pending=active.step({signal:abort.signal});
+  const first=await Promise.race([entered.then(()=>null),pending]);
+  if(expectInsert!==undefined)assert.equal(first===null,expectInsert,query);
+  if(first===null){
+   const live=active.privateAccounting();
+   assert.ok(live.sorterRows>0,query);
+   if(heldBytes!==undefined)assert.equal(live.ownedBytes,heldBytes,query);
+   assert.throws(()=>active.reset(),e=>e.kind==='misuse',query);
+   await assert.rejects(active.step(),e=>e.kind==='misuse',query);
+   abort.abort('scalar-merge-stop');
+   release();
+   let saved;
+   await assert.rejects(pending,e=>{saved=e;return e.kind==='cancelled';},query);
+   await assert.rejects(active.step(),e=>e===saved,query);
+   const halted=active.privateAccounting();
+   assert.equal(halted.ownerId,live.ownerId,query);
+   assert.equal(halted.ownedBytes,0,query);
+   assert.equal(halted.refundedBytes,halted.chargedBytes,query);
+   assert.equal(halted.openCursors,0,query);
+   assert.throws(()=>active.reset(),e=>e===saved,query);
+   const reset=active.privateAccounting();
+   assert.equal(reset.ownedBytes,0,query);
+   assert.equal(reset.openCursors,0,query);
+  }else if(expectInsert===false){
+   // Release before draining so an unexpected later insertion fails rather
+   // than hanging; hold the observer in place until the final DONE.
+   release();
+   assert.deepEqual(await drain(active,first),expectedRows,query);
+   assert.equal(held,false,query);
+   assert.equal(active.privateAccounting().sorterRows,0,query);
+   assert.ok(!active.privateAccounting().executedOps.includes('SorterInsert'),query);
+   active.reset();
+  }else{
+   release();
+   assert.deepEqual(await drain(active,first),expectedRows,query);
+   return false;
+  }
+ }finally{
+  release();
+  if(pending)await pending.catch(()=>{}); // settle before restoring/finalizing on assertion failure
+  SorterCursor.prototype.insert=insert;
+ }
+ assert.deepEqual(await drain(active),expectedRows,query);
+ return held;
+}
+
+function readNativeCases(cases){
+ assert.ok(process.env.SQLF_NATIVE_LIBRARY,'explicit pinned native library required');
+ const oracle=spawnSync('python3',['-B',fileURLToPath(new URL('sqlf0004-native.py',import.meta.url)),process.env.SQLF_NATIVE_LIBRARY],{input:JSON.stringify(cases),encoding:'utf8',timeout:80000,maxBuffer:8*1024*1024});
+ assert.ifError(oracle.error);
+ assert.equal(oracle.status,0,oracle.stderr);
+ const expected=JSON.parse(oracle.stdout);
+ assert.equal(expected.length,cases.length);
+ return expected;
+}
 test('Exists ALL drops ORDER before sequential production',()=>{
  for(const encoding of ['utf-8','utf-16le','utf-16be'])for(const order of ['', ' ORDER BY 1'])for(const limit of ['',' LIMIT 0',' LIMIT 1',' LIMIT 1 OFFSET 1',' LIMIT -1 OFFSET 1',' LIMIT 1 OFFSET 2']){
   const query=`SELECT EXISTS(SELECT 2 UNION ALL SELECT 1${order}${limit})`;
@@ -115,11 +204,41 @@ test('ordered mixed trailing ALL reaches recursive producers',()=>{
   assert.equal(p.ops.filter(op=>op.code==='OpenEphemeral').length,0,query);
  }
 });
-test('ordered scalar ALL public/native typed rows metadata reset and errors',async()=>{
- assert.ok(process.env.SQLF_NATIVE_LIBRARY,'explicit pinned native library required');
+test('ordered physical ALL distinguishes direct WHERE supply from suspended insertion',async()=>{
  const fixtures=new URL('../fixtures/sqlf0004/',import.meta.url);
  const manifest=JSON.parse(readFileSync(new URL('manifest.json',fixtures)));
- const mixedQueries=new Set();
+ const direct='SELECT rowid,(SELECT i.rowid FROM t0 AS i WHERE i.rowid=t0.rowid UNION ALL SELECT j.rowid FROM t0 AS j WHERE j.rowid=2 ORDER BY 1 DESC) FROM t0 LIMIT 4';
+ const cases=manifest.flatMap(m=>[
+  [direct,false],
+  [direct.replace('ORDER BY 1 DESC','ORDER BY 1 DESC LIMIT 0'),false],
+  [direct.replace('i.rowid FROM t0 AS i WHERE i.rowid=t0.rowid','-i.rowid FROM t0 AS i WHERE i.rowid<=t0.rowid'),true],
+ ].map(([sql,expectInsert])=>({file:fileURLToPath(new URL(m.path,fixtures)),sql,expectInsert})));
+ const expected=readNativeCases(cases);
+ const previous=globalThis.fetch;
+ try{
+  for(const [i,{file,sql,expectInsert}] of cases.entries()){
+   globalThis.fetch=async()=>new Response(readFileSync(file));
+   const db=await open('https://ordered-all.invalid/db');
+   try{
+    const active=db.prepare(sql).statement;
+    try{
+     assert.deepEqual(Array.from({length:active.columnCount},(_,j)=>active.columnMetadata(j)),expected[i].metadata,sql);
+     const ops=active.privateAccounting().emittedOps;
+     assert.ok(ops.includes('CompareJump'),sql);
+     assert.ok(ops.includes('SeekRowid'),sql);
+     assert.equal(ops.includes('SorterInsert'),expectInsert,sql);
+     await checkFirstInsertion(active,sql,expected[i].rows,{expectInsert,heldBytes:expectInsert?16:undefined});
+     active.reset();
+     assert.deepEqual(await drain(active),expected[i].reset,sql);
+    }finally{active.finalize();}
+   }finally{await db.closeDeferred();}
+  }
+ }finally{globalThis.fetch=previous;}
+});
+
+test('ordered scalar ALL public/native typed rows metadata reset and errors',async t=>{
+ const fixtures=new URL('../fixtures/sqlf0004/',import.meta.url);
+ const manifest=JSON.parse(readFileSync(new URL('manifest.json',fixtures)));
  const queries=[sql,
   // D285: ordered trailing ALL was rejected before the shared merge gate.
   ...['UNION','EXCEPT','INTERSECT'].flatMap(op=>['',' LIMIT 0',' LIMIT 1 OFFSET 1',' LIMIT -1 OFFSET 1'].flatMap(limit=>{
@@ -141,7 +260,7 @@ test('ordered scalar ALL public/native typed rows metadata reset and errors',asy
    `SELECT rowid,rowid IN(SELECT t0.rowid ${op} SELECT 2 ORDER BY 1 COLLATE binary DESC LIMIT 0) FROM t0 LIMIT 4`,
   ]),
   // Mixed singleton/table arms use the same destination and limit owner.
-  ...(()=>{const added=[
+  ...[
   ...[false,true].flatMap(reverse=>['UNION','EXCEPT','INTERSECT','UNION ALL'].flatMap(op=>['',' ORDER BY 1'].flatMap(order=>['',' LIMIT 0',' LIMIT 1 OFFSET 1',' LIMIT -1 OFFSET 0'].flatMap(limit=>{
     const arms=['SELECT t0.rowid WHERE t0.rowid<>2','SELECT i.rowid FROM t0 i WHERE i.rowid=2'];
     if(reverse)arms.reverse();
@@ -157,9 +276,7 @@ test('ordered scalar ALL public/native typed rows metadata reset and errors',asy
     return [`SELECT rowid,(${rhs}) FROM t0 LIMIT 4`,`SELECT rowid,'a' IN(${rhs}) FROM t0 LIMIT 4`];
   })),
   'SELECT rowid,(SELECT t0.rowid WHERE 0 EXCEPT SELECT i.rowid FROM t0 i WHERE i.rowid=2 UNION ALL SELECT NULL WHERE t0.rowid<>2) FROM t0 LIMIT 4',
-  ];for(const query of added)mixedQueries.add(query);return added;})(),
-  // Some mixed singleton arms produce no row and therefore never enter a sorter.
-  // Suspension coverage below remains on the preexisting guaranteed-sorter cases.
+  ],
   // Linked physical table arms share the upstream SELECT/merge destinations.
   ...['UNION','EXCEPT','INTERSECT','UNION ALL'].flatMap(op=>['',' ORDER BY 1 DESC'].flatMap(order=>['',' LIMIT 0',' LIMIT 1 OFFSET 1',' LIMIT -1 OFFSET 1'].flatMap(limit=>{
     const rhs=`SELECT i.rowid FROM t0 AS i WHERE i.rowid=t0.rowid ${op} SELECT j.rowid FROM t0 AS j WHERE j.rowid=2${order}${limit}`;
@@ -313,26 +430,21 @@ test('ordered scalar ALL public/native typed rows metadata reset and errors',asy
   'SELECT (SELECT 2 UNION ALL SELECT 1 ORDER BY 1 LIMIT -1 OFFSET 5)',
   'SELECT (SELECT 2 UNION ALL SELECT 1)', 'SELECT (VALUES(2),(1))'];
  const cases=manifest.flatMap(m=>queries.map(sql=>({file:fileURLToPath(new URL(m.path,fixtures)),sql})));
- const oracle=spawnSync('python3',['-B',fileURLToPath(new URL('sqlf0004-native.py',import.meta.url)),process.env.SQLF_NATIVE_LIBRARY],{input:JSON.stringify(cases),encoding:'utf8',timeout:80000,maxBuffer:8*1024*1024});
- assert.equal(oracle.status,0,oracle.stderr);const expected=JSON.parse(oracle.stdout);
+ const expected=readNativeCases(cases);
+ assert.equal(cases.length,2814,'original SQL/encoding workload');
+ let insertions=0;
  for(const [i,{file,sql}] of cases.entries()){
   const previous=globalThis.fetch;let db,s;
   try{
    globalThis.fetch=async()=>new Response(readFileSync(file));db=await open('https://ordered-all.invalid/db');s=db.prepare(sql).statement;
    for(let cycle=0;cycle<2;cycle++){
     assert.deepEqual(Array.from({length:s.columnCount},(_,j)=>s.columnMetadata(j)),expected[i].metadata,sql);
-    const rows=[];while(await s.step()==='row')rows.push(Array.from({length:s.columnCount},(_,j)=>{const type=s.columnType(j),v=s.column(j);return [type,typeof v==='bigint'?v.toString():v instanceof Uint8Array?Buffer.from(v).toString('hex'):v];}));
-    assert.deepEqual(rows,expected[i][cycle?'reset':'rows'],sql);s.reset();
+   assert.deepEqual(await drain(s),expected[i][cycle?'reset':'rows'],sql);s.reset();
    }
    s.finalize();s=undefined;
-   if(!mixedQueries.has(sql)&&!(sql.includes('EXISTS(')&&(sql.includes('UNION ALL')||sql.includes('VALUES')))&& (sql.includes('ORDER BY')||!sql.includes('UNION ALL')&&!sql.includes('VALUES'))&&!sql.includes('LIMIT 0')){
-   const insert=SorterCursor.prototype.insert;let entered,release;
-   const suspended=new Promise(r=>{entered=r}),gate=new Promise(r=>{release=r});
-   SorterCursor.prototype.insert=async function(...args){entered();await gate;return insert.apply(this,args);};
-   const active=db.prepare(sql).statement,abort=new AbortController();
-   try{const pending=active.step({signal:abort.signal});await suspended;assert.throws(()=>active.reset(),e=>e.kind==='misuse');abort.abort('scalar-merge-stop');release();await assert.rejects(pending,e=>e.kind==='cancelled');assert.throws(()=>active.reset(),e=>e.kind==='cancelled');}
-   finally{release();SorterCursor.prototype.insert=insert;active.finalize();}
-   }
+   const active=db.prepare(sql).statement;
+   try{if(await checkFirstInsertion(active,sql,expected[i].rows))insertions++;}
+   finally{active.finalize();}
    const limited=db.prepare(sql).statement;try{await assert.rejects(limited.step({maxWorkUnits:0}),e=>e.kind==='limit');assert.throws(()=>limited.reset(),e=>e.kind==='limit');assert.equal(await limited.step(),'row');}finally{limited.finalize();}
    if(sql.includes(' FROM t0 LIMIT 4')){
     const bad=db.prepare("SELECT rowid,rowid IN(SELECT 1 UNION ALL SELECT 2 LIMIT json_extract('bad',char(36))) FROM t0 LIMIT 4").statement;
@@ -344,4 +456,6 @@ test('ordered scalar ALL public/native typed rows metadata reset and errors',asy
    try{const error=e=>e.kind==='sqlite'&&e.code===1&&e.message==='malformed JSON';await assert.rejects(()=>bad.step(),error);assert.throws(()=>bad.reset(),error);await assert.rejects(()=>bad.step(),error);assert.throws(()=>bad.reset(),error);}finally{bad.finalize();}
   }finally{s?.finalize();if(db)await db.closeDeferred();globalThis.fetch=previous;}
  }
+ assert.ok(insertions>0,'matrix must exercise cancellation during insertion');
+ t.diagnostic(`Completed ${cases.length} matrix cases; ${insertions} suspended in first-step sorter insertion`);
 });

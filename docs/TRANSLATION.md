@@ -630,6 +630,17 @@ and flattens arms, checks the identity ORDER prefix, and composes arm emission
 and destination delivery on the live builder. It supplies arm dispatch to the
 shared coroutine merge or emits the existing typed sorter and drain directly.
 A caller-supplied builder keeps its enclosing continuation and finalization.
+For linked physical ordered ALL, the merge passes each leaf's resolved ORDER
+slots to the table producer. As in `select.c:multiSelectByMerge` and
+`sqlite3Select`'s `sqlite3WhereIsOrdered` check, a one-row rowid seek can
+satisfy that order with no sorter. Each arm still yields to the descending or
+ascending merge as resolved; the merge ORDER is not a promise of sorter I/O
+or asynchronous insertion. An expression key that the selected scan cannot
+supply still needs order storage before that arm yields. The ordered scalar ALL
+regression checks direct supply through DONE, zero-bound bypass, and suspension
+inside a real TS insertion after reservation. The latter checks pending misuse,
+cancellation, byte refunds, the saved error and reset/replay; it does not assert
+a corresponding native async lifecycle.
 Compound ORDER resolves outstanding terms against prepared written-index arms:
 ordinal and alias matches need no expression probe; other terms bind only a
 copy against the existing sources and result expressions. The physical derived
