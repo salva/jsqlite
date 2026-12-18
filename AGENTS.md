@@ -21,7 +21,12 @@ Map each subsystem before its implementation, add faithful
 differential/conformance tests, and record exact
 commands, outcomes, and remaining gaps. Do not invent corpus-wide research or
 approval gates before bounded implementation work. Claims of compatibility must
-follow demonstrated evidence, not estimates or unexecuted tests.
+follow demonstrated evidence, not estimates or unexecuted tests. Validate the
+assigned change proportionately under `docs/PLAN.md`: cite existing results for
+unchanged relevant inputs and criteria, and run focused checks for affected
+dependencies, unresolved gaps and uncertain applicability. This does not replace
+required fresh checks, independent pre-landing judgment, the original owner's
+guarded expected-tip fast-forward, separate landed verification or final gates.
 
 `docs/TRANSLATION.md` is the living project-owned translation design entrypoint
 under SPEC, initially seeded with proposed mappings and source-backed notes.

@@ -23,6 +23,24 @@ inventory.
 
 ## Current validation policy (owner update)
 
+**Match development checks to the change.** Cite existing results by reference
+for the portions whose relevant inputs and acceptance criteria still match.
+Check the actual delta and affected dependencies (including callers, fixtures,
+oracle/profile, and build or artifact inputs as applicable). Run focused checks
+for changed behavior, unresolved gaps in the assigned scope, or uncertain
+applicability; for docs-only changes, check the text, references and affected
+contracts rather than rerunning unrelated suites. Record what was checked, what
+is carried and why, and what remains failed, unrun or unresolved. Carried results
+are not fresh runs or additional coverage.
+
+This does not replace required fresh checks or independent pre-landing judgment
+of the exact private candidate on its integration base. Follow the delivery
+sequence below: the original owner lands the independently verified delta by
+guarded expected-tip fast-forward and verifies the landed tip separately. All
+final qualification and acceptance gates, including
+R1–R7 and actual installed-artifact checks, still apply. Readiness is not
+publication authority.
+
 For subsequent validation runs, performance is not an acceptance objective for
 this stage. Execute test files serially with a 100-second (100000ms) per-file
 watchdog, batches of at most80 files, and an independent600-second batch ceiling.

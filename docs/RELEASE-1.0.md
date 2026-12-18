@@ -14,6 +14,91 @@ change, a new audit, or a claim the existing implementation passes. Root freezes
 and completes the actual candidate ledger through existing owners. No publication
 is authorized. Current policy is in [SPEC](SPEC.md#adopted-jsqlite-10-release-boundary).
 
+## Current disposition at `4d27f199`
+
+**JSQLite 1.0 is NOT READY.** This update applies to T329 integration
+`4d27f19930ab64d7bd0bd1a638d4c64939388a63` (tree
+`8493a19617fd295cf9f40b3e44a0d8a6b0b870b1`), using
+[Root514](record:///status.md?card=project&v=514),
+[Root516](record:///status.md?card=project&v=516),
+[Root517](record:///status.md?card=project&v=517) and
+[T329](record:///status.md?card=card-t&v=329). The U75 crosswalk below is
+preserved as historical evidence, including its 16-group count, original
+findings and A1–A21/secondary mappings. Use this update for current dispositions;
+other entries retain their stated scope.
+
+**14 remaining groups, numbered #3–16 without renumbering:** one evidenced
+discrepancy, nine source/ownership obligations, and four verification or custody
+obligations. Count by primary owner action, not as a census of runtime bugs.
+
+| # | Class | Remaining obligation |
+|---|---|---|
+| 3 | Discrepancy | Secondary cleanup diagnostic: source/API gap, not a reproduced simultaneous fault or lost refund. |
+| 4 | Ownership | SELECT compiler/VM boundary and publication, including substantial mapped SELECT extraction. |
+| 5 | Ownership | Post-expansion widths: named CTE and distinct unordered ALL sites, with ordered companion. |
+| 6 | Ownership | Compound ORDER, destinations and demand. Keep the ordered-ALL suspension timeout and masked tail. The separate right-nested panel was **57/60 on both S93 and T329** ([baseline](cardwork:///card-t-c/public/brief183-green.SXqYAn/base-right-nested.tap), [candidate](cardwork:///card-t-c/public/brief183-green.SXqYAn/committed-right-nested.test.mjs.tap)). Cases 58–60 returned from prepare instead of rejecting packed ordered `UNION ALL` in `IN`; subsequent reuse was unreached. On selection, T and the original packed IN/compound admission owner compare contract and source and retain prepare/reuse controls. Neither an established runtime defect nor support evidence; no waiver. |
+| 7 | Ownership | Expression operands: remaining collation, affinity, materialization, error and other operand routes. |
+| 8 | Ownership | CTE setup/STEP and retained WHERE, including recursive-compound supplemental scans. |
+| 9 | Ownership | Linked scope, stored views and retained reuse, including retained-view supplemental failures. |
+| 10 | Ownership | Window scheduling and consumers, including mixed/nested frames and cleanup. |
+| 11 | Ownership | AggInfo input, GROUP and finalization, including retained-derived scalar/Exists callers. |
+| 12 | Ownership | WHERE source fidelity and profile-specific access beyond the bounded #1 closure. |
+| 13 | Verification | WR selected-path and storage contract: narrowed below, still open. |
+| 14 | Verification | Parser, acquisition, bindings and resource controls. |
+| 15 | Verification | Affected panels, fixtures and app applicability: retain the right-nested red and unreached reuse in #6 as the same finding, not another defect or passing coverage. Preserve E58 86/92, parser 98/106, supplemental 1/10 outside 779, and the historical panel/fixture limits below. |
+| 16 | Custody | Refusals, partial unaccepted work and unknown effects remain with original owners; no replay, rerouting or adoption. W requires M; X remains exact A18 only. |
+
+**Bounded closures (not counted above).**
+
+- **#1 Ordinary joined IN-prefix contract/test.** Root516/517 accept S93
+  `0aca90ca3a4956eabc7182b1068e78650d98c007`. Eight test/spec/doc paths, no
+  runtime change. The forced `m_abc` path now requires ordered INTEGER
+  `(2,3),(2,1)`, positional metadata and DONE/reset/finalize; TS seeks/probes
+  2/2 vs NOT INDEXED 0/0 (residual 1/0). Distinct unproved forced partial
+  still rejects with reuse; pinned SQLite 3.53.4 verifies typed cases across
+  encodings, not measured native movement. No wider WHERE or WR credit.
+- **#2 Unmatched RIGHT reader lifetime.** T329 and independent
+  [AZ25](record:///status.md?card=card-t-az&v=25) settle the bounded ordinary
+  scalar witness. The old `[4]` hid two legitimate root-4 acquisitions,
+  matched and fresh drain, not wrong rows. Exact TS reader objects leave their
+  slots before outer publication on both early Exists and OFFSET exhaustion;
+  the RHS closes once, membership separately, and DONE clears the enclosing
+  state. Independent omission of either release failed all six relevant cases
+  at first publication. Landed focused 21/21 child cases across three encodings;
+  497/497 neighbors carried, not repeated. Test/docs only; not native close
+  timing, active abandonment, WR or the separate #6 red.
+
+**#13 WR narrowed, not closed.** [T327](record:///status.md?card=card-t&v=327)
+landed the permanent valid-image fresh RIGHT/OR numeric-hit test: both
+projections, mapped two-column exact PK fetch, uncovered slot 3 on the payload
+projection, distinct membership and NULL-prefix isolation (no hit, not a miss),
+no prepare positioning, typed lifecycle and successful-cycle refunds.
+[T328](record:///status.md?card=card-t&v=328) corrects the earlier public-only
+payload NULL limit: the pinned [AZ23](record:///status.md?card=card-t-az&v=23)
+capture includes payload NULL in all three encodings (18 successful cycles
+across the controls); native reach is inferred, not measured I/O. Root514 accepts bounded TF3 declaration/layout and
+[S91(1)](record:///status.md?card=card-s&v=91): legal pre-ALTER
+short primary returns INTEGER 73 for the absent trailing slot, distinct from
+stored NULL and unmatched LEFT NullRow (no canonical seek). Neither is full
+combined storage or schema acceptance.
+
+**S91(2) is locally blocked on evidence.** E59/D30/T328/S92 found no applicable
+retained pinned same-image pair of a required-primary reader error after a
+secondary hit versus a hit genuinely avoiding that primary read. Do not combine
+success, direct-scan/secondary failures, pre-acquisition guard errors or work
+rejection after a row into that witness. Resume via D/E and original S/T callers
+for independent S-C/B/B-B judgment when paired image/SQL/binding provenance,
+publication prefix, sticky step and saved error through reset versus direct
+finalize, reader release, private refunds and reuse are available. No new fault
+construction, dangling-miss inference or demonstrated runtime repair need.
+
+**Separate accounts:** frozen selected access remains **24/30**. SQLF remains
+**361 IDs / 351 OPEN** (350 for current adjudication and one partial), not a bug
+count. **R1–R7 all OPEN**, separate from the 14. All applicable submitted and
+secondary corrections, final installed workloads, real Chromium/Fetch, drift
+and independent readiness remain required. No other closures, support promotion,
+waivers, freeze or publication.
+
 ## Current issue crosswalk at `7b6ae679`
 
 **JSQLite 1.0 is NOT READY.** This index applies to exact integration base
